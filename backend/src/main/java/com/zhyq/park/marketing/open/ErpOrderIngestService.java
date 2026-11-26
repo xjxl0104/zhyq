@@ -6,12 +6,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.marketing.entity.*;
+import com.zhyq.park.marketing.finance.MktPrepayPoolService;
 import com.zhyq.park.marketing.mapper.*;
 import com.zhyq.park.marketing.service.MktCommissionService;
 import com.zhyq.park.marketing.service.MktOutboundOrderStateService;
 import com.zhyq.park.marketing.service.MktReferralOrderImportService;
 import com.zhyq.park.marketing.service.MktReferralOrderImportService.OutboundRow;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
@@ -35,12 +39,25 @@ public class ErpOrderIngestService {
     private final MktCommissionService commissionService;
     private final MktOutboundOrderStateService orderStateService;
 
-    public record IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg, boolean auditAfterRollback) {
-        public IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg) {
-            this(ok, orderId, attributed, code, msg, false);
+    @Autowired(required = false) @Setter
+    private JdbcTemplate jdbc;
+
+    @Autowired(required = false) @Setter
+    private MktPrepayPoolService prepayPoolService;
+
+    public record IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg,
+                               boolean auditAfterRollback, boolean dispatchLocked) {
+        public IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg, boolean auditAfterRollback) {
+            this(ok, orderId, attributed, code, msg, auditAfterRollback, false);
         }
-        static IngestResult ok(Long id, boolean attributed) { return new IngestResult(true, id, attributed, null, null); }
-        static IngestResult fail(String code, String msg) { return new IngestResult(false, null, false, code, msg); }
+        public IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg) {
+            this(ok, orderId, attributed, code, msg, false, false);
+        }
+        static IngestResult ok(Long id, boolean attributed) { return new IngestResult(true, id, attributed, null, null, false, false); }
+        static IngestResult ok(Long id, boolean attributed, boolean dispatchLocked) {
+            return new IngestResult(true, id, attributed, null, null, false, dispatchLocked);
+        }
+        static IngestResult fail(String code, String msg) { return new IngestResult(false, null, false, code, msg, false, false); }
         public boolean sandbox() { return "SANDBOX_VALIDATED".equals(code); }
         public String status() { return !ok ? "REJECTED" : code == null ? "PROCESSED" : code; }
     }
@@ -134,11 +151,105 @@ public class ErpOrderIngestService {
         if (result.terminal()) return new IngestResult(true, result.order() == null ? null : result.order().getId(),
                 false, "IGNORED_TERMINAL", "该出库单已取消或退款，不重复入账");
         MktReferralOrder order = result.order();
-        if (result.created()) orderMapper.update(null, new LambdaUpdateWrapper<MktReferralOrder>()
+        if (result.created()) {
+            orderMapper.update(null, new LambdaUpdateWrapper<MktReferralOrder>()
                     .eq(MktReferralOrder::getId, order.getId()).eq(MktReferralOrder::getWarehouseId, wh.getId())
                     .set(MktReferralOrder::getCustomerCode, event.customerCode())
                     .set(MktReferralOrder::getRawPayload, ev.toString().length() > 4000 ? null : ev.toString()));
-        return IngestResult.ok(order.getId(), true);
+        }
+        persistShipmentExtensionIfPresent(wh, map.getCustomerId(), order, event);
+        boolean dispatchLocked = prepayPoolService != null && result.created()
+                && prepayPoolService.deductOnOutboundIfTracked(map.getCustomerId(), wh.getId(), wh.getProjectId(), event.orderNo(), event.packages());
+        return IngestResult.ok(order.getId(), true, dispatchLocked);
+    }
+
+    /** STD-09 v1.2 每日在库卡板与客退增值日快照上报（用于坪效免仓租核销） */
+    @Transactional
+    public IngestResult ingestPalletDaily(MktWarehouseErp cred, JsonNode body, String digest) {
+        MktErpSyncLog logRow = newLog(cred, "pallet.daily", text(body, "biz_date"), digest);
+        boolean sandbox = Integer.valueOf(1).equals(cred.getEnv());
+        try {
+            ErpEventContract.PalletDaily snap = ErpEventContract.parsePalletDaily(body);
+            MktWarehouse wh = warehouseMapper.selectForUpdate(cred.getWarehouseId());
+            MktWarehouseErp current = erpMapper.selectById(cred.getId());
+            if (current == null || !Integer.valueOf(1).equals(current.getStatus())
+                    || !Objects.equals(current.getWarehouseId(), cred.getWarehouseId())
+                    || !Objects.equals(current.getAppId(), cred.getAppId())
+                    || !Objects.equals(current.getEnv(), cred.getEnv())
+                    || !Objects.equals(current.getSecretEnc(), cred.getSecretEnc())
+                    || !Objects.equals(current.getConnectionRevision(), cred.getConnectionRevision()))
+                return reject(logRow, sandbox, "CREDENTIAL_CHANGED", "凭证配置已变化，请使用当前配置重新签名");
+            if (wh == null || !snap.warehouseCode().equals(wh.getCode()))
+                return reject(logRow, sandbox, "WH_MISMATCH", "warehouse_code 与 App-Id 对应的云仓不一致");
+            if (Integer.valueOf(8).equals(wh.getJoinStatus()))
+                return reject(logRow, sandbox, "WH_FROZEN", "云仓冻结待删除，暂不接收日快照");
+            if (sandbox) return new IngestResult(true, null, false, "SANDBOX_VALIDATED", "沙箱卡板日快照校验通过；未写入正式台账");
+            if (!Integer.valueOf(2).equals(current.getEnv()))
+                return reject(logRow, false, "BAD_ENV", "凭证环境无效");
+
+            MktCustomerErpMap map = mapMapper.selectOne(new LambdaQueryWrapper<MktCustomerErpMap>()
+                    .eq(MktCustomerErpMap::getWarehouseId, wh.getId()).eq(MktCustomerErpMap::getCustomerCode, snap.customerCode())
+                    .eq(MktCustomerErpMap::getStatus, 1).last("limit 1"));
+            if (map == null) {
+                logRow.setHttpStatus(200); logRow.setOk(1); logRow.setErrorCode("UNMAPPED"); logRow.setError("货主尚未匹配客户");
+                logMapper.insert(logRow);
+                return new IngestResult(true, null, false, "WAITING_MAPPING", "货主尚未匹配客户；补齐映射后可重推日快照");
+            }
+            if (jdbc != null) {
+                long tenantId = wh.getTenantId() == null ? 1L : wh.getTenantId();
+                jdbc.update("""
+                        INSERT INTO crm_warehouse_pallet_daily
+                          (tenant_id, project_id, warehouse_id, customer_id, biz_date, pallet_count, return_order_count, vas_amount, vas_detail_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                          pallet_count = VALUES(pallet_count),
+                          return_order_count = VALUES(return_order_count),
+                          vas_amount = VALUES(vas_amount),
+                          vas_detail_json = VALUES(vas_detail_json)
+                        """, tenantId, wh.getProjectId(), wh.getId(), map.getCustomerId(),
+                        java.sql.Date.valueOf(snap.bizDate()), snap.palletCount(),
+                        snap.returnOrderCount(), snap.vasAmount(), snap.vasDetailJson());
+            }
+            logRow.setHttpStatus(200); logRow.setOk(1); logMapper.insert(logRow);
+            touch(cred);
+            return IngestResult.ok(null, true);
+        } catch (BizException e) {
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            String message = e.getMessage() == null ? "业务校验失败" : e.getMessage();
+            String code = message.startsWith("BAD_PAYLOAD") ? "BAD_PAYLOAD" : "BIZ";
+            return new IngestResult(false, null, false, code, message, !sandbox);
+        }
+    }
+
+    private void persistShipmentExtensionIfPresent(MktWarehouse wh, Long customerId, MktReferralOrder order, ErpEventContract.Event event) {
+        if (jdbc == null || order == null || order.getId() == null || !event.hasV12ShipmentExt()) return;
+        long tenantId = wh.getTenantId() == null ? 1L : wh.getTenantId();
+        jdbc.update("""
+                INSERT INTO crm_erp_shipment_ext
+                  (order_id, tenant_id, project_id, warehouse_id, customer_id, order_no,
+                   carrier_name, dest_province, is_nw7_flow, is_xz_flow,
+                   actual_weight_kg, length_cm, width_cm, height_cm,
+                   volumetric_weight_kg, billable_weight_kg, box_code, protective_bu)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                  carrier_name = VALUES(carrier_name),
+                  dest_province = VALUES(dest_province),
+                  is_nw7_flow = VALUES(is_nw7_flow),
+                  is_xz_flow = VALUES(is_xz_flow),
+                  actual_weight_kg = VALUES(actual_weight_kg),
+                  length_cm = VALUES(length_cm),
+                  width_cm = VALUES(width_cm),
+                  height_cm = VALUES(height_cm),
+                  volumetric_weight_kg = VALUES(volumetric_weight_kg),
+                  billable_weight_kg = VALUES(billable_weight_kg),
+                  box_code = VALUES(box_code),
+                  protective_bu = VALUES(protective_bu)
+                """,
+                order.getId(), tenantId, wh.getProjectId(), wh.getId(), customerId, event.orderNo(),
+                event.carrier(), event.destProvince(), event.isNw7Flow() ? 1 : 0, event.isXzFlow() ? 1 : 0,
+                event.actualWeightKg(), event.lengthCm(), event.widthCm(), event.heightCm(),
+                event.volumetricWeightKg(), event.billableWeightKg(), event.boxCode(), event.protectiveBu());
     }
 
     private IngestResult terminate(MktWarehouseErp cred, ErpEventContract.Event event) {

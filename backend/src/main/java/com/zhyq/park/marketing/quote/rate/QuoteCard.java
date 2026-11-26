@@ -189,7 +189,7 @@ public record QuoteCard(
         }
     }
 
-    static QuoteCard parse(JsonNode root) {
+    public static QuoteCard parse(JsonNode root) {
         keys(root, Set.of("scopeNote", "fields", "carriers", "services", "boxSpecs", "auxMaterials", "tieredServices", "stdRules"));
         String scope = text(root.path("scopeNote"), 500);
         if (scope.isEmpty()) throw bad("请注明报价适用范围、有效期及附加费用");

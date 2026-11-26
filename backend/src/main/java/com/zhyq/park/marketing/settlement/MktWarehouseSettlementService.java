@@ -11,6 +11,8 @@ import com.zhyq.park.marketing.service.*;
 import com.zhyq.park.marketing.engine.PoolCalculator;
 import com.zhyq.park.marketing.open.ErpReconciliationService;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +44,9 @@ public class MktWarehouseSettlementService {
     private final MktAuditService audit;
     private final ObjectMapper json;
 
+    @Autowired(required = false) @Setter
+    private MktRateSnapshotSettlementCalculator snapshotCalculator;
+
     @Transactional
     public MktWarehouseSettlement generate(Long warehouseId, LocalDate start, LocalDate end) {
         MktServiceFeeBillService.validatePeriod(start, end);
@@ -56,8 +61,10 @@ public class MktWarehouseSettlementService {
                 .and(q -> q.ne(MktWarehouseSettlement::getPeriodStart, start).or().ne(MktWarehouseSettlement::getPeriodEnd, end))) > 0)
             throw new BizException("结算期间与已有批次重叠");
         var snapshot = com.zhyq.park.marketing.service.MktWarehouseOnboardingService.isYunshanMode(w.getOrderMode()) ? null : reconciliation.requireConfirmed(warehouseId, start, end);
-        BigDecimal perOrder = rate(w.getFeeModel(), "perOrder"), perItem = rate(w.getFeeModel(), "perItem");
-        if (perOrder.add(perItem).signum() <= 0) throw new BizException("请先配置云仓应付单票/按件费率");
+        if (snapshotCalculator == null) {
+            BigDecimal perOrder = rate(w.getFeeModel(), "perOrder"), perItem = rate(w.getFeeModel(), "perItem");
+            if (perOrder.add(perItem).signum() <= 0) throw new BizException("请先配置云仓应付单票/按件费率");
+        }
         List<MktServiceFeeBill> bills = billMapper.selectList(new LambdaQueryWrapper<MktServiceFeeBill>()
                 .eq(MktServiceFeeBill::getWarehouseId, warehouseId).eq(MktServiceFeeBill::getStatus, MktServiceFeeBillService.SETTLED)
                 .ge(MktServiceFeeBill::getPeriodStart, start).le(MktServiceFeeBill::getPeriodEnd, end)
@@ -71,6 +78,7 @@ public class MktWarehouseSettlementService {
         for (MktServiceFeeBill bill : bills) {
             int qty = 0, packages = 0;
             BigDecimal commissions = BigDecimal.ZERO;
+            List<MktReferralOrder> billOrders = new ArrayList<>();
             var details = billLineMapper.selectList(new LambdaQueryWrapper<MktServiceFeeBillLine>().eq(MktServiceFeeBillLine::getBillId, bill.getId()));
             if (details.isEmpty()) throw new BizException("服务费账单缺少出库明细");
             for (var detail : details) {
@@ -81,12 +89,26 @@ public class MktWarehouseSettlementService {
                 qty = Math.addExact(qty, o.getQty()); packages = Math.addExact(packages, o.getPackages());
                 if (o.getPoolAmount() == null || o.getPoolAmount().signum() < 0) throw new BizException("订单佣金快照缺失,请先核对账单");
                 commissions = commissions.add(o.getPoolAmount());
+                billOrders.add(o);
             }
-            BigDecimal cost = perOrder.multiply(BigDecimal.valueOf(packages)).add(perItem.multiply(BigDecimal.valueOf(qty))).setScale(2, RoundingMode.HALF_UP);
+            var itemizedOpt = snapshotCalculator == null
+                    ? Optional.<MktRateSnapshotSettlementCalculator.ItemizedCost>empty()
+                    : snapshotCalculator.tryComputeFromFrozenSnapshot(bill, billOrders, start, end, w, qty, packages, commissions);
+            BigDecimal cost;
+            Map<String, Object> snapPayload;
+            if (itemizedOpt.isPresent()) {
+                cost = itemizedOpt.get().totalPayable();
+                snapPayload = itemizedOpt.get().snapshotPayload();
+            } else {
+                BigDecimal perOrder = rate(w.getFeeModel(), "perOrder"), perItem = rate(w.getFeeModel(), "perItem");
+                if (perOrder.add(perItem).signum() <= 0) throw new BizException("请先配置云仓应付单票/按件费率");
+                cost = perOrder.multiply(BigDecimal.valueOf(packages)).add(perItem.multiply(BigDecimal.valueOf(qty))).setScale(2, RoundingMode.HALF_UP);
+                snapPayload = Map.of("perOrder", perOrder, "perItem", perItem, "qty", qty, "packages", packages, "serviceFee", bill.getAmount(), "commission", commissions);
+            }
             if (bill.getAmount() == null || bill.getAmount().subtract(cost).subtract(commissions).signum() < 0)
                 throw new BizException("当前云仓费率使本期毛利为负,请核对合同收入、应付成本和佣金快照");
             MktWarehouseSettlementLine line = new MktWarehouseSettlementLine(); line.setBillId(bill.getId()); line.setAmount(cost);
-            try { line.setSnapshotJson(json.writeValueAsString(Map.of("perOrder", perOrder, "perItem", perItem, "qty", qty, "packages", packages, "serviceFee", bill.getAmount(), "commission", commissions))); }
+            try { line.setSnapshotJson(json.writeValueAsString(snapPayload)); }
             catch (Exception e) { throw new BizException("结算快照生成失败"); }
             lines.add(line); total = total.add(cost);
         }

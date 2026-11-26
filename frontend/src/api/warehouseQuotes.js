@@ -16,5 +16,10 @@ export const quoteApi = {
   advice: (id, projectId) => request.get(`${quote}/customers/${id}/advice`, scoped(projectId)),
   contractSnapshot: id => request.get(`/crm/marketing/contract/${id}/std-snapshot`),
   syncContractSnapshot: id => request.post(`/crm/marketing/contract/${id}/sync-snapshot`),
-  approveContractRedlines: (id, approvalNote) => request.post(`/crm/marketing/contract/${id}/approve-redlines`, { approvalNote })
+  approveContractRedlines: (id, approvalNote) => request.post(`/crm/marketing/contract/${id}/approve-redlines`, { approvalNote }),
+  prepayPoolList: (projectId, waterStatus = 'ALL') => request.get('/crm/marketing/customer/prepay-pool/list', {
+    params: { projectId, waterStatus }
+  }),
+  prepayPoolDetail: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/prepay-pool`, scoped(projectId)),
+  topupPrepayPool: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/prepay-topup`, payload, scoped(projectId))
 }

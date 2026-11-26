@@ -21,6 +21,7 @@
     <div class="table-card">
       <div class="toolbar">
         <el-button v-if="canEdit" type="primary" @click="creationVisible = true">新增客户</el-button>
+        <el-button type="success" plain @click="openPrepayOverview">💧 STD-10 预付7天资金池监控</el-button>
         <span class="hint">管理推荐归属、云仓承接和伙伴可见进度。云仓按单佣金由所属 P4 在小程序配置，可在此查看金额与分配明细。</span>
         <el-button v-if="canViewProtection" type="warning" plain @click="openProtection">查看竞争保护白名单</el-button>
       </div>
@@ -54,8 +55,9 @@
         <el-table-column label="伙伴可见进度" min-width="180">
           <template #default="{ row }"><el-progress :percentage="progressPercent(row)" :stroke-width="8" /><div class="project-note">{{ row.publicProgress || '待更新进度' }}</div></template>
         </el-table-column>
-        <el-table-column label="操作" :width="canDelete ? 270 : 215" fixed="right">
+        <el-table-column label="操作" :width="canDelete ? 315 : 260" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="row.bizLine !== 1" link type="success" @click="openPrepay(row)">预付水池</el-button>
             <el-button v-if="row.bizLine !== 1" link type="primary" @click="openPricing(row)">按单佣金</el-button>
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
@@ -72,6 +74,7 @@
     </div>
 
     <CustomerPricingDrawer v-model="pricing.visible" :customer="pricing.row" />
+    <CustomerPrepayPoolDrawer v-model="prepay.visible" :customer="prepay.row" :project-id="projectStore.currentProjectId" />
     <CustomerCreateDialog v-model="creationVisible" @created="load" />
     <el-drawer v-model="detail.visible" :title="detail.row?.name || '客户详情'" size="min(680px, 94vw)">
       <div v-loading="detail.loading">
@@ -236,6 +239,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktCompetitionProtectionApi, mktCustomerApi, mktWarehouseApi } from '@/api/marketing'
 import { useProjectStore } from '@/stores/project'
 import CustomerPricingDrawer from './CustomerPricingDrawer.vue'
+import CustomerPrepayPoolDrawer from './CustomerPrepayPoolDrawer.vue'
 import CustomerCreateDialog from './CustomerCreateDialog.vue'
 import CustomerRequirements from './CustomerRequirements.vue'
 import CustomerQuotePanel from './CustomerQuotePanel.vue'
@@ -364,6 +368,9 @@ function reset() { Object.assign(query, { pageNo: 1, keyword: '', grade: null, r
 
 const pricing = reactive({ visible: false, row: null })
 function openPricing(row) { Object.assign(pricing, { visible: true, row }) }
+const prepay = reactive({ visible: false, row: null })
+function openPrepay(row) { Object.assign(prepay, { visible: true, row }) }
+function openPrepayOverview() { Object.assign(prepay, { visible: true, row: null }) }
 
 function handleMore(action, row) {
   if (action === 'assign') return openAssignment(row)

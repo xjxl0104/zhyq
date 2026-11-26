@@ -97,6 +97,32 @@ public class ErpOpenApiController {
         return ResponseEntity.ok(resp);
     }
 
+    @Operation(summary = "STD-09 v1.2 每日在库卡板与客退增值日快照上报")
+    @PostMapping("/pallet-daily")
+    public ResponseEntity<Map<String, Object>> palletDaily(@RequestHeader(value = "X-App-Id", required = false) String appId,
+                                                           @RequestHeader(value = "X-Timestamp", required = false) String ts,
+                                                           @RequestHeader(value = "X-Nonce", required = false) String nonce,
+                                                           @RequestHeader(value = "X-Signature", required = false) String sig,
+                                                           @RequestBody String body) {
+        String digest = ErpSignatureService.sha256Hex(body);
+        ErpSignatureService.VerifyResult v = signatureService.verify(appId, ts, nonce, sig, body);
+        if (v instanceof ErpSignatureService.Fail f) {
+            ingestService.logRejected(appId, f.code(), f.message(), digest);
+            return ResponseEntity.badRequest().body(fail(f.code(), f.message()));
+        }
+        MktWarehouseErp cred = ((ErpSignatureService.Ok) v).credential();
+        JsonNode snap;
+        try {
+            snap = objectMapper.readTree(body);
+        } catch (Exception e) {
+            ingestService.logRejected(appId, "BAD_PAYLOAD", "JSON 解析失败", digest);
+            return ResponseEntity.badRequest().body(fail("BAD_PAYLOAD", "JSON 解析失败"));
+        }
+        ErpOrderIngestService.IngestResult r = ingestService.ingestPalletDaily(cred, snap, digest);
+        if (r.auditAfterRollback()) ingestService.logRolledBackFailure(cred, snap, digest, r);
+        return r.ok() ? ResponseEntity.ok(ok(r)) : ResponseEntity.badRequest().body(fail(r.code(), r.msg()));
+    }
+
     @Operation(summary = "HTTP 连通与时间自检；不更新云仓 ERP 连接状态")
     @GetMapping("/ping")
     public Map<String, Object> ping() {
@@ -118,12 +144,16 @@ public class ErpOpenApiController {
         }
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("ok", true);
-        m.put("version", "1.1");
+        m.put("version", "1.2");
+        m.put("compatible_versions", List.of("1.1", "1.2"));
         m.put("events", List.of("order.created", "order.paid", "order.shipped", "order.returned", "order.refunded", "order.cancelled"));
         m.put("required", List.of("event", "order_no", "occurred_at", "warehouse_code", "customer_code"));
         m.put("shipped_required", List.of("qty", "packages", "logistics.tracking_no"));
+        m.put("v1_2_optional_fields", List.of("logistics.carrier", "logistics.dest_province", "logistics.actual_weight_kg",
+                "logistics.length_cm", "logistics.width_cm", "logistics.height_cm", "logistics.box_code", "logistics.protective_bu"));
+        m.put("pallet_daily_endpoint", "/open/v1/erp/pallet-daily");
         m.put("signature", "hex(HMAC-SHA256(secret, X-Timestamp + \"\\n\" + X-Nonce + \"\\n\" + body))");
-        m.put("doc", "docs/marketing/ERP接入契约.md");
+        m.put("doc", "docs/standards/STD-09-云仓ERP数据对接契约-v1.2.md");
         return ResponseEntity.ok(m);
     }
 
@@ -134,6 +164,7 @@ public class ErpOpenApiController {
         m.put("attributed", r.attributed());
         m.put("status", r.status());
         m.put("sandbox", r.sandbox());
+        if (r.dispatchLocked()) m.put("dispatch_locked", true);
         if (r.code() != null) m.put("code", r.code());
         if (r.msg() != null) m.put("msg", r.msg());
         return m;

@@ -9,7 +9,7 @@
       </el-form>
     </div>
     <div class="table-card">
-      <div class="toolbar"><el-button v-if="canEdit" type="primary" :loading="choicesLoading" @click="openGenerate">{{ isBill ? '生成 / 补充服务费账单' : '生成 / 补充云仓结算' }}</el-button><el-button v-if="isBill && canGenerate" :loading="generatingFixed" @click="generateFixed">补齐到期固定月费</el-button><el-button v-if="isBill && canPay" :disabled="choicesLoading" @click="openDirect">登记直签平台费到账</el-button><el-button v-if="isBill" @click="showDirectRecords">平台费到账记录</el-button><el-button v-if="!isBill" @click="openReconcile">票数对账</el-button><el-button v-if="!isBill" type="warning" plain @click="openWaybillCheck">📦 快递100 轨迹2%抽检</el-button></div>
+      <div class="toolbar"><el-button v-if="canEdit" type="primary" :loading="choicesLoading" @click="openGenerate">{{ isBill ? '生成 / 补充服务费账单' : '生成 / 补充云仓结算' }}</el-button><el-button v-if="isBill && canGenerate" :loading="generatingFixed" @click="generateFixed">补齐到期固定月费</el-button><el-button v-if="isBill && canPay" :disabled="choicesLoading" @click="openDirect">登记直签平台费到账</el-button><el-button v-if="isBill" @click="showDirectRecords">平台费到账记录</el-button><el-button v-if="isBill" type="success" plain @click="prepayVisible=true">💧 STD-10 预付7天水池监控</el-button><el-button v-if="!isBill" @click="openReconcile">票数对账</el-button><el-button v-if="!isBill" type="warning" plain @click="openWaybillCheck">📦 快递100 轨迹2%抽检</el-button></div>
       <el-alert v-if="!isBill && fakeEmptyChecks.length" type="error" :closable="false" show-icon class="notice"
                 :title="`🚨 防刷佣风控预警：近期快递100 轨迹抽检发现 ${fakeEmptyChecks.length} 票异常空单（FAKE_EMPTY），打款前请务必点击「快递100 轨迹2%抽检」复核对应云仓账期！`" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="notice"><el-button link @click="load">重新加载</el-button></el-alert>
@@ -23,7 +23,7 @@
         <el-table-column label="状态" width="150"><template #default="{row}"><el-tag :type="tagType(row.status)">{{ statuses[row.status] || '未知状态' }}</el-tag><div v-if="!isBill && hasFakeWaybillWarning(row)" style="margin-top:4px"><el-tag type="danger" size="small">含空包预警</el-tag></div></template></el-table-column>
         <el-table-column :prop="isBill ? 'disputeReason' : 'frozenReason'" label="争议 / 处理说明" min-width="180" show-overflow-tooltip />
         <el-table-column label="操作" width="240" fixed="right"><template #default="{row}">
-          <el-button v-if="isBill" link type="primary" @click="showLines(row)">明细</el-button>
+          <el-button link type="primary" @click="showLines(row)">明细</el-button>
           <el-button v-if="row.status === 3 && canPay" link type="success" @click="openPayment(row)">{{ isBill ? '登记到账' : '登记付款' }}</el-button>
           <el-button v-if="canEdit && (row.status === 5 || (!isBill && (row.status === 6 || (requiresReconciliation(row) && [2, 3].includes(row.status)))))" link type="warning" @click="resolve(row)">{{ !isBill && requiresReconciliation(row) ? '重新核对结算' : '处理后重发' }}</el-button>
           <el-button v-if="isBill ? row.receiptProof : row.payProof" link @click="downloadProof(isBill ? row.receiptProof : row.payProof)">凭证</el-button>
@@ -72,9 +72,27 @@
       </el-form>
       <template #footer><el-button @click="direct.visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="saving" @click="recordDirect">确认到账并计佣</el-button></template>
     </el-dialog>
-    <el-drawer v-model="details.visible" :title="details.title" size="min(760px, 95vw)">
-      <el-table :data="details.rows" border v-loading="details.loading"><el-table-column v-for="c in details.columns" :key="c.prop" :prop="c.prop" :label="c.label" min-width="120" /><el-table-column label="金额（元）" align="right" width="150"><template #default="{row}">{{ money(row.amount) }}</template></el-table-column><el-table-column v-if="!isBill && !details.direct" label="费率快照" min-width="220"><template #default="{row}">{{ snapshotText(row.snapshotJson) }}</template></el-table-column></el-table>
+    <el-drawer v-model="details.visible" :title="details.title" size="min(840px, 95vw)">
+      <el-table :data="details.rows" border v-loading="details.loading">
+        <el-table-column v-for="c in details.columns" :key="c.prop" :prop="c.prop" :label="c.label" min-width="110" />
+        <el-table-column label="金额（元）" align="right" width="140"><template #default="{row}">{{ money(row.amount) }}</template></el-table-column>
+        <el-table-column v-if="!isBill && !details.direct" label="STD-10 冻结价卡快照 / 费率核销明细" min-width="340">
+          <template #default="{row}">
+            <div>{{ snapshotText(row.snapshotJson) }}</div>
+            <div v-if="parseStdSnapshot(row.snapshotJson)" class="std-snap-tags">
+              <el-tag size="small" type="primary" effect="plain">价卡 v{{ parseStdSnapshot(row.snapshotJson).rateCardVersion }}</el-tag>
+              <el-tag size="small" :type="parseStdSnapshot(row.snapshotJson).freeRentQualified ? 'success' : 'warning'" effect="plain">
+                {{ parseStdSnapshot(row.snapshotJson).freeRentQualified ? `坪效 ${parseStdSnapshot(row.snapshotJson).actualPalletEfficiency} 达标免仓租` : `仓租 ¥${parseStdSnapshot(row.snapshotJson).storageCost}` }}
+              </el-tag>
+              <el-tag v-if="Number(parseStdSnapshot(row.snapshotJson).flowSurcharge) > 0" size="small" type="danger" effect="plain">
+                西北东北超8%补收 ¥{{ parseStdSnapshot(row.snapshotJson).flowSurcharge }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-drawer>
+    <CustomerPrepayPoolDrawer v-model="prepayVisible" :project-id="currentProjectId" />
     <el-dialog v-model="wbCheck.visible" title="📦 快递100 真实物流轨迹 2% 防空包刷佣抽检" width="min(620px, 95vw)">
       <el-form label-position="top">
         <el-form-item label="抽检账期月份"><el-date-picker v-model="wbCheck.settleMonth" type="month" value-format="YYYY-MM" class="full" /></el-form-item>
@@ -101,11 +119,16 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { getActivePinia } from 'pinia'
 import { mktBillApi, mktSettlementApi, mktWarehouseApi, mktContractApi, mktConnectorHubApi } from '@/api/marketing'
+import { useProjectStore } from '@/stores/project'
 import FileUpload from '@/components/FileUpload.vue'
+import CustomerPrepayPoolDrawer from './CustomerPrepayPoolDrawer.vue'
 import { money } from '@/utils/format'
 import { startFileDownload } from '@/utils/fileDownload'
 import { hasPermission } from '@/utils/permission'
+const currentProjectId=computed(()=>{try{return getActivePinia()?useProjectStore().currentProjectId:null}catch{return null}})
+const prepayVisible=ref(false)
 const canGenerate=hasPermission('crm:marketing:bill:edit')
 const generatingFixed=ref(false)
 const props=defineProps({kind:{type:String,required:true}})
@@ -178,7 +201,21 @@ async function runReconcile(){
 const details=reactive({visible:false,title:'明细',rows:[],columns:[],loading:false,direct:false})
 async function showLines(row){Object.assign(details,{visible:true,loading:true,direct:false,title:`单据 #${row.id} 明细`,columns:isBill.value?[{prop:'sourceNo',label:'出库单号'}]:[{prop:'billId',label:'来源账单ID'}],rows:[]});try{details.rows=await api.value.lines(row.id)}finally{details.loading=false}}
 async function showDirectRecords(){Object.assign(details,{visible:true,loading:true,direct:true,title:'平台费到账记录（最近100条）',columns:[{prop:'paymentNo',label:'到账流水号'},{prop:'contractId',label:'合同ID'},{prop:'paidAt',label:'到账登记时间'}],rows:[]});try{details.rows=(await mktSettlementApi.directPayments({pageNo:1,pageSize:100})).records||[]}finally{details.loading=false}}
-function snapshotText(value){try{const s=JSON.parse(value||'{}');return `单票 ${s.perOrder} × ${s.packages} 包裹；按件 ${s.perItem} × ${s.qty} 件`}catch{return '快照暂不可读'}}
+function parseStdSnapshot(value){
+  try{
+    const s=JSON.parse(value||'{}')
+    return s?.pricingSource==='STD_RATE_CARD_SNAPSHOT'?s:null
+  }catch{return null}
+}
+function snapshotText(value){
+  try{
+    const s=JSON.parse(value||'{}')
+    if(s.pricingSource==='STD_RATE_CARD_SNAPSHOT'){
+      return `快递 ¥${s.freightCost} + 流向补收 ¥${s.flowSurcharge} + 打包 ¥${s.packingCost} + 包材 ¥${s.boxMaterialCost} + 仓租 ¥${s.storageCost} + 客退增值 ¥${s.returnAndVasCost} + 税额 ¥${s.taxAmount}（${s.packages}票 / ${s.qty}件）`
+    }
+    return `单票 ${s.perOrder} × ${s.packages} 包裹；按件 ${s.perItem} × ${s.qty} 件`
+  }catch{return '快照暂不可读'}
+}
 async function downloadProof(proof){const id=String(proof).match(/^file:(\d+)$/)?.[1];if(id)await startFileDownload(id,'交易凭证')}
 const wbCheck=reactive({visible:false,settleMonth:new Date().toISOString().slice(0,7),trackingInput:'',loading:false,result:null})
 const fakeEmptyChecks=ref([])
@@ -210,5 +247,5 @@ async function runWaybillCheck(){
 onMounted(()=>{load();loadFakeEmptyWarnings();allChoices(mktWarehouseApi.page).then(records=>warehouses.value=records).catch(()=>{})})
 </script>
 <style scoped>
-.notice{margin-bottom:16px}.toolbar{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}.selector{width:220px}.full{width:100%}.hint{color:var(--el-text-color-secondary);line-height:1.7}.pager{margin-top:16px;justify-content:flex-end}.rt{margin-top:16px}.el-table{font-variant-numeric:tabular-nums}@media(max-width:640px){.selector{width:100%}.search-bar :deep(.el-form-item){display:flex}.pager{justify-content:flex-start;overflow:auto}}
+.notice{margin-bottom:16px}.toolbar{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}.selector{width:220px}.full{width:100%}.hint{color:var(--el-text-color-secondary);line-height:1.7}.pager{margin-top:16px;justify-content:flex-end}.rt{margin-top:16px}.std-snap-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.el-table{font-variant-numeric:tabular-nums}@media(max-width:640px){.selector{width:100%}.search-bar :deep(.el-form-item){display:flex}.pager{justify-content:flex-start;overflow:auto}}
 </style>
