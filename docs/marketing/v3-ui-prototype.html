@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>高保真原型 · 全国云仓供应链调度与招商绩效系统 V3.0</title>
+  <style>
+    :root {
+      --navy: #0f172a;
+      --slate: #334155;
+      --muted: #64748b;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --blue: #2563eb;
+      --blue-bg: #eff6ff;
+      --green: #059669;
+      --green-bg: #ecfdf5;
+      --amber: #d97706;
+      --amber-bg: #fffbeb;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: #cbd5e1;
+      color: var(--navy);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      line-height: 1.48;
+      font-variant-numeric: tabular-nums;
+    }
+    /* 1. 顶部吸顶原型控制条 */
+    .proto-bar {
+      position: sticky; top: 0; z-index: 90;
+      background: #0f172a; color: #f8fafc;
+      padding: 9px 14px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      box-shadow: 0 4px 14px rgba(15,23,42,0.3);
+    }
+    .p-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .p-label { font-size: 11.5px; color: #94a3b8; font-weight: 700; margin-right: 2px; }
+    .p-btn {
+      border: 1px solid #475569; background: #1e293b; color: #e2e8f0;
+      padding: 4px 10px; border-radius: 5px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .p-btn:hover { background: #334155; }
+    .p-btn.active { background: var(--blue); border-color: #60a5fa; color: #fff; }
+    .p-btn.cmp-active { background: #0d9488; border-color: #5eead4; color: #fff; }
+    .p-btn.st-active { background: #d97706; border-color: #fbbf24; color: #fff; }
+    .sample-tag {
+      background: #312e81; color: #c7d2fe; border: 1px solid #6366f1;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 800;
+    }
+
+    /* 舞台：桌面 ≥1280px vs 手机 390×844 */
+    .stage-wrap { padding: 14px 10px 40px; display: flex; flex-direction: column; align-items: center; }
+    .stage { width: 100%; transition: all .2s ease; position: relative; }
+    .stage[data-vp="desktop"] {
+      max-width: 1280px; background: var(--bg); border-radius: 10px;
+      border: 1px solid #94a3b8; box-shadow: 0 12px 32px rgba(15,23,42,0.18); overflow: hidden;
+    }
+    .stage[data-vp="mobile"] {
+      width: 390px; height: 844px; background: #f8fafc;
+      border: 10px solid #0f172a; border-radius: 34px;
+      box-shadow: 0 18px 42px rgba(15,23,42,0.32);
+      display: flex; flex-direction: column; overflow: hidden; position: relative;
+    }
+
+    /* 桌面端后台布局 */
+    .admin-shell { display: flex; min-height: 700px; }
+    .admin-side {
+      width: 216px; background: #0f172a; color: #cbd5e1; flex-shrink: 0;
+      display: flex; flex-direction: column; padding: 14px 10px;
+    }
+    .brand-box {
+      padding: 6px 8px 12px; border-bottom: 1px solid #1e293b; margin-bottom: 10px;
+    }
+    .brand-box strong { color: #fff; font-size: 14px; display: block; }
+    .brand-box span { font-size: 11px; color: #93c5fd; }
+    .nav-item {
+      padding: 9px 10px; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 12.5px;
+      margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between;
+    }
+    .nav-item:hover { background: #1e293b; color: #fff; }
+    .nav-item.active { background: var(--blue); color: #fff; }
+    .nav-badge { background: #dc2626; color: #fff; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; }
+
+    .admin-main { flex: 1; padding: 16px 18px; overflow-x: auto; background: var(--bg); }
+    .view-head {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 10px; margin-bottom: 12px;
+    }
+    .view-head h2 { margin: 0; font-size: 17px; font-weight: 900; }
+    .act-btn {
+      background: var(--blue); color: #fff; border: none; padding: 7px 13px;
+      border-radius: 6px; font-size: 12.5px; font-weight: 800; cursor: pointer;
+    }
+    .act-btn.green { background: var(--green); }
+    .act-btn.amber { background: var(--amber); }
+    .act-btn.red { background: var(--red); }
+    .act-btn.ghost { background: #fff; color: var(--navy); border: 1px solid #cbd5e1; }
+
+    /* 分析结论卡（强制挂「下钻 ›」） */
+    .kpi-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px; margin-bottom: 14px; }
+    .a-card {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 9px;
+      padding: 11px 13px; box-shadow: 0 1px 4px rgba(15,23,42,0.04);
+    }
+    .a-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+    .a-card-title { font-size: 12px; color: var(--muted); font-weight: 800; }
+    .drill-link {
+      background: #eff6ff; color: var(--blue); border: 1px solid #bfdbfe;
+      padding: 1.5px 7px; border-radius: 4px; font-size: 11.5px; font-weight: 800; cursor: pointer;
+    }
+    .drill-link:hover { background: #dbeafe; }
+    .a-card-val { font-size: 20px; font-weight: 900; margin-bottom: 3px; }
+    .a-card-sub { font-size: 11.5px; color: var(--slate); }
+
+    /* 通用面板与表格 */
+    .panel {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 9px;
+      padding: 13px 15px; margin-bottom: 13px;
+    }
+    .panel-title {
+      font-size: 14px; font-weight: 900; margin-bottom: 9px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    table.d-tb { width: 100%; border-collapse: collapse; font-size: 12.3px; }
+    table.d-tb th {
+      background: #f8fafc; color: var(--muted); text-align: left; padding: 7px 9px;
+      border-bottom: 1.5px solid var(--border); font-weight: 800;
+    }
+    table.d-tb td { padding: 8px 9px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 800; }
+    .tag.s { background: #dcfce7; color: #065f46; }
+    .tag.a { background: #dbeafe; color: #1e40af; }
+    .tag.b { background: #fef3c7; color: #92400e; }
+    .tag.c { background: #fee2e2; color: #991b1b; }
+
+    /* 改前基线对比框 */
+    .before-box {
+      background: #fffbeb; border: 2px dashed #f59e0b; border-radius: 10px; padding: 18px; margin: 14px;
+    }
+    .before-badge {
+      display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b;
+      font-weight: 900; padding: 3px 10px; border-radius: 5px; font-size: 12px; margin-bottom: 8px;
+    }
+
+    /* 空状态 / 加载骨架 / 异常态 */
+    .state-box {
+      background: #fff; border: 1.5px solid var(--border); border-radius: 10px;
+      padding: 48px 20px; text-align: center; margin: 18px;
+    }
+    .skel-bar {
+      height: 18px; background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+      border-radius: 6px; margin-bottom: 12px;
+    }
+
+    /* 手机端微信小程序 390×844 布局 */
+    .mp-status {
+      background: #0f172a; color: #fff; padding: 8px 14px 6px;
+      display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 800;
+    }
+    .mp-header {
+      background: #1e3a8a; color: #fff; padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .mp-role-sel {
+      background: #0f172a; color: #fde047; border: 1px solid #60a5fa;
+      border-radius: 5px; padding: 3px 6px; font-size: 11.5px; font-weight: 800;
+    }
+    .mp-body { flex: 1; overflow-y: auto; padding: 11px; background: #f1f5f9; }
+    .mp-card {
+      background: #fff; border-radius: 10px; padding: 11px 12px; margin-bottom: 10px;
+      border: 1px solid #e2e8f0; box-shadow: 0 2px 6px rgba(15,23,42,0.04);
+    }
+    .mp-card-h { display: flex; justify-content: space-between; align-items: center; font-weight: 900; font-size: 13.5px; margin-bottom: 6px; }
+    .mp-tabbar {
+      background: #fff; border-top: 1px solid #cbd5e1; display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 6px 0 10px; flex-shrink: 0;
+    }
+    .mp-tab {
+      text-align: center; font-size: 11px; font-weight: 800; color: var(--muted); cursor: pointer; padding: 3px 2px;
+    }
+    .mp-tab.active { color: var(--blue); }
+
+    /* 三层下钻侧滑抽屉（L1 -> L2 -> L3 五联物证） */
+    .drawer-mask {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.48); z-index: 200;
+      display: none; justify-content: flex-end;
+    }
+    .drawer-mask.open { display: flex; }
+    .drawer {
+      width: 520px; max-width: 100vw; height: 100vh; background: #ffffff;
+      box-shadow: -8px 0 28px rgba(15,23,42,0.25); display: flex; flex-direction: column;
+    }
+    .drawer-h {
+      background: #0f172a; color: #fff; padding: 13px 16px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .drawer-b { flex: 1; overflow-y: auto; padding: 14px 16px; }
+    .l1-banner {
+      background: #eff6ff; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;
+    }
+    .l2-row {
+      border: 1.5px solid #cbd5e1; border-radius: 8px; margin-bottom: 9px; overflow: hidden;
+    }
+    .l2-head {
+      padding: 9px 12px; background: #f8fafc; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; font-weight: 800;
+    }
+    .l2-head:hover { background: #f1f5f9; }
+    .l3-body {
+      display: none; padding: 10px 12px; border-top: 1px solid #e2e8f0; background: #ffffff; font-size: 12px;
+    }
+    .l2-row.exp .l3-body { display: block; }
+    .ev-block {
+      background: #f8fafc; border-left: 3px solid var(--blue); padding: 6px 9px; margin-bottom: 6px; border-radius: 0 5px 5px 0;
+    }
+    .ev-title { font-weight: 900; color: var(--navy); font-size: 11.5px; margin-bottom: 2px; }
+    .llm-badge {
+      display: inline-flex; align-items: center; gap: 5px; background: #faf5ff; color: #6b21a8;
+      border: 1px solid #d8b4fe; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 800;
+    }
+
+    /* 交互业务弹窗（扩开全国分仓 / 带看核销码 / 私接切单罚没） */
+    .modal-mask {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.52); z-index: 220;
+      display: none; align-items: center; justify-content: center; padding: 12px;
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 480px; max-width: 96vw; background: #fff; border-radius: 12px;
+      overflow: hidden; box-shadow: 0 18px 40px rgba(15,23,42,0.3);
+    }
+    .modal-h {
+      background: #0f172a; color: #fff; padding: 12px 16px;
+      display: flex; justify-content: space-between; align-items: center; font-weight: 900;
+    }
+    .modal-b { padding: 15px 16px; font-size: 13px; }
+    .form-row { margin-bottom: 10px; }
+    .form-row label { display: block; font-weight: 800; font-size: 12px; margin-bottom: 4px; }
+    .form-row input, .form-row select {
+      width: 100%; padding: 7px 9px; border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: 13px;
+    }
+
+    /* 底部设计标注折叠栏 */
+    .spec-footer {
+      max-width: 1280px; width: 100%; margin-top: 14px; background: #fff;
+      border: 1.5px solid #94a3b8; border-radius: 9px; overflow: hidden;
+    }
+    .spec-footer summary {
+      padding: 10px 15px; background: #f8fafc; font-weight: 900; cursor: pointer; font-size: 13px;
+    }
+    .spec-body { padding: 12px 16px; font-size: 12.5px; color: var(--slate); }
+  </style>
+</head>
+<body>
+
+  <!-- 1. 顶部固定控制条（视口切换 / 改前改后对比 / 四态切换） -->
+  <header class="proto-bar">
+    <div class="p-group">
+      <strong style="font-size:13.5px;color:#fff;">🎨 全国云仓调度与招商绩效 V3.0 高保真交互原型</strong>
+      <span class="sample-tag">原型示例数据 · 零违禁词合规</span>
+    </div>
+    <div class="p-group">
+      <span class="p-label">视口：</span>
+      <button class="p-btn active" id="vpDesk" onclick="setVp('desktop')">💻 桌面运营后台 (≥1280px)</button>
+      <button class="p-btn" id="vpMob" onclick="setVp('mobile')">📱 微信小程序 (390×844)</button>
+    </div>
+    <div class="p-group">
+      <span class="p-label">对比：</span>
+      <button class="p-btn cmp-active" id="cmpAfter" onclick="setCmp('after')">修改后 (V3.0 定稿)</button>
+      <button class="p-btn" id="cmpBefore" onclick="setCmp('before')">修改前 (源码基线)</button>
+    </div>
+    <div class="p-group">
+      <span class="p-label">状态：</span>
+      <button class="p-btn st-active" id="stNormal" onclick="setSt('normal')">正常数据</button>
+      <button class="p-btn" id="stEmpty" onclick="setSt('empty')">空状态</button>
+      <button class="p-btn" id="stLoading" onclick="setSt('loading')">加载骨架</button>
+      <button class="p-btn" id="stError" onclick="setSt('error')">报错降级</button>
+    </div>
+  </header>
+
+  <div class="stage-wrap">
+    <main id="stage" class="stage" data-vp="desktop">
+
+      <!-- 异常状态占位层 -->
+      <div id="stateLayer" style="display:none;"></div>
+
+      <!-- 改前基线对比层（诚实标注按现有源码重建） -->
+      <div id="beforeLayer" style="display:none;">
+        <div class="before-box">
+          <span class="before-badge">按现有仓库源码重建的改前基线（Warehouse.vue / ServiceContract.vue / Promoter.vue）</span>
+          <h3 style="margin:4px 0 8px;">改前局限诊断（为什么必须升级 V3.0）：</h3>
+          <ul style="margin:0;padding-left:18px;line-height:1.65;">
+            <li><strong>局域单仓局限</strong>：原 <code>ServiceContract.vue</code> 仅支持单客户绑单仓，无「1份主合同·全国多仓智能组网（合并算5千单累进）」与 15 天无感换仓向导；</li>
+            <li><strong>异地派单裸奔</strong>：原询价单直接暴露货主手机号，无 <code>MASKED_INQUIRY</code> 脱敏锁与实地看仓动态《电子带看核销码（锁180天）》及切单罚没 50:50 机制；</li>
+            <li><strong>缺少滴滴式运力指挥棒</strong>：原 <code>Warehouse.vue</code> 仅管 ERP 连通，无月度 <code>S/A/B/C</code> 四维客观服务分动态控流与下钻；</li>
+            <li><strong>缺自聘直营与外部归口闭环</strong>：原 <code>Promoter.vue</code> 仅有外部 P 序列，无自聘 <code>D1~D5(80:20) / M1~M5(岗薪+管理绩效补)</code> 季考、无 <code>internal_owner_id</code> 2% 零冲突归口管家、无外勤 LBS 打卡与集团「知人」HR 算薪网关。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- ==================== 桌面端后台（Vue 3 + Element Plus 高保真还原） ==================== -->
+      <div id="desktopApp" class="admin-shell">
+        <aside class="admin-side">
+          <div class="brand-box">
+            <strong>全国云仓调度总控中台</strong>
+            <span>ZHYQ-MKT V3.0 · 零自有重资产仓</span>
+          </div>
+          <div class="nav-item active" onclick="switchDeskTab(0, this)"><span>1. 云仓S/A/B/C调度与防切单</span><span class="nav-badge">1预警</span></div>
+          <div class="nav-item" onclick="switchDeskTab(1, this)"><span>2. 平台主签与全国多仓合同</span></div>
+          <div class="nav-item" onclick="switchDeskTab(2, this)"><span>3. 双轨团队与2%归口管家台</span></div>
+          <div class="nav-item" onclick="switchDeskTab(3, this)"><span>4. 直营过程督导与知人算薪</span></div>
+          <div class="nav-item" onclick="switchDeskTab(4, this)"><span>5. 1~30号总日历与实收冲红</span></div>
+        </aside>
+
+        <section class="admin-main">
+
+          <!-- 桌面 Tab 0：全国云仓 S/A/B/C 服务分调度与防切单中心 -->
+          <div class="desk-pane" id="deskPane0">
+            <div class="view-head">
+              <div>
+                <h2>全国无限云仓运力池 · S/A/B/C 服务分流量调度与防切单中心</h2>
+                <div style="font-size:12px;color:var(--muted);">路由：<code>/crm/marketing/warehouse</code> · 每月1日 00:01 自动核定服务分并切换派单权重</div>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button class="act-btn ghost" onclick="openModal('switchWhModal')">发起 15 天平滑换仓向导</button>
+                <button class="act-btn red" onclick="openModal('poachModal')">处置私接切单预警 (1)</button>
+              </div>
+            </div>
+
+            <!-- 4 张核心分析结论卡（100% 挂「下钻 ›」） -->
+            <div class="kpi-grid-4">
+              <div class="a-card">
+                <div class="a-card-top">
+                  <span class="a-card-title">全国金牌 S 级仓占比</span>
+                  <button class="drill-link" onclick="openDrill('whScore')">下钻 ›</button>
+                </div>
+                <div class="a-card-val" style="color:var(--green);">38.5% <small style="font-size:12px;">(15/39家)</small></div>
+                <div class="a-card-sub">S级享1.5倍置顶曝光 · B/C级已自动停派新单</div>
+              </div>
+              <div class="a-card">
+                <div class="a-card-top">
+                  <span class="a-card-title">180天带看防切单保护锁</span>
+                  <button class="drill-link" onclick="openDrill('antiPoach')">下钻 ›</button>
+                </div>
+                <div class="a-card-val" style="color:var(--red);">1 单疑似切单</div>
+                <div class="a-card-sub">在保货主 42 户 · 命中同信用代码异常发货预警</div>
+              </div>
+              <div class="a-card">
+                <div class="a-card-top">
+                  <span class="a-card-title">本月平台双池纯净留存</span>
+                  <button class="drill-link" onclick="openDrill('platNet')">下钻 ›</button>
+                </div>
+                <div class="a-card-val" style="color:var(--blue);">¥84,120.00</div>
+                <div class="a-card-sub">已扣 2% 内部归口管家津贴 ¥8,540.00</div>
+              </div>
+              <div class="a-card">
+                <div class="a-card-top">
+                  <span class="a-card-title">8号争议拆单主单正常率</span>
+                  <button class="drill-link" onclick="openDrill('disputeRate')">下钻 ›</button>
+                </div>
+                <div class="a-card-val">97.6%</div>
+                <div class="a-card-sub">81户主单如期进15号结算 · 仅2户差异子单挂起</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title">
+                <span>全国认证云仓动态流量分级台账（注：纯基础信息列不挂下钻，仅行内「服务分评级结论」支持点开三层下钻）</span>
+                <span style="font-size:12px;color:var(--muted);">覆盖华南 / 华东 / 华北 / 西南 / 大家电重货 / 冷链</span>
+              </div>
+              <table class="d-tb">
+                <thead>
+                  <tr>
+                    <th>云仓名称与区域品类标签</th>
+                    <th>备案标准价 P_std</th>
+                    <th>履约保证金余额</th>
+                    <th>本月服务分评级（点开下钻）</th>
+                    <th>派单流量开关</th>
+                    <th>管理操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>华南·广州白云智配1号仓</strong><br/><span style="color:var(--muted);">美妆/服饰 · 云山ERP直连</span></td>
+                    <td>¥2.40 / 单<br/><small style="color:var(--muted);">大件折算 1.0x</small></td>
+                    <td><strong>¥100,000.00</strong></td>
+                    <td><span class="tag s">★ S级金牌仓 · 95.5分</span> <button class="drill-link" onclick="openDrill('whScore')">下钻 ›</button></td>
+                    <td style="color:var(--green);font-weight:800;">置顶优先派单 (1.5x权重)</td>
+                    <td><button class="act-btn ghost" style="padding:4px 8px;font-size:11.5px;" onclick="openDrill('whScore')">查评分物证</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>华东·嘉兴平湖大家电重货仓</strong><br/><span style="color:var(--muted);">大家电/家具 · 通用Webhook</span></td>
+                    <td>¥8.50 / 单<br/><small style="color:var(--blue);font-weight:700;">标单折算 3.0x</small></td>
+                    <td><strong>¥150,000.00</strong></td>
+                    <td><span class="tag a">✓ A级标准仓 · 88.0分</span> <button class="drill-link" onclick="openDrill('whScore')">下钻 ›</button></td>
+                    <td style="color:var(--blue);font-weight:800;">全国正常匹配派单</td>
+                    <td><button class="act-btn ghost" style="padding:4px 8px;font-size:11.5px;" onclick="alert('提前7天新客调价备案审核单已打开（老合同锁死 std_price_snapshot = ¥8.50 不受影响）')">审7天调价备案</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>华北·廊坊电商快发3号仓</strong><br/><span style="color:var(--muted);">百货小件 · 心跳偶发断连</span></td>
+                    <td>¥2.30 / 单</td>
+                    <td><strong>¥50,000.00</strong></td>
+                    <td><span class="tag b">▲ B级预警仓 · 72.0分</span> <button class="drill-link" onclick="openDrill('whScoreB')">下钻 ›</button></td>
+                    <td style="color:var(--amber);font-weight:800;">已自动冻结新商机 (限15天整改)</td>
+                    <td><button class="act-btn amber" style="padding:4px 8px;font-size:11.5px;" onclick="openModal('switchWhModal')">启动15天移库</button></td>
+                  </tr>
+                  <tr style="background:#fef2f2;">
+                    <td><strong>西南·成都青白江联营仓</strong><br/><span style="color:var(--red);font-weight:700;">命中180天带看客户私接预警！</span></td>
+                    <td>¥2.60 / 单</td>
+                    <td><strong>¥80,000.00</strong></td>
+                    <td><span class="tag c">■ C级熔断仓 · 58.0分</span> <button class="drill-link" onclick="openDrill('antiPoach')">下钻 ›</button></td>
+                    <td style="color:var(--red);font-weight:800;">熔断停派 · 待罚没清退</td>
+                    <td><button class="act-btn red" style="padding:4px 8px;font-size:11.5px;" onclick="openModal('poachModal')">罚没保证金50%赔业务</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 桌面 Tab 1：100%平台主签与全国多仓组网合同工作台 -->
+          <div class="desk-pane" id="deskPane1" style="display:none;">
+            <div class="view-head">
+              <div>
+                <h2>100% 平台主签总控合同 · 全国多仓智能分仓组网工作台</h2>
+                <div style="font-size:12px;color:var(--muted);">路由：<code>/crm/marketing/service-contract</code> · 废除两方私签 · 增开外地新分仓免重签主合同</div>
+              </div>
+              <button class="act-btn green" onclick="openModal('addSubWhModal')">+ 为存量主合同免重签增开全国分仓</button>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title">
+                <span>主合同样例：广东美肌源生物科技有限公司（主合同号：<code>MC-202611-0089</code> · 共享押金 ¥50,000 已收公户）</span>
+                <span class="tag s">通道一：SETTLE_PARK 平台统收统结</span>
+              </div>
+              <p style="margin:0 0 8px;font-size:12.5px;color:var(--slate);">
+                <strong>项目协同组与归口绑定</strong>：新立 P4 事业部（陈总）+ 资深经理 P3（周经理）+ 主拓专员 P1（林专员）［默认建议比 <strong>60%:20%:20%</strong>，今年已改工分 <code>1/2</code> 次］ ｜ <strong>内部归口管家</strong>：直营二部 王经理（M3，享平台切出 <code>2%池一+2%Δ</code>）
+              </p>
+              <table class="d-tb">
+                <thead>
+                  <tr>
+                    <th>已开通全国作业分仓</th>
+                    <th>备案标准价快照</th>
+                    <th>主签成交价</th>
+                    <th>驻仓经理 P0</th>
+                    <th>今日实发标单 V_i</th>
+                    <th>全国合算累进分摊池一 B_i</th>
+                    <th>本仓独立池二 Ex_i</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>① 华南·广州白云1号仓</strong>（首签仓）</td>
+                    <td>¥2.50 (锁死)</td>
+                    <td><strong>¥2.90</strong> (+0.40)</td>
+                    <td>驻仓 刘经理</td>
+                    <td>3,500 单</td>
+                    <td>¥459.38 <small>(占43.75%)</small></td>
+                    <td>¥1,400.00</td>
+                  </tr>
+                  <tr>
+                    <td><strong>② 华东·嘉兴平湖标品仓</strong>（追加分仓）</td>
+                    <td>¥2.50 (锁死)</td>
+                    <td><strong>¥2.90</strong> (+0.40)</td>
+                    <td>驻仓 赵经理</td>
+                    <td>3,000 单</td>
+                    <td>¥393.75 <small>(占37.50%)</small></td>
+                    <td>¥1,200.00</td>
+                  </tr>
+                  <tr>
+                    <td><strong>③ 华北·济南高新1号仓</strong>（追加分仓）</td>
+                    <td>¥2.50 (锁死)</td>
+                    <td><strong>¥2.90</strong> (+0.40)</td>
+                    <td>仓主孙总兼P0</td>
+                    <td>1,500 单</td>
+                    <td>¥196.87 <small>(占18.75%)</small></td>
+                    <td>¥600.00</td>
+                  </tr>
+                  <tr style="background:#ecfdf5;font-weight:800;">
+                    <td colspan="4">全国全仓当日合并总单 V_tot = 8,000 单（前5千×0.15 + 超额3千×0.10 = 日池一 ¥1,050.00）</td>
+                    <td>8,000 单</td>
+                    <td>¥1,050.00 (100%守恒)</td>
+                    <td>¥3,200.00 <button class="drill-link" onclick="openDrill('golden8000')">8行分账下钻 ›</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 桌面 Tab 2：双轨团队与 100% 归口管家台 -->
+          <div class="desk-pane" id="deskPane2" style="display:none;">
+            <div class="view-head">
+              <div>
+                <h2>双轨业务团队（自聘 D/M 五档 + 外部 P1~P4）与 100% 外部无孤儿归口台</h2>
+                <div style="font-size:12px;color:var(--muted);">路由：<code>/crm/marketing/promoter</code> · 任何外部人员必绑 1 名自聘 M/D 归口责任人</div>
+              </div>
+              <button class="act-btn" onclick="alert('已校验：当前全网 128 名外部 P1~P4 人员 100% 已绑定内部归口 M/D，孤儿账号数为 0！')">一键巡检外部孤儿绑定 (0孤儿)</button>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title"><span>A. 园区自聘双角色五档薪酬结构与本季自动定级核定表（每季首月1日执行）</span></div>
+              <table class="d-tb">
+                <thead>
+                  <tr>
+                    <th>自聘员工 / 知人工号</th>
+                    <th>当前档位与零重复绩效结构</th>
+                    <th>本季实收折算日均单 (含散客50%/P4归口20%)</th>
+                    <th>管理指标</th>
+                    <th>下季定级结论</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>张明远</strong> · <code>ZR-10086</code></td>
+                    <td><strong>业务 D3（总额 ¥6,300）</strong><br/><small>80%基本 ¥5,040 + 20%过程绩 ¥1,260</small></td>
+                    <td><strong>12,400 单/天</strong>（系统4k+地推6.4k+散客P1折算2k）</td>
+                    <td>活跃散客 P1：<strong>9 人</strong> (≥8人)</td>
+                    <td><span class="tag s">下季跨档升 D4 (¥7,100)</span> <button class="drill-link" onclick="openDrill('gradeD')">下钻 ›</button></td>
+                  </tr>
+                  <tr>
+                    <td><strong>王海燕</strong> · <code>ZR-10012</code></td>
+                    <td><strong>经理 M3（总额 ¥8,000）</strong><br/><small>岗薪 ¥5,000 + 管理绩效补贴 ¥3,000</small></td>
+                    <td>全组 <strong>61,500 单/天</strong>（另归口2个外部P4享2%津贴）</td>
+                    <td>直管在岗 D：<strong>8 人</strong> (含4名D3+)</td>
+                    <td><span class="tag s">下季晋升 M4 (¥9,000)</span> <button class="drill-link" onclick="openDrill('gradeD')">下钻 ›</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title"><span>B. 外部合作序列「双形态归口绑定」实况表（离职支持一键改派接替人，外部70%/65%权益零受损）</span></div>
+              <table class="d-tb">
+                <thead>
+                  <tr><th>外部合作人员 / 事业部</th><th>归口形态</th><th>绑定内部归口人 (internal_owner_id)</th><th>双池分账与季考折算口径</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>林晓峰（独立散客 P1 · 无外部P4）</strong></td>
+                    <td><span class="tag a">形态 A：内部直带散客</span></td>
+                    <td>直营业务 <strong>张明远 (D3)</strong> + 王海燕 (M3)</td>
+                    <td>散客P1享 <strong>49%池一 + 35%Δ</strong>；内部带教享 <strong>8%(D6%+M2%) + 10%Δ(D7%+M3%)</strong>；单量 <strong>50%</strong> 计季考</td>
+                  </tr>
+                  <tr>
+                    <td><strong>华南跨境招商事业部（新立 P4 · 陈总）</strong></td>
+                    <td><span class="tag s">形态 B：成建制P4管家</span></td>
+                    <td>直营经理 <strong>王海燕 (M3)</strong> 独享归口</td>
+                    <td>外部 <strong>65%新P4 + 8%原孵化P4</strong> 分文不动；从平台费切 <strong>2%池一 + 2%Δ</strong> 奖王经理；单量 <strong>20%</strong> 计季考</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 桌面 Tab 3：直营过程督导与集团「知人」HR算薪网关 -->
+          <div class="desk-pane" id="deskPane3" style="display:none;">
+            <div class="view-head">
+              <div>
+                <h2>直营业务/团队过程管理督导台 &amp; 集团「知人（Zhiren）」HR 算薪网关</h2>
+                <div style="font-size:12px;color:var(--muted);">路由：<code>/crm/marketing/direct-kpi-payroll</code> · 当前网关模式：<code>HrSystemPort = LocalHrAdapter</code>（支持一键热切 <code>ZhirenHrAdapter</code>）</div>
+              </div>
+              <button class="act-btn green" onclick="alert('已生成本月直营四项合算工资单，并预检知人 commission-bill 接口契合度 100%！')">导出工资表 / 模拟推送知人三单</button>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title"><span>本月过程 KPI 自动取数与四项合算薪酬总表（2号初评 → 5号锁 K_kpi → 16号合算实收提成）</span></div>
+              <table class="d-tb">
+                <thead>
+                  <tr>
+                    <th>员工</th>
+                    <th>LBS拜访(≥24) / 陪访(≥8)</th>
+                    <th>系统单30min首响率</th>
+                    <th>月过程得分与系数 K_kpi</th>
+                    <th>固定基本岗薪</th>
+                    <th>实得过程/管理绩</th>
+                    <th>已实收解冻双池提成</th>
+                    <th>本月应发合计</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>张明远 (D3)</strong></td>
+                    <td>27 家次 (满分40)</td>
+                    <td>96.8% (满分)</td>
+                    <td><span class="tag s">88 分 · A档 (K=1.00)</span> <button class="drill-link" onclick="openDrill('kpiScore')">下钻 ›</button></td>
+                    <td>¥5,040.00</td>
+                    <td>¥1,260.00</td>
+                    <td>¥11,420.50</td>
+                    <td><strong>¥17,720.50</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>李浩然 (D1)</strong></td>
+                    <td>18 家次 (扣12分)</td>
+                    <td>91.0% (扣5分)</td>
+                    <td><span class="tag b">76 分 · B档 (K=0.76)</span> <button class="drill-link" onclick="openDrill('kpiScore')">下钻 ›</button></td>
+                    <td>¥4,000.00</td>
+                    <td>¥760.00</td>
+                    <td>¥3,180.00</td>
+                    <td><strong>¥7,940.00</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>王海燕 (M3)</strong></td>
+                    <td>联合陪访 10 次 · 48h批阅98%</td>
+                    <td>全组 95.4%</td>
+                    <td><span class="tag s">92 分 · A档 (K=1.00)</span> <button class="drill-link" onclick="openDrill('kpiScore')">下钻 ›</button></td>
+                    <td>¥5,000.00</td>
+                    <td>¥3,000.00 <small>(管理补)</small></td>
+                    <td>¥18,650.00 <small>(含P4归口2%)</small></td>
+                    <td><strong>¥26,650.00</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 桌面 Tab 4：1~30号全域结算总日历与实收穿透/冲红中心 -->
+          <div class="desk-pane" id="deskPane4" style="display:none;">
+            <div class="view-head">
+              <div>
+                <h2>1→30 号全域双轨批处理总日历 · 15号货主实收穿透解冻与跨月负向冲红中心</h2>
+                <div style="font-size:12px;color:var(--muted);">路由：<code>/crm/marketing/money-documents</code> · 货主未付清仓配费一律 HOLD_UNPAID 零垫资</div>
+              </div>
+            </div>
+
+            <div class="panel" style="background:#0f172a;color:#fff;">
+              <div style="font-weight:900;margin-bottom:8px;color:#fde047;">■ 本月全域批处理调度进度条（当前节点：15日货主实收回款穿透核销）</div>
+              <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;font-size:11.5px;">
+                <div style="background:#1e293b;padding:8px;border-radius:6px;border-left:3px solid #22c55e;"><strong>1日 00:01</strong><br/>云仓S/A/B/C评级<br/>预约工分已切换 ✓</div>
+                <div style="background:#1e293b;padding:8px;border-radius:6px;border-left:3px solid #22c55e;"><strong>2~5日</strong><br/>自聘过程分锁单<br/>推知人K_kpi ✓</div>
+                <div style="background:#1e293b;padding:8px;border-radius:6px;border-left:3px solid #22c55e;"><strong>3~8日</strong><br/>对账锁单完成<br/>2户争议已拆单 ✓</div>
+                <div style="background:#1e3a8a;padding:8px;border-radius:6px;border:1.5px solid #60a5fa;"><strong>15日 (进行中)</strong><br/>货主实收穿透解冻<br/>15~20日付云仓款</div>
+                <div style="background:#1e293b;padding:8px;border-radius:6px;opacity:0.85;"><strong>16~24日</strong><br/>16日推知人提成<br/>验外部6%专票</div>
+                <div style="background:#1e293b;padding:8px;border-radius:6px;opacity:0.85;"><strong>25~30日</strong><br/>外部公对公0代扣<br/>自聘随薪发放</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title"><span>实收穿透解冻与跨月负向冲红流水台账（注：本表为财务事实流水记录，遵守反向约束不挂冗余下钻）</span></div>
+              <table class="d-tb">
+                <thead>
+                  <tr><th>单据类型</th><th>关联货主与承接云仓</th><th>涉及岗位</th><th>金额</th><th>穿透与风控状态</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="tag s">实收已解冻</span></td>
+                    <td>广东美肌源生物科技（统收公户已到账）</td>
+                    <td>P0 + 新P4组 + 归口M3</td>
+                    <td><strong>+¥4,250.00</strong></td>
+                    <td><code>CUSTOMER_PAID = 1</code> · 已入月底待发批</td>
+                  </tr>
+                  <tr>
+                    <td><span class="tag b">未回款挂起</span></td>
+                    <td>深圳潮玩数码贸易（账期逾期未付仓配费）</td>
+                    <td>P0 + 专员P1 + 自聘D3</td>
+                    <td><strong>¥6,120.00</strong></td>
+                    <td><code>HOLD_UNPAID</code> · 零垫资挂起（D3基本薪照常发）</td>
+                  </tr>
+                  <tr>
+                    <td><span class="tag c">跨月负向冲红</span></td>
+                    <td>杭州轻奢女装店（上月退还异常服务费冲抵）</td>
+                    <td>关联原单 <code>#CM-99201</code></td>
+                    <td style="color:var(--red);font-weight:900;">-¥380.00</td>
+                    <td><code>REVERSAL</code> · 原月快照锁死不改，自动冲抵本月待发池</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </section>
+      </div>
+
+      <!-- ==================== 手机端微信小程序（390×844 真机视口高保真还原） ==================== -->
+      <div id="mobileApp" style="display:none;height:100%;flex-direction:column;">
+        <div class="mp-status"><span>17:08</span><span>全国云仓招商小程序 · 5G</span></div>
+        <div class="mp-header">
+          <strong style="font-size:14px;">云仓招商工作台</strong>
+          <select class="mp-role-sel" id="mpRoleSel" onchange="renderMpRole()">
+            <option value="D">视角：自聘业务 张明远(D3)</option>
+            <option value="P">视角：外部专员 林晓峰(P1)</option>
+            <option value="P0">视角：驻仓经理 刘经理(P0)</option>
+          </select>
+        </div>
+
+        <div class="mp-body" id="mpBody">
+          <!-- 小程序 Tab 0：招商工作台（报备 + 脱敏询价 + 动态带看核销码） -->
+          <div class="mp-pane" id="mpPane0">
+            <div class="mp-card" style="background:#eff6ff;border-color:#93c5fd;" id="mpSlaBanner">
+              <div class="mp-card-h" style="color:#1e40af;"><span>⏰ 外接系统线索 30min 首响倒计时</span><span class="tag c">剩 14分22秒</span></div>
+              <div style="font-size:12px;color:#1e293b;margin-bottom:7px;">飞鱼新派：佛山小家电源头厂（日均2,500单 · 基因锁 <code>SYSTEM_LEAD</code>）</div>
+              <button class="act-btn" style="width:100%;padding:7px;" onclick="alert('已拨打加密外呼并写入首响留痕，本单 30min SLA 已达标！')">立即一键拨号首响留痕</button>
+            </div>
+
+            <div class="mp-card">
+              <div class="mp-card-h"><span>🛡️ 在途商机 · 防异地云仓切单三铁闸</span><span class="tag s">锁客90天中</span></div>
+              <div style="font-size:12px;color:var(--slate);margin-bottom:8px;">
+                <strong>客户</strong>：<span id="mpCustName">东莞森系服饰有限公司（日均3,500单）</span><br/>
+                <strong>拟派S级仓</strong>：华东·嘉兴平湖标品1号仓（95.5分）<br/>
+                <strong>当前状态</strong>：40% 脱敏询价已回价（¥2.45/单）
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+                <button class="act-btn ghost" style="font-size:11.5px;padding:7px 4px;" onclick="alert('已向嘉兴仓发送【MASKED_INQUIRY 脱敏询价单】：仅展示「服饰/0.45kg/3500单/天」，客户企业名与手机号已100%屏蔽！')">发脱敏询价单</button>
+                <button class="act-btn amber" style="font-size:11.5px;padding:7px 4px;" onclick="openModal('showingQrModal')">生成电子带看码</button>
+              </div>
+            </div>
+
+            <div class="mp-card">
+              <div class="mp-card-h"><span>➕ 快速新建商机报备（日限 20 户）</span><span style="font-size:11px;color:var(--muted);">今日已报 3/20</span></div>
+              <input placeholder="输入客户统一社会信用代码（防撞必验）" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:12px;"/>
+              <input placeholder="输入决策人手机号" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:7px;font-size:12px;"/>
+              <button class="act-btn green" style="width:100%;" onclick="alert('防撞校验通过！已锁定 90 天保护期，并自动挂载内部归口管家 王海燕(M3)。')">查重并锁定 90 天保护期</button>
+            </div>
+          </div>
+
+          <!-- 小程序 Tab 1：LBS 外勤打卡与师徒联合陪访 -->
+          <div class="mp-pane" id="mpPane1" style="display:none;">
+            <div class="mp-card">
+              <div class="mp-card-h"><span>📍 LBS 外勤真拜访签到（500m 围栏）</span><span class="tag s">距离 68m 正常</span></div>
+              <div style="font-size:12px;color:var(--slate);margin-bottom:7px;">
+                当前高德逆地理定位：广东省东莞市虎门镇电商产业园 B 栋<br/>
+                本月有效打卡进度：<strong>22 / 24 家次</strong>（再打 2 次拿满 40 分）
+              </div>
+              <div style="background:#f8fafc;border:1px dashed #94a3b8;border-radius:6px;padding:10px;text-align:center;margin-bottom:7px;font-size:12px;color:var(--muted);">
+                📷 点击调起实时相机拍摄门头水印照（禁相册旧图）
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:8px;font-weight:700;color:#1e40af;">
+                <input type="checkbox" checked/> 邀请直营经理 王海燕(M3) 同场联合陪访确认
+              </label>
+              <button class="act-btn" style="width:100%;" onclick="alert('外勤拜访打卡已提交！已同步发送同场陪访确认单至王海燕经理小程序。')">提交拜访纪要与联合陪访打卡</button>
+            </div>
+          </div>
+
+          <!-- 小程序 Tab 2：档级晋升与过程分下钻看板 -->
+          <div class="mp-pane" id="mpPane2" style="display:none;">
+            <div class="mp-card">
+              <div class="mp-card-h">
+                <span>🏆 当前档级：直营业务 D3（¥6,300/月）</span>
+                <button class="drill-link" onclick="openDrill('kpiScore')">过程分下钻 ›</button>
+              </div>
+              <div style="font-size:12px;color:var(--slate);margin-bottom:8px;">
+                基本保障薪 ¥5,040 (80%) + 本月实时过程分 <strong>88分 · A档拿满 ¥1,260</strong>
+              </div>
+              <div style="font-size:12px;font-weight:800;margin-bottom:3px;">距下季升 D4（¥7,100）实收日均单进度：12,400 / 11,000 单 ✓</div>
+              <div style="height:9px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-bottom:7px;">
+                <div style="width:100%;height:100%;background:#10b981;"></div>
+              </div>
+              <div style="font-size:12px;font-weight:800;margin-bottom:3px;">距下季升 D4 活跃散客 P1 人数进度：7 / 8 人（差 1 人）</div>
+              <div style="height:9px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                <div style="width:87%;height:100%;background:#2563eb;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 小程序 Tab 3：绩效核算单（合规命名，零违禁词） -->
+          <div class="mp-pane" id="mpPane3" style="display:none;">
+            <div class="mp-card" style="background:#0f172a;color:#fff;">
+              <div style="font-size:11.5px;color:#94a3b8;">本月已实收解冻待发业务绩效（25~30号发放）</div>
+              <div style="font-size:24px;font-weight:900;color:#4ade80;margin:4px 0;">¥11,420.50</div>
+              <div style="font-size:11.5px;color:#fde047;">另有货主未回款暂挂起：¥1,240.00（回款即自动解冻）</div>
+            </div>
+            <div class="mp-card">
+              <div class="mp-card-h"><span>月度绩效核算明细（无争议主单先结）</span></div>
+              <div style="font-size:12px;border-bottom:1px solid #f1f5f9;padding:6px 0;">
+                <strong>广东美肌源（全国3仓合8千单）</strong><br/>
+                <span style="color:var(--green);">已实收解冻：+¥8,960.00（池一 + 池二议价奖）</span>
+              </div>
+              <div style="font-size:12px;padding:6px 0;">
+                <strong>深圳潮玩数码（账期未回款）</strong><br/>
+                <span style="color:var(--amber);">HOLD_UNPAID 挂起中：¥1,240.00</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <nav class="mp-tabbar">
+          <div class="mp-tab active" onclick="switchMpTab(0, this)">招商工作台</div>
+          <div class="mp-tab" onclick="switchMpTab(1, this)">外勤与陪访</div>
+          <div class="mp-tab" onclick="switchMpTab(2, this)">档级晋升看板</div>
+          <div class="mp-tab" onclick="switchMpTab(3, this)">绩效核算单</div>
+        </nav>
+      </div>
+
+    </main>
+
+    <!-- 5. 交互标注与设计口径摘要区（可折叠） -->
+    <details class="spec-footer" open>
+      <summary>📐 V3.0 工程路由映射、既有组件复用清单、三层下钻边界与 Out-of-Scope 标注（点击可折叠）</summary>
+      <div class="spec-body">
+        <ul style="margin:0;padding-left:18px;line-height:1.6;">
+          <li><strong>既有组件复用（零重复造轮子）</strong>：桌面端直接复用 <code>dashboardDrilldown.js</code> 同源纯函数模式、<code>WarehouseAgreementUpload.vue</code>、<code>RelatedOrderDrawer.vue</code>；小程序与外勤复用 <code>WorkOrderLocation.vue</code>、<code>PhotoCapture.vue</code>、<code>CustomerProgress.vue</code>。</li>
+          <li><strong>三层下钻正向与反向铁律</strong>：所有评分/结论卡（云仓 S/A/B/C 服务分、防切单风险灯、双池平台净留、争议拆单率、季考定档结论、月度过程 KPI 系数）100% 挂 <code>下钻 ›</code> 并同源零二次重算；纯录入弹窗与财务流水列表严禁挂下钻噪声（配反向单测守卫）。</li>
+          <li><strong>移动端 390×844 适配策略</strong>：小程序采用单列卡片流 + 底部安全区导航 + 全宽自适应下钻抽屉，零横向滚动条。</li>
+          <li><strong>本期边界（Out of Scope）</strong>：园区母体自有厂房/办公楼物业租赁不入本系统；集团「知人」HR 系统本期落好 <code>HrSystemPort</code> 接口网关与 <code>LocalHrAdapter</code> 完整发薪闭环，二期拿到集团知人正式 API 密钥后热切配置即通。</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+
+  <!-- ==================== 右侧三层下钻抽屉（L1 结论 -> L2 论证 -> L3 五联物证） ==================== -->
+  <div class="drawer-mask" id="drillMask" onclick="if(event.target===this)closeDrill()">
+    <aside class="drawer">
+      <div class="drawer-h">
+        <strong id="dTitle">三层下钻溯源</strong>
+        <button class="p-btn" onclick="closeDrill()">关闭 ✕</button>
+      </div>
+      <div class="drawer-b" id="dBody"></div>
+    </aside>
+  </div>
+
+  <!-- 弹窗 1：免重签增开全国外地新分仓 -->
+  <div class="modal-mask" id="addSubWhModal" onclick="if(event.target===this)closeModal('addSubWhModal')">
+    <div class="modal">
+      <div class="modal-h"><span>+ 免重签主合同 · 追加《全国分仓启用确认单》</span><button class="p-btn" onclick="closeModal('addSubWhModal')">✕</button></div>
+      <div class="modal-b">
+        <div class="form-row"><label>所属总控主合同（共享押金 ¥50,000）</label><input value="MC-202611-0089 · 广东美肌源生物科技有限公司" readonly/></div>
+        <div class="form-row"><label>选择新增区域 S/A 级合作云仓（B/C级已自动屏蔽）</label>
+          <select><option>西南·成都高新金牌2号仓（S级 94.0分 · 备案标准价 ¥2.55）</option><option>华中·武汉东西湖标品1号仓（A级 89.0分 · 备案标准价 ¥2.45）</option></select>
+        </div>
+        <div class="form-row"><label>核定本分仓成交单价 P_deal_i（硬校验 ≥ 云仓底价+业务池，拦截负毛利）</label><input value="2.85"/></div>
+        <div style="background:#ecfdf5;padding:9px;border-radius:6px;font-size:12px;color:#065f46;margin-bottom:10px;">
+          ✓ <strong>自动继承归属</strong>：启用后该新分仓出库单自动并入全国总单量 <code>V_tot</code> 合算 5,000 单累进，原前端项目组（陈总+周经理+林专员）及归口王经理自动跨省享有提成！
+        </div>
+        <button class="act-btn green" style="width:100%;" onclick="closeModal('addSubWhModal');alert('《全国分仓启用确认单》已生成并锁定当地标准价快照 ¥2.55！')">确认追加启用全国分仓</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：私接切单 100% 罚没保证金（50%直赔业务员） -->
+  <div class="modal-mask" id="poachModal" onclick="if(event.target===this)closeModal('poachModal')">
+    <div class="modal">
+      <div class="modal-h" style="background:#991b1b;"><span>🛡️ 异地云仓私接切单违约强执裁决单</span><button class="p-btn" onclick="closeModal('poachModal')">✕</button></div>
+      <div class="modal-b">
+        <p style="margin:0 0 8px;"><strong>涉事云仓</strong>：西南·成都青白江联营仓（当前实缴保证金余额：<strong>¥80,000.00</strong>）</p>
+        <p style="margin:0 0 8px;"><strong>铁证链条</strong>：2026-10-19 驻仓 P0 扫码核销《电子带看码 <code>SC-882910</code>》（180天保护期至 2027-04-17），现查实该仓绕开平台私自为该信用代码货主发货。</p>
+        <div style="background:#fef2f2;border:1px solid #fca5a5;padding:10px;border-radius:6px;margin-bottom:11px;font-size:12.5px;">
+          <strong>系统自动分账强执方案（100% 罚没保证金 ¥80,000.00）</strong>：<br/>
+          • <strong>50% 直赔原报备主拓业务员（林晓峰 P1）</strong>：<strong>+¥40,000.00</strong>（防飞单保护补偿）<br/>
+          • <strong>50% 划入平台风控保障池</strong>：<strong>+¥40,000.00</strong><br/>
+          • <strong>联动处置</strong>：立即拉黑封禁该仓，名下 3 户存量正常客户豁免 15 天通知期 0 等待强切至成都高新 S 级仓！
+        </div>
+        <button class="act-btn red" style="width:100%;" onclick="closeModal('poachModal');alert('已执行保证金划扣分账（¥40,000 已生成原报备业务员林晓峰补偿单）并启动存量客户强切！')">确认罚没分账并全网拉黑清退</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：15天平滑换仓向导 -->
+  <div class="modal-mask" id="switchWhModal" onclick="if(event.target===this)closeModal('switchWhModal')">
+    <div class="modal">
+      <div class="modal-h"><span>🔄 平台主导换仓向导（常规提前 15 天通知过渡）</span><button class="p-btn" onclick="closeModal('switchWhModal')">✕</button></div>
+      <div class="modal-b">
+        <div class="form-row"><label>迁出旧云仓</label><input value="华北·廊坊电商快发3号仓（B级 72.0分）" readonly/></div>
+        <div class="form-row"><label>迁入同区域 S/A 级新云仓</label><select><option>华北·天津武清金牌1号仓（S级 96.0分）</option></select></div>
+        <div style="background:#fffbeb;padding:9px;border-radius:6px;font-size:12px;color:#92400e;margin-bottom:10px;">
+          • 仅更新附件《指定承接作业仓确认单》，<strong>免客户重签主合同</strong>；<br/>
+          • 切仓日 00:00 切换新驻仓 P0，<strong>原业务团队归属 100% 锁定不变</strong>；旧仓须在交接后 72h 内退清预存余款（拒退直扣保证金）。
+        </div>
+        <button class="act-btn amber" style="width:100%;" onclick="closeModal('switchWhModal');alert('已向旧仓下发《15天换仓过渡通知函》并创建移库盘点工单！')">下发 15 天换仓通知函</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 4：小程序动态《电子带看核销码》 -->
+  <div class="modal-mask" id="showingQrModal" onclick="if(event.target===this)closeModal('showingQrModal')">
+    <div class="modal" style="width:350px;">
+      <div class="modal-h"><span>📱 实地看仓动态电子核销码</span><button class="p-btn" onclick="closeModal('showingQrModal')">✕</button></div>
+      <div class="modal-b" style="text-align:center;">
+        <div style="font-weight:900;font-size:14px;margin-bottom:4px;">目标仓：华东·嘉兴平湖标品1号仓</div>
+        <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">带看编号：SC-20261126-0918（30分钟内有效）</div>
+        <svg viewBox="0 0 160 160" width="150" height="150" style="border:2px solid #0f172a;border-radius:8px;padding:8px;background:#fff;">
+          <rect x="10" y="10" width="40" height="40" fill="none" stroke="#0f172a" stroke-width="6"/>
+          <rect x="22" y="22" width="16" height="16" fill="#0f172a"/>
+          <rect x="110" y="10" width="40" height="40" fill="none" stroke="#0f172a" stroke-width="6"/>
+          <rect x="122" y="22" width="16" height="16" fill="#0f172a"/>
+          <rect x="10" y="110" width="40" height="40" fill="none" stroke="#0f172a" stroke-width="6"/>
+          <rect x="22" y="122" width="16" height="16" fill="#0f172a"/>
+          <rect x="64" y="20" width="12" height="12" fill="#0f172a"/><rect x="84" y="36" width="12" height="24" fill="#1d4ed8"/>
+          <rect x="62" y="64" width="36" height="36" rx="6" fill="#059669"/>
+          <text x="80" y="86" text-anchor="middle" font-size="11" font-weight="900" fill="#fff">锁180天</text>
+          <rect x="112" y="74" width="28" height="12" fill="#0f172a"/><rect x="70" y="114" width="68" height="26" fill="#0f172a"/>
+          <text x="104" y="131" text-anchor="middle" font-size="10" font-weight="800" fill="#fde047">SHOWING</text>
+        </svg>
+        <p style="font-size:12px;color:#065f46;font-weight:800;margin:10px 0 0;">请驻仓经理 P0 现场扫码接待 → 即刻生成法律留痕并锁死该仓 180 天禁私接保护期！</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let curVp = 'desktop';
+    let curCmp = 'after';
+    let curSt = 'normal';
+
+    const DRILL_SPECS = {
+      whScore: {
+        title: '三层下钻 · 云仓月度履约服务分（S_wh）',
+        l1: '结论：华南·广州白云智配1号仓 = 95.5 分 → 评定为【S级金牌优选仓】（≥92分），本月自动获 1.5 倍置顶派单权重。',
+        note: '判定规则：每月 1 日 00:01 按四大客观指标自动加总（零人工干预、同源读取 crm_warehouse_monthly_score）。',
+        rows: [
+          {
+            label: '① 24h 及时揽收率（权重 35 分）', val: '99.42% → 得分 35.0 / 35',
+            raw: '{"outbound_pushed": 84210, "collected_within_24h": 83722, "timely_rate": 0.994205}',
+            src: '云山接口 + 菜鸟物流轨迹回执 · 抓取时间 2026-11-01 00:01:04（可信度：生产直连实测）',
+            formula: '揽收得分 = (0.9942 ≥ 0.9900) ? 35.0 : max(0, 35 - floor((0.99 - rate)/0.005)*5) = 35.0 分',
+            link: '站内深链：/crm/marketing/erp?wh_id=WH_GZ_01&tab=timely'
+          },
+          {
+            label: '② 万单货损错漏发率（权重 30 分）', val: '1.8‰（万分之1.8） → 得分 30.0 / 30',
+            raw: '{"valid_orders": 84210, "back_to_back_claims": 15, "claim_per_10k": 1.781}',
+            src: '背靠背理赔台账 crm_warehouse_claim · 汇总时间 2026-11-01 00:01:04',
+            formula: '货损得分 = (1.781 ≤ 3.0) ? 30.0 : max(0, 30 - ceil(1.781 - 3.0)*4) = 30.0 分',
+            link: '站内深链：/crm/marketing/money-documents?type=CLAIM&wh_id=WH_GZ_01'
+          },
+          {
+            label: '③ ERP 签名心跳在线率（权重 20 分）', val: '99.86%（0次超6h断连） → 得分 20.0 / 20',
+            raw: '{"heartbeat_expected": 720, "heartbeat_ok": 719, "over_6h_outage": 0}',
+            src: 'ERP 心跳探针 crm_erp_heartbeat · 2026-11-01 00:01:04',
+            formula: '心跳得分 = 20.0 - 0 × 8 = 20.0 分',
+            link: '站内深链：/crm/marketing/erp?wh_id=WH_GZ_01'
+          },
+          {
+            label: '④ 驻仓 P0 2h 脱敏核价响应与客诉（权重 15 分）', val: '响应率 91.2% · 0客诉 → 得分 10.5 / 15',
+            raw: '{"masked_inquiries": 34, "replied_within_2h": 31, "valid_complaints": 0}',
+            src: '脱敏询价表 crm_wh_inquiry_showing · 2026-11-01 00:01:04',
+            formula: 'P0响应分 = 5.5（核价分） + 5.0（零客诉满分） = 10.5 分',
+            link: '站内深链：/crm/marketing/warehouse?wh_id=WH_GZ_01&tab=p0_sla'
+          }
+        ]
+      },
+      whScoreB: {
+        title: '三层下钻 · B级预警限流仓原因诊断',
+        l1: '结论：华北·廊坊电商快发3号仓 = 72.0 分 → 落入【B级预警仓（65~79分）】，系统已自动冻结新客派单并下发15天整改单。',
+        note: '主要失分项为当月发生 2 次超 6 小时 ERP 断连（扣16分）及错漏发率 5.1‰（扣12分）。',
+        rows: [
+          {
+            label: 'ERP 心跳超 6h 断连扣分', val: '发生 2 次断连 → 仅得 4.0 / 20 分',
+            raw: '{"outage_events": ["2026-10-12 09:00~17:20", "2026-10-24 01:10~08:40"], "deduct": 16}',
+            src: 'crm_erp_heartbeat 实时监控告警日志',
+            formula: '心跳得分 = max(0, 20 - 2 × 8) = 4.0 分',
+            link: '站内深链：/crm/marketing/erp?wh_id=WH_LF_03'
+          }
+        ]
+      },
+      antiPoach: {
+        title: '三层下钻 · 180天带看防切单异常命中证据链',
+        l1: '结论：命中 1 起高危私接切单预警（成都青白江联营仓 ⇄ 四川蜀味食品有限公司），建议立即执行保证金 100% 罚没（50%赔原业务员）。',
+        note: '比对逻辑：180天带看保护锁台账 × ERP 开放网关社会信用代码/收件回执交叉巡检。',
+        rows: [
+          {
+            label: '① 电子带看核销码法律留痕', val: '2026-10-19 14:32 驻仓P0扫码核销（保护至 2027-04-17）',
+            raw: '{"showing_code": "SC-882910", "lead_credit_code": "91510100MA6XXXXXXX", "promoter_id": "P1_LIN", "p0_scan_uid": "U_9021"}',
+            src: 'crm_wh_inquiry_showing（带高德坐标与设备指纹签名）',
+            formula: '保护剩余天数 = 2027-04-17 - 2026-11-26 = 142 天（处于 180 天严禁私接期内）',
+            link: '站内深链：/crm/marketing/audit-log?code=SC-882910'
+          },
+          {
+            label: '② 罚没保证金 50:50 自动分账预演', val: '罚没 ¥80,000 → 赔林晓峰 ¥40,000 + 平台风控池 ¥40,000',
+            raw: '{"wh_deposit_balance": 80000.00, "compensate_promoter_ratio": 0.50, "platform_risk_ratio": 0.50}',
+            src: 'crm_warehouse.deposit_bal 实缴公户托管台账',
+            formula: '主拓业务员获赔额 = 80,000.00 × 50% = ¥40,000.00',
+            link: '站内深链：/crm/marketing/money-documents?action=forfeit_preview'
+          }
+        ]
+      },
+      golden8000: {
+        title: '三层下钻 · P.09 黄金单测 8,000 单双池 8 行分位守恒溯源',
+        l1: '结论：当日 8,000 单（成交 ¥2.90 vs 标准 ¥2.50）总合同额 ¥23,200.00 = 云仓 ¥19,750 + 平台净留 ¥841 + 内部归口 ¥85 + 孵化P4 ¥84 + P0 ¥317.5 + P1 ¥1,529.5 + P3 ¥456.5 + 新P4 ¥136.5（分位误差 0.00 元）。',
+        note: '同源调用 MktDualPoolCalculator.calculateDaily()，抽屉零二次重算。',
+        rows: [
+          {
+            label: '① 池一分段累进与 2% 内部归口切分', val: 'B_day = ¥1,050.00（平台净10%=105.00 · 归口2%=21.00）',
+            raw: '{"v_tot": 8000, "pool1_total": 1050.00, "plat_net_10pct": 105.00, "butler_2pct": 21.00, "mentor_8pct": 84.00, "p0_15pct": 157.50, "team_65pct": 682.50}',
+            src: 'crm_daily_commission_snapshot · 2026-11-26 02:05:11',
+            formula: 'B_day = 5000×0.15 + 3000×0.10 = 1,050.00；team = 1050×65% = 682.50（P1 409.50 + P3 136.50 + 新P4 136.50）',
+            link: '站内深链：/crm/marketing/commission?contract=MC-202611-0089'
+          },
+          {
+            label: '② 池二超额溢价 Δ 激励切分', val: 'Ex_day = ¥3,200.00（主拓P1独享35% = ¥1,120.00）',
+            raw: '{"delta": 0.40, "pool2_total": 3200.00, "wh_25pct": 800.00, "plat_net_23pct": 736.00, "butler_2pct": 64.00, "p0_5pct": 160.00, "p1_35pct": 1120.00, "p3_10pct": 320.00}',
+            src: 'crm_daily_commission_snapshot · pool_type=BONUS',
+            formula: 'Ex_day = 0.40 × 8000 = 3,200.00；核验和 = 800+736+64+160+1120+320 = 3,200.00 元',
+            link: '站内深链：/crm/marketing/commission?contract=MC-202611-0089&pool=BONUS'
+          }
+        ]
+      },
+      platNet: {
+        title: '三层下钻 · 本月平台双池纯净留存毛利',
+        l1: '结论：本月平台双池纯净留存 ¥84,120.00（已全额扣除内部归口管家 2%+2%Δ 津贴 ¥8,540.00，零垫资坏账）。',
+        note: '仅统计 CUSTOMER_PAID = 1 已实收回款订单，未回款挂起单不虚增当期净留存。',
+        rows: [
+          {
+            label: '平台大盘毛留 vs 2% 归口管家津贴拆解', val: '毛留 ¥92,660.00 - 归口 ¥8,540.00 = 净留 ¥84,120.00',
+            raw: '{"gross_platform_pool": 92660.00, "internal_butler_allowance": 8540.00, "net_platform_retained": 84120.00}',
+            src: 'MktDashboardController.summary 同源聚合字段 · 2026-11-26 17:00',
+            formula: '平台纯净留 = 92,660.00 - 8,540.00 = ¥84,120.00',
+            link: '站内深链：/crm/marketing/dashboard'
+          }
+        ]
+      },
+      disputeRate: {
+        title: '三层下钻 · 8号争议拆单隔离池健康度',
+        l1: '结论：83 户在发合同中 81 户无争议主单（97.6%）已如期锁单推进发放，仅 2 户局部单量差异挂入 crm_settlement_dispute。',
+        note: '争议单不卡全仓：无争议部分照常进 15 号对冲与 25~30 号发放。',
+        rows: [
+          {
+            label: '无争议主单 vs 拆出挂起争议子单', val: '主单 81 户正常锁单 ｜ 争议子单 2 户（差额合计 430 单）',
+            raw: '{"locked_normal_contracts": 81, "dispute_sub_tickets": 2, "disputed_order_diff": 430}',
+            src: 'crm_settlement_dispute · 锁单批次 2026-11-08 24:00:00',
+            formula: '主单正常推进率 = 81 / 83 × 100% = 97.59%',
+            link: '站内深链：/crm/marketing/money-documents?tab=dispute'
+          }
+        ]
+      },
+      gradeD: {
+        title: '三层下钻 · 自聘季度自动定级（张明远 D3 → D4）',
+        l1: '结论：张明远本季实收折算日均 12,400 单（≥11,000）且活跃散客 P1 达 9 人（≥8人），满足 D4 双指标，下季 1 日自动升档至 D4（¥7,100）。',
+        note: '折算规则：自营系统单/地推单按 100% 计，直带散客 P1 按 50% 折算，归口外部 P4 按 20% 折算。',
+        rows: [
+          {
+            label: '季度实收折算日均标单构成', val: '12,400 单/天（超出 D4 门槛 1,400 单/天）',
+            raw: '{"sys_lead_avg": 4000, "ground_push_avg": 6400, "p1_raw_avg": 4000, "p1_weighted_50pct": 2000, "final_q_avg": 12400}',
+            src: 'crm_direct_grade_eval · 仅统计货主已实收回款有效标单',
+            formula: '折算日均单 = 4,000×100% + 6,400×100% + 4,000×50% = 12,400 单/天',
+            link: '站内深链：/crm/marketing/grade?emp=ZR-10086'
+          }
+        ]
+      },
+      kpiScore: {
+        title: '三层下钻 · 月度过程 KPI 得分与系数 K_kpi 核定',
+        l1: '结论：本月过程总分 88.0 分（≥85分，评为 A 档），折算系数 K_kpi = 1.00，全额发放过程绩效 ¥1,260.00。',
+        note: '100% 依据小程序客观留痕自动算分，无主观印象分。',
+        rows: [
+          {
+            label: '① LBS 外勤拜访打卡（40分）', val: '有效打卡 27 家次（≥24家次） → 40.0 分',
+            raw: '{"valid_lbs_visits": 27, "abnormal_over_500m": 0, "target": 24}',
+            src: 'crm_visit_checkin（高德逆地理 + 实时相机水印）',
+            formula: '拜访分 = min(40, 40 - max(0, 24 - 27)×2) = 40.0 分',
+            link: '站内深链：/crm/marketing/direct-kpi-payroll?emp=ZR-10086'
+          },
+          {
+            label: '② 外接商机 30min 首响与新建商机（35分）', val: '首响率 96.8% + 新建 13 户 → 35.0 分',
+            raw: '{"assigned_leads": 31, "replied_in_30m": 30, "first_resp_rate": 0.9677, "new_valid_leads": 13}',
+            src: 'crm_customer_lead.first_resp_deadline 监控表',
+            formula: '首响与建档分 = 15.0（≥95%） + 20.0（≥12户） = 35.0 分',
+            link: '站内深链：/crm/marketing/customer?owner=ZR-10086'
+          },
+          {
+            label: '③ 定制报价带看与拓展外部散客 P1（25分）', val: '报价带看 7 次 + 新增 P1 1 人 → 13.0 / 25 分',
+            raw: '{"quote_or_showing_cnt": 7, "new_active_p1_cnt": 1}',
+            src: 'crm_wh_inquiry_showing + crm_promoter 实名审核表',
+            formula: '渠道拓展分 = 15.0（带看满分） - 2.0（P1差1人扣分） = 13.0 分；总分 = 40+35+13 = 88.0 分',
+            link: '站内深链：/crm/marketing/promoter?mentor=ZR-10086'
+          }
+        ]
+      }
+    };
+
+    function openDrill(key) {
+      const sp = DRILL_SPECS[key] || DRILL_SPECS.whScore;
+      document.getElementById('dTitle').textContent = sp.title;
+      const rowsHtml = sp.rows.map((r, idx) => `
+        <div class="l2-row ${idx===0?'exp':''}" onclick="this.classList.toggle('exp')">
+          <div class="l2-head">
+            <span>${r.label}</span>
+            <span style="color:#1d4ed8;font-size:12px;">${r.val} ▾</span>
+          </div>
+          <div class="l3-body">
+            <div class="ev-block"><div class="ev-title">1. 原始数值表（DB/API 原样返回）</div><code>${r.raw}</code></div>
+            <div class="ev-block"><div class="ev-title">2. 来源与抓取时间</div><div>${r.src}</div></div>
+            <div class="ev-block"><div class="ev-title">3. 带实参计算公式</div><code>${r.formula}</code></div>
+            <div class="ev-block"><div class="ev-title">4. 站内原文深链直达</div><div style="color:#2563eb;text-decoration:underline;">${r.link}</div></div>
+            <div style="margin-top:6px;"><span class="llm-badge">✦ LlmTransparencyBadge · 规则确定性结论（零自动调模型，点击可手动触发落库复盘）</span></div>
+          </div>
+        </div>
+      `).join('');
+      document.getElementById('dBody').innerHTML = `
+        <div class="l1-banner">
+          <div style="font-size:11.5px;color:#1e40af;font-weight:900;margin-bottom:3px;">L1 卡片核心结论（零 LLM 纯规则同源直出）</div>
+          <div style="font-weight:900;font-size:13.5px;">${sp.l1}</div>
+          <div style="font-size:11.8px;color:#475569;margin-top:4px;">${sp.note}</div>
+        </div>
+        <div style="font-weight:900;font-size:12.5px;margin-bottom:7px;">L2 逐项判据论证（点击任意一行展开 L3 五联物证）：</div>
+        ${rowsHtml}
+      `;
+      document.getElementById('drillMask').classList.add('open');
+    }
+    function closeDrill() { document.getElementById('drillMask').classList.remove('open'); }
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    function syncStage() {
+      const stage = document.getElementById('stage');
+      stage.setAttribute('data-vp', curVp);
+      const stLayer = document.getElementById('stateLayer');
+      const bfLayer = document.getElementById('beforeLayer');
+      const desk = document.getElementById('desktopApp');
+      const mob = document.getElementById('mobileApp');
+
+      stLayer.style.display = 'none';
+      bfLayer.style.display = 'none';
+      desk.style.display = 'none';
+      mob.style.display = 'none';
+
+      if (curSt !== 'normal') {
+        stLayer.style.display = 'block';
+        if (curSt === 'empty') {
+          stLayer.innerHTML = '<div class="state-box"><h3 style="margin:0 0 8px;">📭 当前筛选条件下暂无记录（空状态引导）</h3><p style="color:#64748b;margin:0 0 14px;">新入驻阶段可先导入全国标准云仓价卡或新建首笔报备商机</p><button class="act-btn" onclick="setSt(\'normal\')">恢复示例业务数据</button></div>';
+        } else if (curSt === 'loading') {
+          stLayer.innerHTML = '<div class="state-box" style="text-align:left;"><div style="font-weight:800;margin-bottom:10px;color:#64748b;">正在加载同源精算快照与服务分数据...</div><div class="skel-bar" style="width:60%;"></div><div class="skel-bar" style="width:92%;"></div><div class="skel-bar" style="width:80%;"></div><div class="skel-bar" style="width:74%;"></div></div>';
+        } else {
+          stLayer.innerHTML = '<div class="state-box" style="border-color:#fca5a5;background:#fef2f2;"><h3 style="color:#991b1b;margin:0 0 8px;">⚠️ 云山外部单量接口响应超时（降级保护态）</h3><p style="color:#7f1d1d;margin:0 0 14px;">已自动切换展示昨日 24:00 落库对账快照（TraceId: mkt-v3-99281a），不影响存量合同查看与脱敏询价</p><button class="act-btn red" onclick="setSt(\'normal\')">重试连接并恢复</button></div>';
+        }
+        return;
+      }
+      if (curCmp === 'before') {
+        bfLayer.style.display = 'block';
+        return;
+      }
+      if (curVp === 'desktop') desk.style.display = 'flex';
+      else mob.style.display = 'flex';
+    }
+
+    function setVp(vp) {
+      curVp = vp;
+      document.getElementById('vpDesk').classList.toggle('active', vp === 'desktop');
+      document.getElementById('vpMob').classList.toggle('active', vp === 'mobile');
+      syncStage();
+    }
+    function setCmp(c) {
+      curCmp = c;
+      document.getElementById('cmpAfter').classList.toggle('cmp-active', c === 'after');
+      document.getElementById('cmpBefore').classList.toggle('cmp-active', c === 'before');
+      syncStage();
+    }
+    function setSt(s) {
+      curSt = s;
+      ['Normal', 'Empty', 'Loading', 'Error'].forEach(k => {
+        document.getElementById('st' + k).classList.toggle('st-active', k.toLowerCase() === s);
+      });
+      syncStage();
+    }
+    function switchDeskTab(idx, el) {
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+      el.classList.add('active');
+      document.querySelectorAll('.desk-pane').forEach((p, i) => p.style.display = i === idx ? 'block' : 'none');
+    }
+    function switchMpTab(idx, el) {
+      document.querySelectorAll('.mp-tab').forEach(n => n.classList.remove('active'));
+      el.classList.add('active');
+      document.querySelectorAll('.mp-pane').forEach((p, i) => p.style.display = i === idx ? 'block' : 'none');
+    }
+    function renderMpRole() {
+      const r = document.getElementById('mpRoleSel').value;
+      document.getElementById('mpSlaBanner').style.display = (r === 'D') ? 'block' : 'none';
+      document.getElementById('mpCustName').textContent = (r === 'P0')
+        ? '【已脱敏货主 #MK-9021】（服饰/0.45kg/日均3,500单 · 主签前隐藏电话）'
+        : '东莞森系服饰有限公司（日均3,500单 · 陈总 138****9920）';
+    }
+  </script>
+</body>
+</html>

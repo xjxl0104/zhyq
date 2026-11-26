@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import {
+  validateMaskedInquiryDraft,
+  buildLocalMaskedPreview,
+  evaluateLbsCheckin,
+  buildMobileKpiDrilldown
+} from '../src/utils/v3-workbench.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+
+test('1. 外部专员严禁认领代报外接系统商机（防飞单基因锁）', () => {
+  const blocked = validateMaskedInquiryDraft(
+    { leadSourceType: 'SYSTEM_LEAD', category: '美妆护肤', estDailyOrders: 3000 },
+    'EXT_P'
+  )
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.error, /基因锁拦截/)
+
+  const allowedDirect = validateMaskedInquiryDraft(
+    { leadSourceType: 'SYSTEM_LEAD', category: '美妆护肤', estDailyOrders: 3000 },
+    'DIRECT_D'
+  )
+  assert.equal(allowedDirect.ok, true)
+})
+
+test('2. 主签前脱敏询价预览强制隐藏实名企业与手机号，并签发180天电子带看码', () => {
+  const preview = buildLocalMaskedPreview(
+    { companyName: '深圳极客贸易有限公司', contactPhone: '13900001111', category: '3C数码', estDailyOrders: 5000, seedCode: '9527' },
+    false
+  )
+  assert.equal(preview.masked, true)
+  assert.equal(preview.companyDisplay, '【平台主签前脱敏货主】')
+  assert.match(preview.showingCode, /^SC-202611-9527$/)
+  assert.equal(preview.protectDays, 180)
+})
+
+test('3. LBS 500m 电子围栏打卡：500m内计入过程分，超500m或无门头照自动剔除/拦截', () => {
+  const noPhoto = evaluateLbsCheckin(120, false, null)
+  assert.equal(noPhoto.ok, false)
+  assert.equal(noPhoto.validForKpi, false)
+
+  const within = evaluateLbsCheckin(320, true, 2001)
+  assert.equal(within.ok, true)
+  assert.equal(within.validForKpi, true)
+  assert.equal(within.coVisited, true)
+
+  const overFence = evaluateLbsCheckin(680, true, null)
+  assert.equal(overFence.ok, true)
+  assert.equal(overFence.validForKpi, false)
+})
+
+test('4. 多角色过程分下钻与新增小程序源码零涉传敏感词校验', () => {
+  for (const role of ['DIRECT_D', 'EXT_P', 'WH_P0']) {
+    const spec = buildMobileKpiDrilldown(role)
+    assert.ok(spec.title)
+    assert.ok(spec.l3Rows.length >= 2)
+  }
+
+  const banned = ['分销', '合伙人', '我的下级', '下线', '推客', '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭']
+  const vueSrc = readFileSync(join(root, 'src/pages/v3-workbench/index.vue'), 'utf8')
+  const utilSrc = readFileSync(join(root, 'src/utils/v3-workbench.mjs'), 'utf8')
+  for (const word of banned) {
+    assert.ok(!vueSrc.includes(word), `v3-workbench/index.vue 不得含禁用词: ${word}`)
+    assert.ok(!utilSrc.includes(word), `v3-workbench.mjs 不得含禁用词: ${word}`)
+  }
+})

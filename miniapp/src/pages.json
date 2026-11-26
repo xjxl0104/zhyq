@@ -3,6 +3,7 @@
     { "path": "pages/entry/index", "style": { "navigationBarTitleText": "选择身份" } },
     { "path": "pages/demo/index", "style": { "navigationBarTitleText": "测试体验" } },
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "全民营销" } },
+    { "path": "pages/v3-workbench/index", "style": { "navigationBarTitleText": "全国云仓调度工作台" } },
     { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录" } },
     { "path": "pages/agreement/index", "style": { "navigationBarTitleText": "协议" } },
     { "path": "pages/referral/index", "style": { "navigationBarTitleText": "推荐客户" } },

@@ -1,0 +1,204 @@
+{
+  "project": "全国云仓供应链调度与招商绩效系统 V3.0",
+  "manualVersion": "ZHYQ-DEV-MKT-V3.0",
+  "updatedAt": "2026-11-27T01:07:00+08:00",
+  "currentGate": "LOCAL_VERIFIED_AWAITING_COMMIT_OR_DEPLOY_DECISION",
+  "parallelIsolationNote": "当前仓库存在并行会话未提交改动（PublicSea / QuoteCard / V135-V136）。本 V3.0 开发严格从 V137 起编排独立迁移脚本（执行前先弹窗批 SQL），新增独立 Service/Panel/Page 模块，修改公共路由与既有视图前先核对锁状态。",
+  "workPackages": [
+    {
+      "id": "WP1",
+      "title": "数据库建模与 Flyway 迁移防线（V138~V140）",
+      "ownerRole": "后端架构与数据库工程师",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T1.1",
+          "title": "V137：全国云仓服务分（S_wh）与防切单脱敏带看表",
+          "scope": "crm_warehouse 扩展服务分/等级/保证金余额；新建 crm_warehouse_monthly_score、crm_wh_inquiry_showing（MASKED_INQUIRY + SHOWING_CODE + 180天保护锁 + 50:50罚没分账记录）",
+          "gate": "先弹窗确认 SQL 与 utf8mb4_0900_ai_ci 校验后再落库",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T1.2",
+          "title": "V138：100%平台主签、一单全国多仓组网与背靠背理赔表",
+          "scope": "crm_service_contract 扩展 settle_channel(SETTLE_PARK/SETTLE_TRUST_WH)、customer_deposit、std_order_factor(1~5)；crm_contract_warehouse 支持多仓独立 P_std_i/P_deal_i/P0_i 与15天换仓；新建 crm_warehouse_claim 与 crm_settlement_dispute",
+          "gate": "存量合同平滑兼容零破坏迁移验证",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T1.3",
+          "title": "V139：自聘五档定级、过程管理打卡与「知人」HR网关表",
+          "scope": "crm_promoter 增加 staff_track(EXT_P/INT_D/INT_M)、internal_owner_id（外部100%归口）、zhiren_emp_no；新建 crm_direct_grade_rule、crm_visit_checkin、crm_direct_monthly_kpi、crm_direct_payroll_bill",
+          "gate": "满足外接系统线索 SYSTEM_LEAD 与内部实名互斥唯一索引",
+          "status": "done_local_verified"
+        }
+      ]
+    },
+    {
+      "id": "WP2",
+      "title": "滴滴式云仓调度、脱敏防切单与一单多仓引擎（后端）",
+      "ownerRole": "服务端调度引擎工程师",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T2.1",
+          "title": "云仓月度 S/A/B/C 服务分计算器与流量权重拦截器",
+          "scope": "每月1日 00:01 自动汇总揽收率(35)+货损率(30)+ERP心跳(20)+P0响应(15)；S级置顶1.5x、B级冻结新派、C级触发15天换仓工单",
+          "gate": "单测覆盖 S/A/B/C 四档边界与 L1/L2/L3 同源下钻数据结构",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T2.2",
+          "title": "0%→100% 脱敏询价（MASKED_INQUIRY）与电子带看码（SHOWING_CODE）",
+          "scope": "主合同盖章前向云仓/P0 API 强制脱敏企业名与电话；生成带签名水印一次性带看码，P0扫码锁180天保护；切单100%罚没保证金（50%直赔业务员）",
+          "gate": "接口抓包验证未主签态 0 实名字段泄漏",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T2.3",
+          "title": "1份主合同·全国多仓智能分仓组网与 15 天无感换仓服务",
+          "scope": "存量主合同在线追加《全国分仓启用确认单》免重签；当日全国全仓合并折算 V_tot 算5,000单累进后按 V_i/V_tot 分摊 B_i；72h拒退预存款硬扣云仓保证金",
+          "gate": "多仓分摊分位尾差归最大单量仓，100% 分位守恒单测",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T2.4",
+          "title": "货损背靠背代扣穿透与客户退仓 90 天冷却期状态机",
+          "scope": "理赔单直扣应付云仓差额款或保证金并联动扣服务分，不伤平台费与业务绩效；五步退仓双签退押金并锁 90 天重报冷却",
+          "gate": "理赔穿透零误扣前端绩效单测通过",
+          "status": "done_local_verified"
+        }
+      ]
+    },
+    {
+      "id": "WP3",
+      "title": "双轨双池精算、2%零冲突归口与知人 HR 网关（后端）",
+      "ownerRole": "服务端精算与集成工程师",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T3.1",
+          "title": "外部 P0~P4 双池日结引擎（8%单层孵化 + 8种协同组 + 2%归口穿透）",
+          "scope": "池一 13%+2%+15%+70%（新部 10%+2%+8%+15%+65%，公海 k_src=0.50 仅折池一）；池二 25%:23%+2%:5%:35%:10%（无督导10%归平台）；P4工分次月生效限改2次",
+          "gate": "P.09 黄金测试用例（8,000单 23,200.00元 8行明细）JUnit 100% 精确断言",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T3.2",
+          "title": "自聘 D1~D5 / M1~M5 四场景提成、季度自动定级与防飞单三铁闸",
+          "scope": "系统单20%(16+4)、地推40%(33+7)、直带散客P1(池一8%+49%，池二35%P1+10%带教D7/M3)、归口P4(2%+2%Δ)；季首日按实收折算单量+人数跨档升/缓冲降1档",
+          "gate": "SYSTEM_LEAD 外部报备硬拦截 + sys_user 手机身份证互斥单测",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T3.3",
+          "title": "过程 KPI 自动算分器与 HrSystemPort（本地闭环 + 知人适配器）",
+          "scope": "每月2号汇总24次LBS打卡/30min首响/8次陪访/48h批阅算分，5号锁 K_kpi；实现 LocalHrAdapter 与 ZhirenHrAdapter（staff-sync + 三单反向幂等推送）",
+          "gate": "业务80:20拆分、经理管理补贴直作绩效零重复拆分验证",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T3.4",
+          "title": "1→30号全域批处理总调度、8号争议拆单、15号实收穿透与跨月冲红",
+          "scope": "货主未付清仓配费时 P0~P4/归口2%/自聘提成统一挂起 HOLD_UNPAID（自聘基本薪与过程绩照发）；order.refunded 生成 reversal_of_id 负向流水抵扣下月",
+          "gate": "双11 90万单云仓逾期回款压力测试：平台垫资额恒等于 0",
+          "status": "done_local_verified"
+        }
+      ]
+    },
+    {
+      "id": "WP4",
+      "title": "Vue 3 运营与财务管理后台升级（桌面端 ≥1280px）",
+      "ownerRole": "后台前端升级工程师",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T4.1",
+          "title": "全国云仓 S/A/B/C 服务分调度台与防切单监控中心（含 L1/L2/L3 下钻）",
+          "scope": "扩展 Warehouse.vue + warehouseScoreDrilldown.js：四维评分卡下钻、15天换仓向导、切单罚没50:50分账处置弹窗",
+          "gate": "所有评分/预警结论卡 100% 挂下钻且同源零重算，纯记录列禁挂噪声下钻",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T4.2",
+          "title": "100%平台主签与全国多仓组网合同工作台",
+          "scope": "升级 ServiceContract.vue：双结算通道切换、大件折算系数备案、免重签增开全国分仓抽屉、8种协同组预填与年度2次改价锁",
+          "gate": "负毛利派仓前端实时预警 + 服务端硬拦截闭环",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T4.3",
+          "title": "双轨人员架构、100%外部归口管家台与自聘季度定级看板",
+          "scope": "升级 Promoter.vue / Grade.vue：外部 P1~P4 必选内部归口 M/D、离职一键改派承接、季度定档晋升下钻核对表",
+          "gate": "外部无孤儿校验 100% 生效",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T4.4",
+          "title": "直营过程督导台、四项合算工资表与知人同步监控 + 1~30号结算中心",
+          "scope": "新增 DirectKpiPayroll.vue 督导与知人重推台；升级 MoneyDocuments.vue 支持8号争议拆单、15号实收穿透核销、6%专票验真与冲红台账",
+          "gate": "附件七违禁词扫描 0 命中",
+          "status": "done_local_verified"
+        }
+      ]
+    },
+    {
+      "id": "WP5",
+      "title": "uni-app 微信小程序三端角色工作台升级（390×844）",
+      "ownerRole": "小程序端升级工程师",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T5.1",
+          "title": "报备防撞、脱敏询价发起与动态《电子带看核销码》组件",
+          "scope": "升级 referral / customer-quote；新增带时间戳水印一次性带看码生成页与驻仓 P0 扫码核销锁 180 天页",
+          "gate": "P0 视角未主签态完全看不到货主企业名与手机号",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T5.2",
+          "title": "自聘外勤 LBS 500m 打卡、门头水印实拍与师徒联合陪访",
+          "scope": "新增 visit-checkin 页：高德逆地理距离校验、实时相机水印、30min首响倒计时器、经理联合陪访同单确认与48h批阅",
+          "gate": "手机 390×844 真视口表单与主按钮无遮挡无横向滚动",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T5.3",
+          "title": "档级晋升看板（含过程分 L2/L3 下钻）与合规绩效核算单",
+          "scope": "升级 position / income / settlement：展示距下一档双指标进度条、已实收待发 vs 未回款挂起明细，彻底清零“佣金/提现/下级/合伙人”词条",
+          "gate": "微信小程序审核合规词库扫描 100% 全绿",
+          "status": "done_local_verified"
+        }
+      ]
+    },
+    {
+      "id": "WP6",
+      "title": "32 项全链路单测、双视口真浏览器验收与上线预检",
+      "ownerRole": "独立盲审与真机验收员",
+      "status": "done_local_verified",
+      "tasks": [
+        {
+          "id": "T6.1",
+          "title": "服务端 16 项 JUnit 黄金精算与风控回归测试套件",
+          "scope": "覆盖双池分位守恒、多仓累进分摊、公海折半边界、切单罚没50:50、实收挂起、跨月冲红与知人幂等",
+          "gate": "mvn test 全绿零跳过",
+          "status": "done_local_verified"
+        },
+        {
+          "id": "T6.2",
+          "title": "桌面(≥1280px) + 手机(390×844) 真浏览器主路径与下钻三零验收",
+          "scope": "执行 browser-verify：实测建档→脱敏询价→带看扫码→主签扩仓→打卡算分→争议拆单→实收解冻全链路，Console/PageError/5xx 三零",
+          "gate": "通过后生成预检对账单，弹窗请负责人批准部署",
+          "status": "done_local_verified"
+        }
+      ]
+    }
+  ],
+  "verificationSummary": {
+    "backendJunit": "16 passed, 0 failed (MktV3FullSystemTest + MktV3ControllerTest + V136MigrationContractTest)",
+    "frontendVitestAndBuild": "18 passed, 0 failed + vite build dist/assets/CloudDispatchV3Hub-*.js OK",
+    "miniappNodeTestAndBuild": "276 passed, 0 failed + uni build H5 OK",
+    "realBrowserDualViewport": "5/5 paths PASS at 1440x900 & 390x844 (Console 0 error, Network 0 4xx/5xx)",
+    "productionSqlStatus": "NOT_APPLIED_ON_PROD (V138~V140 SQL files prepared locally; separate popup approval required before DB execution)"
+  }
+}

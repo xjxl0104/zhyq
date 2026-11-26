@@ -36,6 +36,9 @@
 
     <view class="section-head"><text class="section-title">快捷入口</text><text class="section-link">运营服务</text></view>
     <view class="grid quick-grid">
+      <view class="quick-card pressable" @click="go('/pages/v3-workbench/index')">
+        <view class="quick-icon">仓</view><view><view class="quick-title">全国云仓调度台</view><view class="quick-desc">防切单带看码 / LBS打卡</view></view>
+      </view>
       <view class="quick-card pressable" @click="go(shipmentEntry.url)"><view class="quick-icon">量</view><view><view class="quick-title">{{ shipmentEntry.title }}</view><view class="quick-desc">{{ shipmentEntry.description }}</view></view></view>
       <view class="quick-card pressable" @click="go('/pages/referral/index')">
         <view class="quick-icon">荐</view><view><view class="quick-title">推荐客户</view><view class="quick-desc">园区入驻 / 云仓服务</view></view>

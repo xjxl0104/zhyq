@@ -41,6 +41,7 @@ export const menuTree = [
         // 角色与称号(/position)、客户评级(/grade)已收折进「规则与字典」内嵌字典页签；空壳合同模板(/template)隐藏。
         title: '全民营销', icon: 'Share', children: [
           { title: '营销看板', path: '/crm/marketing/dashboard', group: '看板' },
+          { title: '全国调度总控', path: '/crm/marketing/v3-dispatch', group: '看板' },
           { title: '伙伴管理', path: '/crm/marketing/promoter', group: '伙伴' },
           { title: '客户管理', path: '/crm/marketing/customer', group: '客户' },
           { title: '公海线索池', path: '/crm/marketing/public-sea', group: '客户' },
