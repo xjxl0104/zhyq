@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>高保真原型 · 云仓平台在线标准工作簿（表格式定稿版）</title>
+  <style>
+    :root {
+      --bg: #eef2f6;
+      --sheet-bg: #ffffff;
+      --th-bg: #f1f5f9;
+      --th-group: #e2e8f0;
+      --fx-bg: #f8fafc;
+      --edit-bg: #ffffff;
+      --edit-border: #93c5fd;
+      --grid-line: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #1d4ed8;
+      --primary-soft: #dbeafe;
+      --green: #15803d;
+      --green-soft: #dcfce7;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    /* 1. 顶部吸顶控制条 */
+    .proto-bar {
+      position: sticky;
+      top: 0;
+      z-index: 120;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px 14px;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .proto-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+    .badge { background: #16a34a; color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 99px; }
+    .seg { display: inline-flex; background: #1e293b; padding: 2px; border-radius: 6px; border: 1px solid #334155; }
+    .seg button {
+      border: 0; background: transparent; color: #cbd5e1; font-size: 12px;
+      padding: 4px 9px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+    }
+    .seg button.active { background: #2563eb; color: #fff; font-weight: 600; }
+
+    /* 舞台与视口 */
+    .stage { margin: 10px auto 24px; padding: 0 10px; transition: width 0.2s ease; }
+    .stage[data-vp="desktop"] { max-width: 1380px; width: 100%; }
+    .stage[data-vp="mobile"] {
+      width: 390px; min-height: 844px; padding: 6px;
+      border: 9px solid #1e293b; border-radius: 28px; background: var(--bg);
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.24); overflow-x: hidden;
+    }
+
+    /* 在线电子表格外框 */
+    .workbook {
+      background: var(--sheet-bg);
+      border: 1px solid #94a3b8;
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
+      overflow: hidden;
+    }
+    /* 工具栏 + 图例 */
+    .wb-toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid var(--grid-line);
+    }
+    .wb-title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted); align-items: center; }
+    .lg-dot { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; }
+    .lg-edit { background: #fff; border: 1.5px solid #2563eb; }
+    .lg-fx { background: #e2e8f0; border: 1px solid #94a3b8; }
+    .lg-block { background: var(--red-soft); border: 1px solid #f87171; }
+
+    /* Excel 公式栏 fx */
+    .fx-bar {
+      display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+      background: #fff; border-bottom: 1px solid var(--grid-line); font-size: 12px;
+    }
+    .cell-ref {
+      min-width: 78px; text-align: center; font-weight: 700; color: var(--primary);
+      background: var(--primary-soft); padding: 2px 6px; border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .fx-icon { font-style: italic; font-weight: 800; color: #64748b; font-family: Georgia, serif; }
+    .fx-text { flex: 1; color: #1e293b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: nowrap; }
+
+    /* 顶部/底部工作表 Sheet 标签栏 */
+    .sheet-tabs {
+      display: flex; overflow-x: auto; background: #e2e8f0; border-bottom: 1px solid var(--grid-line);
+      padding: 4px 8px 0; gap: 3px;
+    }
+    .sheet-tabs.bottom { border-top: 1px solid var(--grid-line); border-bottom: 0; padding: 0 8px 4px; }
+    .sheet-tabs button {
+      border: 1px solid #94a3b8; border-bottom: 0; background: #cbd5e1; color: #334155;
+      padding: 7px 13px; font-size: 12px; font-weight: 600; border-radius: 6px 6px 0 0;
+      cursor: pointer; white-space: nowrap;
+    }
+    .sheet-tabs.bottom button { border-top: 0; border-bottom: 1px solid #94a3b8; border-radius: 0 0 6px 6px; }
+    .sheet-tabs button.active {
+      background: #ffffff; color: var(--primary); font-weight: 700;
+      box-shadow: inset 0 2px 0 var(--primary);
+    }
+    .sheet-tabs.bottom button.active { box-shadow: inset 0 -2px 0 var(--primary); }
+
+    /* 核心电子表格网格样式 */
+    .sheet-scroll { width: 100%; overflow-x: auto; background: #fff; }
+    table.grid {
+      width: 100%; border-collapse: collapse; min-width: 780px;
+      font-variant-numeric: tabular-nums;
+    }
+    table.grid th, table.grid td {
+      border: 1px solid var(--grid-line);
+      padding: 6px 8px;
+      font-size: 12px;
+      vertical-align: middle;
+    }
+    table.grid thead th {
+      background: var(--th-bg);
+      color: #1e293b;
+      font-weight: 700;
+      text-align: center;
+      white-space: nowrap;
+    }
+    tr.sec-row td {
+      background: var(--th-group);
+      font-weight: 700;
+      color: #0f172a;
+      padding: 6px 10px;
+    }
+    td.rn {
+      width: 34px; text-align: center; background: var(--th-bg); color: #64748b;
+      font-weight: 600; font-size: 11px; user-select: none;
+    }
+    /* 手机视口首列吸左方便横滑看表 */
+    .stage[data-vp="mobile"] td.sticky-col,
+    .stage[data-vp="mobile"] th.sticky-col {
+      position: sticky; left: 0; z-index: 3; background: #f8fafc;
+      box-shadow: 2px 0 4px rgba(15, 23, 42, 0.08);
+    }
+    td.cell-edit {
+      background: #ffffff;
+      padding: 2px 4px !important;
+      box-shadow: inset 0 0 0 1.5px var(--edit-border);
+    }
+    td.cell-edit:focus-within {
+      box-shadow: inset 0 0 0 2px #1d4ed8;
+      background: #eff6ff;
+    }
+    td.cell-edit input, td.cell-edit select {
+      width: 100%; height: 26px; border: 0; outline: none; background: transparent;
+      font-size: 12.5px; font-weight: 600; color: #1e3a8a; padding: 0 4px;
+      font-family: inherit;
+    }
+    td.cell-edit input.num-in { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    td.cell-fx {
+      background: var(--fx-bg);
+      color: #0f172a;
+      font-weight: 600;
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    tr.row-block td { background: #fef2f2 !important; }
+    tr.row-block td.cell-fx { color: var(--red); font-weight: 700; }
+
+    /* 状态徽标与小按钮 */
+    .pill {
+      display: inline-block; padding: 1px 7px; border-radius: 4px;
+      font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .pill-green { background: var(--green-soft); color: var(--green); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); }
+    .pill-red { background: var(--red-soft); color: var(--red); }
+    .pill-blue { background: var(--primary-soft); color: var(--primary); }
+
+    .btn {
+      height: 28px; padding: 0 10px; border-radius: 5px; border: 1px solid #94a3b8;
+      background: #fff; color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .link-drill {
+      border: 0; background: transparent; color: var(--primary); font-weight: 700;
+      font-size: 11.5px; cursor: pointer; padding: 2px 4px;
+    }
+    .link-drill:hover { text-decoration: underline; }
+
+    /* 子表切换条 */
+    .sub-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 12px; background: #eff6ff; border-bottom: 1px solid var(--grid-line);
+    }
+
+    /* 状态占位与侧滑抽屉 */
+    .state-box { background: #fff; border: 1px dashed #94a3b8; border-radius: 8px; padding: 44px 18px; text-align: center; }
+    .sk { height: 14px; background: #e2e8f0; border-radius: 3px; margin-bottom: 10px; }
+    .drawer-mask {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 220;
+      display: none; justify-content: flex-end;
+    }
+    .drawer-mask.open { display: flex; }
+    .drawer { width: min(520px, 94vw); height: 100%; background: #fff; display: flex; flex-direction: column; }
+    .drawer-hd { padding: 12px 16px; border-bottom: 1px solid var(--grid-line); display: flex; justify-content: space-between; align-items: center; }
+    .drawer-bd { padding: 14px 16px; overflow-y: auto; flex: 1; }
+    .layer { border: 1px solid var(--grid-line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #f8fafc; }
+    details.spec-note { background: #fff; border: 1px solid var(--grid-line); border-radius: 8px; padding: 9px 14px; margin-top: 12px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- 顶部吸顶控制栏 -->
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <span class="badge">V0.3 在线电子表格版</span>
+      <span>云仓平台统一标准工作簿（像填 Excel 一样直观，但锁死标准字段与防亏公式）</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <div class="seg" id="vpSwitch">
+        <button class="active" data-vp="desktop">🖥 桌面宽表 ≥1280px</button>
+        <button data-vp="mobile">📱 手机横滑表 390×844</button>
+      </div>
+      <div class="seg" id="cmpSwitch">
+        <button class="active" data-cmp="after">✨ 修改后（在线标准电子表格）</button>
+        <button data-cmp="before">🕰 修改前（源码 V128/V129 零散表单）</button>
+      </div>
+      <div class="seg" id="stSwitch">
+        <button class="active" data-st="normal">正常数据</button>
+        <button data-st="empty">空状态</button>
+        <button data-st="loading">加载骨架</button>
+        <button data-st="error">报错降级</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="stage" class="stage" data-vp="desktop">
+    <div id="stateBox" class="hidden"></div>
+
+    <!-- 修改前对比基线 -->
+    <section id="beforeView" class="hidden">
+      <div class="workbook" style="padding:14px">
+        <p style="margin:0 0 8px;color:var(--amber);font-weight:700">⚠️ 按源码重建的改前基线（`QuoteCardEditor.vue` + `CustomerQuotePanel.vue` 零散输入框模式）</p>
+        <p style="margin:0 0 10px;color:var(--muted)">改前痛点：① 不是表格形态，几十个零散输入框上下翻页找不到对齐关系；② 附加费、流向超8%补收、新藏价全塞在一个 500 字文本框里；③ 无公式自动折算列，无韩束式套组一口价全成本强阻断。</p>
+        <table class="grid" style="min-width:500px">
+          <thead><tr><th>对比维度</th><th>改前（V128/V129 零散卡片）</th><th>改后（V0.3 在线标准电子表格）</th></tr></thead>
+          <tbody>
+            <tr><td>视觉与填报习惯</td><td>零散表单网格，物流/云仓人员不习惯</td><td><strong>1:1 贴合行业 Excel 习惯</strong>，行列对齐，3分钟填完</td></tr>
+            <tr><td>包裹 BU 与套袋规则</td><td>无防护折算，极易漏算</td><td><strong>固化：每独立套袋/气泡袋/泵头套自动 +1 BU</strong></td></tr>
+            <tr><td>月结账期与负毛利</td><td>未算账期资金费，负毛利未锁</td><td><strong>固化：30/60/90天自动加 1%~3% 资金费，负毛利系统强阻断</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 修改后：在线标准电子表格工作簿 -->
+    <section id="afterView" class="workbook">
+      <!-- 顶部工作簿标题与单元格颜色图例 -->
+      <div class="wb-toolbar">
+        <div class="wb-title">
+          <span>📊 《云仓平台标准报价与客户核价工作簿 · ZHYQ-STD-V0.3》</span>
+          <span class="pill pill-blue">示范仓：广州花都一号仓 (v4)</span>
+          <span class="pill pill-green">原型示例数据（源自真实附件）</span>
+        </div>
+        <div class="legend">
+          <span><i class="lg-dot lg-edit"></i><strong>白底蓝框</strong>：云仓/销售填写格</span>
+          <span><i class="lg-dot lg-fx"></i><strong>灰底 fx</strong>：系统公式自动算（不可手改）</span>
+          <span><i class="lg-dot lg-block"></i><strong>红底阻断</strong>：负毛利系统强阻断禁签</span>
+        </div>
+      </div>
+
+      <!-- 实时公式栏 fx -->
+      <div class="fx-bar">
+        <span class="cell-ref" id="fxRef">STD-04!J5</span>
+        <span class="fx-icon">fx</span>
+        <div class="fx-text" id="fxFormula">= 对外一口价(I5) - 全成本合计(H5: 快递+含BU操作+箱材+6%专票税差+仓租分摊+90天3%资金费) = -0.349 元 【系统强阻断】</div>
+      </div>
+
+      <!-- 顶部 Sheet 标签（与底部同步） -->
+      <nav class="sheet-tabs" id="topSheetTabs">
+        <button class="active" data-sheet="s1">Sheet 1 · 云仓仓内与增值报价表(STD-01)</button>
+        <button data-sheet="s2">Sheet 2 · 五大快递与纸箱报价表(STD-01)</button>
+        <button data-sheet="s3">Sheet 3 · 客户发货需求采集表(STD-02)</button>
+        <button data-sheet="s4">Sheet 4 · 自动生成对外报价与防亏表(STD-04)</button>
+        <button data-sheet="s5">Sheet 5 · 合同红线与17项标准总表(STD-03)</button>
+      </nav>
+
+      <!-- ==================== SHEET 1: 云仓仓内与增值标准报价表 ==================== -->
+      <div id="sheet-s1" class="sheet-pane">
+        <div class="sub-bar">
+          <span><strong>填表说明：</strong>云仓统一填写<strong>不含税结算底价</strong>（白底蓝框格），右侧灰底列自动按本仓专票税点（当前 <strong id="s1TaxLabel">6%</strong>）折算含税底价。严禁填“面议”，不提供填“-”或选停用。</span>
+          <span>专票加税点：<input type="number" id="inTaxSpec" value="6" style="width:48px;font-weight:700" onchange="recalc()" /> % ｜ 普票加税点：<input type="number" id="inTaxNorm" value="3" style="width:48px;font-weight:700" onchange="recalc()" /> %</span>
+        </div>
+        <div class="sheet-scroll">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>行</th>
+                <th class="sticky-col">标准编码 / 收费科目</th>
+                <th>一级分类</th>
+                <th>平台统一计费规则与口径定义（STD-00 锁死，云仓不可自改文字）</th>
+                <th>计费单位</th>
+                <th>首量(BU)</th>
+                <th>不含税首价(填)</th>
+                <th>超BU续价(填)</th>
+                <th>含6%专票底价(fx)</th>
+                <th>免费额度 / 硬风控条款</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="sec-row"><td colspan="10">一、2C 仓内订单打包操作费 & 仓储卡板费（核心必填）</td></tr>
+              <tr onclick="setFx('S1!G2','云仓填报不含税批量打包首价；系统判定条件：单日票均 ≥350单 且 同款批量占比 >70%')">
+                <td class="rn">1</td><td class="sticky-col"><strong>OP-01 同款批量打包</strong></td><td>基础操作</td>
+                <td>单日票均 ≥350单 且 批量占比 &gt;70%；<strong>套袋/气泡袋/泵头套每个自动按 +1 BU 计</strong></td>
+                <td>元/票</td><td class="num">含 <input type="number" id="inIncBu" value="3" style="width:36px;text-align:center" onchange="recalc()" /> BU</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" id="inBatchPack" value="0.30" onchange="recalc()" /></td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" id="inExtraBu" value="0.10" onchange="recalc()" /></td>
+                <td class="cell-fx" id="fxBatchTax">0.318</td><td>固化套袋折算 +1 BU</td>
+              </tr>
+              <tr onclick="setFx('S1!G3','云仓填报不含税散单打包首价；适用单日票均 <350单 或 批量占比 ≤70% 客户')">
+                <td class="rn">2</td><td class="sticky-col"><strong>OP-02 常规散单打包</strong></td><td>基础操作</td>
+                <td>单日票均 &lt;350单 或 批量占比 ≤70%；可配卡片/小样（限 50 SKU 内）</td>
+                <td>元/票</td><td class="num">含 3 BU</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" id="inSinglePack" value="0.60" onchange="recalc()" /></td>
+                <td class="cell-fx">同上 +0.10</td>
+                <td class="cell-fx" id="fxSingleTax">0.636</td><td>超 50 SKU 按多品复杂度核</td>
+              </tr>
+              <tr>
+                <td class="rn">3</td><td class="sticky-col"><strong>ST-01 常规阶梯仓租</strong></td><td>仓储费</td>
+                <td>日均 &lt;5000单适用；坪效 = 日均有效单量 ÷ 在库卡板位</td>
+                <td>元/卡板/天</td><td class="num">—</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.1" id="inStoreLow" value="2.50" onchange="recalc()" /></td>
+                <td class="num">—</td>
+                <td class="cell-fx" id="fxStoreLowTax">2.650</td><td><span class="pill pill-green">坪效 ≥15 票/板/天 免仓租</span></td>
+              </tr>
+              <tr>
+                <td class="rn">4</td><td class="sticky-col"><strong>ST-02 高单量阶梯仓租</strong></td><td>仓储费</td>
+                <td>日均 ≥5000单适用；标准托盘 1.2m×1.0m×限高1.5m</td>
+                <td>元/卡板/天</td><td class="num">—</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.1" id="inStoreHigh" value="2.00" onchange="recalc()" /></td>
+                <td class="num">—</td>
+                <td class="cell-fx" id="fxStoreHighTax">2.120</td><td><span class="pill pill-green">坪效 ≥12 票/板/天 免仓租</span></td>
+              </tr>
+              <tr class="sec-row"><td colspan="10">二、销退逆向与标准增值服务费（统一 21 项科目 · 表外严禁收费）</td></tr>
+              <tr>
+                <td class="rn">5</td><td class="sticky-col">RT-01 B2C 客退入库</td><td>销退逆向</td>
+                <td>含退件签收、清点、登记、简单整理、二次上架（不叠加挑选费）</td>
+                <td>元/单</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.1" value="1.50" /></td><td class="num">—</td><td class="cell-fx">1.590</td><td>残次品另计</td>
+              </tr>
+              <tr>
+                <td class="rn">6</td><td class="sticky-col">RT-02 发货后拦截费</td><td>销退逆向</td>
+                <td>仅仓内/网点发起拦截操作费；退回入库另收客退费</td>
+                <td>元/单</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.1" value="0.50" /></td><td class="num">—</td><td class="cell-fx">0.530</td><td>快递原退费实报实销</td>
+              </tr>
+              <tr>
+                <td class="rn">7</td><td class="sticky-col">IN-01 到货收货上架</td><td>入库服务</td>
+                <td>到货清点、系统入库、上架</td>
+                <td>元/箱</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" value="0.10" /></td><td class="num">—</td><td class="cell-fx">0.106</td><td><span class="pill pill-green">抽检 ≤2.5% 免费</span></td>
+              </tr>
+              <tr>
+                <td class="rn">8</td><td class="sticky-col">IN-02 装卸车费</td><td>入库服务</td>
+                <td>带卡板 12元/板（不足1板按1板）；散货按重量 25元/吨</td>
+                <td>元/板</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="1" value="12.00" /></td><td class="num">—</td><td class="cell-fx">12.720</td><td>客户自卸免收</td>
+              </tr>
+              <tr>
+                <td class="rn">9</td><td class="sticky-col"><strong>VA-01 成品组套（首续BU）</strong></td><td>组套拆套</td>
+                <td>首价含 2 BU，超出每增 1 BU 加续价（不含贴码工序）</td>
+                <td>元/套</td><td class="num">含 2 BU</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" value="0.60" /></td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.05" value="0.10" /></td>
+                <td class="cell-fx">0.636</td><td>支持首+续精准核算</td>
+              </tr>
+              <tr>
+                <td class="rn">10</td><td class="sticky-col">VA-02 称重组套 / 拆套还原</td><td>组套拆套</td>
+                <td>半成品称重分拣组装 1.60元/套；套装拆回单品 0.15元/BU</td>
+                <td>套 / BU</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="text" value="1.60 / 0.15" /></td><td class="num">—</td><td class="cell-fx">1.70 / 0.16</td><td>按实际操作单元</td>
+              </tr>
+              <tr>
+                <td class="rn">11</td><td class="sticky-col">VA-03 制标贴标（大标/小标）</td><td>贴码加工</td>
+                <td>大标(≥2cm) 0.25元/张；小标(&lt;2cm) 0.15元/张；增扫溯源码 0.15元/单</td>
+                <td>张 / 单</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="text" value="0.25 / 0.15" /></td><td class="num">—</td><td class="cell-fx">0.27 / 0.16</td><td>含标签耗材打印</td>
+              </tr>
+              <tr>
+                <td class="rn">12</td><td class="sticky-col">VA-04 防护加固（单BU/箱/托）</td><td>二次防护</td>
+                <td>单BU护角气泡膜 0.20/BU；十字封箱 0.10/箱；整箱缠膜 1.0/箱；整托加固 8.0/托</td>
+                <td>BU/箱/托</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="text" value="0.2 / 1 / 8" /></td><td class="num">—</td><td class="cell-fx">+6%折算</td><td>玻璃/液体必配项</td>
+              </tr>
+              <tr>
+                <td class="rn">13</td><td class="sticky-col">OUT-01 调拨或退仓出库</td><td>退仓清场</td>
+                <td>整箱 2.5元/箱；整板 3.5元/板；拼箱 6.5元/箱；随货带走卡板 40元/板</td>
+                <td>箱 / 板</td><td class="num">1</td>
+                <td class="cell-edit"><input class="num-in" type="text" value="2.5/3.5/6.5" /></td><td class="num">—</td><td class="cell-fx">2.65起</td><td>大客可选 10元/m³</td>
+              </tr>
+              <tr>
+                <td class="rn">14</td><td class="sticky-col">FIN-01 预付充值与停单线</td><td>资金风控</td>
+                <td>物流面单+纸箱预付款制度：<strong>预付 7 天预估单量，最低 2.00 元/单，账户负数自动停单</strong></td>
+                <td>元/单</td><td class="num">—</td>
+                <td class="cell-fx">2.00</td><td class="num">—</td><td class="cell-fx">—</td><td><span class="pill pill-red">余额&lt;0 自动锁单</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== SHEET 2: 五大快递与标准纸箱报价表 ==================== -->
+      <div id="sheet-s2" class="sheet-pane hidden">
+        <div class="sub-bar">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <strong>选择快递价卡子表：</strong>
+            <div class="seg" id="expSubSwitch">
+              <button class="active" data-esub="e1">表2-1 通达兔标准表（圆通/中通/极兔）</button>
+              <button data-esub="e2">表2-2 顺丰阶梯表（单量9档×首续重）</button>
+              <button data-esub="e3">表2-3 邮政五区表 + 1#~10#标准纸箱表</button>
+            </div>
+          </div>
+          <span class="pill pill-amber">全部为不含税底价 · 计泡与流向补收已结构化入表</span>
+        </div>
+
+        <div id="esub-e1" class="sheet-scroll">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>行</th><th class="sticky-col">承运商 / 适用区域行</th>
+                <th>≤0.3kg</th><th>0.31-0.5kg</th><th>0.51-1kg</th><th>1.01-1.5kg</th><th>1.51-2kg</th><th>2.01-2.5kg</th><th>2.51-3kg</th>
+                <th>&gt;3kg面单</th><th>&gt;3kg超重续重（元/kg·进1kg）</th><th>流向超标补收规则（自动入算价）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="rn">1</td><td class="sticky-col"><strong>圆通 · 内地29省通票</strong></td>
+                <td class="cell-edit"><input class="num-in" id="yto03" value="1.60" onchange="recalc()" /></td>
+                <td class="cell-edit"><input class="num-in" id="yto05" value="1.80" onchange="recalc()" /></td>
+                <td class="cell-edit"><input class="num-in" id="yto10" value="2.30" onchange="recalc()" /></td>
+                <td class="cell-edit"><input class="num-in" value="2.80" /></td>
+                <td class="cell-edit"><input class="num-in" id="yto20" value="3.30" onchange="recalc()" /></td>
+                <td class="cell-edit"><input class="num-in" value="3.80" /></td>
+                <td class="cell-edit"><input class="num-in" id="yto30" value="4.30" onchange="recalc()" /></td>
+                <td class="num">3.50</td>
+                <td>粤0.6｜桂闽赣湘1.0｜华东鄂琼1.5｜华北西南1.7｜京津2.0｜东北2.3｜青甘宁蒙4.2</td>
+                <td><span class="pill pill-amber">黑吉辽蒙青甘宁 &gt;8% 补 +0.50元/票</span>｜计泡/8000</td>
+              </tr>
+              <tr>
+                <td class="rn">2</td><td class="sticky-col"><strong>圆通 · 新疆/西藏专列</strong></td>
+                <td class="num">15.00</td><td class="num">15.00</td><td class="num">15.00</td><td class="num">17.00</td><td class="num">22.00</td><td class="num">26.00</td><td class="num">31.00</td>
+                <td class="num">5.00</td><td>新藏超重统一 12.00 元/kg</td><td>理赔上限 ≤500元，玻璃液体保丢不包损</td>
+              </tr>
+              <tr>
+                <td class="rn">3</td><td class="sticky-col"><strong>中通 · 内地29省通票</strong></td>
+                <td class="num">1.70</td><td class="num">1.90</td><td class="num">2.40</td><td class="num">2.90</td><td class="num">3.40</td><td class="num">3.90</td><td class="num">4.40</td>
+                <td class="num">3.20</td><td>华南1.0｜华东1.9｜华北西南2.6｜东北3.9｜青甘宁蒙5.1（新藏 15起 / 4+13）</td>
+                <td><span class="pill pill-amber">黑吉辽蒙青甘宁 &gt;8% 补 +0.50元/票</span>｜计泡/8000</td>
+              </tr>
+              <tr>
+                <td class="rn">4</td><td class="sticky-col"><strong>极兔 · 内地29省通票</strong></td>
+                <td class="num">1.65</td><td class="num">1.85</td><td class="num">2.35</td><td class="num">3.35</td><td class="num">3.35</td><td class="num">4.35</td><td class="num">4.35</td>
+                <td class="num">3.00</td><td>粤1.2｜华南华东1.8｜华北西南2.3｜东北西北2.8（新藏 15起 / 5.5+12）</td>
+                <td>计泡/8000；旺季按总部政策同步</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="esub-e2" class="sheet-scroll hidden">
+          <table class="grid">
+            <thead>
+              <tr><th>行</th><th class="sticky-col">目的地分区</th><th>客户日均单量档</th><th>首重 1kg(元)</th><th>1-3kg续重(元/kg)</th><th>首重 3.1kg(元)</th><th>3.1-20kg续重(元/kg)</th><th>计泡与旺季附加条款</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="rn">1</td><td class="sticky-col" rowspan="4"><strong>大陆常规区</strong><br/>(除东北西北9省区)</td><td>200 单以下</td><td class="num">18.20</td><td class="num">11.20</td><td class="num">42.00</td><td class="num">14.00</td><td rowspan="6">① 计泡系数 <strong>6000</strong>，向上 0.5kg 取整<br/>② 高峰期(10.1-10.7 / 10.20-12.28 / 1.1-2.12)自动加收 <strong>+0.60 元/票</strong><br/>③ 西藏按顺丰官方价执行</td></tr>
+              <tr><td class="rn">2</td><td>500 ~ 600 单</td><td class="num">7.00</td><td class="num">1.50</td><td class="num">8.50</td><td class="num">4.50</td></tr>
+              <tr><td class="rn">3</td><td>1000 ~ 2000 单</td><td class="num">5.50</td><td class="num">1.50</td><td class="num">8.00</td><td class="num">4.50</td></tr>
+              <tr><td class="rn">4</td><td><strong>&gt; 2000 单</strong></td><td class="num"><strong>5.00</strong></td><td class="num"><strong>1.50</strong></td><td class="num"><strong>7.50</strong></td><td class="num"><strong>4.50</strong></td></tr>
+              <tr><td class="rn">5</td><td class="sticky-col" rowspan="2"><strong>东北/西北8省区</strong><br/>(黑吉辽甘宁蒙青新)</td><td>200 单以下</td><td class="num">14.50</td><td class="num">2.00</td><td class="num">18.50</td><td class="num">6.00</td></tr>
+              <tr><td class="rn">6</td><td><strong>&gt; 2000 单</strong></td><td class="num"><strong>8.50</strong></td><td class="num"><strong>1.50</strong></td><td class="num"><strong>11.00</strong></td><td class="num"><strong>4.50</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="esub-e3" class="sheet-scroll hidden">
+          <table class="grid">
+            <thead>
+              <tr><th>类别</th><th class="sticky-col">分区 / 标准纸箱号</th><th>省份范围 / 外径尺寸(cm)</th><th>材质 / 重量段核心价</th><th>计泡系数 / 折算泡重</th><th>不含税单价 / 续重说明</th></tr>
+            </thead>
+            <tbody>
+              <tr class="sec-row"><td colspan="6">附表 2-3A：中国邮政快递五区报价表（1-3区计泡 /8000，4-5区计泡 /5000）</td></tr>
+              <tr><td>邮政</td><td class="sticky-col">一区（广东）/ 二区（湘桂赣鄂闽）</td><td>华南及周边（海南单列4.1起）</td><td>0.5kg: 2.2~2.3 ｜ 1kg: 3.0~3.1 ｜ 3kg: 5.3~5.5</td><td>长×宽×高 ÷ 8000</td><td>&gt;10kg 每kg +2.50 元</td></tr>
+              <tr><td>邮政</td><td class="sticky-col">三区（华东华北西南13省）</td><td>沪浙苏皖冀豫鲁陕晋川渝云贵</td><td>0.5kg: 2.35 ｜ 1kg: 3.50 ｜ 3kg: 5.50</td><td>长×宽×高 ÷ 8000</td><td>&gt;10kg 每kg +3.50 元</td></tr>
+              <tr><td>邮政</td><td class="sticky-col">四区（京津东北蒙甘宁）/ 五区（青新藏）</td><td>北方及偏远地区</td><td>四区0.5kg: 2.85 ｜ 五区0.5kg: 10.60</td><td><strong>长×宽×高 ÷ 5000</strong></td><td>五区 &gt;10kg +10.60 元/kg</td></tr>
+              <tr class="sec-row"><td colspan="6">附表 2-3B：标准纸箱（1#~10#）规格尺寸与材质报价表</td></tr>
+              <tr><td>纸箱</td><td class="sticky-col">1# / 3# / 5# 五层标箱</td><td>32.5×14×37.5 / 35×25×33 / 29×17×19</td><td>五层 140/110/90/130/120</td><td>泡重 2.13 / 3.61 / 1.17 kg</td><td>1.45 / 1.85 / 0.95 元/个</td></tr>
+              <tr><td>纸箱</td><td class="sticky-col">7#加大（美妆主力）/ 9#三层 / 10#</td><td>27×13×16 / 19.5×10.5×13.5 / 17.5×9.5×11.5</td><td>加强170/150/150 及 三层150/140/150</td><td>泡重 0.70 / 0.35 / 0.24 kg</td><td><strong>0.74 / 0.43 / 0.30 元/个</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== SHEET 3: 客户发货需求标准采集表 (STD-02) ==================== -->
+      <div id="sheet-s3" class="sheet-pane hidden">
+        <div class="sub-bar">
+          <span><strong>STD-02 客户发货需求采集标准表：</strong>直接复刻并升级附件顶部《客户基础信息表》，所有蓝框格修改后实时联动 Sheet 4 重算报价与毛利！</span>
+          <button class="btn btn-primary" onclick="mockOrderImport()">📥 一键导入客户近30天订单Excel自动校准</button>
+        </div>
+        <div class="sheet-scroll">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>行</th><th class="sticky-col">采集维度</th><th>标准字段名</th><th>客户/销售填报值（白底蓝框可改）</th><th>单位</th>
+                <th>系统自动派生与核验结果 (fx)</th><th>为什么必须采这一项（定价影响）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="rn">1</td><td class="sticky-col" rowspan="2">企业与规模</td><td>客户名称 & 品类特殊属性</td>
+                <td class="cell-edit"><input value="某美妆护肤品牌（含玻璃瓶乳液+泵头）" /></td><td>—</td>
+                <td class="cell-fx" style="text-align:left">匹配美妆仓 · 强制防护校验</td><td>识别易碎/液体/航空禁寄风险</td>
+              </tr>
+              <tr>
+                <td class="rn">2</td><td><strong>预估日均有效单量</strong></td>
+                <td class="cell-edit"><input class="num-in" type="number" id="cDaily" value="4200" onchange="recalc()" /></td><td>单/天</td>
+                <td class="cell-fx" id="fxDailyTag">满足≥350单批量门槛；未满5000高单量仓租档</td><td>决定批量价、免租坪效线与顺丰阶梯</td>
+              </tr>
+              <tr>
+                <td class="rn">3</td><td class="sticky-col" rowspan="3"><strong>包裹 BU 与订单结构</strong></td>
+                <td><strong>单票平均商品数 BU（附件 pcs/单）</strong></td>
+                <td class="cell-edit"><input class="num-in" type="number" id="cBu" value="3" onchange="recalc()" /></td><td>BU/票</td>
+                <td class="cell-fx" rowspan="2" id="fxTotalBu">合计计费 4 BU/票（超首3BU，加收 +0.10元）</td>
+                <td>决定首件外续 BU 操作费</td>
+              </tr>
+              <tr>
+                <td class="rn">4</td><td><strong>需独立套袋/气泡袋/泵头套个数</strong></td>
+                <td class="cell-edit"><input class="num-in" type="number" id="cBags" value="1" onchange="recalc()" /></td><td>个/票</td>
+                <td><strong>已拍板固化：每个独立防护自动 +1 BU</strong></td>
+              </tr>
+              <tr>
+                <td class="rn">5</td><td>同款批量单占比（其余为散单）</td>
+                <td class="cell-edit"><input class="num-in" type="number" id="cBatchPct" value="90" onchange="recalc()" /></td><td>%</td>
+                <td class="cell-fx" id="fxBatchMode">批量 90% / 散单 10% → 适用 0.30元首价</td><td>&gt;70% 享批量首价，否则按 0.60 散单计</td>
+              </tr>
+              <tr>
+                <td class="rn">6</td><td class="sticky-col" rowspan="2">重量占比与箱材</td>
+                <td>重量分布（≤0.5 / 0.5-1 / 1-2 / &gt;2kg）</td>
+                <td class="cell-edit">
+                  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px">
+                    <input class="num-in" type="number" id="cw1" value="25" onchange="recalc()" />
+                    <input class="num-in" type="number" id="cw2" value="35" onchange="recalc()" />
+                    <input class="num-in" type="number" id="cw3" value="38" onchange="recalc()" />
+                    <input class="num-in" type="number" id="cw4" value="2" onchange="recalc()" />
+                  </div>
+                </td><td>%</td>
+                <td class="cell-fx" id="fxWeightSum">合计 100% · 加权内地底价 ¥2.416</td><td>消除笼统区间价，直接算出精确均价</td>
+              </tr>
+              <tr>
+                <td class="rn">7</td><td>主力纸箱型号 + 防护辅料规格</td>
+                <td class="cell-edit">
+                  <select id="cBox" onchange="recalc()">
+                    <option value="0.53">9#三层箱(0.43) + 气泡膜(0.10) = 0.53元</option>
+                    <option value="0.89" selected>7#加大加强箱(0.74) + 气泡葫芦膜(0.15) = 0.89元</option>
+                    <option value="1.30">5#五层箱(0.95) + 珍珠棉泵头套(0.35) = 1.30元</option>
+                    <option value="0">客供纸箱及辅料 = 0.00元</option>
+                  </select>
+                </td><td>元/票</td>
+                <td class="cell-fx" id="fxBoxShow">¥ 0.890 /票</td><td>对齐附表三标箱规格与泡重</td>
+              </tr>
+              <tr>
+                <td class="rn">8</td><td class="sticky-col" rowspan="2"><strong>全国流向占比</strong></td>
+                <td><strong>黑吉辽蒙青甘宁 7 省流向占比</strong></td>
+                <td class="cell-edit"><input class="num-in" type="number" id="cNwPct" value="14" onchange="recalc()" /></td><td>%</td>
+                <td class="cell-fx" id="fxFlowWarn">超 8% 红线 6% → 自动计提补收 +0.030元/票</td>
+                <td>防止圆通/中通月底流向考核倒扣利润</td>
+              </tr>
+              <tr>
+                <td class="rn">9</td><td>新疆 + 西藏流向占比</td>
+                <td class="cell-edit"><input class="num-in" type="number" step="0.5" id="cXzPct" value="0.5" onchange="recalc()" /></td><td>%</td>
+                <td class="cell-fx" id="fxRestFlow">常规22省占比 85.5% ｜ 新藏加权 +0.080元</td><td>新藏首重15元起，差1%影响单票0.13元</td>
+              </tr>
+              <tr>
+                <td class="rn">10</td><td class="sticky-col">SKU 与仓储卡板</td>
+                <td>在售 SKU 数 / 预计占用卡板数</td>
+                <td class="cell-edit">
+                  <div style="display:flex;gap:6px">
+                    <input class="num-in" type="number" value="68" title="SKU数" />
+                    <input class="num-in" type="number" id="cPallets" value="400" onchange="recalc()" title="卡板数" />
+                  </div>
+                </td><td>SKU / 板</td>
+                <td class="cell-fx" id="fxPalletEff">坪效 10.5 票/板 &lt; 免租线15 → 分摊 ¥0.238/单</td><td>自动识别是否免仓租及每单仓租成本</td>
+              </tr>
+              <tr>
+                <td class="rn">11</td><td class="sticky-col"><strong>结算账期与税票</strong></td>
+                <td><strong>结算方式（拍板：月结强加1%~3%资金费）</strong></td>
+                <td class="cell-edit">
+                  <select id="cCredit" onchange="recalc()">
+                    <option value="0">标准预付 7 天（负数停单 · 资金费 0%）</option>
+                    <option value="0.01">月结 30 天（加计资金占用成本 1%）</option>
+                    <option value="0.02">月结 60 天（加计资金占用成本 2%）</option>
+                    <option value="0.03" selected>KA 90 天账期（加计资金占用成本 3%）</option>
+                  </select>
+                </td><td>费率</td>
+                <td class="cell-fx" id="fxCapFee">6%专票 + 3%资金占用费 = +¥0.120/单</td><td>堵死韩束案例中90天账期无息垫资漏洞</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== SHEET 4: 自动生成对外报价表 & KA防亏精算表 (STD-04) ==================== -->
+      <div id="sheet-s4" class="sheet-pane hidden">
+        <div class="sub-bar">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <strong>选择对外报价表样式：</strong>
+            <div class="seg" id="outModeSwitch">
+              <button class="active" data-omode="ka">表4-A：KA 爆品套组一口价防亏精算表（附件表3韩束真实案例）</button>
+              <button data-omode="std">表4-B：标准通达配重量段报价表（附件表2常规客户版）</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span>平台保底服务费：<input type="number" step="0.05" id="inPlatFee" value="0.15" style="width:52px;font-weight:700" onchange="recalc()" /> 元/单</span>
+            <button class="btn btn-primary" id="btnFixKa" onclick="toggleKaFix()">🛡 一键按保本底线+服务费重算合规一口价</button>
+          </div>
+        </div>
+
+        <!-- 表 4-A：韩束 KA 套组防亏表 -->
+        <div id="omode-ka" class="sheet-scroll">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>行</th>
+                <th class="sticky-col">报价套组名称（附件表3真实数据）</th>
+                <th>重量段 / 外箱尺寸</th>
+                <th>SKU/BU</th>
+                <th>快递底价</th>
+                <th>含BU操作</th>
+                <th>纸箱+辅料</th>
+                <th>6%税+仓租+3%资金费</th>
+                <th>全成本保本线(fx)</th>
+                <th>拟报一口价(填)</th>
+                <th>单票净毛利(fx)</th>
+                <th>硬风控状态（负毛利强阻断）</th>
+              </tr>
+            </thead>
+            <tbody id="kaSheetBody"></tbody>
+          </table>
+        </div>
+
+        <!-- 表 4-B：标准通达配重量段报价表 -->
+        <div id="omode-std" class="sheet-scroll hidden">
+          <table class="grid">
+            <thead>
+              <tr>
+                <th>行</th><th class="sticky-col">计费重量段（内地29省）</th>
+                <th>快递不含税底价(fx)</th><th>含BU打包操作费(fx)</th><th>标准纸箱+辅料(fx)</th>
+                <th>东北西北超8%均摊(fx)</th><th>每单仓租分摊(fx)</th><th>6%专票税费(fx)</th>
+                <th>账期资金成本(fx)</th><th>平台服务费</th><th>对外标准一口价(fx)</th><th>成本下钻</th>
+              </tr>
+            </thead>
+            <tbody id="stdSheetBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== SHEET 5: 合同五道红线表 & 17项标准总表 (STD-03) ==================== -->
+      <div id="sheet-s5" class="sheet-pane hidden">
+        <div class="sheet-scroll">
+          <table class="grid">
+            <thead>
+              <tr><th>标准编号</th><th class="sticky-col">标准名称</th><th>约束对象</th><th>标准在线表格 / 合同载体</th><th>核心硬约束口径（平台铁律）</th><th>阶段</th></tr>
+            </thead>
+            <tbody>
+              <tr class="sec-row"><td colspan="6">第一部分：STD-03 合同标准体系（C1 货主主签合同 ↔ C2 云仓背靠背履约协议）五道非标红线</td></tr>
+              <tr><td>STD-03-R1</td><td class="sticky-col"><strong>结算账期与停单红线</strong></td><td>货主 / 销售</td><td>C1 第4条 & 系统风控闸</td><td>基准：预付7天、最低2元/单预充、余额为负自动停单；月结30/60/90天强制加收1%~3%资金成本</td><td><span class="pill pill-red">P0 强阻断</span></td></tr>
+              <tr><td>STD-03-R2</td><td class="sticky-col"><strong>实重与计泡红线</strong></td><td>货主 / 云仓</td><td>C1 附件一 & C2 价卡</td><td>基准：通达兔/8000、顺丰/6000、邮政四五区/5000 取大计费；客户要求“免计泡”须把泡重差额算入一口价</td><td><span class="pill pill-red">P0 强阻断</span></td></tr>
+              <tr><td>STD-03-R3</td><td class="sticky-col"><strong>锁价与违约赔偿红线</strong></td><td>货主 / 云仓</td><td>C1 第7条 ↔ C2 第5条</td><td>严禁单方签“全年锁死价+违约罚账单10%”，除非承接云仓签署同条件背靠背锁价承诺函</td><td><span class="pill pill-red">P0 强阻断</span></td></tr>
+              <tr><td>STD-03-R4</td><td class="sticky-col"><strong>理赔与换仓主导权红线</strong></td><td>三方</td><td>C1 第9条 ↔ C2 第8条</td><td>100%园区主签；非易碎单票最高赔500元，玻璃液体保丢不包损；仓内丢损100%背靠背扣云仓款；15天通知换仓权</td><td><span class="pill pill-red">P0 强阻断</span></td></tr>
+              <tr><td>STD-03-R5</td><td class="sticky-col"><strong>法定留置权保护红线</strong></td><td>货主客户</td><td>C1 第11条</td><td>严禁签“欠费撤仓乙方不得阻拦”；特批豁免必须收足 ≥2 个月预估账单履约保证金</td><td><span class="pill pill-red">P0 强阻断</span></td></tr>
+              <tr class="sec-row"><td colspan="6">第二部分：云仓平台全生命周期 17 项标准总览清单（STD-00 ～ STD-16）</td></tr>
+              <tr><td>STD-00~04</td><td class="sticky-col">口径字典 / 云仓价卡 / 客户画像 / 合同 / 防亏精算</td><td>全员</td><td>本工作簿 Sheet 1~5</td><td>统一语言、封闭价卡、套袋+1BU、账期加1~3%、负毛利系统强阻断</td><td><span class="pill pill-blue">P0 首批落地</span></td></tr>
+              <tr><td>STD-05~10</td><td class="sticky-col">验仓星级 / SLA考核 / 理赔矩阵 / SKU入仓 / ERP v1.2 / 对账穿透</td><td>云仓 / 货主</td><td>准入评分表 + 对账单</td><td>先通ERP四关再签协议；当日发≥99%(抖音≥95%)；入库抽检≤2.5%免费；实收回款穿透解冻</td><td><span class="pill pill-green">P1 二批推进</span></td></tr>
+              <tr><td>STD-11~16</td><td class="sticky-col">移库清场 / 禁限品风控 / 大促保障 / 展业规范 / 隐私保险 / 快递集采</td><td>全员 / 快递总部</td><td>移库交接单 + 集采价卡</td><td>航空禁寄罚款归甲方；大促提前30天锁产能；汇集全平台单量统谈快递总部赚级差</td><td><span class="pill pill-amber">P2-P3 持续演进</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 底部同步 Excel 工作表页签 -->
+      <nav class="sheet-tabs bottom" id="botSheetTabs">
+        <button class="active" data-sheet="s1">Sheet 1 · 云仓仓内与增值表</button>
+        <button data-sheet="s2">Sheet 2 · 五大快递与纸箱表</button>
+        <button data-sheet="s3">Sheet 3 · 客户需求采集表</button>
+        <button data-sheet="s4">Sheet 4 · 对外报价与防亏表</button>
+        <button data-sheet="s5">Sheet 5 · 合同红线与17项标准</button>
+      </nav>
+    </section>
+
+    <details class="spec-note">
+      <summary>📐 原型技术映射说明（路由 / 复用组件 / 数据库字段 · 点击展开）</summary>
+      <div style="margin-top:8px;color:var(--muted);font-size:12px">
+        1. <strong>前端落点：</strong>将现有零散表单页 <code>QuoteCardEditor.vue</code> 与 <code>CustomerQuotePanel.vue</code> 重构为本原型的多 Sheet 在线标准表格组件（复用既有路由 <code>/crm/marketing/quote-rates</code>、客户抽屉与公开采集页 <code>/q/:token</code>）。<br/>
+        2. <strong>已固化硬规则：</strong>① 云仓填不含税底价+税点自动折算；② 独立套袋/气泡袋/泵头套每个自动折算 <code>+1 BU</code>；③ 月结 30/60/90 天强制自动加计 <code>1%/2%/3%</code> 资金成本；④ 单票净毛利 <code>&lt; 0</code> 系统强阻断禁签（不设绕过口子）。
+      </div>
+    </details>
+  </main>
+
+  <!-- 三层下钻抽屉 -->
+  <aside class="drawer-mask" id="drillMask" onclick="if(event.target===this)closeDrill()">
+    <div class="drawer">
+      <div class="drawer-hd">
+        <strong id="drillTitle">单元格成本公式三层下钻（L1 → L2 → L3）</strong>
+        <button class="btn" onclick="closeDrill()">✕ 关闭</button>
+      </div>
+      <div class="drawer-bd" id="drillBody"></div>
+    </div>
+  </aside>
+
+  <script>
+    const kaItems = [
+      { name: '韩束个护-美白身体乳69.9', w: '0.5-1KG', box: '220×175×130', sku: 2, bu: 2, quote: 3.20, exp: 2.10, op: 0.377, pack: 0.89, tax: 0.064, rent: 0.022, cap: 0.096 },
+      { name: '韩束男士-精华露99', w: '0.5-1KG', box: '175×110×125', sku: 2, bu: 2, quote: 3.00, exp: 2.10, op: 0.337, pack: 0.58, tax: 0.060, rent: 0.022, cap: 0.090 },
+      { name: '韩束-金刚侠面膜99', w: '0.5-1KG', box: '270×140×110', sku: 3, bu: 7, quote: 3.30, exp: 2.10, op: 0.440, pack: 0.89, tax: 0.066, rent: 0.022, cap: 0.099 },
+      { name: '韩束-红蛮腰水乳79.9', w: '0.3-0.5KG', box: '185×95×115', sku: 3, bu: 5, quote: 2.70, exp: 1.70, op: 0.412, pack: 0.72, tax: 0.054, rent: 0.022, cap: 0.081 },
+      { name: '韩束功效-玻色因喷雾99', w: '0.3-0.5KG', box: '186×128×61', sku: 2, bu: 4, quote: 2.70, exp: 1.70, op: 0.362, pack: 0.41, tax: 0.054, rent: 0.022, cap: 0.081 },
+      { name: '韩束-PDRN胶原棒289', w: '0.5-1KG', box: '240×210×160', sku: 4, bu: 8, quote: 3.40, exp: 2.10, op: 0.531, pack: 1.30, tax: 0.068, rent: 0.022, cap: 0.102 },
+      { name: '韩束个护-身体乳119', w: '1-2KG', box: '240×210×160', sku: 2, bu: 4, quote: 4.30, exp: 2.90, op: 0.408, pack: 1.45, tax: 0.086, rent: 0.022, cap: 0.129 },
+      { name: '韩束-白蛮腰377美白面膜138', w: '1-2KG', box: '定制大箱', sku: 3, bu: 8, quote: 4.20, exp: 2.90, op: 0.500, pack: 1.50, tax: 0.084, rent: 0.022, cap: 0.126 }
+    ];
+    let kaAutoFixed = false;
+    let snap = {};
+
+    function switchSheet(id) {
+      document.querySelectorAll('.sheet-pane').forEach(el => el.classList.add('hidden'));
+      document.getElementById('sheet-' + id).classList.remove('hidden');
+      ['#topSheetTabs', '#botSheetTabs'].forEach(bar => {
+        document.querySelectorAll(bar + ' button').forEach(b => b.classList.toggle('active', b.dataset.sheet === id));
+      });
+    }
+    document.getElementById('topSheetTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) switchSheet(b.dataset.sheet); });
+    document.getElementById('botSheetTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) switchSheet(b.dataset.sheet); });
+
+    document.getElementById('vpSwitch').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      toggleSeg('#vpSwitch', b); document.getElementById('stage').dataset.vp = b.dataset.vp;
+    });
+    document.getElementById('cmpSwitch').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      toggleSeg('#cmpSwitch', b); syncStage();
+    });
+    document.getElementById('stSwitch').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      toggleSeg('#stSwitch', b); syncStage();
+    });
+    document.getElementById('expSubSwitch').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      toggleSeg('#expSubSwitch', b);
+      ['e1', 'e2', 'e3'].forEach(k => document.getElementById('esub-' + k).classList.toggle('hidden', k !== b.dataset.esub));
+    });
+    document.getElementById('outModeSwitch').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      toggleSeg('#outModeSwitch', b);
+      const ka = b.dataset.omode === 'ka';
+      document.getElementById('omode-ka').classList.toggle('hidden', !ka);
+      document.getElementById('omode-std').classList.toggle('hidden', ka);
+      document.getElementById('btnFixKa').classList.toggle('hidden', !ka);
+    });
+
+    function toggleSeg(sel, btn) {
+      document.querySelectorAll(sel + ' button').forEach(x => x.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    function setFx(ref, text) {
+      document.getElementById('fxRef').textContent = ref;
+      document.getElementById('fxFormula').textContent = text;
+    }
+
+    function syncStage() {
+      const st = document.querySelector('#stSwitch button.active').dataset.st;
+      const cmp = document.querySelector('#cmpSwitch button.active').dataset.cmp;
+      const box = document.getElementById('stateBox');
+      const before = document.getElementById('beforeView');
+      const after = document.getElementById('afterView');
+      if (st !== 'normal') {
+        before.classList.add('hidden'); after.classList.add('hidden'); box.classList.remove('hidden');
+        if (st === 'empty') box.innerHTML = `<div class="state-box"><h3>📭 暂无已备案云仓标准报价表</h3><p>向加盟云仓发送在线表格链接填写并通过完整性校验后，自动进入算价引擎。</p><button class="btn btn-primary" onclick="document.querySelector('#stSwitch button[data-st=normal]').click()">恢复示例表格数据</button></div>`;
+        else if (st === 'loading') box.innerHTML = `<div class="state-box"><div class="sk" style="width:45%"></div><div class="sk" style="width:92%"></div><div class="sk" style="width:84%"></div></div>`;
+        else box.innerHTML = `<div class="state-box" style="background:#fef2f2;color:#991b1b"><h3>🚨 标准表格必填校验拦截</h3><p>检测到「新疆/西藏专列运费」或「6%专票加点率」为空，按封闭清单标准禁止提交残缺价卡。</p><button class="btn" onclick="document.querySelector('#stSwitch button[data-st=normal]').click()">返回修正表格</button></div>`;
+        return;
+      }
+      box.classList.add('hidden');
+      before.classList.toggle('hidden', cmp !== 'before');
+      after.classList.toggle('hidden', cmp !== 'after');
+    }
+
+    function v(id) { return parseFloat(document.getElementById(id).value) || 0; }
+
+    function recalc() {
+      const taxSpec = v('inTaxSpec') / 100;
+      document.getElementById('s1TaxLabel').textContent = v('inTaxSpec') + '%';
+      const batchPack = v('inBatchPack'), singlePack = v('inSinglePack');
+      const incBu = v('inIncBu'), extraBu = v('inExtraBu');
+      const storeLow = v('inStoreLow'), storeHigh = v('inStoreHigh');
+
+      document.getElementById('fxBatchTax').textContent = (batchPack * (1 + taxSpec)).toFixed(3);
+      document.getElementById('fxSingleTax').textContent = (singlePack * (1 + taxSpec)).toFixed(3);
+      document.getElementById('fxStoreLowTax').textContent = (storeLow * (1 + taxSpec)).toFixed(3);
+      document.getElementById('fxStoreHighTax').textContent = (storeHigh * (1 + taxSpec)).toFixed(3);
+
+      const daily = Math.max(1, v('cDaily'));
+      const bu = v('cBu'), bags = v('cBags');
+      const totalBu = bu + bags; // 拍板固化：每个防护袋自动 +1 BU
+      const batchPct = v('cBatchPct');
+      const isBatch = daily >= 350 && batchPct > 70;
+      const baseOp = isBatch ? batchPack : singlePack;
+      const addOp = Math.max(0, totalBu - incBu) * extraBu;
+      const opTotal = baseOp + addOp;
+
+      const w1 = v('cw1'), w2 = v('cw2'), w3 = v('cw3'), w4 = v('cw4');
+      const wSum = w1 + w2 + w3 + w4;
+      const yto03 = v('yto03'), yto05 = v('yto05'), yto10 = v('yto10'), yto20 = v('yto20'), yto30 = v('yto30');
+      const avgMain = (w1 * ((yto03 + yto05) / 2) + w2 * yto10 + w3 * yto20 + w4 * yto30) / Math.max(1, wSum);
+
+      const nwPct = v('cNwPct'), xzPct = v('cXzPct');
+      const flowAdd = nwPct > 8 ? ((nwPct - 8) / 100) * 0.50 : 0;
+      const boxFee = parseFloat(document.getElementById('cBox').value) || 0;
+      const pallets = v('cPallets');
+      const effLine = daily >= 5000 ? 12 : 15;
+      const storeUnit = daily >= 5000 ? storeHigh : storeLow;
+      const eff = pallets > 0 ? daily / pallets : 999;
+      const freeRent = eff >= effLine;
+      const rentPerOrd = freeRent ? 0 : (pallets * storeUnit) / daily;
+      const creditRate = parseFloat(document.getElementById('cCredit').value) || 0;
+      const platFee = v('inPlatFee');
+
+      // 更新 Sheet 3 fx 派生列
+      document.getElementById('fxDailyTag').textContent = `${daily >= 350 ? '≥350单达批量线' : '<350散单'} ｜ ${daily >= 5000 ? '≥5000享1:12免租线' : '<5000按1:15免租线'}`;
+      document.getElementById('fxTotalBu').textContent = `计费 ${totalBu} BU/票 (商品${bu}+套袋${bags}) → 续件 +¥${addOp.toFixed(2)}`;
+      document.getElementById('fxBatchMode').textContent = `批量${batchPct}% → 适用首价 ¥${baseOp.toFixed(2)} + 续 ¥${addOp.toFixed(2)} = ¥${opTotal.toFixed(2)}`;
+      document.getElementById('fxWeightSum').textContent = `合计 ${wSum}% ｜ 内地加权快递 ¥${avgMain.toFixed(3)}`;
+      document.getElementById('fxBoxShow').textContent = `¥ ${boxFee.toFixed(3)} /票`;
+      document.getElementById('fxFlowWarn').innerHTML = nwPct > 8
+        ? `<span style="color:var(--red)">超8%红线 ${(nwPct - 8).toFixed(1)}% → 补收 +¥${flowAdd.toFixed(3)}/票</span>`
+        : `<span style="color:var(--green)">≤8% 免收流向补差</span>`;
+      document.getElementById('fxRestFlow').textContent = `内地常规 ${(100 - nwPct - xzPct).toFixed(1)}% ｜ 新藏 ${xzPct}%`;
+      document.getElementById('fxPalletEff').innerHTML = freeRent
+        ? `<span style="color:var(--green)">坪效 ${eff.toFixed(1)} ≥ ${effLine} 达标免仓租 (¥0)</span>`
+        : `<span style="color:var(--amber)">坪效 ${eff.toFixed(1)} < ${effLine} → 分摊 ¥${rentPerOrd.toFixed(3)}/单</span>`;
+
+      const sampleSub = (avgMain + flowAdd + opTotal + boxFee + rentPerOrd) * (1 + taxSpec);
+      const sampleCap = sampleSub * creditRate;
+      document.getElementById('fxCapFee').textContent = `专票 ${(taxSpec * 100).toFixed(0)}% + 资金费 ${(creditRate * 100).toFixed(0)}% (+¥${sampleCap.toFixed(3)}/单)`;
+
+      snap = { taxSpec, opTotal, boxFee, flowAdd, rentPerOrd, creditRate, platFee, totalBu, eff, effLine, freeRent };
+      renderKaSheet(platFee);
+      renderStdSheet();
+    }
+
+    function renderKaSheet(platFee) {
+      document.getElementById('kaSheetBody').innerHTML = kaItems.map((r, i) => {
+        const subCost = r.exp + r.op + r.pack + r.tax + r.rent + r.cap;
+        const quoteVal = kaAutoFixed ? +(subCost + platFee).toFixed(2) : r.quote;
+        const margin = quoteVal - subCost;
+        const blocked = margin < 0;
+        return `<tr class="${blocked ? 'row-block' : ''}" onclick="setFx('STD-04!J${i + 2}','= 拟报一口价(${quoteVal.toFixed(2)}) - 全成本(${subCost.toFixed(3)}: 快递${r.exp}+操作${r.op}+箱材${r.pack}+税${r.tax}+仓租${r.rent}+90天3%资金费${r.cap}) = ${margin.toFixed(3)}元')">
+          <td class="rn">${i + 1}</td>
+          <td class="sticky-col"><strong>${r.name}</strong></td>
+          <td>${r.w} · <span style="color:var(--muted)">${r.box}</span></td>
+          <td class="num">${r.sku} / <strong>${r.bu}BU</strong></td>
+          <td class="num">${r.exp.toFixed(2)}</td>
+          <td class="num">${r.op.toFixed(3)}</td>
+          <td class="num">${r.pack.toFixed(2)}</td>
+          <td class="num">${(r.tax + r.rent + r.cap).toFixed(3)}</td>
+          <td class="cell-fx">${subCost.toFixed(3)}</td>
+          <td class="cell-edit"><input class="num-in" type="number" step="0.05" value="${quoteVal.toFixed(2)}" onchange="updateKaQuote(${i}, this.value)" /></td>
+          <td class="cell-fx" style="color:${blocked ? 'var(--red)' : 'var(--green)'}">${margin >= 0 ? '+' : ''}${margin.toFixed(3)}</td>
+          <td>
+            ${blocked ? '<span class="pill pill-red">🚫 负毛利强阻断</span>' : '<span class="pill pill-green">✅ 保本放行</span>'}
+            <button class="link-drill" onclick="event.stopPropagation();drillKa(${i})">下钻›</button>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    function updateKaQuote(idx, val) {
+      kaAutoFixed = false;
+      kaItems[idx].quote = parseFloat(val) || 0;
+      recalc();
+    }
+
+    function toggleKaFix() {
+      kaAutoFixed = !kaAutoFixed;
+      document.getElementById('btnFixKa').textContent = kaAutoFixed ? '↩ 还原附件原始亏损一口价' : '🛡 一键按保本底线+服务费重算合规一口价';
+      recalc();
+    }
+
+    function renderStdSheet() {
+      const s = snap;
+      const rows = [
+        ['≤ 0.3 kg', v('yto03')], ['0.31 – 0.5 kg', v('yto05')], ['0.51 – 1.0 kg', v('yto10')],
+        ['1.01 – 1.5 kg', 2.80], ['1.51 – 2.0 kg', v('yto20')], ['2.01 – 2.5 kg', 3.80], ['2.51 – 3.0 kg', v('yto30')]
+      ];
+      document.getElementById('stdSheetBody').innerHTML = rows.map(([band, exp], idx) => {
+        const preTax = exp + s.opTotal + s.boxFee + s.flowAdd + s.rentPerOrd;
+        const tax = preTax * s.taxSpec;
+        const cap = (preTax + tax) * s.creditRate;
+        const out = preTax + tax + cap + s.platFee;
+        return `<tr onclick="setFx('STD-04B!K${idx + 2}','= (快递${exp.toFixed(2)}+操作${s.opTotal.toFixed(2)}+箱材${s.boxFee.toFixed(2)}+流向补${s.flowAdd.toFixed(3)}+仓租${s.rentPerOrd.toFixed(3)})×(1+税率)×(1+资金费率)+服务费${s.platFee.toFixed(2)} = ${out.toFixed(2)}元')">
+          <td class="rn">${idx + 1}</td>
+          <td class="sticky-col"><strong>${band}</strong></td>
+          <td class="cell-fx">${exp.toFixed(2)}</td>
+          <td class="cell-fx">${s.opTotal.toFixed(2)}</td>
+          <td class="cell-fx">${s.boxFee.toFixed(2)}</td>
+          <td class="cell-fx">${s.flowAdd.toFixed(3)}</td>
+          <td class="cell-fx">${s.rentPerOrd.toFixed(3)}</td>
+          <td class="cell-fx">${tax.toFixed(3)}</td>
+          <td class="cell-fx">${cap.toFixed(3)}</td>
+          <td class="cell-fx">${s.platFee.toFixed(2)}</td>
+          <td class="cell-fx" style="color:var(--primary);font-weight:800">¥ ${out.toFixed(2)}</td>
+          <td style="text-align:center"><button class="link-drill" onclick="event.stopPropagation();drillStd('${band}',${exp},${out})">下钻›</button></td>
+        </tr>`;
+      }).join('');
+    }
+
+    function mockOrderImport() {
+      document.getElementById('cDaily').value = 5600;
+      document.getElementById('cBu').value = 4;
+      document.getElementById('cNwPct').value = 11;
+      document.getElementById('cPallets').value = 420;
+      recalc();
+      switchSheet('s4');
+      document.querySelector('#outModeSwitch button[data-omode="std"]').click();
+    }
+
+    function drillKa(i) {
+      const r = kaItems[i];
+      const subCost = r.exp + r.op + r.pack + r.tax + r.rent + r.cap;
+      const q = kaAutoFixed ? +(subCost + snap.platFee).toFixed(2) : r.quote;
+      const m = q - subCost;
+      document.getElementById('drillTitle').textContent = `单元格三层下钻 · ${r.name}`;
+      document.getElementById('drillBody').innerHTML = `
+        <div class="layer"><strong>【L1 裁决结论】</strong> 单票净毛利 <strong style="color:${m < 0 ? 'var(--red)' : 'var(--green)'}">${m >= 0 ? '+' : ''}${m.toFixed(3)} 元</strong> → ${m < 0 ? '🚫 触发系统负毛利硬阻断，禁止生成主签合同' : '✅ 覆盖全成本，允许生成标准报价单'}</div>
+        <div class="layer"><strong>【L2 全成本公式拆解】</strong><br/>• 快递底价（${r.w}）：¥${r.exp.toFixed(2)}<br/>• 含 BU 操作费（${r.sku}SKU/${r.bu}BU）：¥${r.op.toFixed(3)}<br/>• 加强纸箱(${r.box})与气泡葫芦膜：¥${r.pack.toFixed(2)}<br/>• 6%专票进销税差：¥${r.tax.toFixed(3)}<br/>• 仓租每单分摊：¥${r.rent.toFixed(3)}<br/>• <strong>90天账期资金占用费(3%)：¥${r.cap.toFixed(3)}</strong><br/>= 保本红线合计：<strong>¥${subCost.toFixed(3)} /单</strong></div>
+        <div class="layer"><strong>【L3 价卡快照与标准物证】</strong><br/>• 关联云仓价卡：<code>广州花都一号仓 v4</code><br/>• 关联平台硬风控规则：<code>STD-04 §3.4（月结强加1%~3%资金成本，负毛利硬阻断无绕过口子）</code></div>`;
+      document.getElementById('drillMask').classList.add('open');
+    }
+
+    function drillStd(band, exp, out) {
+      const s = snap;
+      document.getElementById('drillTitle').textContent = `重量段成本下钻 · ${band}`;
+      document.getElementById('drillBody').innerHTML = `
+        <div class="layer"><strong>【L1 结论】</strong> 对外标准一口价 <strong>¥${out.toFixed(2)} /票</strong>（含专票与账期成本）</div>
+        <div class="layer"><strong>【L2 逐列构成】</strong> 快递底价 ¥${exp.toFixed(2)} + 含BU操作(${s.totalBu}BU) ¥${s.opTotal.toFixed(2)} + 箱材 ¥${s.boxFee.toFixed(2)} + 东北西北超8%补差 ¥${s.flowAdd.toFixed(3)} + 仓租分摊 ¥${s.rentPerOrd.toFixed(3)} + 税点与账期资金费 + 平台服务费 ¥${s.platFee.toFixed(2)}</div>
+        <div class="layer"><strong>【L3 数据源】</strong> 源自本工作簿 Sheet 1（云仓价卡）× Sheet 2（圆通附表）× Sheet 3（客户需求采集表）实时联动计算。</div>`;
+      document.getElementById('drillMask').classList.add('open');
+    }
+
+    function closeDrill() { document.getElementById('drillMask').classList.remove('open'); }
+    recalc();
+  </script>
+</body>
+</html>

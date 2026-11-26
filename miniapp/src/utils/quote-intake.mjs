@@ -23,9 +23,10 @@ export const QUOTE_FIELDS = [
   { key: 'invoice', label: '是否开发票', type: 'single', options: options(['不开票','开普通发票','开增值税专票','待确认']) }
 ]
 export const SUPPLEMENT = [
-  { key:'itemsPerParcel', label:'平均每包商品件数', type:'number', unit:'件' },
+  { key:'itemsPerParcel', label:'平均每包商品件数(BU)', type:'number', unit:'件' },
+  { key:'protectiveBagCount', label:'单票独立套袋/气泡袋/泵头套个数(自动+1BU)', type:'number', unit:'个' },
   { key:'batchPercent', label:'同款批量发货占比', type:'digit', unit:'%' },
-  { key:'weightMix', label:'常见包裹重量占比', type:'text', unit:'' },
+  { key:'weightMix', label:'常见包裹重量及东北西北流向说明', type:'text', unit:'' },
   { key:'packingNote', label:'包装或作业备注', type:'text', unit:'' }
 ]
 export function newQuoteForm() {
@@ -60,6 +61,7 @@ export function quotePayload(form) {
     const val = String(form[f.key] ?? '').trim()
     if (!val) continue
     if (f.key === 'itemsPerParcel') result[f.key] = numberInput(val, f.label, n => Number.isInteger(n) && n > 0)
+    else if (f.key === 'protectiveBagCount') result[f.key] = numberInput(val, f.label, n => Number.isInteger(n) && n >= 0)
     else if (f.key === 'batchPercent') result[f.key] = numberInput(val, f.label, n => n >= 0 && n <= 100)
     else result[f.key] = val
   }

@@ -153,6 +153,49 @@
             <el-table-column prop="createTime" label="时间" width="160" />
           </el-table>
         </el-tab-pane>
+        <el-tab-pane label="标准快照与红线闸">
+          <div style="margin-bottom:10px;display:flex;gap:8px;justify-content:flex-end">
+            <el-button size="small" @click="syncStdSnap">同步标准核价双快照</el-button>
+            <el-button
+              v-if="canAuditContract && detail.stdSnap?.redlineFlags?.length && !detail.stdSnap?.redlineApproved"
+              size="small"
+              type="warning"
+              @click="approveRedline"
+            >
+              负责人特批放行非标红线
+            </el-button>
+          </div>
+          <el-descriptions v-if="detail.stdSnap?.contractId" :column="2" border>
+            <el-descriptions-item label="绑定云仓价卡快照">
+              {{ detail.stdSnap.rateCardVersion ? 'v' + detail.stdSnap.rateCardVersion + '（签约永久锁定）' : '未绑定' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="报价表模式">
+              {{ detail.stdSnap.quoteMode === 'KA_BUNDLE' ? '模式B · KA爆品套组一口价' : '模式A · 标准通达配重量段' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="账期与强制资金费率">
+              {{ detail.stdSnap.creditDays ? `月结 ${detail.stdSnap.creditDays} 天（+${(Number(detail.stdSnap.creditFeeRate || 0) * 100).toFixed(0)}%）` : '标准预付 7 天（负数停单）' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="最低单票净毛利">
+              <span v-if="detail.stdSnap.minNetMargin != null" :style="{ color: Number(detail.stdSnap.minNetMargin) < 0 ? '#dc2626' : '#16a34a', fontWeight: 700 }">
+                {{ detail.stdSnap.minNetMargin }} 元/单
+              </span>
+              <span v-else>标准正毛利</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="五道非标红线扫描" :span="2">
+              <template v-if="detail.stdSnap.redlineFlags?.length">
+                <el-tag v-for="f in detail.stdSnap.redlineFlags" :key="f" type="danger" size="small" style="margin-right:6px">{{ f }}</el-tag>
+                <el-tag :type="detail.stdSnap.redlineApproved ? 'success' : 'warning'" size="small">
+                  {{ detail.stdSnap.redlineApproved ? `已特批放行（${detail.stdSnap.redlineApprover}）` : '待负责人对冲特批（已锁章）' }}
+                </el-tag>
+              </template>
+              <el-tag v-else type="success" size="small">无非标红线偏离 · 标准合同直接流转</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.stdSnap.redlineApprovalNote" label="风控对冲核验说明" :span="2">
+              {{ detail.stdSnap.redlineApprovalNote }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <p v-else class="hint">尚未绑定 STD-01/04 标准双快照，可点击右上「同步标准核价双快照」冻结当前价卡与报价。</p>
+        </el-tab-pane>
       </el-tabs>
     </el-drawer>
   </div>
@@ -164,6 +207,7 @@ import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktContractApi, mktWarehouseApi, mktTemplateApi, mktCustomerApi } from '@/api/marketing'
+import { quoteApi } from '@/api/warehouseQuotes'
 import { money } from '@/utils/format'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
 
@@ -188,6 +232,7 @@ const warehouses = ref([])
 const templates = ref([])
 
 const canDelete = computed(() => hasPermission('ROLE_admin'))
+const canAuditContract = computed(() => hasPermission('crm:marketing:contract:audit'))
 const removal = reactive({ visible: false, row: null, reason: '', error: '', busy: false })
 function openDelete(row) {
   if (!canDelete.value || row.status !== 8 || removal.busy) return
@@ -297,11 +342,32 @@ async function renew(row) {
   await mktContractApi.renew(row.id, { startDate: start, endDate: end }); ElMessage.success('已续签'); load()
 }
 
-const detail = reactive({ visible: false, row: null, versions: [] })
+const detail = reactive({ visible: false, row: null, versions: [], stdSnap: null })
 async function openDetail(row) {
-  detail.row = await mktContractApi.get(row.id)
-  detail.versions = await mktContractApi.versions(row.id)
+  const [c, vers, snap] = await Promise.all([
+    mktContractApi.get(row.id),
+    mktContractApi.versions(row.id),
+    quoteApi.contractSnapshot(row.id).catch(() => null)
+  ])
+  detail.row = c
+  detail.versions = vers
+  detail.stdSnap = snap
   detail.visible = true
+}
+async function syncStdSnap() {
+  if (!detail.row?.id) return
+  detail.stdSnap = await quoteApi.syncContractSnapshot(detail.row.id)
+  ElMessage.success('已冻结最新云仓价卡与报价精算双快照')
+}
+async function approveRedline() {
+  if (!detail.row?.id) return
+  const { value } = await ElMessageBox.prompt(
+    '请填写已落实的风控对冲措施（不少于6字，如：已收2个月保证金并取得花都仓背靠背锁价承诺函）',
+    '园区负责人非标红线特批',
+    { inputPattern: /.{6,}/, inputErrorMessage: '请详细填写不少于6字的对冲核验说明' }
+  )
+  detail.stdSnap = await quoteApi.approveContractRedlines(detail.row.id, value.trim())
+  ElMessage.success('已完成非标红线特批记录')
 }
 
 const route = useRoute()

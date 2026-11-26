@@ -85,6 +85,10 @@ public class MktServiceContractService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @lombok.Setter
     private MktCustomerPricingService pricingService;
+    /** 非构造注入：STD-03/04 价卡与报价双快照冻结及五道非标红线守卫，保持既有构造器兼容。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private MktContractStandardGuardService standardGuardService;
 
     /** 非构造注入：失信客户签署服务合同时硬拦截 0 保证金月结，保持既有构造器兼容。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -135,6 +139,9 @@ public class MktServiceContractService {
         draft.setPartnerId(customer.getReferrerId());
         validateEconomics(draft);
         contractMapper.insert(draft);
+        if (standardGuardService != null) {
+            standardGuardService.syncAndValidateOnDraftOrSubmit(draft);
+        }
         auditService.log("contract.create", BIZ_TYPE, draft.getId(), null);
         return draft;
     }
@@ -176,6 +183,9 @@ public class MktServiceContractService {
         validateTerms(c);
         assertDishonestPayCycleSafe(c);
         validateEconomics(c);
+        if (standardGuardService != null) {
+            standardGuardService.syncAndValidateOnDraftOrSubmit(c);
+        }
         if (Integer.valueOf(SIGN_MODE_DIRECT).equals(c.getSignMode())) validateFiles(c.getFiles(), true);
         transition(id, ST_PENDING_AUDIT, "contract.submit", null, ST_DRAFT);
     }
@@ -184,6 +194,9 @@ public class MktServiceContractService {
     public void audit(Long id, boolean pass, String reason) {
         if (pass) {
             MktServiceContract c = require(id);
+            if (standardGuardService != null) {
+                standardGuardService.assertRedlinesClearedBeforeEffect(c);
+            }
             if (Integer.valueOf(SIGN_MODE_DIRECT).equals(c.getSignMode())) { effectDirect(id); return; }
             transition(id, ST_PENDING_SIGN, "contract.audit.pass", reason, ST_PENDING_AUDIT);
         } else {
@@ -210,6 +223,9 @@ public class MktServiceContractService {
         validateTerms(c);
         assertDishonestPayCycleSafe(c);
         validateEconomics(c);
+        if (standardGuardService != null) {
+            standardGuardService.assertRedlinesClearedBeforeEffect(c);
+        }
         int updated = contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getId, id)
                 .eq(MktServiceContract::getStatus, ST_PENDING_SIGN)
