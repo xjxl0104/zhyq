@@ -36,7 +36,7 @@ public class MktAutoWithdrawJob {
 
     @Autowired
     public MktAutoWithdrawJob(MktPromoterMapper promoters, MktWithdrawalService withdrawals, MktAlertService alerts,
-                              @Value("${zhyq.marketing.auto-withdraw-enabled:true}") boolean enabled) {
+                              @Value("${zhyq.marketing.auto-withdraw-enabled:false}") boolean enabled) {
         this.promoters = promoters;
         this.withdrawals = withdrawals;
         this.alerts = alerts;

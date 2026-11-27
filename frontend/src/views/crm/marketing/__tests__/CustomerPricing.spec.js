@@ -49,7 +49,7 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
 
-describe('管理端查看 P4 按单佣金', () => {
+describe('管理端查看 P4 按单绩效', () => {
   it('打开后读取配置并显示真实归属、P4 本人和公司金额，保持千分位精度且不可编辑', async () => {
     const wrapper = drawer()
     await flushPromises()
@@ -58,7 +58,7 @@ describe('管理端查看 P4 按单佣金', () => {
     expect(wrapper.text()).toContain('一号云仓')
     expect(wrapper.text()).toContain('定价伙伴 · P4 #40')
     const amounts = Object.fromEntries(wrapper.findAll('.pricing-amounts > div').map(row => [row.get('dt').text(), row.get('dd').text()]))
-    expect(amounts).toEqual({ 总佣金单价: '0.030', 'P4 本人金额': '0.006', 其他受益人合计: '0.013', '平台服务费（10%）': '0.0030', 剩余未分配: '0.0080' })
+    expect(amounts).toEqual({ 总绩效单价: '0.030', 'P4 本人金额': '0.006', 其他受益人合计: '0.013', '平台服务费（10%）': '0.0030', 剩余未分配: '0.0080' })
     expect(wrapper.text()).toContain('受益人甲')
     expect(wrapper.text()).toContain('0.004')
     expect(wrapper.findAll('input, select, textarea')).toHaveLength(0)
@@ -94,7 +94,7 @@ describe('管理端查看 P4 按单佣金', () => {
     mktCustomerApi.pricing.mockRejectedValueOnce(new Error('服务暂不可用'))
     await wrapper.setProps({ modelValue: true })
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('佣金配置加载失败')
+    expect(wrapper.get('[role="alert"]').text()).toContain('绩效配置加载失败')
     await wrapper.get('button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -166,7 +166,7 @@ describe('称号和评级不提交固定分成', () => {
   })
 })
 
-describe('佣金历史展示', () => {
+describe('绩效历史展示', () => {
   it('新流水显示每单金额与单量，不舍掉千分之一元或显示旧比例', () => {
     const wrapper = mount(CommissionBasis, { props: { row: { pricingId: 9, amountPerOrder: '0.001', orderCount: 7, sharePct: 0, diffPct: 0 } } })
     wrappers.push(wrapper)

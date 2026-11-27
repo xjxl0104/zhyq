@@ -11,12 +11,12 @@
         <view class="row"><text class="muted">服务进度</text><text>{{ data.customer.progressPercentage == null ? '未更新' : data.customer.progressPercentage + '%' }}</text></view>
         <view v-if="data.customer.publicProgress" class="caption">{{ data.customer.publicProgress }}</view>
       </view>
-      <view class="card"><view class="title">发货与佣金</view><view class="caption">{{ data.startDate }} 至 {{ data.endDate }}</view>
+      <view class="card"><view class="title">发货与绩效</view><view class="caption">{{ data.startDate }} 至 {{ data.endDate }}</view>
         <view class="row"><text>发货量</text><text class="money">{{ count(data.summary.shipmentVolume) }} 单</text></view>
-        <view class="row"><text>客户总佣金</text><text>{{ money(data.summary.commissionTotal) }} 元</text></view>
-        <view class="row"><text>伙伴所得佣金</text><text>{{ money(data.summary.partnerCommission) }} 元</text></view>
+        <view class="row"><text>客户总绩效</text><text>{{ money(data.summary.commissionTotal) }} 元</text></view>
+        <view class="row"><text>伙伴所得绩效</text><text>{{ money(data.summary.partnerCommission) }} 元</text></view>
         <view class="row"><text>待结算</text><text>{{ money(data.summary.pendingCommission) }} 元</text></view>
-        <view class="row"><text>已结算（含已提现）</text><text>{{ money(data.summary.settledCommission) }} 元</text></view>
+        <view class="row"><text>已结算（含已支取）</text><text>{{ money(data.summary.settledCommission) }} 元</text></view>
       </view>
       <CustomerRequirements :requirements="data.customer.requirements" :demand="data.customer.demandArea" :remark="data.customer.intakeRemark" />
       <view class="section-head"><text class="section-title">合同明细（{{ data.contracts.length }}）</text></view>
@@ -24,8 +24,8 @@
       <view v-for="contract in data.contracts" :key="contract.id" class="card">
         <view class="title">{{ contract.contractNo }}</view><view class="caption">{{ CONTRACT_STATUS[contract.status] || '未知状态' }} · {{ contract.warehouseName }}</view>
         <view class="row"><text>发货量</text><text>{{ count(contract.summary.shipmentVolume) }} 单</text></view>
-        <view class="row"><text>客户总佣金</text><text>{{ money(contract.summary.commissionTotal) }} 元</text></view>
-        <view class="row"><text>伙伴所得佣金</text><text>{{ money(contract.summary.partnerCommission) }} 元</text></view>
+        <view class="row"><text>客户总绩效</text><text>{{ money(contract.summary.commissionTotal) }} 元</text></view>
+        <view class="row"><text>伙伴所得绩效</text><text>{{ money(contract.summary.partnerCommission) }} 元</text></view>
       </view>
     </template>
   </view>

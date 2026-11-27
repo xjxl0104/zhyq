@@ -44,8 +44,39 @@ public class MktReferralService {
     @Autowired(required = false)
     private MktPublicSeaMetaMapper seaMetas;
 
+    /** V3.0 物理隔离守卫：开启后拒绝在云仓招商入口混报自有物业厂房租赁(serviceType=4)。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
+    @lombok.Setter
+    private boolean strictCloudIsolation;
+
+    /** V3.0 防飞单互斥与带看防撞持久化服务（可选注入保持存量构造器单测兼容）。 */
+    @Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService v3PersistenceService;
+
     void setSeaMetas(MktPublicSeaMetaMapper seaMetas) {
         this.seaMetas = seaMetas;
+    }
+
+    /**
+     * V3.0 第六章 6.1 & 第十二章 12.2 源头建档防撞与 SYSTEM_LEAD 基因锁硬校验：
+     * 1. 外接投流/系统商机(SYSTEM_LEAD)永久打标保护，严禁外部 P1~P4 报备截胡；
+     * 2. 内部自聘员工手机号/身份证/设备指纹（含离职180天内）严禁注册或代报外部单；
+     * 3. 超 90 天锁客期未签约退回公海后，原推荐人受 30 天冷却锁限制不可原地重报刷锁期。
+     */
+    public void assertV3SourceGeneAndCooldownSafe(
+            String staffTrack, String leadSourceType, String promoterPhone,
+            String idCardHash, String deviceFingerprint, LocalDateTime expiredReleaseTime) {
+        boolean isExternalP = !"DIRECT_D".equalsIgnoreCase(staffTrack) && !"DIRECT_M".equalsIgnoreCase(staffTrack);
+        if (isExternalP && "SYSTEM_LEAD".equalsIgnoreCase(leadSourceType)) {
+            throw new BizException(403, "防飞单红线拦截：平台投流/外接系统商机(SYSTEM_LEAD)受永久基因锁保护，严禁外部合作序列报备截胡");
+        }
+        if (isExternalP && v3PersistenceService != null) {
+            v3PersistenceService.assertExternalRegistrationNotInternalMutex(promoterPhone, idCardHash, deviceFingerprint);
+        }
+        if (expiredReleaseTime != null && expiredReleaseTime.plusDays(30).isAfter(LocalDateTime.now())) {
+            throw new BizException(409, "锁客冷却拦截：该客户超90天未签释放公海未满30天冷却期，原报备人暂不可重复抢锁");
+        }
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -69,6 +100,14 @@ public class MktReferralService {
         String phone = text(body, "phone", 32, "联系手机");
         if (phone != null && !phone.matches("^1\\d{10}$")) throw new BizException(400, "请填写正确的 11 位手机号，或留空");
         if (phone != null && phone.equals(me.getPhone())) throw new BizException(400, "不能自我推荐");
+        assertV3SourceGeneAndCooldownSafe(
+                body.get("staffTrack") == null ? "EXT_P" : String.valueOf(body.get("staffTrack")),
+                body.get("leadSourceType") == null ? "SELF" : String.valueOf(body.get("leadSourceType")),
+                me.getPhone(),
+                body.get("idCardHash") == null ? null : String.valueOf(body.get("idCardHash")),
+                body.get("deviceFingerprint") == null ? null : String.valueOf(body.get("deviceFingerprint")),
+                null
+        );
         int cap = settings.getInt("marketing", "daily_referral_cap", 20);
         if (customers.countReferralsSince(promoterId, LocalDate.now().atStartOfDay()) >= cap)
             throw new BizException(429, "今日推荐已达上限 " + cap + " 个");
@@ -106,6 +145,9 @@ public class MktReferralService {
         try { type = rawType == null ? 2 : Integer.parseInt(rawType.toString()); }
         catch (NumberFormatException e) { throw new BizException(400, "需求类型不正确"); }
         if (type < 1 || type > 4) throw new BizException(400, "需求类型不正确");
+        if (strictCloudIsolation && type == 4) {
+            throw new BizException(400, "业务物理隔离拦截：全国云仓供应链系统与自有厂房物业租赁100%物理隔离，请走物业招商通道");
+        }
         Long wid = null;
         Object rawWarehouse = body.get("warehouseId");
         if (rawWarehouse != null && StringUtils.hasText(rawWarehouse.toString())) {

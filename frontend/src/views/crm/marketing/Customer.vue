@@ -22,7 +22,8 @@
       <div class="toolbar">
         <el-button v-if="canEdit" type="primary" @click="creationVisible = true">新增客户</el-button>
         <el-button type="success" plain @click="openPrepayOverview">💧 STD-10 预付7天资金池监控</el-button>
-        <span class="hint">管理推荐归属、云仓承接和伙伴可见进度。云仓按单佣金由所属 P4 在小程序配置，可在此查看金额与分配明细。</span>
+        <el-button type="primary" plain @click="$router.push('/crm/marketing/v3-dispatch')">🛡️ V3七阶脱敏询价与180天带看锁 ›</el-button>
+        <span class="hint">七阶标准流转：0%建档防撞 → 20%选S/A仓 → 40%脱敏询价 → 60%P0核价 → 75%折价仓主审 → 85%主签收押 → 100%签约解密。</span>
         <el-button v-if="canViewProtection" type="warning" plain @click="openProtection">查看竞争保护白名单</el-button>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
@@ -59,7 +60,7 @@
           <template #default="{ row }">
             <el-button v-if="row.bizLine !== 1" link type="warning" @click="openSkuCredit(row)">SKU/授信</el-button>
             <el-button v-if="row.bizLine !== 1" link type="success" @click="openPrepay(row)">预付水池</el-button>
-            <el-button v-if="row.bizLine !== 1" link type="primary" @click="openPricing(row)">按单佣金</el-button>
+            <el-button v-if="row.bizLine !== 1" link type="primary" @click="openPricing(row)">按单绩效</el-button>
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
               <el-button link type="primary" class="more-action">更多</el-button>
@@ -103,7 +104,7 @@
 
     <el-dialog v-model="removal.visible" title="删除推荐客户" width="min(460px, 92vw)" :close-on-click-modal="false" :close-on-press-escape="!removal.busy" :show-close="!removal.busy">
       <p class="delete-target">确认删除客户「{{ removal.row?.name }}」？</p>
-      <p class="delete-note">删除后将从客户列表移除并释放推荐锁定，操作记录保留。已终止且无实际业务的合同不影响删除；仍有未结束合同、账单、业务订单或未作废佣金时需保留客户档案。</p>
+      <p class="delete-note">删除后将从客户列表移除并释放推荐锁定，操作记录保留。已终止且无实际业务的合同不影响删除；仍有未结束合同、账单、业务订单或未作废绩效时需保留客户档案。</p>
       <el-alert v-if="removal.error" :title="removal.error" type="error" :closable="false" show-icon />
       <template #footer>
         <el-button :disabled="removal.busy" @click="removal.visible = false">取消</el-button>

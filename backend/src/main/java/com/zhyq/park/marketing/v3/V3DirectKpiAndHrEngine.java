@@ -61,7 +61,8 @@ public final class V3DirectKpiAndHrEngine {
     ) {}
 
     /**
-     * 每季首月 1 日自动定级：支持跨档直升；未达当前档时每次最多缓冲下调 1 档；经理直管在岗 D < 2 人时暂停管理补贴退回对应 D 档。
+     * 每季首月 1 日自动定级（完整对齐第十二章表 12.1 全部双指标细则）：
+     * D1支持季签>=1户保底；M2/M3校验>=2/3名D2+，M4/M5校验>=4/5名D3+；直管D<2人暂停管理补贴退回D档。
      */
     public static QuarterlyEvalResult evaluateQuarterlyGrade(
             String currentGrade,
@@ -72,18 +73,37 @@ public final class V3DirectKpiAndHrEngine {
             int activeSubCount,
             int seniorSubCount
     ) {
+        return evaluateQuarterlyGradeDetailed(
+                currentGrade, within90dEntryProtection,
+                directSelfDaily, scatterP1Daily, dockedP4Daily,
+                activeSubCount, seniorSubCount, seniorSubCount, 0
+        );
+    }
+
+    public static QuarterlyEvalResult evaluateQuarterlyGradeDetailed(
+            String currentGrade,
+            boolean within90dEntryProtection,
+            int directSelfDaily,
+            int scatterP1Daily,
+            int dockedP4Daily,
+            int activeSubCount,
+            int d2PlusSubCount,
+            int d3PlusSubCount,
+            int quarterlyNewSignedClients
+    ) {
         GradeSpec cur = findGrade(currentGrade);
         int weightedOrders = calcWeightedQuarterlyDailyOrders(directSelfDaily, scatterP1Daily, dockedP4Daily);
 
         if ("M".equals(cur.roleType())) {
             if (activeSubCount < 2) {
-                // 直管在岗 D < 2 人，暂停管理补贴并按个人折算单量退回 D 序列核定
                 GradeSpec fallbackD = matchHighestD(weightedOrders, directSelfDaily, 0);
                 return new QuarterlyEvalResult(currentGrade, fallbackD.gradeCode(), weightedOrders, true, fallbackD);
             }
             int qualifiedLevel = 0;
             for (GradeSpec m : M_GRADES) {
-                boolean seniorOk = m.level() <= 3 ? seniorSubCount >= m.minSeniorSubCnt() : seniorSubCount >= m.minSeniorSubCnt();
+                boolean seniorOk = m.level() <= 3
+                        ? d2PlusSubCount >= m.minSeniorSubCnt()
+                        : d3PlusSubCount >= m.minSeniorSubCnt();
                 if (weightedOrders >= m.minDailyOrders() && activeSubCount >= m.minActiveSubCnt() && seniorOk) {
                     qualifiedLevel = m.level();
                 }
@@ -93,10 +113,22 @@ public final class V3DirectKpiAndHrEngine {
             return new QuarterlyEvalResult(currentGrade, next.gradeCode(), weightedOrders, false, next);
         } else {
             GradeSpec matched = matchHighestD(weightedOrders, directSelfDaily, activeSubCount);
-            int qualifiedLevel = (weightedOrders < D_GRADES.get(0).minDailyOrders() && activeSubCount == 0) ? 0 : matched.level();
+            boolean d1BaseOk = weightedOrders >= D_GRADES.get(0).minDailyOrders() || quarterlyNewSignedClients >= 1;
+            int qualifiedLevel = (!d1BaseOk && activeSubCount == 0 && matched.level() == 1) ? 0 : matched.level();
             int finalLevel = resolveNextLevel(cur.level(), qualifiedLevel, within90dEntryProtection);
             GradeSpec next = D_GRADES.get(finalLevel - 1);
             return new QuarterlyEvalResult(currentGrade, next.gradeCode(), weightedOrders, false, next);
+        }
+    }
+
+    /** 第十二章场景④：内部归口人须为 M1~M5 直营经理，或由经理指派具备 D3 及以上资格的资深直营业务协管。 */
+    public static void assertQualifiedButlerAssistantD3Plus(String assistantGradeCode) {
+        GradeSpec spec = findGrade(assistantGradeCode);
+        if ("M".equals(spec.roleType())) {
+            return;
+        }
+        if (!"D".equals(spec.roleType()) || spec.level() < 3) {
+            throw new BizException("归口协管资格拦截：协管成建制外部P4事业部须具备 D3 及以上直营业务或 M 经理资格，当前为 " + assistantGradeCode);
         }
     }
 

@@ -14,7 +14,7 @@ vi.mock('@/api/marketing', () => ({ mktWithdrawalApi: {
 vi.mock('element-plus', async importOriginal => ({ ...await importOriginal(), ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() } }))
 const wrappers = []
 const pending = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b }); return { promise, resolve, reject } }
-const context = (id, extra = {}) => ({ promoter: { id, name: `伙伴${id}`, phone: '13800138000', positionCode: 'P2', inviteCode: '123456', status: 1 }, account: { name: `伙伴${id}`, accountType: 2, accountTail: '5678', bankName: '测试银行', reviewStatus: 1 }, availableBalance: 55.955, pendingAmount: 0, pendingCount: 0, frozenAmount: 2, approval: { assigneeName: '杨洪', nodeName: '提现审批' }, canApply: true, ...extra })
+const context = (id, extra = {}) => ({ promoter: { id, name: `伙伴${id}`, phone: '13800138000', positionCode: 'P2', inviteCode: '123456', status: 1 }, account: { name: `伙伴${id}`, accountType: 2, accountTail: '5678', bankName: '测试银行', reviewStatus: 1 }, availableBalance: 55.955, pendingAmount: 0, pendingCount: 0, frozenAmount: 2, approval: { assigneeName: '杨洪', nodeName: '结算支取审批' }, canApply: true, ...extra })
 function mount() {
   const w = shallowMount(Withdrawal, { global: { stubs: { Search: true, Plus: true, RouterLink: { template: '<span><slot /></span>' }, ElDialog: { template: '<div><slot /><slot name="footer" /></div>' } }, directives: { loading: () => {} } } })
   wrappers.push(w); return w
@@ -28,7 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
-describe('代申请提现核对与防错', () => {
+describe('代申请结算支取核对与防错', () => {
   it('搜索姓名后选中伙伴，未核对资料或超余额均不能提交', async () => {
     const w=mount(); await flushPromises(); await w.vm.openManual(); await w.vm.searchManualPartners(' 谢益长 ')
     expect(mktWithdrawalApi.manualOptions).toHaveBeenLastCalledWith('谢益长')

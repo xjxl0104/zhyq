@@ -119,7 +119,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
     badgeText: wbFake > 0 ? `🚨 抓获 ${wbFake} 笔异常空包` : '获客→验店→抽检→验票',
     badgeType: wbFake > 0 ? 'danger' : 'success',
     footText: `广告推流 ${fmtInt(adInbox)} · 扫码验店 ${fmtInt(shopVer)} · 运单抽检 ${fmtInt(wbChecked)} · 专票验真 ${fmtInt(invVer)}`,
-    question: '从全域广告获客、大客真实单量核验，到月度运单防刷与 P4 企业提现验票，各环节累计沉淀了多少真实核验记录？',
+    question: '从全域广告获客、大客真实单量核验，到月度运单防刷与 P4 企业结算支取验票，各环节累计沉淀了多少真实核验记录？',
     logicNote: '同源汇总 crm_ext_ad_lead_inbox、crm_shop_oauth_session、crm_waybill_spot_check 与 crm_invoice_verify_log 四张审计表。',
     rows: [
       {

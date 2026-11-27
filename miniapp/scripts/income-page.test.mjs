@@ -78,7 +78,7 @@ test('分页失败保留已显示收益，重试继续同一页和同一筛选',
   assert.equal(income.state.error, '')
 })
 
-test('成功响应结构损坏显示可重试错误，不留下加载中或伪装暂无佣金', async () => {
+test('成功响应结构损坏显示可重试错误，不留下加载中或伪装暂无绩效', async () => {
   for (const result of [null, {}, { records: {}, total: 0 }, { records: [null], total: 1 }, { records: [{ amount: 10 }], total: 1 }, { records: [], total: 'bad' }]) {
     const income = page(async () => result)
     await income.events.show()

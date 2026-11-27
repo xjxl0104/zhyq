@@ -11,7 +11,7 @@
       <view class="hero-label">累计收益（元）</view>
       <view class="hero-number">{{ fmt(home.total) }}</view>
       <view class="hero-meta">
-        <text class="hero-meta-item">可提现 {{ fmt(home.withdrawable) }}</text>
+        <text class="hero-meta-item">可支取 {{ fmt(home.withdrawable) }}</text>
         <text class="hero-meta-item">冻结中 {{ fmt(home.frozen) }}</text>
         <text class="hero-meta-item">本月 {{ fmt(home.month) }}</text>
       </view>
@@ -21,7 +21,7 @@
       <view class="stat pressable" @click="go('/pages/team/index')"><view class="caption">团队人数</view><view class="v">{{ bench.teamCount }}</view></view>
       <view class="stat pressable" @click="switchTab('/pages/customers/index')"><view class="caption">客户数</view><view class="v">{{ bench.customerCount }}</view></view>
       <view class="stat"><view class="caption">已赚（元）</view><view class="v">{{ fmt(bench.earned) }}</view></view>
-      <view class="stat"><view class="caption">待结算佣金（元）</view><view class="v">{{ fmt(bench.pending) }}</view></view>
+      <view class="stat"><view class="caption">待结算绩效（元）</view><view class="v">{{ fmt(bench.pending) }}</view></view>
     </view>
 
     <template v-if="sources.length">
@@ -50,7 +50,7 @@
         <view class="quick-icon">团</view><view><view class="quick-title">我的团队</view><view class="quick-desc">查看直属成员</view></view>
       </view>
       <view class="quick-card pressable" @click="go('/pages/settlement/index')">
-        <view class="quick-icon">结</view><view><view class="quick-title">结算提现</view><view class="quick-desc">可提 {{ fmt(home?.withdrawable) }} · 自动结算</view></view>
+        <view class="quick-icon">结</view><view><view class="quick-title">结算结算支取</view><view class="quick-desc">可提 {{ fmt(home?.withdrawable) }} · 自动结算</view></view>
       </view>
       <view v-if="Number(me.status) === 1" class="quick-card pressable" @click="go('/pages/allocation/index')">
         <view class="quick-icon">佣</view><view><view class="quick-title">客户分佣</view><view class="quick-desc">{{ me.positionCode === 'P4' ? '合同客户 / 分佣管理' : '合同客户 / 我的每单金额' }}</view></view>
@@ -85,7 +85,7 @@ import { shipmentNavigation } from '@/utils/shipments.mjs'
 import AdminOverview from '@/components/AdminOverview.vue'
 import { ADMIN_VIEWS } from '@/utils/admin-overview.mjs'
 
-const STATUS = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已提现', 5: '作废' }
+const STATUS = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已支取', 5: '作废' }
 const home = ref(null)
 const me = ref({})
 const activeView = ref('personal'), overviewRefresh = ref(0)

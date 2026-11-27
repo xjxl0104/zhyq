@@ -1,10 +1,10 @@
 <template>
-  <el-drawer :model-value="modelValue" :title="`按单佣金 · ${customer?.name || ''}`" size="min(680px, 100vw)"
+  <el-drawer :model-value="modelValue" :title="`按单绩效 · ${customer?.name || ''}`" size="min(680px, 100vw)"
              @update:model-value="$emit('update:modelValue', $event)">
     <div class="pricing-detail" v-loading="loading" :aria-busy="loading">
       <p class="pricing-note">P4 在全民营销小程序中为客户 / 品牌定价，P1–P4 的每单金额均由 P4 自定义。本页查看已保存的配置。</p>
       <div v-if="error" class="pricing-error" role="alert">
-        <p>佣金配置加载失败，请重试。</p>
+        <p>绩效配置加载失败，请重试。</p>
         <el-button @click="load">重新加载</el-button>
       </div>
       <template v-else-if="pricing">
@@ -22,13 +22,13 @@
         <template v-if="pricing.configured">
           <h3>每单金额 <span>元 / 单</span></h3>
           <dl class="pricing-amounts">
-            <div><dt>总佣金单价</dt><dd>{{ perOrder(pricing.totalPerOrder) }}</dd></div>
+            <div><dt>总绩效单价</dt><dd>{{ perOrder(pricing.totalPerOrder) }}</dd></div>
             <div><dt>P4 本人金额</dt><dd>{{ perOrder(pricing.ownerPerOrder) }}</dd></div>
             <div><dt>其他受益人合计</dt><dd>{{ perOrder(pricing.allocatedPerOrder) }}</dd></div>
             <div class="company-amount"><dt>平台服务费（10%）</dt><dd>{{ feeAmount(pricing.platformServiceFeePerOrder) }}</dd></div>
             <div><dt>剩余未分配</dt><dd>{{ feeAmount(pricing.unallocatedPerOrder) }}</dd></div>
           </dl>
-          <p class="pricing-hint">平台服务费 = 总佣金单价 × 10%；剩余未分配 = 总佣金 − 平台服务费 − 个人分配合计。</p>
+          <p class="pricing-hint">平台服务费 = 总绩效单价 × 10%；剩余未分配 = 总绩效 − 平台服务费 − 个人分配合计。</p>
 
           <h3>其他受益人 <span>{{ pricing.beneficiaries?.length || 0 }} / 2 人</span></h3>
           <el-table :data="pricing.beneficiaries || []" border empty-text="未分配给其他受益人">
@@ -43,7 +43,7 @@
           <p class="pricing-hint">最近更新：{{ pricing.updatedAt || '—' }}</p>
         </template>
         <el-empty v-else :description="pricing.ownerPromoterId ? '尚未设置按单金额' : '暂无可定价的 P4 归属'">
-          <p class="empty-hint">{{ pricing.ownerPromoterId ? '请由该客户所属 P4 在小程序中填写总佣金、本人金额及其他受益人的每单金额。' : '请先核实客户的推荐伙伴及所属关系，再由对应 P4 在小程序中配置。' }}</p>
+          <p class="empty-hint">{{ pricing.ownerPromoterId ? '请由该客户所属 P4 在小程序中填写总绩效、本人金额及其他受益人的每单金额。' : '请先核实客户的推荐伙伴及所属关系，再由对应 P4 在小程序中配置。' }}</p>
         </el-empty>
       </template>
     </div>

@@ -22,7 +22,9 @@
 
     <div class="table-card">
       <div class="toolbar">
-        <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草合同</el-button>
+        <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草100%平台主签合同</el-button>
+        <el-button type="warning" plain @click="$router.push('/crm/marketing/v3-dispatch')">🌐 V3双通道主签与全国多仓扩仓总控 ›</el-button>
+        <span class="hint" style="margin-left: 8px">V3红线：全面废除两方直签，统一由平台主签（园区统收 SETTLE_PARK / 过渡代收一键收回），一笔共享押金支持免重签扩全国多仓。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="contractNo" label="合同号" width="170" />
@@ -78,7 +80,7 @@
 
     <el-dialog v-model="removal.visible" title="删除已终止合同" width="520px" :close-on-click-modal="!removal.busy" :close-on-press-escape="!removal.busy" :show-close="!removal.busy">
       <p>{{ removal.row?.contractNo }} · {{ removal.row?.customerName }}</p>
-      <el-alert title="删除后从合同列表移除，原始档案和操作记录保留。有账单、业务订单或未作废佣金的合同不能删除。" type="warning" :closable="false" />
+      <el-alert title="删除后从合同列表移除，原始档案和操作记录保留。有账单、业务订单或未作废绩效的合同不能删除。" type="warning" :closable="false" />
       <el-form label-position="top"><el-form-item label="删除原因" required><el-input v-model="removal.reason" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="removal.busy" /></el-form-item></el-form>
       <el-alert v-if="removal.error" :title="removal.error" type="error" :closable="false" />
       <template #footer><el-button :disabled="removal.busy" @click="removal.visible=false">取消</el-button><el-button type="danger" :loading="removal.busy" @click="submitDelete">确认删除</el-button></template>

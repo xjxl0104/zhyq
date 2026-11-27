@@ -39,15 +39,15 @@ beforeEach(() => {
   mktCommissionApi.page.mockResolvedValue({ total: 1, records: [{ id: 501, promoterId: 11, promoterName: '张合伙', orderSourceType: 3, orderSourceNo: 'DP-01', amount: 188, sign: 1, status: 2 }] })
   mktCommissionApi.settle.mockResolvedValue('SB20261124001')
   mktSettingApi.all.mockResolvedValue([
-    { skey: 'withdraw_window_start_day', svalue: '0', remark: '提现起始日' },
-    { skey: 'auto_withdraw_day', svalue: '10', remark: '自动提现日' },
+    { skey: 'withdraw_window_start_day', svalue: '0', remark: '结算支取起始日' },
+    { skey: 'auto_withdraw_day', svalue: '10', remark: '自动结算支取日' },
     { skey: 'platform_retain_rate', svalue: '0.05', remark: '平台保底留存' }
   ])
   mktSettingApi.save.mockResolvedValue(null)
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
-describe('伙伴远程选择器、非出库佣金结算与规则字典三合一', () => {
+describe('伙伴远程选择器、非出库绩效结算与规则字典三合一', () => {
   it('PromoterSelect 使用 keyword 远程搜索并回显初始绑定数字 ID，且支持排除自身 ID', async () => {
     const w = track(shallowMount(PromoterSelect, { props: { modelValue: 99, excludeId: 12 } }))
     await flushPromises()
@@ -59,7 +59,7 @@ describe('伙伴远程选择器、非出库佣金结算与规则字典三合一'
       .toBe('张合伙 · 138****8011 · P4 · INV011')
   })
 
-  it('伙伴佣金结算切换非出库视图时透传 nonOutbound=true，并支持单行立即结算入池', async () => {
+  it('伙伴绩效结算切换非出库视图时透传 nonOutbound=true，并支持单行立即结算入池', async () => {
     routeState.query = { view: 'nonOutbound' }
     const w = track(shallowMount(Commission, { global: { directives: { loading: {} }, stubs: { Search: true } } }))
     await flushPromises()
@@ -74,9 +74,9 @@ describe('伙伴远程选择器、非出库佣金结算与规则字典三合一'
     const w = track(shallowMount(Setting, { global: { directives: { loading: {} } } }))
     await flushPromises()
     expect(w.vm.list).toHaveLength(3)
-    expect(w.vm.labelOf('withdraw_window_start_day')).toBe('提现申请开放起始日')
+    expect(w.vm.labelOf('withdraw_window_start_day')).toBe('结算支取申请开放起始日')
     expect(w.vm.hintOf('withdraw_window_start_day')).toContain('0 = 全月随时可申请')
-    expect(w.text()).toContain('withdraw_window_start_day = 0 表示全月随时可申请提现')
+    expect(w.text()).toContain('withdraw_window_start_day = 0 表示全月随时可申请结算支取')
 
     await w.vm.save()
     expect(mktSettingApi.save).toHaveBeenCalledWith([

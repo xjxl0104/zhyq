@@ -88,9 +88,9 @@
         <template v-if="adjust.preview">
           <p v-if="adjust.preview.parentChanges">调整后 <strong>{{ adjust.preview.name }}</strong> 的上级由 <strong>{{ adjust.preview.currentParentName || '无' }}</strong> 改为 <strong>{{ adjust.preview.newParentName }}</strong>，他的下级跟着他。</p>
           <p v-else>调整后上级关系不变（上级：{{ adjust.preview.newParentName || '无' }}）。</p>
-          <p class="hint">调整前已签的合同，如果已保存过佣金分配，会继续按原分配（含原上级分成）结算；调整后新增的客户按新链路分成，不再与原上级分成。</p>
+          <p class="hint">调整前已签的合同，如果已保存过绩效分配，会继续按原分配（含原上级分成）结算；调整后新增的客户按新链路分成，不再与原上级分成。</p>
           <el-alert v-if="adjust.preview.contractsWithoutAllocation > 0" type="warning" :closable="false" show-icon
-                    :title="`他成交的合同中有 ${adjust.preview.contractsWithoutAllocation} 份还没有保存过佣金分配，调整后会按新链路分成。如需保留原上级分成，请先到“结算 → 计佣订单 → 佣金分配”保存这些合同的分配。`" />
+                    :title="`他成交的合同中有 ${adjust.preview.contractsWithoutAllocation} 份还没有保存过绩效分配，调整后会按新链路分成。如需保留原上级分成，请先到“结算 → 计佣订单 → 绩效分配”保存这些合同的分配。`" />
         </template>
       </div>
       <template #footer>

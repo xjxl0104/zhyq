@@ -2,7 +2,7 @@
 // 严格对齐 MktDashboardController.summary 返回的 drilldown 同源字段：
 // - 净毛利：serviceFeeTotal / warehouseSettlementCost / validCommissionTotal / netRetainedMargin / marginRatePct
 // - 双轨对账：yunshanActiveMaps / yunshanTotalTickets / erpLiveWarehouses / erpDiffSnapshots / erpUnmappedPending
-// - 非出库佣金池：nonOutboundSettleableAmount / nonOutboundSettleableCount
+// - 非出库绩效池：nonOutboundSettleableAmount / nonOutboundSettleableCount
 // - 3个月锁客转化：activeLocksCount / dealLocksCount / releasedLocksCount
 // 卡面（L1）与侧滑抽屉（L2/L3）共用本函数同源产出，后端字段缺失时优雅兜底为 0，抽屉内零二次重算。
 
@@ -67,9 +67,9 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     primaryText: `¥${fmtMoney(netRetainedMargin)}`,
     badgeText: `留存率 ${fmtRate(marginRatePct)} · ${healthLabel}`,
     badgeType: healthTone,
-    footText: `服务费 ¥${fmtMoney(serviceFeeTotal)} · 云仓成本 ¥${fmtMoney(warehouseSettlementCost)} · 有效佣金 ¥${fmtMoney(validCommissionTotal)}`,
-    question: `${rangeLabel}内，园区全民营销业务扣除应付云仓结算成本与有效伙伴佣金后的净留存毛利是多少？是否健康？`,
-    logicNote: '原样搬运后端 summary.drilldown 同源聚合结果：净留存毛利 = 已确认出库服务费收入 − 云仓结算单成本 − 未作废有效伙伴佣金；留存率 = 净留存毛利 ÷ 服务费收入。',
+    footText: `服务费 ¥${fmtMoney(serviceFeeTotal)} · 云仓成本 ¥${fmtMoney(warehouseSettlementCost)} · 有效绩效 ¥${fmtMoney(validCommissionTotal)}`,
+    question: `${rangeLabel}内，园区全民营销业务扣除应付云仓结算成本与有效伙伴绩效后的净留存毛利是多少？是否健康？`,
+    logicNote: '原样搬运后端 summary.drilldown 同源聚合结果：净留存毛利 = 已确认出库服务费收入 − 云仓结算单成本 − 未作废有效伙伴绩效；留存率 = 净留存毛利 ÷ 服务费收入。',
     rows: [
       {
         key: 'margin-net',
@@ -85,7 +85,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
             marginRatePct
           }),
           source: `数据表：crm_referral_order + crm_warehouse_settlement + crm_promoter_commission · ${fetchedNote}`,
-          formula: `净留存毛利 = 服务费 ¥${fmtMoney(serviceFeeTotal)} − 云仓结算成本 ¥${fmtMoney(warehouseSettlementCost)} − 有效伙伴佣金 ¥${fmtMoney(validCommissionTotal)} = ¥${fmtMoney(netRetainedMargin)}`,
+          formula: `净留存毛利 = 服务费 ¥${fmtMoney(serviceFeeTotal)} − 云仓结算成本 ¥${fmtMoney(warehouseSettlementCost)} − 有效伙伴绩效 ¥${fmtMoney(validCommissionTotal)} = ¥${fmtMoney(netRetainedMargin)}`,
           linkLabel: '前往服务费账单台账核查',
           to: { path: '/crm/marketing/bill' }
         }
@@ -105,14 +105,14 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
       },
       {
         key: 'margin-comm',
-        label: '有效伙伴佣金总额 (validCommissionTotal)',
+        label: '有效伙伴绩效总额 (validCommissionTotal)',
         value: `¥${fmtMoney(validCommissionTotal)}`,
-        verdict: '排除已作废佣金（含负向扣回冲抵）',
+        verdict: '排除已作废绩效（含负向扣回冲抵）',
         evidence: {
           raw: JSON.stringify({ validCommissionTotal }),
           source: `数据表：crm_promoter_commission (deleted = 0 AND status <> 5) · ${fetchedNote}`,
           formula: null,
-          linkLabel: '前往伙伴佣金结算台账',
+          linkLabel: '前往伙伴绩效结算台账',
           to: { path: '/crm/marketing/commission' }
         }
       }
@@ -173,25 +173,25 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     ]
   }
 
-  // ---------------- 3. 非出库待结算佣金池 ----------------
+  // ---------------- 3. 非出库待结算绩效池 ----------------
   const nonOutboundAmount = toNum(pickFirst(nonOutSrc, ['nonOutboundSettleableAmount', 'pendingAmount', 'nonOutboundPendingAmount'], 0))
   const nonOutboundCount = toNum(pickFirst(nonOutSrc, ['nonOutboundSettleableCount', 'pendingCount', 'nonOutboundPendingCount'], 0))
 
   const cardNonOutbound = {
     key: 'nonOutbound',
-    title: '非出库待结算佣金池',
+    title: '非出库待结算绩效池',
     primaryText: `¥${fmtMoney(nonOutboundAmount)}`,
     badgeText: `${fmtInt(nonOutboundCount)} 笔待结`,
     badgeType: nonOutboundCount > 0 ? 'primary' : 'info',
     footText: `涵盖园区租赁 / 云仓直签实收平台费 / 入仓签约奖可结算流水`,
-    question: '园区租赁、云仓直签平台费与入仓签约奖三类非出库佣金中，有多少已解冻待结算入池的金额与笔数？',
-    logicNote: '直接聚合 crm_promoter_commission JOIN crm_referral_order 中 source_type IN (1:园区租赁, 3:直签平台费, 4:入仓签约奖) 且 status = 2（已解冻可结算）、sign = 1、未关联提现单的正向待结流水。',
+    question: '园区租赁、云仓直签平台费与入仓签约奖三类非出库绩效中，有多少已解冻待结算入池的金额与笔数？',
+    logicNote: '直接聚合 crm_promoter_commission JOIN crm_referral_order 中 source_type IN (1:园区租赁, 3:直签平台费, 4:入仓签约奖) 且 status = 2（已解冻可结算）、sign = 1、未关联结算支取单的正向待结流水。',
     rows: [
       {
         key: 'nonout-settleable',
         label: '非出库已解冻待结算金额与笔数',
         value: `¥${fmtMoney(nonOutboundAmount)}（${fmtInt(nonOutboundCount)} 笔）`,
-        verdict: nonOutboundCount > 0 ? '可前往非出库结算视图一键入池' : '当前无积压待结非出库佣金',
+        verdict: nonOutboundCount > 0 ? '可前往非出库结算视图一键入池' : '当前无积压待结非出库绩效',
         evidence: {
           raw: JSON.stringify({
             nonOutboundSettleableAmount: nonOutboundAmount,
@@ -199,7 +199,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
           }),
           source: `数据表：crm_promoter_commission c JOIN crm_referral_order o (source_type IN 1,3,4 AND c.status = 2) · ${fetchedNote}`,
           formula: `非出库待结算池 = SUM(c.amount) WHERE source_type IN (1,3,4) AND status = 2 = ¥${fmtMoney(nonOutboundAmount)}（共 ${fmtInt(nonOutboundCount)} 笔）`,
-          linkLabel: '前往伙伴佣金结算（非出库专页）',
+          linkLabel: '前往伙伴绩效结算（非出库专页）',
           to: { path: '/crm/marketing/commission', query: { view: 'nonOutbound' } }
         }
       },
@@ -207,7 +207,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         key: 'nonout-contracts',
         label: '关联服务合同与直签平台费收款',
         value: '按实收解冻计佣',
-        verdict: '直签合同仅按实收平台费计佣，不重复计出库佣金',
+        verdict: '直签合同仅按实收平台费计佣，不重复计出库绩效',
         evidence: {
           raw: JSON.stringify({ sourceTypes: [1, 3, 4], labels: ['园区租赁', '云仓直签平台费', '入仓签约奖'] }),
           source: `数据表：crm_service_contract + crm_direct_sign_payment + biz_contract · ${fetchedNote}`,
@@ -274,9 +274,9 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
       },
       {
         key: 'lock-public-sea',
-        label: '🌊 内部专属公海（免 70% 外部团队佣金）协同沉淀',
+        label: '🌊 内部专属公海（免 70% 外部团队绩效）协同沉淀',
         value: `活跃池 ${fmtInt(publicSeaActiveTotal)} 户 · 在跟 ${fmtInt(publicSeaClaimedCount)} 户 · 已签约 ${fmtInt(publicSeaSignedCount)} 户`,
-        verdict: publicSeaSignedCount > 0 ? '内部直营公海已跑通 0 外部佣金成单闭环' : '公海池持续供给直营招商与严选云仓',
+        verdict: publicSeaSignedCount > 0 ? '内部直营公海已跑通 0 外部绩效成单闭环' : '公海池持续供给直营招商与严选云仓',
         evidence: {
           raw: JSON.stringify({ publicSeaActiveTotal, publicSeaClaimedCount, publicSeaSignedCount }),
           source: `数据表：crm_public_sea_meta JOIN crm_customer (deleted=0, referrer_id IS NULL) · ${fetchedNote}`,

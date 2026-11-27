@@ -1,7 +1,7 @@
 <template><view class="page-wrap">
   <view v-if="error" class="card"><text class="error">{{ error }}</text><button @click="load(true)">重新加载</button></view>
   <view v-if="loading && !rows.length" class="card muted">正在加载消息…</view>
-  <view v-else-if="!rows.length" class="card muted">暂无消息，客户归属和佣金变化将在这里通知您。</view>
+  <view v-else-if="!rows.length" class="card muted">暂无消息，客户归属和绩效变化将在这里通知您。</view>
   <view v-for="n in rows" :key="n.id" class="card" @click="read(n)">
     <view class="row"><text class="title">{{ n.title }}</text><text v-if="!n.readFlag" class="tag">未读</text></view>
     <view class="content">{{ n.content }}</view><view class="muted">{{ (n.sendTime || n.createTime || '').slice(0,16) }}</view>

@@ -1,13 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import {
   validateMaskedInquiryDraft,
   buildLocalMaskedPreview,
   evaluateLbsCheckin,
-  buildMobileKpiDrilldown
+  buildMobileKpiDrilldown,
+  validateManagerCoVisitConfirm,
+  validateP4MobilePlanChange
 } from '../src/utils/v3-workbench.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -53,18 +55,34 @@ test('3. LBS 500m 电子围栏打卡：500m内计入过程分，超500m或无门
   assert.equal(overFence.validForKpi, false)
 })
 
-test('4. 多角色过程分下钻与新增小程序源码零涉传敏感词校验', () => {
-  for (const role of ['DIRECT_D', 'EXT_P', 'WH_P0']) {
+test('4. 多角色过程分下钻（含直营经理M）、陪访GPS双计、P4年改2次锁与全量小程序零涉传词CI守卫', () => {
+  for (const role of ['DIRECT_D', 'DIRECT_M', 'EXT_P', 'WH_P0']) {
     const spec = buildMobileKpiDrilldown(role)
     assert.ok(spec.title)
     assert.ok(spec.l3Rows.length >= 2)
   }
 
+  assert.equal(validateManagerCoVisitConfirm(80).ok, true)
+  assert.equal(validateManagerCoVisitConfirm(620).ok, false)
+  assert.equal(validateP4MobilePlanChange(2, false, '').ok, false)
+  assert.equal(validateP4MobilePlanChange(1, true, '').ok, false)
+  assert.equal(validateP4MobilePlanChange(1, true, 'P2接手售后调增').ok, true)
+
   const banned = ['分销', '合伙人', '我的下级', '下线', '推客', '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭']
-  const vueSrc = readFileSync(join(root, 'src/pages/v3-workbench/index.vue'), 'utf8')
-  const utilSrc = readFileSync(join(root, 'src/utils/v3-workbench.mjs'), 'utf8')
-  for (const word of banned) {
-    assert.ok(!vueSrc.includes(word), `v3-workbench/index.vue 不得含禁用词: ${word}`)
-    assert.ok(!utilSrc.includes(word), `v3-workbench.mjs 不得含禁用词: ${word}`)
+  function walkSrc(dir, out = []) {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) walkSrc(full, out)
+      else if (/\.(vue|mjs|js|json)$/.test(name)) out.push(full)
+    }
+    return out
+  }
+  const allMiniappFiles = walkSrc(join(root, 'src'))
+  assert.ok(allMiniappFiles.length >= 50, '应扫描全部小程序页面、工具与pages.json')
+  for (const file of allMiniappFiles) {
+    const content = readFileSync(file, 'utf8')
+    for (const word of banned) {
+      assert.ok(!content.includes(word), `${file} 不得含附件七禁用词: ${word}`)
+    }
   }
 })

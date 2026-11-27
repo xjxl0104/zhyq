@@ -123,7 +123,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         evidence: {
           rawTable: `EXPIRE_RETURN=${expireReturn}, PARK_CRM_OR_MANUAL=${parkCrm}`,
           sourceNote: `LockExpireJob 自动回流与运营录入 · 统计时间 ${fetchedAt}`,
-          formula: `内部回流合计 = ${expireReturn} + ${parkCrm} = ${expireReturn + parkCrm} 户（成单 0 外部团队佣金）`,
+          formula: `内部回流合计 = ${expireReturn} + ${parkCrm} = ${expireReturn + parkCrm} 户（成单 0 外部团队绩效）`,
           actionLabel: '筛选查看「伙伴超期回流」客户',
           filterSource: 'EXPIRE_RETURN',
           aiNote: '规则直算 · 零模型调用'

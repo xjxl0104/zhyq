@@ -24,7 +24,7 @@ beforeEach(()=>{
 })
 afterEach(()=>{wrappers.splice(0).forEach(w=>w.unmount())})
 
-describe('提现账户加载与当前付款单绑定',()=>{
+describe('结算支取账户加载与当前付款单绑定',()=>{
   it('先打开 A 后打开 B，迟到的 A 账户不能覆盖 B，提交仅使用 B',async()=>{
     const a=pending(),b=pending();mktWithdrawalApi.payAccount.mockImplementation(id=>id===1?a.promise:b.promise)
     const w=mount(Withdrawal);await flushPromises()

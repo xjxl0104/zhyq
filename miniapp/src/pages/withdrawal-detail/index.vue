@@ -1,7 +1,7 @@
 <template>
   <view class="page-wrap withdrawal-detail">
     <view v-if="error" class="card error">{{ error }}<button class="btn ghost" :disabled="loading || submitting" @click="load">重新加载</button></view>
-    <view v-if="loading && !detail" class="card muted">正在读取提现详情…</view>
+    <view v-if="loading && !detail" class="card muted">正在读取结算支取详情…</view>
     <template v-if="detail">
       <view class="card">
         <view class="row heading"><text class="title">{{ detail.withdrawalNo }}</text><text class="tag">{{ withdrawalStage(detail) }}</text></view>
@@ -25,13 +25,13 @@
       <view class="card">
         <view class="title">审批进度</view>
         <view v-if="detail.approval" class="current-step">
-          <view>{{ detail.approval.nodeName || '提现审批' }}</view>
+          <view>{{ detail.approval.nodeName || '结算支取审批' }}</view>
           <view class="muted">审批人：{{ detail.approval.assigneeName || '待系统确认' }} · {{ approvalHistoryStatus(detail.approval.status) }}</view>
         </view>
         <view v-else class="muted intro">{{ Number(detail.status) === 1 ? '审批信息暂未同步，请刷新后查看。' : '本笔申请已结束审批。' }}</view>
-        <view class="timeline-item"><view>提交提现申请</view><view class="muted">{{ withdrawalTime(detail.createTime) }}</view></view>
+        <view class="timeline-item"><view>提交结算支取申请</view><view class="muted">{{ withdrawalTime(detail.createTime) }}</view></view>
         <view v-for="(item, index) in detail.history || []" :key="`${item.nodeName}-${index}`" class="timeline-item">
-          <view>{{ item.nodeName || '提现审批' }} · {{ approvalHistoryStatus(item.status) }}</view>
+          <view>{{ item.nodeName || '结算支取审批' }} · {{ approvalHistoryStatus(item.status) }}</view>
           <view class="muted">{{ item.assigneeName || '审批人未记录' }}{{ item.actTime ? ` · ${withdrawalTime(item.actTime)}` : '' }}</view>
           <view v-if="item.opinion" class="opinion">审批意见：{{ item.opinion }}</view>
         </view>
@@ -41,7 +41,7 @@
       </view>
       <view v-if="approvalMode && (canApprove || canReject)" class="card">
         <view class="title">处理申请</view>
-        <view class="muted intro">请核对上述伙伴和收款资料。通过后进入待打款，驳回后金额退回伙伴可提现余额。</view>
+        <view class="muted intro">请核对上述伙伴和收款资料。通过后进入待打款，驳回后金额退回伙伴可支取余额。</view>
         <textarea class="input reason" v-model="opinion" maxlength="500" :disabled="submitting" placeholder="请填写审批意见（必填，最多 500 字）" aria-label="审批意见" />
         <view v-if="actionError" class="error intro">{{ actionError }}</view>
         <view class="actions">
@@ -73,10 +73,10 @@ async function load() {
   const request = ++requestId
   loading.value = true; error.value = ''; actionError.value = ''; detail.value = null
   try {
-    if (!id) throw new Error('提现单编号无效，请返回列表重新打开')
+    if (!id) throw new Error('结算支取单编号无效，请返回列表重新打开')
     const result = await (approvalMode.value ? withdrawalApprovalApi.detail(id) : bizApi.withdrawal(id))
     if (request === requestId) detail.value = result
-  } catch (e) { if (request === requestId) error.value = e.message || '提现详情读取失败，请重试' }
+  } catch (e) { if (request === requestId) error.value = e.message || '结算支取详情读取失败，请重试' }
   finally { if (request === requestId) loading.value = false }
 }
 function confirmDecision(approved, record) {

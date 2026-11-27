@@ -96,18 +96,18 @@ describe('营销看板 4 张经营分析结论卡与 L1→L2→L3 三层下钻',
     expect(w.vm.analysisCards[2].primaryText).toBe('¥3,800.50')
     expect(w.vm.analysisCards[3].primaryText).toBe('20.0%')
 
-    // 打开第 3 张「非出库待结算佣金池」下钻抽屉
+    // 打开第 3 张「非出库待结算绩效池」下钻抽屉
     w.vm.openDrilldown('nonOutbound')
     await flushPromises()
     expect(w.vm.drilldown.visible).toBe(true)
-    expect(w.vm.activeSpec.title).toBe('非出库待结算佣金池')
+    expect(w.vm.activeSpec.title).toBe('非出库待结算绩效池')
     // 默认首条判据已展开 L3 物证
     const firstRowKey = w.vm.activeSpec.rows[0].key
     expect(w.vm.expandedRowKeys).toContain(firstRowKey)
     expect(w.text()).toContain('① 原始接口返回数值')
     expect(w.text()).toContain('nonOutboundSettleableAmount')
 
-    // 点击站内台账直达按钮关闭抽屉并路由跳转至非出库佣金视图
+    // 点击站内台账直达按钮关闭抽屉并路由跳转至非出库绩效视图
     w.vm.goLedger(w.vm.activeSpec.rows[0].evidence.to)
     expect(w.vm.drilldown.visible).toBe(false)
     expect(pushMock).toHaveBeenCalledWith({ path: '/crm/marketing/commission', query: { view: 'nonOutbound' } })

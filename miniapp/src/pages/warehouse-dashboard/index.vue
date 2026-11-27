@@ -22,7 +22,7 @@
         <view class="wh-item"><view class="wh-note">今日出库</view><view class="wh-title">{{ stats.todayOrders ?? '—' }}</view></view>
         <view class="wh-item"><view class="wh-note">本月出库</view><view class="wh-title">{{ stats.monthOrders ?? '—' }}</view></view>
       </view>
-      <view class="wh-note">{{ ['yunshan', 'manual'].includes(stats.orderMode) ? '发货量每日由云山同步，佣金按发货票数计算。' : 'ERP 状态：' + (ERP[stats.erpStatus] || '待确认') }}</view>
+      <view class="wh-note">{{ ['yunshan', 'manual'].includes(stats.orderMode) ? '发货量每日由云山同步，绩效按发货票数计算。' : 'ERP 状态：' + (ERP[stats.erpStatus] || '待确认') }}</view>
     </view>
     <view class="card">
       <view class="wh-item-title">业务办理</view>
@@ -55,7 +55,7 @@ const loading = ref(false)
 const error = ref('')
 const ERP = { 0: '未接入', 1: '沙箱联调', 2: '正式联通', 3: '连接中断' }
 const entries = [
-  { page: 'warehouse-sea', title: '公海热单认领', note: '限时认领园区自营高意向货主（免70%外部佣金，日限5户）' },
+  { page: 'warehouse-sea', title: '公海热单认领', note: '限时认领园区自营高意向货主（免70%外部绩效，日限5户）' },
   { page: 'warehouse-rate-card', title: '报价体系', note: '维护全国配送、仓内操作和增值服务价格' },
   { page: 'warehouse-staff', title: '业务员管理', note: '维护业务员姓名、手机号及账号启停' },
   { page: 'warehouse-profile', title: '个人信息', note: '补充云仓名称、联系人和联系电话' },

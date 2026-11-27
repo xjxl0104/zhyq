@@ -74,6 +74,11 @@ public class MktCommissionService {
     private final ApplicationEventPublisher eventPublisher;
     private final com.zhyq.park.marketing.mapper.MktWithdrawalMapper withdrawalMapper;
 
+    /** V3.0 双池日结台账联动服务（可选注入保持既有构造器单测兼容；生产态自动装配落库 V3 双池台账）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3DailyAccrualService;
+
     /** 计佣事件的输入。poolFactor:租赁 = 佣金月数;入仓/直签 = 总比例%。 */
     public record CommissionEvent(int sourceType, String sourceNo, Long sourceId, Long customerId,
                                   Long sellerPromoterId, String grade, BigDecimal poolFactor,
@@ -169,6 +174,18 @@ public class MktCommissionService {
         }
         auditService.log("commission.create", "referral_order", order.getId(),
                 "生成 " + count + " 行佣金,池 " + ev.poolAmount());
+        if (v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
+            try {
+                java.time.LocalDate bizDay = ev.eventTime() != null ? ev.eventTime().toLocalDate() : java.time.LocalDate.now();
+                v3DailyAccrualService.accrueContractDailyShipments(
+                        ev.sourceId(), bizDay,
+                        List.of(new com.zhyq.park.marketing.v3.MktV3DailyAccrualService.WarehouseDailyShipments(
+                                ev.warehouseId(), orderCount, 0, 0, false)),
+                        true);
+            } catch (Exception ex) {
+                log.debug("[mkt-v3] 同步写入 V3 双池台账跳过(未激活 V3 扩展或已锁单): {}", ex.getMessage());
+            }
+        }
         return order;
     }
 

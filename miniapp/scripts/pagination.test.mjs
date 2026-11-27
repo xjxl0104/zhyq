@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPager } from '../src/utils/pagination.mjs'
 const pending=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
-test('客户、佣金与提现可翻过原 100 条上限并在末页停止',async()=>{
+test('客户、绩效与结算支取可翻过原 100 条上限并在末页停止',async()=>{
   for(const kind of ['customers','commissions','withdrawals']){
     const calls=[],state={};const pager=createPager(async({pageNo,pageSize})=>{calls.push(pageNo);return {total:105,records:Array.from({length:Math.min(pageSize,105-(pageNo-1)*pageSize)},(_,i)=>({id:(pageNo-1)*pageSize+i+1,kind}))}},state)
     await pager.load();for(let i=0;i<6;i++)await pager.load(false)

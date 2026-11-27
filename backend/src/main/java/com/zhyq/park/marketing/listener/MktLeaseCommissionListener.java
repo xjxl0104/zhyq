@@ -57,8 +57,17 @@ public class MktLeaseCommissionListener {
     private final BizSettings bizSettings;
     private final com.zhyq.park.marketing.mapper.MktServiceContractMapper serviceContracts;
 
+    /** V3.0 第一、二章物理隔离守卫：开启后自有厂房物业租赁与全国云仓供应链绩效池 100% 物理隔离。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
+    @lombok.Setter
+    private boolean strictCloudIsolation;
+
     @EventListener
     public void onContractApproved(DomainEvent.ContractApproved e) {
+        if (strictCloudIsolation) {
+            log.info("[mkt-v3] 严格云仓物理隔离已开启,自有物业租赁合同 {} 不进入全国云仓绩效资金池", e.contractId());
+            return;
+        }
         createLeaseCommission(e.contractId(), e.projectId());
     }
 

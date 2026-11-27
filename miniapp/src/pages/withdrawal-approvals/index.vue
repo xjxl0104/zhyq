@@ -1,8 +1,8 @@
 <template>
   <view class="page-wrap approvals-page">
     <view class="card">
-      <view class="title">提现审批</view>
-      <view v-if="access.canApproveWithdrawals === true" class="muted intro">{{ access.approverName }}，请核对伙伴、提现金额和申请时收款账户后处理。</view>
+      <view class="title">结算支取审批</view>
+      <view v-if="access.canApproveWithdrawals === true" class="muted intro">{{ access.approverName }}，请核对伙伴、结算支取金额和申请时收款账户后处理。</view>
       <view v-else-if="checking" class="muted intro">正在核对审批权限…</view>
       <view v-if="error" class="error intro">{{ error }}<button class="btn ghost" :disabled="checking" @click="load">重新加载</button></view>
       <view v-if="access.canApproveWithdrawals === true" class="tabs">
@@ -12,8 +12,8 @@
     </view>
     <template v-if="access.canApproveWithdrawals === true">
       <view v-if="state.error" class="card error">{{ state.error }}<button class="btn ghost" :disabled="state.loading" @click="pager.retry()">重试</button></view>
-      <view v-if="state.loading && !state.records.length" class="card muted">正在读取提现申请…</view>
-      <view v-else-if="state.loaded && !state.records.length && !state.error" class="card muted">{{ tab === 'pending' ? '暂无待您审批的提现申请。' : '暂无提现申请。' }}</view>
+      <view v-if="state.loading && !state.records.length" class="card muted">正在读取结算支取申请…</view>
+      <view v-else-if="state.loaded && !state.records.length && !state.error" class="card muted">{{ tab === 'pending' ? '暂无待您审批的结算支取申请。' : '暂无结算支取申请。' }}</view>
       <view v-for="item in state.records" :key="item.id" class="card application">
         <view class="row identity"><text class="title">{{ item.promoterName || '姓名未记录' }}</text><text class="tag">{{ withdrawalStage(item) }}</text></view>
         <view class="muted">伙伴编号 {{ item.promoterId }} · {{ item.promoterPhone || '手机号未记录' }}</view>
@@ -48,7 +48,7 @@ async function load() {
   try {
     const capability = await withdrawalApprovalApi.capability()
     if (request !== requestId) return
-    if (capability?.canApproveWithdrawals !== true) throw new Error('当前账号没有提现审批权限')
+    if (capability?.canApproveWithdrawals !== true) throw new Error('当前账号没有结算支取审批权限')
     access.value = capability
     await pager.load(true, { status: tab.value === 'pending' ? 1 : undefined })
   } catch (e) { if (request === requestId) error.value = e.message || '审批权限读取失败，请重试' }

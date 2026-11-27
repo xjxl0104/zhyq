@@ -179,7 +179,7 @@ async function recordDirect(){
   if(!c||!/^\d+(\.\d{1,2})?$/.test(direct.amount)||Number(direct.amount)<=0||!direct.paymentNo.trim()||!direct.files.length)return ElMessage.warning('请选择合同，填写正数金额、流水号并上传凭证')
   if(direct.period?.length!==2||direct.period[0]<c.startDate||direct.period[1]>c.endDate||direct.period[1]<direct.period[0])return ElMessage.warning('请选择合同期限内的费用所属期')
   saving.value=true
-  try{await mktSettlementApi.directPayment({contractId:c.id,warehouseId:c.warehouseId,paymentNo:direct.paymentNo.trim(),amount:direct.amount,payProof:`file:${direct.files[0].id}`,periodStart:direct.period[0],periodEnd:direct.period[1]});direct.visible=false;ElMessage.success('平台费已登记，佣金已生成')}finally{saving.value=false}
+  try{await mktSettlementApi.directPayment({contractId:c.id,warehouseId:c.warehouseId,paymentNo:direct.paymentNo.trim(),amount:direct.amount,payProof:`file:${direct.files[0].id}`,periodStart:direct.period[0],periodEnd:direct.period[1]});direct.visible=false;ElMessage.success('平台费已登记，绩效已生成')}finally{saving.value=false}
 }
 // 票数对账:ERP(云山)发货票数 vs 系统计佣订单数,按状态分解,差异数可见可解释
 const reconcile=reactive({visible:false,warehouseId:null,month:'',loading:false,result:null})

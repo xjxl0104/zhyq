@@ -33,6 +33,84 @@ public class MktCustomerProgressService {
         record(requireLocked(customerId), percentage, summary, stage, "system");
     }
 
+    /**
+     * V3.0 第六章图 6-1：商机 0% → 20% → 40% → 60% → 75% → 85% → 100% 七阶脱敏派仓状态机。
+     * 包含 S/A 级云仓准入校验（拦截 B/C 冻结仓）与 P_deal &lt; P_std 时强制 75% 云仓负责人让利审批分支。
+     */
+    public record V3StageAdvanceResult(
+            Long customerId,
+            int resolvedPercentage,
+            String stageCode,
+            boolean maskedForWarehouse,
+            String publicSummary
+    ) {}
+
+    @Transactional
+    public V3StageAdvanceResult advanceV3SevenStage(
+            Long customerId,
+            int targetPct,
+            String warehouseTierGrade,
+            BigDecimal stdPrice,
+            BigDecimal dealPrice,
+            Boolean whOwnerDiscountApproved
+    ) {
+        Customer customer = requireLocked(customerId);
+        return switch (targetPct) {
+            case 0 -> {
+                String msg = "0% 源头建档锁客（信用代码+手机号双唯一防撞，直锁90天）";
+                record(customer, 0, msg, "v3_0_filed", "system");
+                yield new V3StageAdvanceResult(customerId, 0, "v3_0_filed", true, msg);
+            }
+            case 20 -> {
+                if ("B".equalsIgnoreCase(warehouseTierGrade) || "C".equalsIgnoreCase(warehouseTierGrade)) {
+                    throw new BizException("20% 选仓拦截：B级整改冻结仓与C级熔断仓严禁派入新商机，请选择S/A级云仓");
+                }
+                String msg = "20% 匹配全国S/A级高分合规云仓池完成";
+                record(customer, 20, msg, "v3_20_sa_matched", "system");
+                yield new V3StageAdvanceResult(customerId, 20, "v3_20_sa_matched", true, msg);
+            }
+            case 40 -> {
+                String msg = "40% 已向目标云仓P0发送《加密脱敏询价单》（主签前屏蔽客户实名与电话）";
+                record(customer, 40, msg, "v3_40_masked_inquiry", "system");
+                yield new V3StageAdvanceResult(customerId, 40, "v3_40_masked_inquiry", true, msg);
+            }
+            case 60 -> {
+                String msg = "60% 驻仓P0已完成2h内响应核价，生成一次性水印电子带看码";
+                record(customer, 60, msg, "v3_60_p0_quoted", "system");
+                yield new V3StageAdvanceResult(customerId, 60, "v3_60_p0_quoted", true, msg);
+            }
+            case 75, 85 -> {
+                boolean isDiscount = stdPrice != null && dealPrice != null && dealPrice.compareTo(stdPrice) < 0;
+                if (isDiscount) {
+                    if (Boolean.FALSE.equals(whOwnerDiscountApproved)) {
+                        String rollbackMsg = "75% 云仓负责人驳回低价让利申请，自动退回 20% 节点重新匹配其他S/A级云仓";
+                        record(customer, 20, rollbackMsg, "v3_20_reselect_wh", "system");
+                        yield new V3StageAdvanceResult(customerId, 20, "v3_20_reselect_wh", true, rollbackMsg);
+                    }
+                    if (!Boolean.TRUE.equals(whOwnerDiscountApproved)) {
+                        String waitMsg = "75% 成交价低于标准价卡(P_deal < P_std)，待云仓负责人线上批准承担让利差价";
+                        record(customer, 75, waitMsg, "v3_75_wh_discount_audit", "system");
+                        yield new V3StageAdvanceResult(customerId, 75, "v3_75_wh_discount_audit", true, waitMsg);
+                    }
+                }
+                if (targetPct == 75) {
+                    String pass75 = "75% 价格与毛利红线核验通过，进入平台主合同拟定";
+                    record(customer, 75, pass75, "v3_75_price_verified", "system");
+                    yield new V3StageAdvanceResult(customerId, 75, "v3_75_price_verified", true, pass75);
+                }
+                String msg85 = "85% 平台主签《仓配服务主合同》并发起履约押金收款";
+                record(customer, 85, msg85, "v3_85_master_signing", "system");
+                yield new V3StageAdvanceResult(customerId, 85, "v3_85_master_signing", true, msg85);
+            }
+            case 100 -> {
+                String msg100 = "100% 主合同生效且押金实收，正式向履约云仓解密客户信息并建ERP映射";
+                record(customer, 100, msg100, "v3_100_signed_unmasked", "system");
+                yield new V3StageAdvanceResult(customerId, 100, "v3_100_signed_unmasked", false, msg100);
+            }
+            default -> throw new BizException("非法的 V3 七阶商机状态节点: " + targetPct);
+        };
+    }
+
     @Transactional
     public void publish(Long customerId, String summary, Integer percentage, String source) {
         Customer customer = requireLocked(customerId);

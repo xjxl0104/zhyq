@@ -39,8 +39,8 @@
           </template>
         </el-table-column>
       </el-table>
-      <p class="hint">云仓按单佣金由 P4 在小程序按客户 / 品牌自定义（上限最多 8 人），可在「计佣订单 › 佣金分配」或「客户管理 › 按单佣金」查看。此处管理全局业务规则参数，已生成流水与锁定记录不受影响。</p>
-      <p class="hint">提现窗口与自动提现说明：<code>withdraw_window_start_day = 0</code> 表示全月随时可申请提现；<code>auto_withdraw_day = 0</code> 表示关闭每月自动提现。</p>
+      <p class="hint">云仓按单绩效由 P4 在小程序按客户 / 品牌自定义（上限最多 8 人），可在「计佣订单 › 绩效分配」或「客户管理 › 按单绩效」查看。此处管理全局业务规则参数，已生成流水与锁定记录不受影响。</p>
+      <p class="hint">结算支取窗口与自动结算支取说明：<code>withdraw_window_start_day = 0</code> 表示全月随时可申请结算支取；<code>auto_withdraw_day = 0</code> 表示关闭每月自动结算支取。</p>
       <p class="hint">推荐客户直接锁定三个自然月，签约成交后归属长期有效；到期未签约释放回公海。</p>
       <p class="hint">外部数据接口（高德、企查查、广告回调等）的密钥请在「🔌 外部数据连接器中心」页签填写，统一加密保存。</p>
     </div>
@@ -66,27 +66,27 @@ import Grade from './Grade.vue'
 
 const SETTING_META = {
   withdraw_window_start_day: {
-    label: '提现申请开放起始日',
+    label: '结算支取申请开放起始日',
     hint: '0 = 全月随时可申请；1–28 = 每月固定开放起始日'
   },
   withdraw_window_end_day: {
-    label: '提现申请开放截止日',
+    label: '结算支取申请开放截止日',
     hint: '填写 1–31；当起始日设为 0（全月开放）时自动忽略截止日'
   },
   auto_withdraw_day: {
-    label: '每月自动提现日',
-    hint: '填写 0–28：0 = 关闭自动提现；1–28 = 当日 10:00 自动为可提现余额发起申请'
+    label: '每月自动结算支取日',
+    hint: '填写 0–28：0 = 关闭自动结算支取；1–28 = 当日 10:00 自动为可支取余额发起申请'
   },
   platform_retain_rate: {
     label: '平台保底留存比例',
-    hint: '填写 0～0.50 小数（如 0.05 代表固定留存总佣金的 5%，伙伴链路可分配上限 95%）'
+    hint: '填写 0～0.50 小数（如 0.05 代表固定留存总绩效的 5%，伙伴链路可分配上限 95%）'
   },
   withdraw_arrival_time: {
-    label: '提现处理与到账时效说明',
-    hint: '展示在小程序提现页的运营承诺说明（最多 200 字）'
+    label: '结算支取处理与到账时效说明',
+    hint: '展示在小程序结算支取页的运营承诺说明（最多 200 字）'
   },
   freeze_days: {
-    label: '佣金解冻观察期（天）',
+    label: '绩效解冻观察期（天）',
     hint: '出库/收款确认后冻结满该天数进入「可结算」状态（默认 7 天）'
   },
   clawback_days: {
@@ -95,7 +95,7 @@ const SETTING_META = {
   },
   lease_clawback_days: {
     label: '园区租赁退租扣回期（天）',
-    hint: '租赁合同提前退租触发佣金扣回的观察期天数'
+    hint: '租赁合同提前退租触发绩效扣回的观察期天数'
   },
   daily_referral_cap: {
     label: '单人每日报备客户上限',
@@ -139,19 +139,19 @@ const SETTING_META = {
   },
   old_channel_exclusive: {
     label: '传统中介渠道互斥开关',
-    hint: '1 = 已走传统招商中介渠道的客户不再叠加全民营销佣金；0 = 不互斥'
+    hint: '1 = 已走传统招商中介渠道的客户不再叠加全民营销绩效；0 = 不互斥'
   },
   override_enabled: {
     label: '团队级差管理津贴开关',
     hint: '1 = 启用上级管理分成能力；0 = 关闭'
   },
   tax_mode: {
-    label: '默认提现税务模式',
+    label: '默认结算支取税务模式',
     hint: '1 = 个税代扣；2 = 灵活用工代征'
   },
   tax_rate: {
-    label: '提现综合税率',
-    hint: '计算提现税额与税后实付金额的税率参数'
+    label: '结算支取综合税率',
+    hint: '计算结算支取税额与税后实付金额的税率参数'
   }
 }
 

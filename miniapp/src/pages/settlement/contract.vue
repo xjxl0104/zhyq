@@ -7,14 +7,14 @@
         <view class="title">{{ contract.customerName || '未命名客户' }}</view>
         <view class="caption">{{ contract.contractNo || '合同 #' + contract.contractId }} · {{ contract.monthCount }} 个月 · {{ contract.tickets }} 票</view>
         <view class="total-row">
-          <view class="total-item"><view class="caption">佣金合计</view><view class="total-num">{{ money(contract.total) }}</view></view>
+          <view class="total-item"><view class="caption">绩效合计</view><view class="total-num">{{ money(contract.total) }}</view></view>
           <view class="total-item"><view class="caption">已结算</view><view class="total-num ok">{{ money(contract.settled) }}</view></view>
           <view class="total-item"><view class="caption">待结算</view><view class="total-num blue">{{ money(contract.settleable) }}</view></view>
           <view class="total-item"><view class="caption">冻结中</view><view class="total-num gold">{{ money(contract.frozen) }}</view></view>
         </view>
       </view>
 
-      <view class="section-head"><text class="section-title">每月佣金</text><text class="caption">元</text></view>
+      <view class="section-head"><text class="section-title">每月绩效</text><text class="caption">元</text></view>
       <view class="card">
         <scroll-view scroll-x class="chart-scroll" :show-scrollbar="false">
           <view class="chart">
@@ -37,14 +37,14 @@
         <view class="month-head"><view class="month-name">{{ m.month }}</view><text :class="['tag', stateOf(m).tone]">{{ stateOf(m).text }}</text></view>
         <view class="month-grid">
           <view><view class="caption">发货票数</view><view>{{ m.tickets }}</view></view>
-          <view><view class="caption">佣金</view><view>{{ money(m.total) }}</view></view>
+          <view><view class="caption">绩效</view><view>{{ money(m.total) }}</view></view>
           <view><view class="caption">已结算</view><view>{{ money(m.settled) }}</view></view>
           <view><view class="caption">待结算 / 冻结</view><view>{{ money(m.settleable) }} / {{ money(m.frozen) }}</view></view>
         </view>
       </view>
-      <view class="caption foot-note">已结束月份的已解冻佣金每天 02:00 自动结算，结算后计入可提现余额。</view>
+      <view class="caption foot-note">已结束月份的已解冻绩效每天 02:00 自动结算，结算后计入可支取余额。</view>
     </template>
-    <view v-else-if="!loading && !error" class="card muted">没有找到这个合同的佣金记录。</view>
+    <view v-else-if="!loading && !error" class="card muted">没有找到这个合同的绩效记录。</view>
   </view>
 </template>
 

@@ -3,7 +3,7 @@
     <header class="dash-head">
       <div>
         <h1 class="dash-title">全民营销看板</h1>
-        <p class="dash-sub">{{ rangeLabel }}的推荐转化、出库、双轨对账与佣金概况</p>
+        <p class="dash-sub">{{ rangeLabel }}的推荐转化、出库、双轨对账与绩效概况</p>
       </div>
       <el-radio-group v-model="range" @change="load" aria-label="时间范围">
         <el-radio-button value="7d">近 7 天</el-radio-button>
@@ -17,7 +17,7 @@
         <div class="kpi-label">服务费收入</div>
         <div class="kpi-value"><span class="kpi-unit">¥</span>{{ money(summary.serviceFee) }}</div>
         <div class="kpi-foot">
-          <span>佣金支出 ¥{{ money(summary.commissionPaid) }}</span>
+          <span>绩效支出 ¥{{ money(summary.commissionPaid) }}</span>
           <span v-if="commissionRate != null" class="kpi-chip">占收入 {{ commissionRate }}%</span>
         </div>
       </div>
@@ -31,7 +31,7 @@
 
     <section class="sea-collab-strip" aria-label="内部专属公海直营概览" data-testid="dash-public-sea-strip">
       <div class="sea-collab-left">
-        <span class="sea-collab-badge">内部直营 0 外部佣金</span>
+        <span class="sea-collab-badge">内部直营 0 外部绩效</span>
         <span class="sea-collab-title">广东主战区 · 专属公海池协同转化</span>
       </div>
       <div class="sea-collab-metrics">
@@ -87,7 +87,7 @@
           <h2 class="panel-title">出库与收支趋势</h2>
           <span class="panel-note">柱：出库单量（单）　线：金额（元）</span>
         </div>
-        <div ref="trendEl" class="chart" role="img" aria-label="出库单量、服务费收入与佣金支出趋势图" />
+        <div ref="trendEl" class="chart" role="img" aria-label="出库单量、服务费收入与绩效支出趋势图" />
       </div>
     </section>
 
@@ -95,9 +95,9 @@
       <summary>指标口径</summary>
       <ul>
         <li><b>服务费收入</b>：园区按合同单价表算出的服务费合计。</li>
-        <li><b>佣金支出</b>：含负向扣回。</li>
-        <li><b>园区毛利</b>：服务费收入 + 直签实收平台费 − 应付云仓 − 佣金支出。</li>
-        <li><b>活跃伙伴</b>：近 30 天有推荐或有佣金入账。</li>
+        <li><b>绩效支出</b>：含负向扣回。</li>
+        <li><b>园区毛利</b>：服务费收入 + 直签实收平台费 − 应付云仓 − 绩效支出。</li>
+        <li><b>活跃伙伴</b>：近 30 天有推荐或有绩效入账。</li>
       </ul>
       <p>依据 PARK-MKT-001 §6.3 · 四张分析结论卡支持 L1→L2→L3 全链路物证追溯。</p>
     </details>
@@ -204,7 +204,7 @@ const cards = [
   { key: 'outboundOrders', label: '出库单量', unit: '单', hint: '计佣订单', to: '/crm/marketing/order' },
   { key: 'referrals', label: '推荐客户', unit: '家', hint: '客户管理', to: '/crm/marketing/customer' },
   { key: 'activePromoters', label: '活跃伙伴', unit: '人', hint: '伙伴管理', to: '/crm/marketing/promoter' },
-  { key: 'pendingWithdrawals', label: '待审提现', unit: '笔', hint: '暂无待审', to: '/crm/marketing/withdrawal', alert: true }
+  { key: 'pendingWithdrawals', label: '待审结算支取', unit: '笔', hint: '暂无待审', to: '/crm/marketing/withdrawal', alert: true }
 ]
 const fmt = (v) => (v == null ? '-' : typeof v === 'number' ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : v)
 const money = (v) => (typeof v === 'number' ? v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-')
@@ -267,7 +267,7 @@ function trendOption(t) {
     series: [
       { name: '出库单量', type: 'bar', barMaxWidth: 14, data: t.map(x => x.orders), itemStyle: { color: BRAND_SOFT, borderRadius: [3, 3, 0, 0] } },
       line('服务费收入', BRAND, 'serviceFee', false),
-      line('佣金支出', NEUTRAL_LINE, 'commission', true)
+      line('绩效支出', NEUTRAL_LINE, 'commission', true)
     ]
   }
 }

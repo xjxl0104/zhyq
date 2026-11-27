@@ -18,7 +18,7 @@
           <template #default="{ row }"><el-input-number v-model="row.lockCap" :min="0" :max="2147483647" :step="1" :precision="0" :aria-label="`${row.code} 锁定客户上限`" size="small" controls-position="right" /></template>
         </el-table-column>
       </el-table>
-      <p class="hint">自动晋升与降级已停用。P4 可在小程序中手动设置邀请体系内成员的 P1–P4 角色称号；设为 P4 将授予对应客户的定价权。实际每单金额在「客户管理 › 按单佣金」查看。</p>
+      <p class="hint">自动晋升与降级已停用。P4 可在小程序中手动设置邀请体系内成员的 P1–P4 角色称号；设为 P4 将授予对应客户的定价权。实际每单金额在「客户管理 › 按单绩效」查看。</p>
     </div>
   </div>
 </template>

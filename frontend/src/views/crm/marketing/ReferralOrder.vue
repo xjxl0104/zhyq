@@ -5,7 +5,7 @@
       show-icon
       :closable="false"
       class="mb"
-      title="计佣双轨口径：园区签合同按出库单 / 云山每日发货票数计佣并纳入园区服务费账单；云仓直签合同仅按实收平台费计佣，出库票数仅作运营统计，不重复生成出库佣金。"
+      title="计佣双轨口径：园区签合同按出库单 / 云山每日发货票数计佣并纳入园区服务费账单；云仓直签合同仅按实收平台费计佣，出库票数仅作运营统计，不重复生成出库绩效。"
     />
 
     <!-- ===================== 按合同汇总 ===================== -->
@@ -50,12 +50,12 @@
         <el-table-column label="计佣订单数" width="100" align="right"><template #default="{ row }">{{ row.orderCount ?? 0 }}</template></el-table-column>
         <el-table-column label="已确认票数" width="100" align="right"><template #default="{ row }">{{ row.confirmedCount ?? 0 }}</template></el-table-column>
         <el-table-column label="已确认服务费(元)" width="130" align="right"><template #default="{ row }">{{ money(row.serviceFeeSum) }}</template></el-table-column>
-        <el-table-column label="已确认佣金池(元)" width="130" align="right"><template #default="{ row }">{{ money(row.poolSum) }}</template></el-table-column>
+        <el-table-column label="已确认绩效池(元)" width="130" align="right"><template #default="{ row }">{{ money(row.poolSum) }}</template></el-table-column>
         <el-table-column prop="lastEventTime" label="最近出库时间" width="160"><template #default="{ row }">{{ row.lastEventTime || '—' }}</template></el-table-column>
         <el-table-column label="合同有效期" width="210"><template #default="{ row }">{{ (row.startDate || '—') + ' ~ ' + (row.endDate || '—') }}</template></el-table-column>
         <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click.stop="openAlloc(row)">佣金分配</el-button>
+            <el-button link type="primary" @click.stop="openAlloc(row)">绩效分配</el-button>
             <el-button link type="primary" @click.stop="openOrderDrawer(row)">订单明细 ›</el-button>
           </template>
         </el-table-column>
@@ -63,7 +63,7 @@
       <el-pagination class="pager" background layout="total, prev, pager, next, sizes"
                      :total="summaryTotal" v-model:current-page="squery.pageNo"
                      v-model:page-size="squery.pageSize" :page-sizes="[10,20,50]" @change="loadSummary" />
-      <p class="hint pager-hint">计佣订单数 = 该合同客户在合同有效期内、主仓的云仓(ERP)发货票数；已确认票数 = 已生成佣金的票数（云山每个发货日生成一条 YS- 汇总订单代表当天多票，通用 ERP 按单笔事件入账）；点击「订单明细 ›」可逐笔核查分佣拆分并对异常未提现订单执行作废冲正。</p>
+      <p class="hint pager-hint">计佣订单数 = 该合同客户在合同有效期内、主仓的云仓(ERP)发货票数；已确认票数 = 已生成绩效的票数（云山每个发货日生成一条 YS- 汇总订单代表当天多票，通用 ERP 按单笔事件入账）；点击「订单明细 ›」可逐笔核查分佣拆分并对异常未支取订单执行作废冲正。</p>
     </div>
 
     <!-- ===================== 逐笔计佣订单明细与冲正侧滑抽屉 ===================== -->
@@ -111,7 +111,7 @@
           <el-table-column label="服务费 / 基数(元)" width="130" align="right">
             <template #default="{ row }">{{ money(row.serviceFee ?? row.baseAmount ?? 0) }}</template>
           </el-table-column>
-          <el-table-column label="佣金池(元)" width="110" align="right">
+          <el-table-column label="绩效池(元)" width="110" align="right">
             <template #default="{ row }">{{ row.poolAmount != null ? Number(row.poolAmount).toFixed(3) : '0.000' }}</template>
           </el-table-column>
           <el-table-column label="状态" width="95">
@@ -162,14 +162,14 @@
                 <span :class="{ neg: row.sign === -1 }">{{ Number(row.amount || 0).toFixed(3) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="佣金状态" width="110">
+            <el-table-column label="绩效状态" width="110">
               <template #default="{ row }">{{ COMM_ST[row.status] || row.status }}</template>
             </el-table-column>
-            <el-table-column label="提现 / 作废说明" min-width="160">
+            <el-table-column label="结算支取 / 作废说明" min-width="160">
               <template #default="{ row }">
-                <span v-if="row.withdrawalId">关联提现单 #{{ row.withdrawalId }}</span>
+                <span v-if="row.withdrawalId">关联结算支取单 #{{ row.withdrawalId }}</span>
                 <span v-else-if="row.voidReason" class="sub">{{ row.voidReason }}</span>
-                <span v-else class="sub">未提现</span>
+                <span v-else class="sub">未支取</span>
               </template>
             </el-table-column>
           </el-table>
@@ -195,7 +195,7 @@
         show-icon
         :closable="false"
         class="mb"
-        title="作废确认后：未结算佣金直接作废，已结算未提现佣金自动生成负向扣回流水；已进入服务费账单或已提现订单将由后端拦截。"
+        title="作废确认后：未结算绩效直接作废，已结算未支取绩效自动生成负向扣回流水；已进入服务费账单或已支取订单将由后端拦截。"
       />
       <p class="sub mb">目标单号：<code>{{ voidDialog.row?.sourceNo || `#${voidDialog.row?.id}` }}</code></p>
       <el-form label-position="top">
@@ -209,15 +209,15 @@
       </template>
     </el-dialog>
 
-    <!-- 合同佣金分配:链路成员每单金额(仅 P4 可改，最多 8 人) + 该合同已产生佣金 -->
-    <el-dialog v-model="alloc.visible" :title="`佣金分配 · ${alloc.view?.contractNo || ''}`" width="min(760px, 96vw)">
+    <!-- 合同绩效分配:链路成员每单金额(仅 P4 可改，最多 8 人) + 该合同已产生绩效 -->
+    <el-dialog v-model="alloc.visible" :title="`绩效分配 · ${alloc.view?.contractNo || ''}`" width="min(760px, 96vw)">
       <template v-if="alloc.view">
         <el-alert v-if="!alloc.view.canEdit" type="warning" :closable="false" class="mb"
                   :title="`只读模式：${alloc.view.readOnlyReason || '仅 P4(且该合同在其邀请体系内)可以设置分配，其他账号仅可查看。'}`" show-icon />
         <el-descriptions :column="2" border size="small" class="mb">
           <el-descriptions-item label="客户">{{ alloc.view.customerName || '—' }}</el-descriptions-item>
           <el-descriptions-item label="成交伙伴">{{ alloc.view.partnerName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="每单总佣金(元)">
+          <el-descriptions-item label="每单总绩效(元)">
             <el-input-number v-if="alloc.view.canEdit" v-model="alloc.form.totalPerOrder" :min="0" :step="0.001" :precision="3" :controls="false" size="small" style="width: 110px" />
             <span v-else>{{ alloc.view.totalPerOrder != null ? Number(alloc.view.totalPerOrder).toFixed(3) : '未配置' }}</span>
           </el-descriptions-item>
@@ -255,13 +255,13 @@
         </div>
         <p class="hint alloc-sum">
           成员分成合计 <span :class="{ neg: allocOver }">{{ allocPct }}%</span>（上限 {{ 100 - PLATFORM_PCT }}%，平台服务费 {{ PLATFORM_PCT }}%，最多 {{ MAX_SPLIT_MEMBERS }} 人参与分佣）,
-          折合每单 {{ allocSum }} 元 / 每单总佣金 {{ allocTotal }} 元,
+          折合每单 {{ allocSum }} 元 / 每单总绩效 {{ allocTotal }} 元,
           平台服务费 {{ allocServiceFee }} 元，剩余未分配 {{ allocUnallocated }} 元
           <template v-if="allocOver">(成员分成超过 {{ 100 - PLATFORM_PCT }}%,无法保存)</template>。
-          比例乘以每单总佣金后向下取到 0.001 元。配置保存后只对之后产生的出库单生效,历史订单不重算；成员被调整层级前签的合同会保留其原有分成。
+          比例乘以每单总绩效后向下取到 0.001 元。配置保存后只对之后产生的出库单生效,历史订单不重算；成员被调整层级前签的合同会保留其原有分成。
         </p>
 
-        <el-divider content-position="left">该合同已产生佣金(按成员)</el-divider>
+        <el-divider content-position="left">该合同已产生绩效(按成员)</el-divider>
         <el-table :data="alloc.commissions" size="small" border v-loading="alloc.commissionLoading">
           <el-table-column prop="promoterName" label="成员" min-width="110"><template #default="{ row }">{{ row.promoterName || '#' + row.promoterId }}</template></el-table-column>
           <el-table-column prop="positionCode" label="岗位" width="70" align="center" />
@@ -269,9 +269,9 @@
           <el-table-column label="合计(元)" width="110" align="right"><template #default="{ row }">{{ money(row.total) }}</template></el-table-column>
           <el-table-column label="冻结(元)" width="110" align="right"><template #default="{ row }">{{ money(row.frozen) }}</template></el-table-column>
           <el-table-column label="可结算(元)" width="110" align="right"><template #default="{ row }">{{ money(row.settleable) }}</template></el-table-column>
-          <el-table-column label="已结算/已提现(元)" width="140" align="right"><template #default="{ row }">{{ money(row.settled) }}</template></el-table-column>
+          <el-table-column label="已结算/已支取(元)" width="140" align="right"><template #default="{ row }">{{ money(row.settled) }}</template></el-table-column>
         </el-table>
-        <p v-if="!alloc.commissionLoading && !alloc.commissions.length" class="hint">该合同还没有产生佣金流水。</p>
+        <p v-if="!alloc.commissionLoading && !alloc.commissions.length" class="hint">该合同还没有产生绩效流水。</p>
       </template>
       <template #footer>
         <template v-if="alloc.view?.canEdit">
@@ -295,7 +295,7 @@ const SVT = { 1: '仓储', 2: '代发', 3: '仓配' }
 const FM = { 1: '仓租', 2: '单票', 3: '按件', 4: '包月' }
 const SOURCE_TYPE = { 1: '园区租赁', 2: '出库单', 3: '直签平台费', 4: '入仓签约奖' }
 const ORDER_ST = { 1: '待确认', 2: '已确认', 3: '已退款', 4: '已作废' }
-const COMM_ST = { 1: '冻结中', 2: '可结算', 3: '已结算', 4: '已提现', 5: '已作废' }
+const COMM_ST = { 1: '冻结中', 2: '可结算', 3: '已结算', 4: '已支取', 5: '已作废' }
 const MAX_SPLIT_MEMBERS = 8
 
 const orderStatusType = (s) => ({ 1: 'warning', 2: 'success', 3: 'info', 4: 'danger' }[s] || 'info')
@@ -428,7 +428,7 @@ async function openVoidDialog(orderRow) {
     } catch { /* ignore precheck failure */ }
   }
   if (hasWithdrawnSplit(orderRow.id)) {
-    return ElMessage.warning('该订单已有提现关联佣金，不能直接作废冲正')
+    return ElMessage.warning('该订单已有结算支取关联绩效，不能直接作废冲正')
   }
   Object.assign(voidDialog, { visible: true, row: orderRow, reason: '', busy: false })
 }
@@ -453,7 +453,7 @@ async function submitVoidOrder() {
   }
 }
 
-// ==================== 合同佣金分配 ====================
+// ==================== 合同绩效分配 ====================
 const alloc = reactive({ visible: false, view: null, saving: false, commissions: [], commissionLoading: false, addId: null,
   form: { totalPerOrder: 0, members: [] } })
 // P4 团队里还没出现在分成表里的正常成员，可以加进来分佣
@@ -503,7 +503,7 @@ async function openAlloc(row) {
       if (owner) owner.pct = 100 - PLATFORM_PCT
     }
   } catch (e) {
-    ElMessage.error(e?.message || '加载佣金分配失败')
+    ElMessage.error(e?.message || '加载绩效分配失败')
     alloc.visible = false
     return
   }
@@ -515,7 +515,7 @@ async function openAlloc(row) {
 async function saveAlloc() {
   if (!alloc.view?.canEdit || alloc.saving) return
   if (allocOver.value) return ElMessage.warning(`成员分成合计不能超过 ${100 - PLATFORM_PCT}%（平台服务费 ${PLATFORM_PCT}%）`)
-  if (!(Number(alloc.form.totalPerOrder) > 0)) return ElMessage.warning('请先填写每单总佣金')
+  if (!(Number(alloc.form.totalPerOrder) > 0)) return ElMessage.warning('请先填写每单总绩效')
   const owner = alloc.form.members.find(m => m.isOwner)
   const beneficiaries = alloc.form.members
     .filter(m => !m.isOwner && amountOf(m.pct) > 0)
@@ -529,7 +529,7 @@ async function saveAlloc() {
       beneficiaries
     })
     alloc.view = view
-    ElMessage.success('佣金分配已保存,之后的出库单按新分配计佣')
+    ElMessage.success('绩效分配已保存,之后的出库单按新分配计佣')
   } finally { alloc.saving = false }
 }
 

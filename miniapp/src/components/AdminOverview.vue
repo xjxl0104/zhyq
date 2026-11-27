@@ -7,7 +7,7 @@
       </view>
       <view class="date-row"><picker mode="date" :value="range.startDate" :end="range.endDate" @change="setDate('startDate', $event)"><view>{{ range.startDate }} 起</view></picker>
         <text>—</text><picker mode="date" :value="range.endDate" :start="range.startDate" :end="today" @change="setDate('endDate', $event)"><view>{{ range.endDate }} 止</view></picker></view>
-      <view class="caption">客户、伙伴及合同数量为当前档案；发货和佣金按所选日期统计。</view>
+      <view class="caption">客户、伙伴及合同数量为当前档案；发货和绩效按所选日期统计。</view>
     </view>
     <view v-if="selectionId" class="section-head"><text class="section-title">{{ selectionName }}</text><text class="section-link" @click="back">返回全部 ›</text></view>
     <view v-if="error" class="card"><view class="error">{{ error }}</view><button class="btn secondary" @click="load(false)">重新加载</button></view>
@@ -21,11 +21,11 @@
         <view><text class="caption">已签合同</text><text>{{ count(summary.contractCount) }}</text></view>
         <view><text class="caption">云仓</text><text>{{ count(summary.warehouseCount) }}</text></view>
       </view>
-      <view class="row"><text>客户总佣金（元）</text><text class="money">{{ money(summary.commissionTotal) }}</text></view>
-      <view class="row"><text>伙伴所得佣金（元）</text><text class="money">{{ money(summary.partnerCommission) }}</text></view>
+      <view class="row"><text>客户总绩效（元）</text><text class="money">{{ money(summary.commissionTotal) }}</text></view>
+      <view class="row"><text>伙伴所得绩效（元）</text><text class="money">{{ money(summary.partnerCommission) }}</text></view>
       <view class="row"><text>待结算（元）</text><text>{{ money(summary.pendingCommission) }}</text></view>
-      <view class="row"><text>已结算（含已提现）</text><text>{{ money(summary.settledCommission) }}</text></view>
-      <view class="row"><text>已提现（元）</text><text>{{ money(summary.withdrawnAmount) }}</text></view>
+      <view class="row"><text>已结算（含已支取）</text><text>{{ money(summary.settledCommission) }}</text></view>
+      <view class="row"><text>已支取（元）</text><text>{{ money(summary.withdrawnAmount) }}</text></view>
     </view>
     <view class="card filters">
       <view v-if="view === 'partners' && !selectionId" class="segments">
@@ -42,8 +42,8 @@
       <view class="record-head"><view class="record-title">{{ row.name }}</view><text class="section-link">查看 ›</text></view>
       <view class="caption">{{ subtitle(row) }}</view>
       <view class="record-metrics"><view><text class="caption">发货量（单）</text><text>{{ count(row.summary?.shipmentVolume) }}</text></view><view><text class="caption">客户数</text><text>{{ count(row.summary?.customerCount) }}</text></view></view>
-      <view class="row"><text>客户总佣金</text><text>{{ money(row.summary?.commissionTotal) }} 元</text></view>
-      <view class="row"><text>伙伴所得佣金</text><text>{{ money(row.summary?.partnerCommission) }} 元</text></view>
+      <view class="row"><text>客户总绩效</text><text>{{ money(row.summary?.commissionTotal) }} 元</text></view>
+      <view class="row"><text>伙伴所得绩效</text><text>{{ money(row.summary?.partnerCommission) }} 元</text></view>
     </view>
     <button v-if="records.length < total && !error" class="btn secondary load-more" :loading="loading" :disabled="loading" @click="load(true)">加载更多（{{ records.length }}/{{ total }}）</button>
     <view v-else-if="total" class="list-end">共 {{ total }} 条，已全部显示</view>

@@ -36,7 +36,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { meApi } from '@/api'
 
-const POSITIONS = [['P1', '园区伙伴'], ['P2', '银牌合伙人'], ['P3', '金牌合伙人']]
+const POSITIONS = [['P1', '园区伙伴'], ['P2', '银牌合作顾问'], ['P3', '金牌合作顾问']]
 const positionLabels = POSITIONS.map(([code, label]) => `${code} · ${label}`)
 const me = ref({})
 const isP4 = computed(() => me.value.positionCode === 'P4' && Number(me.value.status) === 1)

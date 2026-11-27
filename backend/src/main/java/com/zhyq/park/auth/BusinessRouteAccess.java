@@ -60,7 +60,7 @@ public final class BusinessRouteAccess {
                         || grants.contains("crm:marketing:warehouse:query")
                         || grants.contains("crm:marketing:contract:query")
                         || grants.contains("crm:marketing:settlement:query")
-                        || anyMenu(grants, "/crm/marketing/dashboard", "/crm/marketing/v3-dispatch");
+                        || anyMenu(grants, "/crm/marketing/dashboard", "/crm/marketing/v3-dispatch", "/crm/marketing/v3-direct-kpi");
             }
             return grants.contains("crm:marketing:warehouse:edit")
                     || grants.contains("crm:marketing:contract:edit")

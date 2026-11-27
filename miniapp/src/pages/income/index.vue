@@ -16,15 +16,15 @@
     </view>
     <view v-if="state.loading && !list.length" class="card" role="status"><view class="income-message">正在加载收益，请稍候…</view></view>
     <view v-else-if="!list.length && state.loaded && !state.error" class="card" role="status">
-      <view class="title">{{ status ? '暂无' + selectedLabel + '收益' : '暂未产生佣金' }}</view>
-      <view class="income-message">{{ status ? '当前筛选下没有记录，可查看全部收益。' : '客户完成合同履约或产生有效出库订单后，佣金会按约定生成。已有业务但未显示收益，可联系园区运营核对。' }}</view>
+      <view class="title">{{ status ? '暂无' + selectedLabel + '收益' : '暂未产生绩效' }}</view>
+      <view class="income-message">{{ status ? '当前筛选下没有记录，可查看全部收益。' : '客户完成合同履约或产生有效出库订单后，绩效会按约定生成。已有业务但未显示收益，可联系园区运营核对。' }}</view>
       <button v-if="status" class="btn secondary" @click="changeStatus('')">查看全部收益</button>
       <button v-else class="btn secondary" @click="load">刷新收益</button>
     </view>
     <view class="card" v-for="c in list" :key="c.id">
       <view class="row income-row">
         <view class="income-details">
-          <view class="income-name">{{ c.customerName || '客户' }} · {{ SRC[c.sourceType] || '佣金' }}</view>
+          <view class="income-name">{{ c.customerName || '客户' }} · {{ SRC[c.sourceType] || '绩效' }}</view>
           <view v-if="c.pricingId || c.amountPerOrder != null" class="income-message">自定义单价 {{ formatPerOrder(c.amountPerOrder) }} 元／单 × {{ c.orderCount ?? '—' }} 单</view>
           <view v-else class="income-message">历史规则：{{ c.grade ? c.grade + ' 级' : '' }} {{ c.poolFactor ?? '—' }}{{ c.sourceType === 1 ? ' 个月' : '%' }} × 级差 {{ c.diffPct ?? '—' }}%（份额 {{ c.sharePct ?? '—' }}%）</view>
           <view class="income-message">{{ incomeTime(c.time) }}<text v-if="c.sourceType === 2 && c.eventTime"> · 发货日 {{ incomeTime(c.eventTime, true) }}</text><text v-if="c.status === 1 && c.unfreezeAt"> · 预计 {{ incomeTime(c.unfreezeAt, true) }} 解冻</text></view>
@@ -52,8 +52,8 @@ import { bizApi } from '@/api'
 import { createPager } from '@/utils/pagination.mjs'
 import { formatPerOrder } from '@/utils/pricing.mjs'
 import { incomeFilters, incomePage, incomeAmount, incomeTime } from '@/utils/income.mjs'
-const FILTERS = [{ value: '', label: '全部' }, { value: '1', label: '冻结' }, { value: '2', label: '可结算' }, { value: '3', label: '已结算' }, { value: '4', label: '已提现' }]
-const STATUS = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已提现', 5: '作废' }
+const FILTERS = [{ value: '', label: '全部' }, { value: '1', label: '冻结' }, { value: '2', label: '可结算' }, { value: '3', label: '已结算' }, { value: '4', label: '已支取' }]
+const STATUS = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已支取', 5: '作废' }
 const SRC = { 1: '园区入驻', 2: '出库单', 3: '平台费', 4: '签约奖' }
 const state=reactive({}), status=ref('')
 const pager=createPager(async params=>incomePage(await bizApi.commissions(params)),state)

@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { withdrawalStage, withdrawalAmount, withdrawalTime, withdrawalAccount, approvalHistoryStatus, canDecideWithdrawal, approvalOpinionError } from '../src/utils/withdrawal-approval.mjs'
 import { createPager } from '../src/utils/pagination.mjs'
 
-test('提现进度使用实际审批人，无法识别的状态不伪造审批成功', () => {
+test('结算支取进度使用实际审批人，无法识别的状态不伪造审批成功', () => {
   assert.equal(withdrawalStage({ status: 1, approval: { assigneeName: '杨洪' } }), '待杨洪审批')
   assert.equal(withdrawalStage({ status: 2 }), '审批通过·待打款')
   assert.equal(withdrawalStage({ status: 3 }), '已打款')
@@ -116,7 +116,7 @@ test('未授权伙伴连列表请求都不发；页面再次显示会重新鉴�
   const forbidden = listHarness({ capability: async () => ({ canApproveWithdrawals: false }) })
   await forbidden.hooks.show()
   assert.equal(forbidden.calls.length, 0)
-  assert.match(forbidden.run('error.value'), /没有提现审批权限/)
+  assert.match(forbidden.run('error.value'), /没有结算支取审批权限/)
   let response = { records: [record], total: 1 }
   const h = listHarness({ page: async () => response })
   await h.hooks.show()
@@ -149,7 +149,7 @@ test('详情权限失败不会留下上一笔数据，也不会发出审批请�
   const h = harness()
   await h.run('load()')
   assert.notEqual(h.run('detail.value'), null)
-  h.context.withdrawalApprovalApi.detail = async () => { throw new Error('无权查看该提现申请') }
+  h.context.withdrawalApprovalApi.detail = async () => { throw new Error('无权查看该结算支取申请') }
   await h.run('load()')
   assert.equal(h.run('detail.value'), null)
   h.run("opinion.value = '核对无误'"); await h.run('decide(true)')

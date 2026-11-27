@@ -17,7 +17,7 @@
       </view>
       <view class="card">
         <view class="row"><text class="title">收款资料</text><text class="tag">{{ accountLabel }}</text></view>
-        <view class="muted">提交后由园区人工审核，通过后可申请提现。修改资料需要重新审核。</view>
+        <view class="muted">提交后由园区人工审核，通过后可申请结算支取。修改资料需要重新审核。</view>
         <view v-if="account.reviewReason" class="review-note">审核说明：{{ account.reviewReason }}</view>
         <view v-if="account.submitted && !showAccount">
           <view class="row"><text>{{ account.realName }}</text><text>{{ TYPES[account.accountType - 1] }} · 尾号 {{ account.accountTail }}</text></view>
@@ -36,7 +36,7 @@
         </view>
       </view>
       <view class="card">
-        <button v-if="approvalAccess.canApproveWithdrawals === true" class="menu-row" @click="go('/pages/withdrawal-approvals/index')">提现审批 <text>{{ approvalAccess.approverName || '审批待办' }} ›</text></button>
+        <button v-if="approvalAccess.canApproveWithdrawals === true" class="menu-row" @click="go('/pages/withdrawal-approvals/index')">结算支取审批 <text>{{ approvalAccess.approverName || '审批待办' }} ›</text></button>
         <button v-if="me.superAdmin" class="menu-row" @click="go('/pages/admin-accounts/index')">账号管理 <text>超级管理员 ›</text></button>
         <button class="menu-row" @click="go('/pages/account-security/index?role=mp')">账号与密码 <text>设置密码登录 ›</text></button>
         <button class="menu-row" @click="go(shipmentEntry.url)">{{ shipmentEntry.title }} <text>{{ shipmentEntry.description }} ›</text></button>
@@ -62,7 +62,7 @@ import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { authApi, meApi, withdrawalApprovalApi } from '@/api'
 import { token } from '@/utils/request'
 import { shipmentNavigation } from '@/utils/shipments.mjs'
-const POS = { P1:'园区伙伴', P2:'银牌合伙人', P3:'金牌合伙人', P4:'钻石合伙人' }
+const POS = { P1:'园区伙伴', P2:'银牌合作顾问', P3:'金牌合作顾问', P4:'钻石合作顾问' }
 const TYPES = ['微信', '银行卡', '支付宝']
 const me = ref(null), account = ref({}), loading = ref(false), busy = ref(false), error = ref(''), formError = ref(''), invite = ref(''), showAccount = ref(false)
 const shipmentEntry = computed(() => shipmentNavigation(me.value))

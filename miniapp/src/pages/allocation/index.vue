@@ -2,11 +2,11 @@
   <view class="page-wrap allocation-list-page">
     <view class="card introduction">
       <view class="title">客户分佣</view>
-      <view class="note">{{ canPrice ? '按已签约合同查看客户，选择一项设置每单分佣。平台服务费为总佣金的 10%。' : '查看已分配给您的合同、客户和每单金额。' }}</view>
+      <view class="note">{{ canPrice ? '按已签约合同查看客户，选择一项设置每单分佣。平台服务费为总绩效的 10%。' : '查看已分配给您的合同、客户和每单金额。' }}</view>
     </view>
     <view v-if="loading" class="card state">正在加载客户分佣…</view>
     <view v-else-if="loadError" class="card"><view class="error-text">{{ loadError }}</view><button class="btn secondary" @click="load">重新加载</button></view>
-    <view v-else-if="!visibleItems.length" class="card state">{{ canPrice ? '暂无可分佣的已签约合同或客户' : '暂无分配给您的客户佣金' }}</view>
+    <view v-else-if="!visibleItems.length" class="card state">{{ canPrice ? '暂无可分佣的已签约合同或客户' : '暂无分配给您的客户绩效' }}</view>
     <view v-for="item in visibleItems" :key="item.key" class="card allocation-card">
       <view class="row"><text class="customer-name">{{ item.customerName }}</text><text v-if="canPrice" class="tag" :class="item.configured ? 'ok' : 'warn'">{{ item.configured ? '已配置' : '待分佣' }}</text></view>
       <view class="note">{{ item.contractNo ? '合同：' + item.contractNo : '已签约客户 · 客户分佣方案' }}</view>

@@ -1,8 +1,8 @@
 <template>
-  <el-button v-if="isAdmin" @click="open">提现审批人设置</el-button>
-  <el-dialog v-model="form.visible" title="提现审批人设置" width="min(640px,94vw)" :close-on-click-modal="!form.saving" :close-on-press-escape="!form.saving" :show-close="!form.saving" @closed="close">
-    <el-alert type="info" :closable="false" title="将同一位审批人的后台账号与小程序伙伴身份关联，在两端办理同一条提现审批流程。" />
-    <p class="hint">先在 <router-link to="/budget/flow">审批流程</router-link> 将「伙伴提现」流程的审批节点指定给该后台员工，再保存下方身份关联。配置变更会重新校验，不能绕过指定审批人。</p>
+  <el-button v-if="isAdmin" @click="open">结算支取审批人设置</el-button>
+  <el-dialog v-model="form.visible" title="结算支取审批人设置" width="min(640px,94vw)" :close-on-click-modal="!form.saving" :close-on-press-escape="!form.saving" :show-close="!form.saving" @closed="close">
+    <el-alert type="info" :closable="false" title="将同一位审批人的后台账号与小程序伙伴身份关联，在两端办理同一条结算支取审批流程。" />
+    <p class="hint">先在 <router-link to="/budget/flow">审批流程</router-link> 将「伙伴结算支取」流程的审批节点指定给该后台员工，再保存下方身份关联。配置变更会重新校验，不能绕过指定审批人。</p>
     <el-alert v-if="form.error" :title="form.error" type="error" :closable="false" />
     <el-form v-loading="form.loading" label-position="top" class="identity-form">
       <el-form-item label="后台审批账号" required>
@@ -20,7 +20,7 @@
         <el-descriptions-item label="后台员工">{{ selectedUser?.nickname || '未选中' }} · {{ selectedUser?.username || '—' }} · {{ maskPhone(selectedUser?.phone) }}</el-descriptions-item>
         <el-descriptions-item label="小程序伙伴">{{ selectedPartner?.name || '未选中' }} · #{{ selectedPartner?.id || '—' }} · {{ selectedPartner?.phone || '未绑定手机号' }}</el-descriptions-item>
       </el-descriptions>
-      <el-checkbox v-model="form.confirmed" :disabled="form.loading || form.saving" class="identity-confirm">已核对这两个账号属于同一位提现审批人</el-checkbox>
+      <el-checkbox v-model="form.confirmed" :disabled="form.loading || form.saving" class="identity-confirm">已核对这两个账号属于同一位结算支取审批人</el-checkbox>
     </el-form>
     <template #footer><el-button :disabled="form.saving" @click="close">取消</el-button><el-button type="primary" :loading="form.saving" :disabled="!canSave" @click="save">保存审批人</el-button></template>
   </el-dialog>
@@ -76,7 +76,7 @@ async function save() {
   form.saving=true;form.error=''
   try {
     await mktWithdrawalApi.saveApprovalIdentity({ username:form.username,promoterId:form.promoterId })
-    ElMessage.success('提现审批人已保存');form.saving=false;close()
+    ElMessage.success('结算支取审批人已保存');form.saving=false;close()
   } catch(e) { form.error=e.message || '保存失败，请核对审批流程与账号';form.confirmed=false }
   finally { form.saving=false }
 }

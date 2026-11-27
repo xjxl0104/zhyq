@@ -77,7 +77,7 @@
           <code>{{ credential.appId }}</code>
         </el-descriptions-item>
         <el-descriptions-item label="当前环境">
-          {{ credential.env === 2 ? '正式环境（计入真实订单与佣金）' : '沙箱环境（仅联调校验，不计正式账务）' }}
+          {{ credential.env === 2 ? '正式环境（计入真实订单与绩效）' : '沙箱环境（仅联调校验，不计正式账务）' }}
         </el-descriptions-item>
         <el-descriptions-item label="最近签名心跳">
           {{ credential.lastHeartbeatAt || '暂无有效心跳（需外部 ERP 调用心跳或推送接口）' }}

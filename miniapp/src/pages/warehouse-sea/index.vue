@@ -6,7 +6,7 @@
         <view class="sea-badge">主账号专享</view>
       </view>
       <view class="sea-hero-sub">
-        园区自营清洗与 30 秒算价热留资货主 · 成单免切 70% 外部团队佣金（仅计提 15% P0 跟单奖）
+        园区自营清洗与 30 秒算价热留资货主 · 成单免切 70% 外部团队绩效（仅计提 15% P0 跟单奖）
       </view>
       <view class="quota-bar">
         <view>今日剩余：<b>{{ pool.dailyLeft ?? 5 }} / {{ pool.dailyCap ?? 5 }}</b> 户</view>

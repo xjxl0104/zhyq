@@ -37,7 +37,7 @@
           </button>
         </div>
         <span class="gd-lock-badge">
-          💰 {{ connectors.regionLockProvince || '广东省' }}定向省钱锁：外省主体自动拦截免扣API费 · 成单0外部佣金
+          💰 {{ connectors.regionLockProvince || '广东省' }}定向省钱锁：外省主体自动拦截免扣API费 · 成单0外部绩效
         </span>
       </div>
       <div v-if="canEdit" class="sea-banner-actions">
@@ -970,7 +970,7 @@
         将
         <b v-if="feedDialog.batchIds.length">所勾选的 {{ feedDialog.batchIds.length }} 户广东货主</b>
         <b v-else>「{{ feedDialog.row?.name }}」</b>
-        开放给已上线加盟云仓主账号限时认领（认领前隐藏电话，认领后 {{ summaryData.slaHours || 72 }}h 内须回填接洽结果，成单免 70% 外部佣金）：
+        开放给已上线加盟云仓主账号限时认领（认领前隐藏电话，认领后 {{ summaryData.slaHours || 72 }}h 内须回填接洽结果，成单免 70% 外部绩效）：
       </p>
       <el-form label-position="top">
         <el-form-item label="限定可认领云仓（留空表示开放给本园区全部已上线云仓）">

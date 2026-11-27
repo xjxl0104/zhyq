@@ -29,7 +29,7 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
 
-describe('合同佣金分配：平台服务费 10% + 按比例分成', () => {
+describe('合同绩效分配：平台服务费 10% + 按比例分成', () => {
   it('未配置时默认把 90% 给 P4 本人，保存按比例折算金额并向下取到 0.001 元', async () => {
     mktOrderApi.contractPricing.mockResolvedValue({ contractId: 5, contractNo: 'CS-1', partnerId: 2, ownerPromoterId: 4, canEdit: true, configured: false, totalPerOrder: null, chain })
     const wrapper = mount(); await flushPromises()
@@ -113,7 +113,7 @@ describe('合同佣金分配：平台服务费 10% + 按比例分成', () => {
     expect(mktOrderApi.saveContractPricing).not.toHaveBeenCalled()
   })
 
-  it('按合同打开逐笔计佣订单明细抽屉，展开分佣拆分并对未提现异常订单执行作废冲正', async () => {
+  it('按合同打开逐笔计佣订单明细抽屉，展开分佣拆分并对未支取异常订单执行作废冲正', async () => {
     mktOrderApi.page.mockResolvedValue({
       total: 2,
       records: [
@@ -136,11 +136,11 @@ describe('合同佣金分配：平台服务费 10% + 按比例分成', () => {
     expect(mktOrderApi.splits).toHaveBeenCalledWith(101)
     expect(wrapper.vm.splitsCache[101]).toHaveLength(1)
 
-    // 已提现关联订单不允许进入作废确认弹窗
+    // 已支取关联订单不允许进入作废确认弹窗
     await wrapper.vm.openVoidDialog(wrapper.vm.orderDrawer.list[1])
     expect(wrapper.vm.voidDialog.visible).toBe(false)
 
-    // 未提现订单必填原因后作废冲正
+    // 未支取订单必填原因后作废冲正
     await wrapper.vm.openVoidDialog(wrapper.vm.orderDrawer.list[0])
     expect(wrapper.vm.voidDialog.visible).toBe(true)
     await wrapper.vm.submitVoidOrder()

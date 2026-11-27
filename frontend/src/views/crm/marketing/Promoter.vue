@@ -32,7 +32,8 @@
     <div v-show="view === 'list'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
-        <span class="hint">注册时绑定上级邀请码。P4 拥有定价权，P1–P4 的按单金额由 P4 设定。</span>
+        <el-button type="success" plain @click="$router.push('/crm/marketing/v3-direct-kpi')">🎯 直营D/M过程督导与知人同步 ›</el-button>
+        <span class="hint">双轨体系：外部 P0/P1–P4 100%必绑园区内部M/D归口管家（P4授牌绑单层孵化mentor_p4_id）；自聘D1–D5/M1–M5季度双指标定档。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -184,7 +185,7 @@
             <el-table-column label="状态"><template #default="{ row }">{{ statusText(row.status) }}</template></el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane label="佣金" name="commissions">
+        <el-tab-pane label="绩效" name="commissions">
           <el-table :data="detail.commissions" size="small" border>
             <el-table-column prop="referralOrderId" label="订单" width="80" />
             <el-table-column prop="positionCode" label="岗位" width="70" />
@@ -234,7 +235,7 @@ const statusOptions = [
 ]
 const statusText = (v) => statusOptions.find(s => s.value === v)?.label || '-'
 const statusType = (v) => ({ 1: 'success', 2: 'warning', 3: 'warning', 4: 'info' }[v] || 'info')
-const commissionStatus = (v) => ({ 1: '冻结', 2: '可结算', 3: '已结算', 4: '已提现', 5: '作废' }[v] || '-')
+const commissionStatus = (v) => ({ 1: '冻结', 2: '可结算', 3: '已结算', 4: '已支取', 5: '作废' }[v] || '-')
 const maskPhone = (p) => (p && p.length === 11 ? p.slice(0, 3) + '****' + p.slice(7) : p || '未录入')
 
 const canReviewAccount = computed(() => hasPermission('crm:marketing:account:audit'))

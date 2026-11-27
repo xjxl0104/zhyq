@@ -95,6 +95,11 @@ public class MktServiceContractService {
     @lombok.Setter
     private MktPublicSeaMetaMapper seaMetas;
 
+    /** V3.0 物理隔离与零空头签约奖守卫：生产态开启后废除无出库的一次性签约奖，100% 基于真实出库实收计提。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
+    @lombok.Setter
+    private boolean strictCloudIsolation;
+
     private void assertDishonestPayCycleSafe(MktServiceContract c) {
         if (seaMetas == null || c == null || c.getCustomerId() == null) return;
         MktPublicSeaMeta meta = seaMetas.selectById(c.getCustomerId());
@@ -418,8 +423,11 @@ public class MktServiceContractService {
         }
     }
 
-    /** 路径 A 签约奖:评级 contract_bonus > 0 且有成交伙伴才生成(冻结,首期款到账解冻)。 */
+    /** 路径 A 签约奖:评级 contract_bonus > 0 且有成交伙伴才生成(冻结,首期款到账解冻)。V3严格云仓模式下废除空头签约奖。 */
     private void createBonusCommission(MktServiceContract c) {
+        if (strictCloudIsolation) {
+            return;
+        }
         if (c.getPartnerId() == null || !StringUtils.hasText(c.getGrade())) {
             return;
         }

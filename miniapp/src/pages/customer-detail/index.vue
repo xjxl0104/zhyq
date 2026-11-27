@@ -19,7 +19,7 @@
       <CustomerRequirements :requirements="c.requirements || c.fulfillmentRequirements" :demand="c.demand || c.demandArea" :remark="c.remark || c.intakeRemark" />
       <view v-if="Number(me.status) === 1" class="card">
         <view class="title">客户分佣</view>
-        <view class="muted" style="margin-top:16rpx">{{ me.positionCode === 'P4' ? '按签约合同查看并设置每单分佣金额。' : '查看该客户合同分配给您的每单佣金。' }}</view>
+        <view class="muted" style="margin-top:16rpx">{{ me.positionCode === 'P4' ? '按签约合同查看并设置每单分绩效额。' : '查看该客户合同分配给您的每单绩效。' }}</view>
         <button class="btn secondary" @click="navigateTo('/pages/allocation/index?customerId=' + c.id)">查看客户分佣</button>
       </view>
       <CustomerProgress :customer="c" />

@@ -45,7 +45,7 @@ export function pricingRemainder(total, owner, beneficiaries = []) {
 export function validatePricing(total, owner, beneficiaries, maxBeneficiaries = 2) {
   const totalMills = amountToMills(total)
   const ownerMills = amountToMills(owner)
-  if (totalMills === null) return '请填写总佣金单价，最多 3 位小数'
+  if (totalMills === null) return '请填写总绩效单价，最多 3 位小数'
   if (ownerMills === null) return '请填写 P4 本人单价，最多 3 位小数'
   if (beneficiaries.length > maxBeneficiaries) return `最多分配给 ${maxBeneficiaries} 位受益人`
   const selected = new Set()
@@ -60,6 +60,6 @@ export function validatePricing(total, owner, beneficiaries, maxBeneficiaries = 
     if (amount === null) return `请填写第 ${i + 1} 位受益人的单价，最多 3 位小数`
     allocated += amount
   }
-  if (!Number.isSafeInteger(allocated) || allocated * 10 > totalMills * 9) return `平台服务费为总佣金的 10%，本人和其他受益人合计最多可分配 ${millsToAmount(Math.floor(totalMills * 9 / 10))} 元/单`
+  if (!Number.isSafeInteger(allocated) || allocated * 10 > totalMills * 9) return `平台服务费为总绩效的 10%，本人和其他受益人合计最多可分配 ${millsToAmount(Math.floor(totalMills * 9 / 10))} 元/单`
   return ''
 }

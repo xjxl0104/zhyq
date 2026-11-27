@@ -1,21 +1,21 @@
 <template>
   <view class="withdraw-page">
     <view v-if="error" class="card error-card" role="alert">
-      <view class="section-title">{{ b ? '提现申请未完成' : '余额暂未加载' }}</view>
+      <view class="section-title">{{ b ? '结算支取申请未完成' : '余额暂未加载' }}</view>
       <view class="muted">{{ error }}</view>
       <button class="btn ghost" :disabled="loading" @click="load">重新加载</button>
     </view>
-    <view v-if="!b && !error" class="card muted">正在加载可提现余额和规则…</view>
+    <view v-if="!b && !error" class="card muted">正在加载可支取余额和规则…</view>
     <template v-if="b">
       <view class="card">
-        <view class="muted">本次可提现金额（元）</view>
+        <view class="muted">本次可支取金额（元）</view>
         <view class="balance-amount">{{ cashAvailable ? cashAvailable.amount : '—' }}</view>
         <view class="muted">账户余额 {{ formatLedgerBalance(b.balance) }} 元</view>
         <view v-if="cashAvailable?.remainderMills" class="muted balance-note">不足 1 分的 {{ cashAvailable.remainder }} 元保留累计。</view>
       </view>
 
       <view class="card rules-card">
-        <view class="section-title">提现规则</view>
+        <view class="section-title">结算支取规则</view>
         <view class="rule-item" v-for="rule in ruleRows" :key="rule.label">
           <view class="rule-label">{{ rule.label }}</view>
           <view class="rule-value">{{ rule.value }}</view>
@@ -23,32 +23,32 @@
       </view>
 
       <view class="card">
-        <view class="section-title">申请提现</view>
+        <view class="section-title">申请结算支取</view>
         <view v-if="Number(b.idVerified) !== 1" class="account-notice">
-          <view>首次提现请先完善收款资料，确认款项转入本人账户。资料通过审核后可申请。</view>
+          <view>首次结算支取请先完善收款资料，确认款项转入本人账户。资料通过审核后可申请。</view>
           <button class="btn ghost" @click="openAccount">完善收款资料</button>
         </view>
-        <view v-if="closed" class="account-notice">当前不在提现开放期。{{ b.withdrawalRules?.applicationTime || '' }}。{{ b.withdrawalRules?.autoWithdraw || '' }}</view>
-        <view class="field-label">提现金额（元）</view>
-        <input class="input" v-model="amount" type="digit" :disabled="loading || Number(b.idVerified) !== 1 || !cashAvailable?.cents" placeholder="输入金额，最多两位小数" aria-label="提现金额，单位元，最多两位小数" />
-        <button class="all-amount" :disabled="loading || Number(b.idVerified) !== 1 || !cashAvailable?.cents" @click="fillAll">全部可提现金额</button>
+        <view v-if="closed" class="account-notice">当前不在结算支取开放期。{{ b.withdrawalRules?.applicationTime || '' }}。{{ b.withdrawalRules?.autoWithdraw || '' }}</view>
+        <view class="field-label">结算支取金额（元）</view>
+        <input class="input" v-model="amount" type="digit" :disabled="loading || Number(b.idVerified) !== 1 || !cashAvailable?.cents" placeholder="输入金额，最多两位小数" aria-label="结算支取金额，单位元，最多两位小数" />
+        <button class="all-amount" :disabled="loading || Number(b.idVerified) !== 1 || !cashAvailable?.cents" @click="fillAll">全部可支取金额</button>
         <view v-if="inputHint" class="muted input-hint">{{ inputHint }}</view>
         <view class="row" v-if="validAmount"><text class="muted">预估代扣 / 到账（元）</text><text>{{ tax }} / {{ net }}</text></view>
-        <button class="btn" :loading="loading" :disabled="loading || !validAmount" @click="submit">提交提现申请</button>
+        <button class="btn" :loading="loading" :disabled="loading || !validAmount" @click="submit">提交结算支取申请</button>
         <view class="muted submit-note">提交后由指定审批人审核。点击下方记录可查看审批人、审批过程及付款流水。</view>
       </view>
     </template>
 
     <view class="card">
-      <view class="section-title">提现记录</view>
+      <view class="section-title">结算支取记录</view>
       <view v-if="history.error" class="muted">{{ history.error }}<button class="btn ghost" :disabled="history.loading" @click="pager.retry()">重新读取记录</button></view>
-      <view v-if="history.loading && !list.length" class="muted">正在读取提现记录…</view>
-      <view v-else-if="!list.length && history.loaded && !history.error" class="muted">暂无提现记录。提交申请后，可在这里查看审核及打款进度。</view>
+      <view v-if="history.loading && !list.length" class="muted">正在读取结算支取记录…</view>
+      <view v-else-if="!list.length && history.loaded && !history.error" class="muted">暂无结算支取记录。提交申请后，可在这里查看审核及打款进度。</view>
       <view class="row history-row" v-for="w in list" :key="w.id" @click="openWithdrawal(w.id)">
         <view class="history-details"><view>{{ w.withdrawalNo }}</view><view class="muted">{{ formatTime(w.createTime) }}</view><view v-if="w.rejectReason" class="muted">驳回原因：{{ w.rejectReason }}</view><view v-if="w.payNo" class="muted">付款流水：{{ w.payNo }}</view></view>
         <view class="history-amount"><view class="money">{{ withdrawalAmount(w.netAmount) }}</view><text class="tag" :class="Number(w.status) === 3 ? 'ok' : Number(w.status) === 4 ? 'warn' : ''">{{ withdrawalStage(w) }}</text><button class="record-link" @click.stop="openWithdrawal(w.id)">查看审批进度 ›</button></view>
       </view>
-      <button v-if="list.length < history.total" class="btn ghost" :loading="history.loading" :disabled="history.loading" @click="pager.load(false)">加载更多提现记录</button>
+      <button v-if="list.length < history.total" class="btn ghost" :loading="history.loading" :disabled="history.loading" @click="pager.load(false)">加载更多结算支取记录</button>
       <view v-else-if="list.length" class="muted">共 {{ history.total }} 笔，已全部显示</view>
     </view>
   </view>
@@ -75,10 +75,10 @@ const net = computed(() => (Number(amount.value || 0) - Number(tax.value)).toFix
 const cashAvailable = computed(() => withdrawalBalanceView(b.value))
 const ruleRows = computed(() => withdrawalRuleRows(b.value))
 const inputHint = computed(() => {
-  if (!b.value) return '请先读取最新可提现余额'
+  if (!b.value) return '请先读取最新可支取余额'
   if (Number(b.value.idVerified) !== 1) return '请先完善收款资料，通过审核后即可申请。'
-  if (!cashAvailable.value?.cents) return '当前暂无可提现金额。佣金结算后会计入余额。'
-  if (!amount.value) return '请输入提现金额，或选择全部可提现金额。'
+  if (!cashAvailable.value?.cents) return '当前暂无可支取金额。绩效结算后会计入余额。'
+  if (!amount.value) return '请输入结算支取金额，或选择全部可支取金额。'
   if (!validAmount.value) return '请按页面额度填写金额，最多保留两位小数。'
   return ''
 })
@@ -96,7 +96,7 @@ async function submit() {
   loading.value = true
   error.value = ''
   try { await bizApi.withdraw(amount.value.trim()); uni.showToast({ title: '已提交，等待审批' }); amount.value = ''; await load() }
-  catch (failure) { error.value = failure.message || '提现申请失败，请重试' }
+  catch (failure) { error.value = failure.message || '结算支取申请失败，请重试' }
   finally { loading.value = false }
 }
 onShow(load)

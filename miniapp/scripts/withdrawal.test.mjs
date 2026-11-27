@@ -32,7 +32,7 @@ test('扣回后的负余额照实展示，可申请金额为零，异常余额�
   assert.equal(availableCash('未知'), null)
 })
 
-test('提现支持部分金额，仍校验最低金额、分精度和实际余额', () => {
+test('结算支取支持部分金额，仍校验最低金额、分精度和实际余额', () => {
   assert.equal(isValidWithdrawal('100.00', '100.009', '100'), true)
   assert.equal(isValidWithdrawal('100.00', '200.009', '100'), true)
   assert.equal(isValidWithdrawal('99.99', '100.009', '100'), false)
@@ -104,7 +104,7 @@ test('余额刷新失败后不能使用过期余额再次申请，重试成功�
   assert.equal(vm.runInContext('validAmount.value', context), true)
 })
 
-test('手工输入提现金额同样遵守服务端可提上限', async () => {
+test('手工输入结算支取金额同样遵守服务端可提上限', async () => {
   const { context, calls } = harness({ balance: '200.009' })
   const readBalance = context.bizApi.balance
   context.bizApi.balance = async () => ({ ...await readBalance(), cashableBalance: '100.00' })
@@ -122,9 +122,9 @@ test('规则展示额度、次数、申请时间、服务端到账承诺，零�
   const rows = withdrawalRuleRows({ balance: 0, minWithdraw: '0.01', taxMode: 1, taxRate: 0.2,
     withdrawalRules: { dailyLimit: 0, applicationTime: '全天 24 小时', arrivalTime: '提交后 1 个工作日内到账', payoutMethod: '转账至收款账户' } })
   const values = Object.fromEntries(rows.map(row => [row.label, row.value]))
-  assert.match(values['可提现额度'], /0.00 元；0.01 元起/)
-  assert.match(values['每日提现次数'], /不限制/)
-  assert.equal(values['提现时间'], '全天 24 小时')
+  assert.match(values['可支取额度'], /0.00 元；0.01 元起/)
+  assert.match(values['每日结算支取次数'], /不限制/)
+  assert.equal(values['结算支取时间'], '全天 24 小时')
   assert.equal(values['到账时间'], '提交后 1 个工作日内到账')
   assert.match(values['费用与代扣'], /20%/)
 })

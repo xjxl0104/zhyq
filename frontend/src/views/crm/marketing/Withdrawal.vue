@@ -19,14 +19,14 @@
 
     <div class="table-card">
       <div class="toolbar">
-        <el-button v-if="canManual" type="primary" @click="openManual"><el-icon><Plus /></el-icon>代伙伴申请提现</el-button>
-        <router-link :to="{ path: '/oa/approval', query: { bizType: 'withdrawal' } }"><el-button>我的提现审批待办</el-button></router-link>
+        <el-button v-if="canManual" type="primary" @click="openManual"><el-icon><Plus /></el-icon>代伙伴申请结算支取</el-button>
+        <router-link :to="{ path: '/oa/approval', query: { bizType: 'withdrawal' } }"><el-button>我的结算支取审批待办</el-button></router-link>
         <el-button type="warning" plain @click="openInvoiceVerify">🧾 6%增值税专票税局验真</el-button>
         <WithdrawalApproverSettings v-if="isAdmin" />
         <span class="hint">流程：核对伙伴及收款账户 → 提交给指定审批人 → 审批通过后由财务线下付款并上传凭证。提交申请不会自动打款。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
-        <el-table-column prop="withdrawalNo" label="提现单号" width="170" />
+        <el-table-column prop="withdrawalNo" label="结算支取单号" width="170" />
         <el-table-column label="伙伴" min-width="160"><template #default="{ row }"><b>{{ row.promoterName || '未命名伙伴' }}</b><div class="hint">编号 #{{ row.promoterId }}<template v-if="row.promoterPhone"> · {{ row.promoterPhone }}</template></div></template></el-table-column>
         <el-table-column label="税前(元)" width="110" align="right"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
         <el-table-column label="税额(元)" width="100" align="right"><template #default="{ row }">{{ money(row.taxAmount) }}</template></el-table-column>
@@ -72,7 +72,7 @@
       <template #footer><el-button :disabled="saving" @click="closePayment">取消</el-button><el-button type="primary" :loading="saving" :disabled="saving || payment.loading || !payment.account || !payment.payNo.trim() || !payment.files.length" @click="savePayment">确认已完成付款</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="manual.visible" title="代伙伴申请提现" width="min(720px,94vw)" :close-on-click-modal="!manual.saving" :close-on-press-escape="!manual.saving" :show-close="!manual.saving" @closed="closeManual">
+    <el-dialog v-model="manual.visible" title="代伙伴申请结算支取" width="min(720px,94vw)" :close-on-click-modal="!manual.saving" :close-on-press-escape="!manual.saving" :show-close="!manual.saving" @closed="closeManual">
       <el-form label-width="110px">
         <el-form-item label="选择伙伴" required>
           <el-select v-model="manual.promoterId" filterable remote clearable :remote-method="searchManualPartners" :loading="manual.searching" :disabled="manual.saving" placeholder="搜索姓名、手机号或邀请码" style="width: 100%" @change="loadManualContext">
@@ -101,7 +101,7 @@
             <el-descriptions-item label="资料状态">{{ ACCOUNT_REVIEW[manual.context.account?.reviewStatus] || '未完善' }}</el-descriptions-item>
           </el-descriptions>
           <el-descriptions title="余额与审批" :column="2" border class="context-section">
-            <el-descriptions-item label="可提现余额"><b>{{ money(manual.context.availableBalance) }} 元</b></el-descriptions-item>
+            <el-descriptions-item label="可支取余额"><b>{{ money(manual.context.availableBalance) }} 元</b></el-descriptions-item>
             <el-descriptions-item label="待审批/待打款">{{ money(manual.context.pendingAmount) }} 元（{{ manual.context.pendingCount || 0 }} 笔）</el-descriptions-item>
             <el-descriptions-item label="冻结中">{{ money(manual.context.frozenAmount) }} 元</el-descriptions-item>
             <el-descriptions-item label="指定审批人">{{ manual.context.approval?.assigneeName || manual.context.approval?.assignee || '未配置' }}</el-descriptions-item>
@@ -110,16 +110,16 @@
           <el-alert v-if="manual.context.blockedReason" :title="manual.context.blockedReason" type="warning" :closable="false" class="context-section" />
           <p v-if="!manual.context.account || manual.context.account.reviewStatus !== 1" class="hint">请伙伴在小程序「我的 → 收款资料」补充本人收款账户，由后台「伙伴管理」核验通过后再申请。<router-link v-if="canReviewAccount" to="/crm/marketing/promoter">前往伙伴管理</router-link></p>
           <el-form label-width="110px" class="context-section">
-            <el-form-item label="提现金额" required><el-input-number v-model="manual.amount" :min="0" :max="Number(manual.context.availableBalance) || 0" :precision="2" :disabled="manual.saving || !manual.context.canApply" style="width: 220px" @change="manual.confirmed = false" /><span class="amount-unit">元</span></el-form-item>
+            <el-form-item label="结算支取金额" required><el-input-number v-model="manual.amount" :min="0" :max="Number(manual.context.availableBalance) || 0" :precision="2" :disabled="manual.saving || !manual.context.canApply" style="width: 220px" @change="manual.confirmed = false" /><span class="amount-unit">元</span></el-form-item>
           </el-form>
-          <el-checkbox v-model="manual.confirmed" :disabled="manual.saving || !manual.context.canApply">已核对伙伴身份、收款户名、账户尾号及提现金额</el-checkbox>
+          <el-checkbox v-model="manual.confirmed" :disabled="manual.saving || !manual.context.canApply">已核对伙伴身份、收款户名、账户尾号及结算支取金额</el-checkbox>
           <p class="hint">收款账户会随本次申请保存。申请成功后进入审批，实际付款金额以审批单中的税后实付金额为准。</p>
         </template>
       </div>
       <template #footer><el-button :disabled="manual.saving" @click="closeManual">取消</el-button><el-button type="primary" :loading="manual.saving" :disabled="!canSubmitManual" @click="submitManual">提交审批</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="invVerify.visible" title="🧾 P4事业部对公提现 · 6%增值税专用发票OCR与税务总局查验" width="min(580px,95vw)">
+    <el-dialog v-model="invVerify.visible" title="🧾 P4事业部对公结算支取 · 6%增值税专用发票OCR与税务总局查验" width="min(580px,95vw)">
       <el-form label-position="top">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <el-form-item label="发票号码（8位或20位全电票号）" required><el-input v-model="invVerify.invoiceNo" placeholder="例如：26442000000088912345" /></el-form-item>
@@ -234,7 +234,7 @@ async function submitManual() {
   manual.saving = true
   try {
     await mktWithdrawalApi.manual({ promoterId: manual.promoterId, amount: manual.amount })
-    ElMessage.success('提现申请已提交审批'); manual.saving = false; closeManual(); await load()
+    ElMessage.success('结算支取申请已提交审批'); manual.saving = false; closeManual(); await load()
   } catch (e) {
     manual.error = e.message || '申请失败，请重新读取伙伴资料后重试'
     manual.confirmed = false
@@ -245,9 +245,9 @@ async function approve(row) {
   auditBusy.value = true
   try {
     const detail = await mktWithdrawalApi.get(row.id)
-    if (Number(detail.id) !== Number(row.id)) return ElMessage.error('提现单据不一致，请刷新后重新核对')
+    if (Number(detail.id) !== Number(row.id)) return ElMessage.error('结算支取单据不一致，请刷新后重新核对')
     if (detail.canApprove !== true) return ElMessage.warning('该申请已处理或不属于您的审批待办，请刷新列表')
-    try { await ElMessageBox.confirm(`伙伴：${detail.promoterName || '未命名'}（#${detail.promoterId}，${detail.promoterPhone || '未绑定手机号'}）\n收款人：${detail.accountName || '未填写'}，${detail.bankName || ACCOUNT_TYPE[detail.accountType] || ''}，尾号 ${detail.accountTail || '未填写'}\n申请金额 ${money(detail.amount)} 元，税额 ${money(detail.taxAmount)} 元，税后实付 ${money(detail.netAmount)} 元。\n通过后进入待打款。`, '核对提现申请并审批', { type: 'warning', customClass: 'withdrawal-confirm' }) } catch { return }
+    try { await ElMessageBox.confirm(`伙伴：${detail.promoterName || '未命名'}（#${detail.promoterId}，${detail.promoterPhone || '未绑定手机号'}）\n收款人：${detail.accountName || '未填写'}，${detail.bankName || ACCOUNT_TYPE[detail.accountType] || ''}，尾号 ${detail.accountTail || '未填写'}\n申请金额 ${money(detail.amount)} 元，税额 ${money(detail.taxAmount)} 元，税后实付 ${money(detail.netAmount)} 元。\n通过后进入待打款。`, '核对结算支取申请并审批', { type: 'warning', customClass: 'withdrawal-confirm' }) } catch { return }
     await mktWithdrawalApi.approve(row.id); ElMessage.success('当前审批节点已通过'); await load()
   } finally { auditBusy.value = false }
 }
@@ -256,10 +256,10 @@ async function reject(row) {
   auditBusy.value = true
   try {
     const detail = await mktWithdrawalApi.get(row.id)
-    if (Number(detail.id) !== Number(row.id)) return ElMessage.error('提现单据不一致，请刷新后重新核对')
+    if (Number(detail.id) !== Number(row.id)) return ElMessage.error('结算支取单据不一致，请刷新后重新核对')
     if (detail.canReject !== true) return ElMessage.warning('该申请已处理或不属于您的审批待办，请刷新列表')
     let answer
-    try { answer = await ElMessageBox.prompt(`伙伴 ${detail.promoterName || '#' + detail.promoterId}，申请 ${money(detail.amount)} 元。请填写驳回原因，款项将回到可提现余额。`, '驳回提现', { inputPattern: /\S+/, inputErrorMessage: '原因必填' }) } catch { return }
+    try { answer = await ElMessageBox.prompt(`伙伴 ${detail.promoterName || '#' + detail.promoterId}，申请 ${money(detail.amount)} 元。请填写驳回原因，款项将回到可支取余额。`, '驳回结算支取', { inputPattern: /\S+/, inputErrorMessage: '原因必填' }) } catch { return }
     await mktWithdrawalApi.reject(row.id, { reason: answer.value.trim() }); ElMessage.success('已驳回'); await load()
   } finally { auditBusy.value = false }
 }
@@ -280,7 +280,7 @@ async function savePayment(){
   saving.value=true
   try{await mktWithdrawalApi.pay(id,{payNo:payment.payNo.trim(),payProof:`file:${payment.files[0].id}`});closePayment();ElMessage.success('付款凭证已保存');await load()}finally{saving.value=false}
 }
-async function downloadProof(row){const id=row.payProof?.match(/^file:(\d+)$/)?.[1];if(id)await startFileDownload(id,'提现付款凭证')}
+async function downloadProof(row){const id=row.payProof?.match(/^file:(\d+)$/)?.[1];if(id)await startFileDownload(id,'结算支取付款凭证')}
 const invVerify = reactive({ visible: false, withdrawalId: null, invoiceNo: '', invoiceDate: new Date().toISOString().slice(0, 10), itemName: '*现代服务*招商推广服务费', totalAmount: '', buyerTaxNo: '', busy: false, result: null })
 function openInvoiceVerify(row) {
   invVerify.result = null

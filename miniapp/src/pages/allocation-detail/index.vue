@@ -1,16 +1,16 @@
 <template>
   <view class="page-wrap pricing-page">
-    <view class="card introduction"><view class="title">客户分佣</view><view class="pricing-note">总佣金先计提 10% 平台服务费，其余金额由 P4 分配。</view></view>
+    <view class="card introduction"><view class="title">客户分佣</view><view class="pricing-note">总绩效先计提 10% 平台服务费，其余金额由 P4 分配。</view></view>
     <view v-if="loading" class="card status-panel">正在加载分佣资料…</view>
     <view v-else-if="loadError" class="card"><view class="error-text">{{ loadError }}</view><button class="btn secondary" @click="load">重新加载</button></view>
-    <view v-else-if="!canPrice" class="card"><view class="section-title">分佣金额由负责客户的 P4 设置</view><button class="btn secondary" @click="navigateTo('/pages/allocation/index')">查看本人客户分佣</button></view>
+    <view v-else-if="!canPrice" class="card"><view class="section-title">分绩效额由负责客户的 P4 设置</view><button class="btn secondary" @click="navigateTo('/pages/allocation/index')">查看本人客户分佣</button></view>
     <template v-else-if="detail">
       <view class="card"><view class="section-title">{{ detail.customerName }}</view><view v-if="detail.contractNo" class="pricing-note">合同：{{ detail.contractNo }}</view><view class="pricing-note">负责伙伴：{{ detail.ownerName || me.name }}</view></view>
       <view class="card">
         <view class="row form-heading"><text class="section-title">每单金额</text><text class="tag" :class="detail.configured ? 'ok' : 'warn'">{{ detail.configured ? '已配置' : '待分佣' }}</text></view>
         <view class="pricing-note">个人单价最多 3 位小数（0.001 元）；没有分配金额时填写 0。</view>
         <view v-if="detail.requiresReallocation" class="error-text feedback">原方案超过扣除 10% 服务费后的可分配金额，请调整后保存。</view>
-        <label class="field-label" for="total-price">总佣金单价</label>
+        <label class="field-label" for="total-price">总绩效单价</label>
         <view class="amount-field"><input id="total-price" class="input" v-model="form.totalPerOrder" type="digit" :disabled="!editable" placeholder="填写协商后的总额" @input="clearFeedback" /><text>元／单</text></view>
         <view class="fee-line row"><text>平台服务费（10%）</text><text class="money">{{ feeText }} 元／单</text></view>
         <label class="field-label" for="owner-price">本人单价 · {{ detail.ownerName || me.name || '本人' }}</label>
@@ -33,12 +33,12 @@
       </view>
       <view class="card summary-card">
         <view class="section-title">每单金额核对</view>
-        <view class="row"><text>总佣金</text><text class="money">{{ formatPerOrder(form.totalPerOrder) }} 元</text></view>
+        <view class="row"><text>总绩效</text><text class="money">{{ formatPerOrder(form.totalPerOrder) }} 元</text></view>
         <view class="row"><text>平台服务费（10%）</text><text class="money">{{ feeText }} 元</text></view>
         <view class="row"><text>本人</text><text class="money">{{ formatPerOrder(form.ownerPerOrder) }} 元</text></view>
         <view class="row"><text>其他受益人合计</text><text class="money">{{ allocatedText }} 元</text></view>
         <view class="row"><text>剩余未分配</text><text class="money" :class="{ 'error-text': remainderUnits !== null && remainderUnits < 0 }">{{ remainderText }} 元</text></view>
-        <view class="pricing-note">剩余未分配 = 总佣金 − 平台服务费 − 本人金额 − 其他受益人金额。服务费精确保留 4 位小数；不足 0.001 元的余额保留在未分配金额中。</view>
+        <view class="pricing-note">剩余未分配 = 总绩效 − 平台服务费 − 本人金额 − 其他受益人金额。服务费精确保留 4 位小数；不足 0.001 元的余额保留在未分配金额中。</view>
         <view v-if="detail.updatedAt" class="update-time">上次保存 {{ detail.updatedAt.replace('T', ' ').slice(0, 16) }}</view>
         <view v-if="formError" class="error-text feedback">{{ formError }}</view><view v-if="savedMessage" class="success-text feedback">{{ savedMessage }}</view>
         <button class="btn" :disabled="!editable" :loading="saving" @click="save">{{ saving ? '正在保存' : '保存客户分佣' }}</button>

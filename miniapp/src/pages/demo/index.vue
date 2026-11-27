@@ -34,7 +34,7 @@
         <view class="demo-section-heading"><view><view class="demo-section-label">PARTNER WORKSPACE</view><view class="demo-section-title">全民营销</view></view><text class="demo-date">本月演示</text></view>
         <view class="demo-metric-hero">
           <view class="metric-caption">累计收益（元）</view><view class="metric-number">12,860.50</view>
-          <view class="metric-foot"><text>可提现 {{ money(available) }}</text><text>本月 +18.6%</text></view>
+          <view class="metric-foot"><text>可支取 {{ money(available) }}</text><text>本月 +18.6%</text></view>
         </view>
         <view class="demo-stat-grid"><view v-for="item in partnerStats" :key="item.label" class="demo-stat"><view class="stat-icon" :class="item.tone">{{ item.icon }}</view><view class="stat-value">{{ item.value }}</view><view class="stat-label">{{ item.label }}</view></view></view>
         <view class="demo-section-heading compact"><view class="demo-section-title">快捷体验</view><text class="demo-section-link">点击卡片查看</text></view>
@@ -59,9 +59,9 @@
         <view class="demo-income-hero"><view><view class="metric-caption">本月预计收益（示例）</view><view class="income-number">¥ 3,260.00</view></view><view class="income-trend">双轨计佣</view></view>
         <view class="demo-card"><view class="demo-muted">计佣规则：园区签按单计佣 / 云仓直签按实收平台费计佣（平台保底留存 5%，个人分配上限 95%）。</view></view>
         <view class="demo-card"><view v-for="item in partnerIncome" :key="item.title" class="income-row"><view><view class="activity-title">{{ item.title }}</view><view class="activity-time">{{ item.time }}</view></view><view class="income-value">+{{ item.amount }}</view></view></view>
-        <view class="demo-card"><view class="card-title-row"><view class="demo-card-title">可提现余额</view><view class="income-value">¥ {{ money(available) }}</view></view><view class="demo-muted">演示提现只在当前页面模拟，不会真实打款。</view></view>
-        <button class="demo-primary-button" @click="openWithdraw">申请提现</button>
-        <view v-if="withdrawals.length" class="demo-card"><view class="card-title-row"><view class="demo-card-title">提现记录</view><text class="demo-muted">演示数据</text></view><view v-for="item in withdrawals" :key="item.id" class="income-row"><view><view class="activity-title">提现到 {{ item.account }}</view><view class="activity-time">{{ item.time }}</view></view><view><view class="income-value">-{{ money(item.amount) }}</view><view class="demo-muted">{{ item.status }}</view></view></view></view>
+        <view class="demo-card"><view class="card-title-row"><view class="demo-card-title">可支取余额</view><view class="income-value">¥ {{ money(available) }}</view></view><view class="demo-muted">演示结算支取只在当前页面模拟，不会真实打款。</view></view>
+        <button class="demo-primary-button" @click="openWithdraw">申请结算支取</button>
+        <view v-if="withdrawals.length" class="demo-card"><view class="card-title-row"><view class="demo-card-title">结算支取记录</view><text class="demo-muted">演示数据</text></view><view v-for="item in withdrawals" :key="item.id" class="income-row"><view><view class="activity-title">结算支取到 {{ item.account }}</view><view class="activity-time">{{ item.time }}</view></view><view><view class="income-value">-{{ money(item.amount) }}</view><view class="demo-muted">{{ item.status }}</view></view></view></view>
       </view>
 
       <view v-else-if="section === 'team'">
@@ -119,9 +119,9 @@
       </view>
     </template>
 
-    <view class="demo-boundary"><view class="boundary-icon">◇</view><view><view class="boundary-title">演示示例数据 · 登录后使用真实业务功能</view><view class="boundary-copy">推荐、提现、结算、加盟与联调等流程均采用本地演示数据模拟，操作结果只保存在当前页面，不会写入系统。需要办理真实业务请返回登录。</view></view></view>
+    <view class="demo-boundary"><view class="boundary-icon">◇</view><view><view class="boundary-title">演示示例数据 · 登录后使用真实业务功能</view><view class="boundary-copy">推荐、结算支取、结算、加盟与联调等流程均采用本地演示数据模拟，操作结果只保存在当前页面，不会写入系统。需要办理真实业务请返回登录。</view></view></view>
 
-    <view v-if="showWithdraw" class="demo-sheet-mask" @click="showWithdraw = false"><view class="demo-sheet" @click.stop><view class="sheet-handle" /><view class="demo-section-title">模拟申请提现</view><view class="demo-muted sheet-note">可提现 ¥ {{ money(available) }}，演示提现不会真实打款。</view><view class="detail-line"><text>到账账户</text><text>演示银行卡（尾号 8888）</text></view><input class="input" v-model="withdrawAmount" type="digit" placeholder="提现金额（元）*" /><button class="btn" @click="submitWithdraw">确认提现</button><button class="sheet-cancel" @click="showWithdraw = false">取消</button></view></view>
+    <view v-if="showWithdraw" class="demo-sheet-mask" @click="showWithdraw = false"><view class="demo-sheet" @click.stop><view class="sheet-handle" /><view class="demo-section-title">模拟申请结算支取</view><view class="demo-muted sheet-note">可支取 ¥ {{ money(available) }}，演示结算支取不会真实打款。</view><view class="detail-line"><text>到账账户</text><text>演示银行卡（尾号 8888）</text></view><input class="input" v-model="withdrawAmount" type="digit" placeholder="结算支取金额（元）*" /><button class="btn" @click="submitWithdraw">确认结算支取</button><button class="sheet-cancel" @click="showWithdraw = false">取消</button></view></view>
 
     <view v-if="showAdd" class="demo-sheet-mask" @click="showAdd = false"><view class="demo-sheet" @click.stop><view class="sheet-handle" /><view class="demo-section-title">模拟推荐客户</view><view class="demo-muted sheet-note">演示数据只在当前页面有效，退出后自动清空。</view><input class="input" v-model="form.name" placeholder="客户公司 / 店铺名称 *" /><input class="input" v-model="form.contact" placeholder="联系人" /><input class="input" v-model="form.phone" type="number" maxlength="11" placeholder="联系手机 *" /><button class="btn" @click="submitDemo">加入演示客户</button><button class="sheet-cancel" @click="showAdd = false">取消</button></view></view>
     <view v-if="notice" class="demo-toast">{{ notice }}</view>
@@ -167,7 +167,7 @@ const onboardingDoneCount = computed(() => warehouseTimeline.filter(item => item
 const sections = computed(() => role.value === 'partner' ? partnerSections : warehouseSections)
 const partnerStats = [
   { icon: '客', label: '有效客户', value: '28', tone: 'blue' }, { icon: '锁', label: '锁定客户', value: '6', tone: 'cyan' },
-  { icon: '佣', label: '待结佣金', value: '¥3.2k', tone: 'gold' }, { icon: '团', label: '团队人数', value: '12', tone: 'purple' },
+  { icon: '佣', label: '待结绩效', value: '¥3.2k', tone: 'gold' }, { icon: '团', label: '团队人数', value: '12', tone: 'purple' },
 ]
 const warehouseStats = [
   { icon: '客', label: '已承接客户', value: '8', tone: 'blue' }, { icon: '待', label: '待确认客户', value: '2', tone: 'cyan' },
@@ -191,7 +191,7 @@ const partnerTeam = [
   { name: '林晓', position: 'P2 伙伴', customers: 8, score: 'P2' }, { name: '周宁', position: 'P1 伙伴', customers: 4, score: 'P1' }, { name: '陈宇', position: 'P1 伙伴', customers: 3, score: 'P1' }, { name: '赵可', position: 'P1 伙伴', customers: 2, score: 'P1' },
 ]
 const partnerNotices = [
-  { title: '客户「远山生活」跟进状态更新', time: '今天 10:24', copy: '客户已完成初次沟通，进入方案确认阶段。', tone: 'blue' }, { title: '双轨佣金核算说明（示例）', time: '昨天 09:00', copy: '园区签按单计佣 / 云仓直签按实收平台费计佣，月底统一对账结算。', tone: 'gold' }, { title: '团队新成员加入', time: '9 月 26 日', copy: '林晓已通过邀请码加入团队。', tone: 'cyan' },
+  { title: '客户「远山生活」跟进状态更新', time: '今天 10:24', copy: '客户已完成初次沟通，进入方案确认阶段。', tone: 'blue' }, { title: '双轨绩效核算说明（示例）', time: '昨天 09:00', copy: '园区签按单计佣 / 云仓直签按实收平台费计佣，月底统一对账结算。', tone: 'gold' }, { title: '团队新成员加入', time: '9 月 26 日', copy: '林晓已通过邀请码加入团队。', tone: 'cyan' },
 ]
 const warehouseActivity = [
   { icon: '单', title: '云山发货量同步已完成日结导入', time: '今天 14:20', status: '已同步' }, { icon: '↗', title: '通用 ERP Webhook 订单事件已接收', time: '今天 13:46', status: '已入账' }, { icon: '结', title: '9 月平台服务费与结算单已生成', time: '昨天 18:00', status: '待确认' },
@@ -237,12 +237,12 @@ function nowLabel() { const d = new Date(); return `今天 ${String(d.getHours()
 function openWithdraw() { withdrawAmount.value = ''; showWithdraw.value = true }
 function submitWithdraw() {
   const text = String(withdrawAmount.value).trim()
-  if (!/^\d+(\.\d{1,2})?$/.test(text) || Number(text) <= 0) return toast('请输入正确的提现金额')
+  if (!/^\d+(\.\d{1,2})?$/.test(text) || Number(text) <= 0) return toast('请输入正确的结算支取金额')
   const amount = Number(text)
-  if (amount > available.value) return toast('提现金额不能超过可提现余额')
+  if (amount > available.value) return toast('结算支取金额不能超过可支取余额')
   available.value = Math.round((available.value - amount) * 100) / 100
   withdrawals.value.unshift({ id: Date.now(), account: '演示银行卡（尾号 8888）', amount, time: nowLabel(), status: '审核中' })
-  showWithdraw.value = false; toast('当前为体验模式，不会提交数据；已模拟提交提现申请')
+  showWithdraw.value = false; toast('当前为体验模式，不会提交数据；已模拟提交结算支取申请')
 }
 function advanceCustomer(customer) {
   const index = STAGES.findIndex(item => item.stage === customer.stage)

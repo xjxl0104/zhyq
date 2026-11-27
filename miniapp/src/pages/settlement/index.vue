@@ -4,13 +4,13 @@
     <view v-if="loading && !data" class="card muted">正在读取结算数据…</view>
     <template v-if="data">
       <view class="card hero-card">
-        <view class="hero-label">可提现余额（元）</view>
+        <view class="hero-label">可支取余额（元）</view>
         <view class="hero-number">{{ money(totals.withdrawable) }}</view>
         <view class="hero-meta">
-          <text class="hero-meta-item">累计佣金 {{ money(totals.total) }}</text>
-          <text v-if="schedule.nextAutoWithdraw" class="hero-meta-item">下次自动提现 {{ schedule.nextAutoWithdraw }}</text>
+          <text class="hero-meta-item">累计绩效 {{ money(totals.total) }}</text>
+          <text v-if="schedule.nextAutoWithdraw" class="hero-meta-item">下次自动结算支取 {{ schedule.nextAutoWithdraw }}</text>
         </view>
-        <button class="hero-btn" @click="go('/pages/withdraw/index')">申请提现 ›</button>
+        <button class="hero-btn" @click="go('/pages/withdraw/index')">申请结算支取 ›</button>
       </view>
 
       <view class="section-head"><text class="section-title">资金流转</text><text class="caption">金额单位：元</text></view>
@@ -35,7 +35,7 @@
       </view>
 
       <view class="section-head"><text class="section-title">按合同结算</text><text class="caption">点击合同查看每月</text></view>
-      <view v-if="!data.contracts.length" class="card muted">还没有出库佣金。客户发货后会按合同显示在这里。</view>
+      <view v-if="!data.contracts.length" class="card muted">还没有出库绩效。客户发货后会按合同显示在这里。</view>
       <view v-for="c in data.contracts" :key="c.contractId" class="card contract-card pressable" @click="openContract(c)">
         <view class="contract-head">
           <view class="contract-main"><view class="contract-name">{{ c.customerName || '未命名客户' }}</view><view class="caption">{{ c.contractNo || '合同 #' + c.contractId }} · {{ c.monthCount }} 个月 · {{ c.tickets }} 票</view></view>
@@ -49,9 +49,9 @@
         <view class="contract-foot caption"><text>已结算 {{ money(c.settled) }}</text><text>待结算 {{ money(c.settleable) }}</text><text>冻结 {{ money(c.frozen) }}</text></view>
       </view>
 
-      <view class="section-head"><text class="section-title">最近提现</text><text class="section-link" @click="go('/pages/withdraw/index')">全部记录 ›</text></view>
+      <view class="section-head"><text class="section-title">最近结算支取</text><text class="section-link" @click="go('/pages/withdraw/index')">全部记录 ›</text></view>
       <view class="card">
-        <view v-if="!data.withdrawals.length" class="muted">暂无提现记录。{{ withdrawalSchedule }}</view>
+        <view v-if="!data.withdrawals.length" class="muted">暂无结算支取记录。{{ withdrawalSchedule }}</view>
         <view v-for="w in data.withdrawals" :key="w.id" class="row wd-row">
           <view class="wd-main"><view>{{ String(w.createTime || '').replace('T', ' ').slice(0, 16) }}</view><view class="caption">{{ w.withdrawalNo }}</view><view v-if="w.rejectReason" class="caption">驳回原因：{{ w.rejectReason }}</view></view>
           <view class="wd-side"><view class="money">{{ money(w.amount) }}</view><text :class="['tag', Number(w.status) === 3 ? 'ok' : Number(w.status) === 4 ? 'warn' : '']">{{ statusText(w) }}</text><button class="record-link" @click="openWithdrawal(w.id)">审批进度 ›</button></view>

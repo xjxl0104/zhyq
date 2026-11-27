@@ -135,10 +135,62 @@
         <text>货主账期未回款暂挂（HOLD_UNPAID）</text>
         <text class="money-hold">¥1,240.00（回款次月自动解冻）</text>
       </view>
+      <view class="stmt-row">
+        <text>跨月退费负向冲红抵扣（REVERSAL）</text>
+        <text class="money-neg">-¥120.00（历史月账单锁死不篡改）</text>
+      </view>
+      <view v-if="activeRole === 'EXT_P'" class="qr-box" style="margin-top: 16rpx">
+        <view class="qr-code">外部企业 6% 增值税专票上传（16~24号窗口）</view>
+        <view class="qr-sub">法定白名单品目：{{ selectedInvoiceItem }}</view>
+        <button class="outline-btn" @click="cycleInvoiceItem">切换合规发票品目并验真</button>
+        <view v-if="invoiceFeedback" class="scan-ok">{{ invoiceFeedback }}</view>
+      </view>
       <view class="footer-nav">
         <button class="outline-btn" @click="backToHome">返回首页总览</button>
         <button class="outline-btn" @click="goCustomersTab">查看我的客户</button>
       </view>
+    </view>
+
+    <!-- Tab 5: 经理移动督导 / P4工分锁 / 云仓75%折价审批 -->
+    <view v-if="activeSubTab === 'govern'" class="card">
+      <template v-if="activeRole === 'DIRECT_M'">
+        <view class="sec-title">直营经理移动督导专区（陪访确认 · 48h批阅 · 审P1）</view>
+        <view class="sec-note">手机端一键完成师徒同场 GPS 联合陪访双确认、下属日报 48h 点评与散客 P1 实名带教准入</view>
+        <view class="field-row">
+          <text class="field-lbl">师徒现场定位距离差（米，≤500m有效）</text>
+          <input v-model="mgrForm.gpsDiffM" type="number" class="mp-input" />
+        </view>
+        <button class="primary-btn" @click="handleMgrCoVisit">确认同场联合陪访双计</button>
+        <button class="outline-btn" style="width:100%" @click="handleMgrAuditP1">一键完成下属48h日报批阅与散客P1实名审核</button>
+        <view v-if="governFeedback" class="alert-box alert-ok">{{ governFeedback }}</view>
+      </template>
+
+      <template v-else-if="activeRole === 'WH_P0'">
+        <view class="sec-title">云仓端 75% 折价审批与背靠背理赔确认</view>
+        <view class="sec-note">当成交价低于标准价卡(P_deal &lt; P_std)时须云仓负责人批准承担让利；池一业务费刚性不变</view>
+        <button class="primary-btn" @click="governFeedback = '已批准 75% 节点低价让利并确认渠道来源（封死驻仓飞单），流转至 85% 平台主签！'">
+          批准低价让利并确认渠道来源
+        </button>
+        <button class="outline-btn" style="width:100%" @click="governFeedback = '已确认背靠背理赔单穿透抵扣本仓月结差额（零扣减前端业务绩效）'">
+          确认背靠背理赔单穿透核销
+        </button>
+        <view v-if="governFeedback" class="alert-box alert-ok">{{ governFeedback }}</view>
+      </template>
+
+      <template v-else>
+        <view class="sec-title">P4 项目组工分预约调整（次月生效 · 年限改2次）</view>
+        <view class="sec-note">首次建档配价即时生效不扣额度；中途下调成员分成须填原因并自次月 1 号 00:01 切换</view>
+        <view class="field-row">
+          <text class="field-lbl">本合同当年已修改次数（上限 2 次）</text>
+          <input v-model="p4Form.usedCount" type="number" class="mp-input" />
+        </view>
+        <view class="field-row">
+          <text class="field-lbl">下调分成比例说明（调低时必填）</text>
+          <input v-model="p4Form.reason" class="mp-input" placeholder="如：P2承接驻场售后调增份额" />
+        </view>
+        <button class="primary-btn" @click="handleP4PlanSubmit">提交次月生效工分方案</button>
+        <view v-if="governFeedback" class="alert-box" :class="governOk ? 'alert-ok' : 'alert-danger'">{{ governFeedback }}</view>
+      </template>
     </view>
   </view>
 </template>
@@ -149,10 +201,13 @@ import { token } from '@/utils/request'
 import { v3WorkbenchApi } from '@/api'
 import {
   V3_ROLES,
+  VALID_6PCT_INVOICE_ITEMS,
   validateMaskedInquiryDraft,
   buildLocalMaskedPreview,
   evaluateLbsCheckin,
-  buildMobileKpiDrilldown
+  buildMobileKpiDrilldown,
+  validateManagerCoVisitConfirm,
+  validateP4MobilePlanChange
 } from '@/utils/v3-workbench.mjs'
 
 const roles = V3_ROLES
@@ -161,9 +216,10 @@ const activeSubTab = ref('inquiry')
 
 const subTabs = [
   { key: 'inquiry', label: '防切单询价' },
-  { key: 'checkin', label: 'LBS打卡陪访' },
-  { key: 'kpi', label: '定档与下钻' },
-  { key: 'statement', label: '实收核算单' }
+  { key: 'checkin', label: 'LBS打卡' },
+  { key: 'kpi', label: '定档下钻' },
+  { key: 'statement', label: '实收核算' },
+  { key: 'govern', label: '督导与审批' }
 ]
 
 const currentRoleMeta = computed(() => roles.find(r => r.code === activeRole.value) || roles[0])
@@ -269,6 +325,36 @@ function backToHome() {
 function goCustomersTab() {
   uni.switchTab({ url: '/pages/customers/index' })
 }
+
+const invoiceIdx = ref(0)
+const selectedInvoiceItem = computed(() => VALID_6PCT_INVOICE_ITEMS[invoiceIdx.value])
+const invoiceFeedback = ref('')
+function cycleInvoiceItem() {
+  invoiceIdx.value = (invoiceIdx.value + 1) % VALID_6PCT_INVOICE_ITEMS.length
+  invoiceFeedback.value = `6%专票品目校验通过：${selectedInvoiceItem.value}（0代扣等额结算）`
+}
+
+const mgrForm = reactive({ gpsDiffM: 65 })
+const p4Form = reactive({ usedCount: 1, reason: 'P2承接驻场售后协同调整' })
+const governFeedback = ref('')
+const governOk = ref(true)
+
+function handleMgrCoVisit() {
+  const res = validateManagerCoVisitConfirm(mgrForm.gpsDiffM)
+  governOk.value = res.ok
+  governFeedback.value = res.message
+}
+
+function handleMgrAuditP1() {
+  governOk.value = true
+  governFeedback.value = '已完成下属 48h 拜访日报点评，并通过外部散客 P1 实名准入审核（激活 6% BD 带教奖）！'
+}
+
+function handleP4PlanSubmit() {
+  const res = validateP4MobilePlanChange(p4Form.usedCount, true, p4Form.reason)
+  governOk.value = res.ok
+  governFeedback.value = res.message
+}
 </script>
 
 <style scoped>
@@ -282,8 +368,9 @@ function goCustomersTab() {
 .v3-role-chip.active { background: #ffffff; color: #0f172a; font-weight: 700; }
 .v3-role-hint { margin-top: 12rpx; font-size: 22rpx; color: #fde68a; }
 
-.v3-tab-strip { display: grid; grid-template-columns: repeat(4, 1fr); background: #ffffff; border-radius: 16rpx; padding: 8rpx; gap: 6rpx; }
-.v3-tab-item { text-align: center; font-size: 24rpx; padding: 14rpx 6rpx; border-radius: 12rpx; color: #475569; }
+.v3-tab-strip { display: grid; grid-template-columns: repeat(5, 1fr); background: #ffffff; border-radius: 16rpx; padding: 8rpx; gap: 4rpx; }
+.v3-tab-item { text-align: center; font-size: 22rpx; padding: 14rpx 4rpx; border-radius: 12rpx; color: #475569; }
+.money-neg { color: #dc2626; font-weight: 700; }
 .v3-tab-item.active { background: #2563eb; color: #ffffff; font-weight: 700; }
 
 .sec-title { font-size: 30rpx; font-weight: 700; color: #0f172a; margin-bottom: 8rpx; }

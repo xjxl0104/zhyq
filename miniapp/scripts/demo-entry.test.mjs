@@ -39,8 +39,8 @@ test('体验页彻底清除虚构未实现功能文案，全部对齐真实落�
   assert.match(demo, /园区签按单计佣 \/ 云仓直签按实收平台费计佣/)
 })
 
-test('体验页的提现、结算、加盟等流程都能完整走通，不再提示“登录后可用”（微信审核要求可完整体验）', () => {
+test('体验页的结算支取、结算、加盟等流程都能完整走通，不再提示“登录后可用”（微信审核要求可完整体验）', () => {
   assert.doesNotMatch(demo, /登录后可用/)
   for (const fn of ['submitWithdraw', 'advanceCustomer', 'createErpKey', 'confirmSettlement', 'advanceOnboarding']) assert.ok(demo.includes(`function ${fn}(`), fn)
-  assert.match(demo, /模拟申请提现/)
+  assert.match(demo, /模拟申请结算支取/)
 })

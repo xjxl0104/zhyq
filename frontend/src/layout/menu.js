@@ -43,6 +43,7 @@ export const menuTree = [
           { title: '营销看板', path: '/crm/marketing/dashboard', group: '看板' },
           { title: '全国调度总控', path: '/crm/marketing/v3-dispatch', group: '看板' },
           { title: '伙伴管理', path: '/crm/marketing/promoter', group: '伙伴' },
+          { title: '直营过程督导', path: '/crm/marketing/v3-direct-kpi', group: '伙伴' },
           { title: '客户管理', path: '/crm/marketing/customer', group: '客户' },
           { title: '公海线索池', path: '/crm/marketing/public-sea', group: '客户' },
           { title: '云仓管理', path: '/crm/marketing/warehouse', group: '云仓' },
@@ -50,11 +51,11 @@ export const menuTree = [
           { title: '单量与ERP对接', path: '/crm/marketing/erp', group: '云仓' },
           { title: '报价体系', path: '/crm/marketing/quote-rates', group: '云仓' },
           { title: '服务合同', path: '/crm/marketing/contract', group: '合同' },
-          { title: '计佣订单', path: '/crm/marketing/order', group: '结算' },
-          { title: '伙伴佣金结算', path: '/crm/marketing/commission', group: '结算' },
+          { title: '核算订单', path: '/crm/marketing/order', group: '结算' },
+          { title: '伙伴绩效结算', path: '/crm/marketing/commission', group: '结算' },
           { title: '服务费账单', path: '/crm/marketing/bill', group: '结算' },
           { title: '云仓结算', path: '/crm/marketing/settlement', group: '结算' },
-          { title: '提现审核', path: '/crm/marketing/withdrawal', group: '结算' },
+          { title: '发放审核', path: '/crm/marketing/withdrawal', group: '结算' },
           { title: '规则与字典', path: '/crm/marketing/setting', group: '设置' },
           { title: '审计日志', path: '/crm/marketing/audit', group: '设置' }
         ]

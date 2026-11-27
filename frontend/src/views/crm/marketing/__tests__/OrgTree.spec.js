@@ -61,7 +61,7 @@ describe('营销组织架构', () => {
     await wrapper.vm.openAdjust(); await flushPromises()
     expect(mktOrgApi.positionPreview).toHaveBeenCalledWith(2, { code: 'P3' })
     expect(wrapper.text()).toContain('丁超')
-    expect(wrapper.findAll('el-alert-stub').map(alert => alert.attributes('title')).join('|')).toContain('2 份还没有保存过佣金分配')
+    expect(wrapper.findAll('el-alert-stub').map(alert => alert.attributes('title')).join('|')).toContain('2 份还没有保存过绩效分配')
     await wrapper.vm.saveAdjust(); await flushPromises()
     expect(mktOrgApi.position).toHaveBeenCalledWith(2, { code: 'P3' })
     expect(mktOrgApi.tree).toHaveBeenCalledTimes(2)

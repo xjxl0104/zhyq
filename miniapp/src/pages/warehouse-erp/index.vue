@@ -10,7 +10,7 @@
         <view class="mode-grid">
           <view class="mode-track" :class="{ active: isYunshanMode }">
             <view class="wh-row"><text class="track-name">云山日票数同步</text><text v-if="isYunshanMode" class="track-pill">当前生效</text></view>
-            <view class="wh-note track-desc">园区按日同步客户发货票数并自动核算按单佣金，无需云仓自研推送接口。</view>
+            <view class="wh-note track-desc">园区按日同步客户发货票数并自动核算按单绩效，无需云仓自研推送接口。</view>
           </view>
           <view class="mode-track" :class="{ active: !isYunshanMode }">
             <view class="wh-row"><text class="track-name">通用 ERP Webhook</text><text v-if="!isYunshanMode" class="track-pill">当前通道</text></view>
@@ -130,12 +130,12 @@ const envDetailText = computed(() => {
   if (!erp.configured) return '未接入（尚未签发通用 ERP Webhook 凭证）'
   if (erp.status !== 1) return '凭证已停用，请联系园区运营核实'
   if (erp.erpStatus === 3) return `${erp.env === 2 ? '正式上线（env=2）' : '沙箱联调（env=1）'} · 心跳离线（状态码 3）`
-  return erp.env === 2 ? '正式上线（env=2） · 推送订单直接进入正式计佣' : '沙箱联调（env=1） · 仅校验格式与签名，不产生正式订单或佣金'
+  return erp.env === 2 ? '正式上线（env=2） · 推送订单直接进入正式计佣' : '沙箱联调（env=1） · 仅校验格式与签名，不产生正式订单或绩效'
 })
 const sandboxReady = computed(() => Boolean(erp.configured && erp.status === 1 && erp.env !== 2 && (erp.erpStatus === 1 || erp.lastHeartbeatAt || selfTested.value)))
 const goLiveGuideText = computed(() => sandboxReady.value
   ? '沙箱联调已就绪！请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2），并完成「货主编码映射」（将 ERP 货主编码 customer_code 绑定至园区客户与合同），切换后即可正式上线计佣。'
-  : '沙箱环境（env=1）仅校验事件格式与签名，不产生正式订单或佣金。完成沙箱自测与签名心跳联调后，请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2）并完成货主编码映射。')
+  : '沙箱环境（env=1）仅校验事件格式与签名，不产生正式订单或绩效。完成沙箱自测与签名心跳联调后，请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2）并完成货主编码映射。')
 
 function applyErp(data) {
   // The API reveals a secret only once. Keep that value in this page's memory

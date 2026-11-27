@@ -69,6 +69,12 @@ zhyq:
   cors:
     # 逗号分隔允许来源;默认仅本地开发
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://*.trycloudflare.com}
+  marketing:
+    # V3.0 零垫资与物理隔离红线：停用旧7天时间解冻与10号自动提现，统一走15号货主实收穿透与25~30号批次发放
+    time-based-unfreeze-enabled: ${ZHYQ_MKT_TIME_UNFREEZE_ENABLED:false}
+    auto-withdraw-enabled: ${ZHYQ_MKT_AUTO_WITHDRAW_ENABLED:false}
+    v3:
+      strict-cloud-isolation: ${ZHYQ_MKT_V3_STRICT_ISOLATION:true}
 
 mybatis-plus:
   configuration:

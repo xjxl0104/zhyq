@@ -1,10 +1,14 @@
 <template>
   <div class="page-container mkt-page">
-    <div class="view-switch">
-      <el-radio-group v-model="viewMode" aria-label="伙伴佣金结算视图切换" @change="onViewChange">
-        <el-radio-button value="outbound">📦 出库单佣金按月汇总</el-radio-button>
-        <el-radio-button value="nonOutbound">🏢 租赁 / 直签平台费 / 签约奖结算</el-radio-button>
+    <div class="view-switch" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+      <el-radio-group v-model="viewMode" aria-label="伙伴绩效结算视图切换" @change="onViewChange">
+        <el-radio-button value="outbound">📦 出库单绩效按月汇总（15号实收穿透·HOLD_UNPAID挂起）</el-radio-button>
+        <el-radio-button value="nonOutbound">🏢 历史非出库结算归档（V3云仓池已物理隔离）</el-radio-button>
       </el-radio-group>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <el-tag type="success" effect="plain">8号争议拆单锁单 · 16~24号收验6%专票 · 25~30号集中发放</el-tag>
+        <el-button size="small" type="primary" plain @click="$router.push('/crm/marketing/v3-dispatch')">全国双池分账总控 ›</el-button>
+      </div>
     </div>
 
     <div class="search-bar">
@@ -36,28 +40,28 @@
       </el-form>
     </div>
 
-    <!-- ===================== 视图 1：出库单佣金按月汇总 ===================== -->
+    <!-- ===================== 视图 1：出库单绩效按月汇总 ===================== -->
     <div v-if="viewMode === 'outbound'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" plain @click="openMonthly()">按合同月结</el-button>
         <el-button @click="batches.visible = true; loadBatches()">结算批次</el-button>
-        <span class="hint">一个合同一行，点击合同查看每月结算情况。佣金发货满冻结期（默认 7 天）解冻；每天 02:00 自动结算已结束月份的已解冻佣金（结算后计入伙伴可提现余额），也可以在合同里按月手动结算。</span>
+        <span class="hint">一个合同一行，点击合同查看每月结算情况。绩效发货满冻结期（默认 7 天）解冻；每天 02:00 自动结算已结束月份的已解冻绩效（结算后计入伙伴可支取余额），也可以在合同里按月手动结算。</span>
       </div>
       <div class="summary">
-        <div class="sum-card"><div class="sum-label">佣金合计(元)</div><div class="sum-value">{{ amt(totals.total) }}</div><div class="sub">{{ contracts.length }} 个合同</div></div>
+        <div class="sum-card"><div class="sum-label">绩效合计(元)</div><div class="sum-value">{{ amt(totals.total) }}</div><div class="sub">{{ contracts.length }} 个合同</div></div>
         <div class="sum-card frozen"><div class="sum-label">冻结中</div><div class="sum-value">{{ amt(totals.frozen) }}</div><div class="sub">发货未满冻结期</div></div>
         <div class="sum-card settleable"><div class="sum-label">可结算</div><div class="sum-value">{{ amt(totals.settleable) }}</div><div class="sub">已结束月份次日 02:00 自动结算</div></div>
-        <div class="sum-card settled"><div class="sum-label">已结算/已提现</div><div class="sum-value">{{ amt(totals.settled) }}</div><div class="sub">已计入伙伴余额</div></div>
+        <div class="sum-card settled"><div class="sum-label">已结算/已支取</div><div class="sum-value">{{ amt(totals.settled) }}</div><div class="sub">已计入伙伴余额</div></div>
       </div>
       <el-table :data="contracts" v-loading="loading" border stripe row-class-name="clickable" @row-click="openContract">
         <el-table-column label="合同" min-width="220"><template #default="{ row }"><div>{{ row.customerName || '—' }}</div><div class="sub">{{ row.contractNo || '#' + row.contractId }}</div></template></el-table-column>
         <el-table-column label="伙伴" min-width="120"><template #default="{ row }">{{ row.promoters || '—' }}</template></el-table-column>
         <el-table-column label="结算月份" width="170"><template #default="{ row }">{{ row.firstMonth === row.latestMonth ? row.latestMonth : row.firstMonth + ' ~ ' + row.latestMonth }}<div class="sub">共 {{ row.months.length }} 个月</div></template></el-table-column>
         <el-table-column prop="tickets" label="发货票数" width="100" align="right" />
-        <el-table-column label="佣金合计(元)" width="120" align="right"><template #default="{ row }">{{ amt(row.total) }}</template></el-table-column>
+        <el-table-column label="绩效合计(元)" width="120" align="right"><template #default="{ row }">{{ amt(row.total) }}</template></el-table-column>
         <el-table-column label="冻结中" width="100" align="right"><template #default="{ row }">{{ amt(row.frozen) }}</template></el-table-column>
         <el-table-column label="可结算" width="100" align="right"><template #default="{ row }"><span :class="{ ok: Number(row.settleable) > 0 }">{{ amt(row.settleable) }}</span></template></el-table-column>
-        <el-table-column label="已结算/已提现" width="120" align="right"><template #default="{ row }">{{ amt(row.settled) }}</template></el-table-column>
+        <el-table-column label="已结算/已支取" width="120" align="right"><template #default="{ row }">{{ amt(row.settled) }}</template></el-table-column>
         <el-table-column label="结算进度" width="170"><template #default="{ row }"><SettleBar :row="row" /></template></el-table-column>
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }"><el-button link type="primary" @click.stop="openContract(row)">每月结算</el-button></template>
@@ -77,7 +81,7 @@
           立即结算入池（已选 {{ nonOut.selectedIds.length }} 笔）
         </el-button>
         <el-button @click="batches.visible = true; loadBatches()">结算批次</el-button>
-        <span class="hint">涵盖园区租赁签约返佣、云仓直签实收平台费分佣与入仓签约奖。状态为「已解冻可结算」的记录支持多选或单行点击「立即结算入池」，入池后直接计入伙伴可提现余额。</span>
+        <span class="hint">涵盖园区租赁签约返佣、云仓直签实收平台费分佣与入仓签约奖。状态为「已解冻可结算」的记录支持多选或单行点击「立即结算入池」，入池后直接计入伙伴可支取余额。</span>
       </div>
 
       <el-table
@@ -109,7 +113,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="佣金金额(元)" width="130" align="right">
+        <el-table-column label="绩效金额(元)" width="130" align="right">
           <template #default="{ row }">
             <span :class="{ neg: row.sign === -1 }">{{ money(row.amount) }}</span>
           </template>
@@ -171,14 +175,14 @@
             <div class="month-label">{{ String(m.month).slice(2) }}</div>
           </div>
         </div>
-        <div class="legend"><span><i class="dot settled" />已结算/已提现</span><span><i class="dot settleable" />可结算</span><span><i class="dot frozen" />冻结中</span></div>
+        <div class="legend"><span><i class="dot settled" />已结算/已支取</span><span><i class="dot settleable" />可结算</span><span><i class="dot frozen" />冻结中</span></div>
         <el-table :data="currentContract.months" border stripe size="small">
           <el-table-column prop="month" label="月份" width="100" />
           <el-table-column prop="tickets" label="发货票数" width="100" align="right" />
-          <el-table-column label="佣金合计(元)" width="120" align="right"><template #default="{ row }">{{ amt(row.total) }}</template></el-table-column>
+          <el-table-column label="绩效合计(元)" width="120" align="right"><template #default="{ row }">{{ amt(row.total) }}</template></el-table-column>
           <el-table-column label="冻结中" width="100" align="right"><template #default="{ row }">{{ amt(row.frozen) }}</template></el-table-column>
           <el-table-column label="可结算" width="100" align="right"><template #default="{ row }"><span :class="{ ok: Number(row.settleable) > 0 }">{{ amt(row.settleable) }}</span></template></el-table-column>
-          <el-table-column label="已结算/已提现" width="120" align="right"><template #default="{ row }">{{ amt(row.settled) }}</template></el-table-column>
+          <el-table-column label="已结算/已支取" width="120" align="right"><template #default="{ row }">{{ amt(row.settled) }}</template></el-table-column>
           <el-table-column label="状态" min-width="120"><template #default="{ row }"><SettleBar :row="row" /></template></el-table-column>
           <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
@@ -190,7 +194,7 @@
       </template>
     </el-drawer>
 
-    <el-drawer v-model="detail.visible" :title="`${detail.title} 佣金明细（按发货日）`" size="min(920px, 96vw)">
+    <el-drawer v-model="detail.visible" :title="`${detail.title} 绩效明细（按发货日）`" size="min(920px, 96vw)">
       <el-table :data="detail.list" v-loading="detail.loading" border stripe size="small">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column label="发货日" width="110"><template #default="{ row }">{{ row.orderEventTime ? String(row.orderEventTime).slice(0, 10) : '—' }}</template></el-table-column>
@@ -220,7 +224,7 @@
                      v-model:current-page="batches.pageNo" :page-size="batches.pageSize" @current-change="loadBatches" />
     </el-drawer>
 
-    <el-dialog v-model="monthly.visible" title="按合同月结（选择月份结算出库佣金）" width="min(560px, 94vw)">
+    <el-dialog v-model="monthly.visible" title="按合同月结（选择月份结算出库绩效）" width="min(560px, 94vw)">
       <el-form label-position="top">
         <el-form-item label="服务合同" required>
           <el-select v-model="monthly.contractId" filterable class="full" :loading="monthly.loadingContracts" @change="onContractChange">
@@ -236,13 +240,13 @@
         <el-descriptions-item label="结算账期">{{ monthly.result.periodStart }} 至 {{ monthly.result.periodEnd }}</el-descriptions-item>
         <el-descriptions-item label="本次结算">{{ monthly.result.settleCount }} 条,合计 {{ monthly.result.settleAmount }} 元<template v-if="monthly.result.batchNo">(批次 {{ monthly.result.batchNo }})</template></el-descriptions-item>
         <el-descriptions-item label="仍在冻结期">{{ monthly.result.frozenCount }} 条,本次不结算</el-descriptions-item>
-        <el-descriptions-item label="此前已结算/已提现">{{ monthly.result.alreadySettledCount }} 条</el-descriptions-item>
+        <el-descriptions-item label="此前已结算/已支取">{{ monthly.result.alreadySettledCount }} 条</el-descriptions-item>
       </el-descriptions>
-      <p class="hint">可选择合同开始月份到上个月之间的任意月份,结算该月全部出库单中「可结算」状态的佣金,随时可结。冻结期未满的行留待解冻后结算(系统每天 02:00 也会自动结算),已结算/已提现的行不会重复结算。</p>
+      <p class="hint">可选择合同开始月份到上个月之间的任意月份,结算该月全部出库单中「可结算」状态的绩效,随时可结。冻结期未满的行留待解冻后结算(系统每天 02:00 也会自动结算),已结算/已支取的行不会重复结算。</p>
       <template #footer>
         <el-button @click="monthly.visible = false">关闭</el-button>
         <el-button v-if="monthly.result" @click="monthly.result = null">继续结算其他月份</el-button>
-        <el-button type="primary" :loading="monthly.settling" :disabled="!monthly.contractId || !monthly.month || !!monthly.result" @click="runMonthly">结算所选月份佣金</el-button>
+        <el-button type="primary" :loading="monthly.settling" :disabled="!monthly.contractId || !monthly.month || !!monthly.result" @click="runMonthly">结算所选月份绩效</el-button>
       </template>
     </el-dialog>
   </div>
@@ -260,8 +264,8 @@ import { groupByContract, settleShares } from './commissionGroups'
 
 const route = useRoute()
 
-const ST = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已提现', 5: '作废' }
-const NON_OUT_ST = { 1: '冻结中', 2: '已解冻可结算', 3: '已结算', 4: '已提现', 5: '已作废' }
+const ST = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已支取', 5: '作废' }
+const NON_OUT_ST = { 1: '冻结中', 2: '已解冻可结算', 3: '已结算', 4: '已支取', 5: '已作废' }
 const SIGN = { 1: '园区签', 2: '直签' }
 const stType = (s) => ({ 2: 'success', 3: '', 4: 'info', 5: 'danger' }[s] || 'warning')
 
@@ -272,7 +276,7 @@ const query = reactive({ promoterId: null, promoterName: '' })
 const isFiltered = computed(() => !!query.promoterId || !!String(query.promoterName || '').trim())
 const amt = (v) => Number(v || 0).toFixed(3)
 
-// ==================== 非出库佣金视图状态 ====================
+// ==================== 非出库绩效视图状态 ====================
 const nonOut = reactive({
   loading: false,
   settling: false,
@@ -339,7 +343,7 @@ async function settleSingleNonOutbound(row) {
 async function settleSelectedNonOutbound() {
   if (!nonOut.selectedIds.length || nonOut.settling) return
   try {
-    await ElMessageBox.confirm(`确认将已选中的 ${nonOut.selectedIds.length} 笔已解冻佣金立即结算入伙伴可提现余额池？`, '批量结算入池', { type: 'warning' })
+    await ElMessageBox.confirm(`确认将已选中的 ${nonOut.selectedIds.length} 笔已解冻绩效立即结算入伙伴可支取余额池？`, '批量结算入池', { type: 'warning' })
   } catch { return }
   nonOut.settling = true
   try {
@@ -354,7 +358,7 @@ async function settleSelectedNonOutbound() {
 async function voidNonOutOne(row) {
   let reason = ''
   try {
-    const res = await ElMessageBox.prompt('请填写作废原因', '作废非出库佣金', { inputPattern: /\S+/, inputErrorMessage: '原因必填' })
+    const res = await ElMessageBox.prompt('请填写作废原因', '作废非出库绩效', { inputPattern: /\S+/, inputErrorMessage: '原因必填' })
     reason = res.value.trim()
   } catch { return }
   await mktCommissionApi.void(row.id, { reason })
@@ -425,11 +429,11 @@ function reset() {
 // 一行 = 一个合同的一个月份:直接按合同月结
 async function settleRow(row) {
   try {
-    await ElMessageBox.confirm(`将结算 ${row.customerName || row.contractNo} ${row.month} 月可结算的佣金 ${amt(row.settleable)} 元(含该合同当月全部伙伴),确认?`, '按合同月结', { type: 'warning' })
+    await ElMessageBox.confirm(`将结算 ${row.customerName || row.contractNo} ${row.month} 月可结算的绩效 ${amt(row.settleable)} 元(含该合同当月全部伙伴),确认?`, '按合同月结', { type: 'warning' })
   } catch { return }
   const result = await mktCommissionApi.settleContract({ contractId: row.contractId, month: row.month })
   if (result.settleCount > 0) ElMessage.success(`已结算 ${result.settleCount} 条,批次 ${result.batchNo}`)
-  else ElMessage.info('该月份没有可结算的佣金')
+  else ElMessage.info('该月份没有可结算的绩效')
   await loadOutbound()
 }
 
@@ -446,7 +450,7 @@ function openDetail(row) {
   loadDetail()
 }
 async function voidOne(row) {
-  const { value } = await ElMessageBox.prompt('作废原因', '作废佣金', { inputPattern: /\S+/, inputErrorMessage: '原因必填' })
+  const { value } = await ElMessageBox.prompt('作废原因', '作废绩效', { inputPattern: /\S+/, inputErrorMessage: '原因必填' })
   await mktCommissionApi.void(row.id, { reason: value }); ElMessage.success('已作废'); await loadDetail(); await loadOutbound()
 }
 // 按合同月结:可选合同开始月到上个月之间的任意月份,随时可结
@@ -482,13 +486,13 @@ async function openMonthly() {
 async function runMonthly() {
   if (!monthly.contractId || !monthly.month) return
   try {
-    await ElMessageBox.confirm(`将结算所选合同 ${monthly.month} 月的出库单佣金(仅「可结算」状态),确认执行?`, '按合同月结', { type: 'warning' })
+    await ElMessageBox.confirm(`将结算所选合同 ${monthly.month} 月的出库单绩效(仅「可结算」状态),确认执行?`, '按合同月结', { type: 'warning' })
   } catch { return }
   monthly.settling = true
   try {
     monthly.result = await mktCommissionApi.settleContract({ contractId: monthly.contractId, month: monthly.month })
     if (monthly.result.settleCount > 0) ElMessage.success(`已结算 ${monthly.result.settleCount} 条,批次 ${monthly.result.batchNo}`)
-    else ElMessage.info(`该合同 ${monthly.month} 月没有可结算的佣金`)
+    else ElMessage.info(`该合同 ${monthly.month} 月没有可结算的绩效`)
     await loadOutbound()
   } finally { monthly.settling = false }
 }

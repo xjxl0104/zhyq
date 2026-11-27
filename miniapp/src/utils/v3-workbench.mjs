@@ -5,9 +5,34 @@
 
 export const V3_ROLES = [
   { code: 'DIRECT_D', label: '园区自聘业务 D', badge: '80:20 薪酬 · 可接系统单' },
+  { code: 'DIRECT_M', label: '直营经理 M 督导', badge: '岗薪+管理绩效补 · 陪访/48h批阅/审P1' },
   { code: 'EXT_P', label: '外部招商业务 P', badge: '70%/65% 团队池 · 自拓/公海' },
   { code: 'WH_P0', label: '驻仓履约经理 P0', badge: '恒定 15%+5%Δ · 扫码核销' }
 ]
+
+export const VALID_6PCT_INVOICE_ITEMS = [
+  '*现代服务*商务辅助服务费',
+  '*现代服务*招商推广服务费',
+  '*现代服务*企业管理咨询服务费'
+]
+
+export function validateManagerCoVisitConfirm(gpsDiffMeters) {
+  const diff = Number(gpsDiffMeters)
+  if (!Number.isFinite(diff) || diff < 0 || diff > 500) {
+    return { ok: false, message: '同场陪访校验拦截：经理与下属现场定位距离差须 ≤ 500 米方可双计指标' }
+  }
+  return { ok: true, message: `同场GPS核验通过（距离差 ${diff}m ≤ 500m），已同步计入业务拜访与经理月度陪访（≥8次）指标！` }
+}
+
+export function validateP4MobilePlanChange(usedChangesYear, isDownward, downwardReason) {
+  if (Number(usedChangesYear) >= 2) {
+    return { ok: false, message: '修改额度拦截：本合同当年自主调整已达 2 次上限，请联系园区超级管理员审批' }
+  }
+  if (isDownward && !String(downwardReason || '').trim()) {
+    return { ok: false, message: '比例下调提示：调低项目组成员分成比例时必须填写客观调整原因' }
+  }
+  return { ok: true, message: '已保存为次月 1 号 00:01 自动生效方案（本月反复修改草稿仅计 1 次额度）' }
+}
 
 export function validateMaskedInquiryDraft(draft = {}, roleCode = 'DIRECT_D') {
   const leadSource = String(draft.leadSourceType || 'SELF').toUpperCase()
@@ -65,6 +90,27 @@ export function evaluateLbsCheckin(distanceMeters, hasWatermarkPhoto, coManagerI
 }
 
 export function buildMobileKpiDrilldown(roleCode = 'DIRECT_D') {
+  if (roleCode === 'DIRECT_M') {
+    return {
+      title: '直营经理 M3 · 管理绩效补与团队督导下钻',
+      l1Summary: '过程分 95.00（A档 · 系数 1.00）· 季度核定 M3 (¥5,000+¥3,000)',
+      l2Note: '师徒联合陪访≥8次(35分) + 全组30min首响≥95%&48h批阅≥90%(40分) + 团队破零率≥75%&零违规(25分)',
+      l3Rows: [
+        {
+          label: '重点大客师徒同场 GPS 陪访',
+          val: '35.00 分（9 / 8 次）',
+          formula: '同单双确认且双人 GPS 距离差 ≤ 500m 方计入有效陪访',
+          source: 'crm_visit_checkin (co_confirmed=1)'
+        },
+        {
+          label: '下属拜访日报 48h 内批阅率',
+          val: '20.00 分（94.2% ≥ 90%）',
+          formula: '(mgr_comment_at - checkin_at ≤ 48h 条数) ÷ 团队拜访总数',
+          source: 'crm_visit_checkin 批阅时间戳实算'
+        }
+      ]
+    }
+  }
   if (roleCode === 'WH_P0') {
     return {
       title: '驻仓经理 P0 · 履约服务分与核价响应下钻',

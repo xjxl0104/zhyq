@@ -342,9 +342,9 @@ describe('发货量同步与云山云仓接口授权边界', () => {
   })
 })
 
-describe('发货量快照与佣金订单逐日核对', () => {
+describe('发货量快照与绩效订单逐日核对', () => {
   const snapshot = (statDate, consignNum) => ({ statDate, consignNum, firstConsignNum: consignNum, revisedCount: 0, fetchedAt: '2026-10-22 10:00:00' })
-  it('逐日显示已生成佣金的票数：已生成、未生成、有差额', async () => {
+  it('逐日显示已生成绩效的票数：已生成、未生成、有差额', async () => {
     mktYunshanApi.volume.mockResolvedValue({ records: [snapshot('2026-10-17', '3'), snapshot('2026-10-18', '7'), snapshot('2026-10-19', '4'), snapshot('2026-10-20', '0')], total: 4, totalConsignNum: '14', daysWithData: 4, daysMissing: 0, dataState: 'HAS_STAT_DATA' })
     mktYunshanApi.dailyOrders.mockResolvedValue([{ statDate: '2026-10-17', tickets: 3, commissionTickets: 3, orders: 1 }, { statDate: '2026-10-19', tickets: 4, commissionTickets: 1, orders: 1 }])
     const wrapper = mount(); await flushPromises()
@@ -364,7 +364,7 @@ describe('发货量快照与佣金订单逐日核对', () => {
   })
 })
 
-describe('历史回补佣金：先预览价格和链路，勾选确认后才回补', () => {
+describe('历史回补绩效：先预览价格和链路，勾选确认后才回补', () => {
   const member = (name, perOrder, estimated, role = '链路成员') => ({ promoterId: 1, name, positionCode: 'P3', role, perOrder, estimated })
   const part = (extra = {}) => ({ contractId: 100, contractNo: 'CS-1', signMode: 2, sellerName: '乙', days: 2, tickets: 10, firstDay: '2026-08-24', lastDay: '2026-08-25',
     totalPerOrder: '0.100', platformPerOrder: '0.015', memberPerOrder: '0.085', estimatedTotal: '1.000', estimatedMembers: '0.850', blocked: null,
@@ -389,9 +389,9 @@ describe('历史回补佣金：先预览价格和链路，勾选确认后才回�
     expect(wrapper.vm.backfill.visible).toBe(false)
   })
 
-  it('合同还没配置每单佣金时不能回补，没有待回补日期时也不能确认', async () => {
+  it('合同还没配置每单绩效时不能回补，没有待回补日期时也不能确认', async () => {
     permissions.add('crm:marketing:order:edit')
-    mktYunshanApi.backfillPreview.mockResolvedValue(preview([part({ blocked: '客户尚未设置 P4 每单佣金', members: [], totalPerOrder: null })]))
+    mktYunshanApi.backfillPreview.mockResolvedValue(preview([part({ blocked: '客户尚未设置 P4 每单绩效', members: [], totalPerOrder: null })]))
     const wrapper = mount(); await flushPromises()
     await wrapper.vm.openBackfill(); await flushPromises()
     wrapper.vm.backfill.confirmed = true
@@ -415,14 +415,14 @@ describe('历史回补佣金：先预览价格和链路，勾选确认后才回�
   })
 })
 
-describe('上次生成佣金订单失败的提示', () => {
+describe('上次生成绩效订单失败的提示', () => {
   it('有失败时在面板顶部提示原因，没有失败不提示', async () => {
-    mktYunshanApi.lastRun.mockResolvedValue({ at: '2026-10-23T10:00:00', trigger: '定时', result: { created: 0, rebuilt: 0, unchanged: 0, skipped: 0, failed: 2, errors: ['关联 7 · 2026-10-17：客户尚未设置 P4 每单佣金'] } })
+    mktYunshanApi.lastRun.mockResolvedValue({ at: '2026-10-23T10:00:00', trigger: '定时', result: { created: 0, rebuilt: 0, unchanged: 0, skipped: 0, failed: 2, errors: ['关联 7 · 2026-10-17：客户尚未设置 P4 每单绩效'] } })
     const failed = mount(); await flushPromises()
-    expect(failed.text()).toContain('上次定时生成佣金订单')
-    expect(failed.text()).toContain('客户尚未设置 P4 每单佣金')
+    expect(failed.text()).toContain('上次定时生成绩效订单')
+    expect(failed.text()).toContain('客户尚未设置 P4 每单绩效')
     mktYunshanApi.lastRun.mockResolvedValue({ at: '2026-10-23T10:00:00', trigger: '定时', result: { created: 3, failed: 0, errors: [] } })
     const fine = mount(); await flushPromises()
-    expect(fine.text()).not.toContain('上次定时生成佣金订单')
+    expect(fine.text()).not.toContain('上次定时生成绩效订单')
   })
 })

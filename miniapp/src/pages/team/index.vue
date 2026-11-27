@@ -34,7 +34,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { meApi, pricingApi } from '@/api'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
-const POS = { P1: '园区伙伴', P2: '银牌合伙人', P3: '金牌合伙人', P4: '钻石合伙人' }
+const POS = { P1: '园区伙伴', P2: '银牌合作顾问', P3: '金牌合作顾问', P4: '钻石合作顾问' }
 const CODES = ['P1', 'P2', 'P3']
 const positions = ref([])
 const positionOptions = computed(() => positions.value.map(({ code, name }) => `${code} · ${name}`))
@@ -91,7 +91,7 @@ async function changePosition(member, event) {
   if (!canManage.value || member.positionCode === 'P4' || loading.value || savingMemberId.value || String(member.id) === String(me.value.id)) return
   const code = positions.value[Number(event.detail.value)]?.code
   if (!CODES.includes(code) || code === member.positionCode) return
-  const authorityNotice = '称号调整不会自动套用任何固定佣金金额。'
+  const authorityNotice = '称号调整不会自动套用任何固定绩效金额。'
   const confirmed = await new Promise(resolve => uni.showModal({
     title: '确认设置成员称号', content: `将 ${member.name || '该成员'} 设置为 ${code} · ${positionName(code)}？${authorityNotice}`,
     confirmText: '确认设置', cancelText: '取消', success: result => resolve(result.confirm), fail: () => resolve(false)

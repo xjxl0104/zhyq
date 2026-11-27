@@ -11,10 +11,16 @@
         <p class="v3-sub">滴滴式 S/A/B/C 服务分动态派单 · 180 天带看锁防切单 · 一单主签全国多仓合并累进 · 双轨团队与 15 号实收穿透</p>
       </div>
       <div class="v3-hero-actions">
+        <el-tag size="small" :type="overview.dataSourceMode === 'LIVE_MYSQL_DB' ? 'success' : 'info'">
+          {{ overview.dataSourceMode === 'LIVE_MYSQL_DB' ? '真库实盘聚合' : 'V3标准精算基线' }}
+        </el-tag>
         <el-select v-model="evalMonth" size="small" style="width: 132px" aria-label="核算月份" @change="loadOverview">
           <el-option label="2026-11 账期" value="2026-11" />
           <el-option label="2026-10 账期" value="2026-10" />
         </el-select>
+        <el-button size="small" type="warning" plain data-testid="btn-go-supervision" @click="$router.push('/crm/marketing/v3-direct-kpi')">
+          直营过程督导专页 ›
+        </el-button>
         <el-button size="small" type="primary" plain :loading="loading" @click="loadOverview">刷新同源数据</el-button>
       </div>
     </header>

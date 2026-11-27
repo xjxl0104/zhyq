@@ -5,7 +5,8 @@ const round3 = v => Math.round(v * 1000) / 1000
 
 export function groupByContract(rows) {
   const map = new Map()
-  for (const row of rows || []) {
+  const safeRows = Array.isArray(rows) ? rows : (Array.isArray(rows?.records) ? rows.records : [])
+  for (const row of safeRows) {
     const key = row.contractId ?? `#${row.contractNo}`
     let c = map.get(key)
     if (!c) {
@@ -31,7 +32,7 @@ export function groupByContract(rows) {
   }).sort((a, b) => b.latestMonth.localeCompare(a.latestMonth) || n(b.total) - n(a.total))
 }
 
-// 结算进度条：已结算 / 可结算 / 冻结 各占佣金合计的百分比（合计为 0 时全 0）。
+// 结算进度条：已结算 / 可结算 / 冻结 各占绩效合计的百分比（合计为 0 时全 0）。
 export function settleShares(row) {
   const total = n(row.settled) + n(row.settleable) + n(row.frozen)
   if (total <= 0) return { settled: 0, settleable: 0, frozen: 0 }
