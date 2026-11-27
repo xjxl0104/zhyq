@@ -62,7 +62,6 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
       '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭'
     ]
     const skipParallelLocked = new Set([
-      'Warehouse.vue',
       'WarehouseScaleBarriersDrawer.vue',
       'WarehouseFulfillmentWorkbookDrawer.vue',
       'CustomerSkuAsnCreditDrawer.vue'

@@ -18,6 +18,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" /><div class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增云仓(提交加盟申请)</el-button>
+        <el-button type="success" plain @click="$router.push('/crm/marketing/v3-dispatch')">🏆 V3全国云仓S/A/B/C服务分与B级15天整改总控 ›</el-button>
         <el-button type="warning" plain @click="scaleVisible = true">🚀 换仓/大促/隐私/快递集采工作簿 (Sheet 11~15)</el-button>
         <el-button @click="maintenanceVisible = true">加盟云仓维护记录</el-button>
       </div>
@@ -273,7 +274,7 @@ async function changeOrderMode(row, mode) {
   }
   const manual = mode === 'yunshan'
   const message = manual
-    ? '切换后，订单佣金按云山每日发货量同步计算，不再通过外部 ERP 推送订单。ERP 凭证和历史日志会保留。'
+    ? '切换后，订单绩效按云山每日发货量同步计算，不再通过外部 ERP 推送订单。ERP 凭证和历史日志会保留。'
     : '切换后，新订单将通过已联通的外部 ERP 接入。请确认正式系统已准备好。'
   try {
     await ElMessageBox.confirm(message, `切换为${manual ? '云山发货量同步' : '外部 ERP'}`, { type: 'warning', confirmButtonText: '确认切换' })

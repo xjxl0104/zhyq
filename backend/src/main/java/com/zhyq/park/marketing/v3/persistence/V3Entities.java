@@ -1,6 +1,7 @@
 package com.zhyq.park.marketing.v3.persistence;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -31,6 +32,7 @@ public final class V3Entities {
         private String tierGrade;
         private BigDecimal dispatchWeight;
         private Integer freezeNewLeads;
+        @TableField("erp_passed_4gates")
         private Integer erpPassed4gates;
         private LocalDateTime updatedAt;
     }
@@ -43,13 +45,17 @@ public final class V3Entities {
         private Long warehouseId;
         private Long tenantId;
         private String evalMonth;
+        @TableField("timely_24h_rate")
         private BigDecimal timely24hRate;
         private BigDecimal timelyScore;
+        @TableField("claim_per_10k")
         private BigDecimal claimPer10k;
         private BigDecimal claimScore;
         private BigDecimal erpOnlineRate;
+        @TableField("outage_over_6h_cnt")
         private Integer outageOver6hCnt;
         private BigDecimal erpScore;
+        @TableField("p0_reply_2h_rate")
         private BigDecimal p0Reply2hRate;
         private Integer validComplaintCnt;
         private BigDecimal p0Score;

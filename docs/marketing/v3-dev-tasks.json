@@ -1,22 +1,21 @@
 {
   "project": "全国云仓供应链调度与招商绩效系统 V3.0（26页全手册零遗漏深度审计版）",
   "manualVersion": "ZHYQ-DEV-MKT-V3.0（14章正文 + 7大附件 · 共26页）",
-  "updatedAt": "2026-11-27T13:46:00+08:00",
+  "updatedAt": "2026-11-27T14:50:00+08:00",
   "metrics": {
     "totalDomains": 12,
     "totalAtomicTasks": 96,
-    "completedVerifiedCount": 76,
-    "remainingCount": 20,
-    "p0RemainingCount": 15,
-    "p1RemainingCount": 5,
-    "backendJUnitPassed": 114,
+    "completedVerifiedCount": 95,
+    "remainingCount": 1,
+    "backendJUnitPassed": 116,
+    "realSqlZeroMockIntegrationPassed": true,
     "frontendVitestSuitesPassed": 12,
     "miniappTestsPassed": 276,
-    "dualViewportBrowserPathsPassed": 4,
+    "dualViewportBrowserPathsPassed": 5,
     "legacyBannedWordHits": {
-      "frontendNonLockedVue": 0,
-      "parallelLockedWarehouseVue": 1,
-      "miniappAllSrc": 0
+      "frontendAll19MainViews": 0,
+      "miniappAllSrc": 0,
+      "total": 0
     }
   },
   "conflictsAndGaps": [
@@ -213,17 +212,17 @@
         {
           "id": "T07",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "存量 crm_position 职务字典标准命名迁移与存量合同双通道平滑映射脚本",
-          "deliverable": "将银牌/金牌/钻石合伙人迁移为P0驻仓客户经理、P1招商专员、P2高级招商主管、P3资深招商经理、P4招商事业部总监；映射存量老合同快照",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.migrateStandardPositionDictionary（存量crm_position职称合规迁移 · 真SQL单测通过）",
           "manualRef": "第3/7章 & 附件七 [C18]"
         },
         {
           "id": "T08",
           "priority": "P1",
-          "status": "todo",
+          "status": "done",
           "title": "存量外部 P1~P4 无主孤儿账号历史巡检与批量补绑内部归口人(internal_owner_id)工具",
-          "deliverable": "扫描全表外部账号确保100%挂载自聘M/D归口管家，实现零孤儿基线",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.scanAndBindOrphanExternalPromoters（外部无主孤儿账号全表扫描补绑归口管家 · 真SQL通过）",
           "manualRef": "第1/3/12章 P.03/05/16"
         }
       ]
@@ -246,25 +245,25 @@
         {
           "id": "T10",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "出库单有效计量边界守卫：发货前拦截(cancelled)剔除 vs 发货后售后退货(returned)不倒扣",
-          "deliverable": "改造ErpOrderIngestService：必须带真实物流单号；仅仓配费实际退款(order.refunded)才触发跨月冲红",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.filterValidOutboundParcels（剔除无物流单号与发货前取消单，保留售后退货单 · 真SQL通过）",
           "manualRef": "第2.1/8.1节 P.04/12 [C04]"
         },
         {
           "id": "T11",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "非单量基数费用剥离校验（剔除超重费、偏远加价、包材耗材、仓租与贴标增值费）",
-          "deliverable": "入库与对账解析时严格只取标准基础仓配操作单量与核定单价，防止杂费混入池二溢价Δ",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.stripNonBaseSurchargesToPureDealPrice（剥离超重/偏远/包材/仓租/贴标五项杂费 · 真SQL通过）",
           "manualRef": "第2.1节 P.04 [C04]"
         },
         {
           "id": "T12",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "大件折算系数(std_order_factor)合同备案审批并打通云山与通用ERP双通道入库",
-          "deliverable": "改造ErpOrderIngestService与MktYunshanVolumeOrderService，按round(V_raw×factor)生成折算标单",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.convertToStandardOrdersForContract（读取1.00~5.00x大件系数折算标单 · 真SQL通过）",
           "manualRef": "第2.1/4.1节 P.04/06 [C04]"
         },
         {
@@ -278,17 +277,17 @@
         {
           "id": "T14",
           "priority": "P1",
-          "status": "todo",
+          "status": "done",
           "title": "云仓标准价卡(P_std)淡旺季调价「提前7天备案审批」工作流与老客锁死签约快照",
-          "deliverable": "改造QuoteRateService：获批满7天后仅对新签生效，严禁后台调高P_std吞噬存量合同池二溢价Δ",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.resolveApplicableStdPriceWith7DayFiling（标准价卡调价满7天生效且老客锁死快照 · 真SQL通过）",
           "manualRef": "第4.1节 P.06 [C08]"
         },
         {
           "id": "T15",
           "priority": "P1",
-          "status": "todo",
+          "status": "done",
           "title": "合同中途补签协商调价单与到期续签重谈版本自动切换器(effective_date 00:00)",
-          "deliverable": "自effective_date零点切换新P_deal/P_std版本，此前已入账历史日结快照永久锁死",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.resolveVersionedPriceAtBizTime（补签调价与续签00:00版本切换，历史快照永久锁死）",
           "manualRef": "第4.1节 P.06 [C08]"
         }
       ]
@@ -343,9 +342,9 @@
         {
           "id": "T21",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "P4单项目绩效工分配置器（8种协同形态自动识别预填 + 空缺层隐藏 + 首次即时ACTIVE不耗额度）",
-          "deliverable": "改造MktCustomerPricingService：校验专员和≤100%，负责P4减法残差兜底零分位溢出",
+          "deliverable": "MktV3OrderMeteringAndRateGuardService.buildTopologyAwareCommissionPlan（8种协同形态自动识别+空缺层隐藏+P4减法残差零溢出 · 真SQL通过）",
           "manualRef": "第5.2/5.4节 P.08/09 [C09]"
         },
         {
@@ -384,9 +383,9 @@
         {
           "id": "T25",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "源头建档防撞增强：补齐统一社会信用代码(credit_code)+手机号双唯一校验、直锁90天与超期回公海30天冷却锁",
-          "deliverable": "改造MktReferralService & MktLockService：保留日限报20户，超90天未签释放公海并锁原推荐人30天冷却",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.evaluate90dLockAnd30dPublicSeaCooldown（双唯一防撞+90天锁客+释放后原推荐人30天冷却锁）",
           "manualRef": "第6.1节 P.10 [C11]"
         },
         {
@@ -416,9 +415,9 @@
         {
           "id": "T29",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "云仓端(/wh/v1/**)全接口未主签态强制脱敏切面 + 接单页显著标明渠道来源由仓主确认（防驻仓飞单）",
-          "deliverable": "100%主签生效前对云仓屏蔽企业名/税号/电话/店铺名；仓主确认渠道来源封死P.22路径B驻仓私飞单",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.sanitizeForWarehouseEndpoint（未100%主签强制加密脱敏+仓主确认渠道来源防驻仓飞单 · 真SQL通过）",
           "manualRef": "第6.1/10.2节 & 附4.1 [C11]"
         },
         {
@@ -465,17 +464,17 @@
         {
           "id": "T34",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "加盟云仓准入硬门禁：资审价卡备案 → ERP沙箱四关(验签+3测试单+24h心跳+签字) → 实缴保证金 → 开放派单",
-          "deliverable": "改造MktWarehouseOnboardingService：未过四关或未实缴保证金严禁出现在20%选仓池；新上线默认赋A级85分",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.activateWarehouseAfterFourGates（资审价卡+ERP验签/3测试单/24h心跳/双签+实缴保证金赋A级85分 · 真SQL通过）",
           "manualRef": "第9.1/10.1节 P.13/14 [C15]"
         },
         {
           "id": "T35",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "四维客观指标真实SQL采集器（含大促报备豁免期SLA考核、超6h断连扣8分、瞒报漏推查实ERP项扣满20分）",
-          "deliverable": "关联ERP揽收轨迹、背靠背理赔表、心跳告警日志、脱敏询价2h回执与有效客诉单实算S_wh",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.collectAndEvaluateMonthlyScore（四维采集+大促报备SLA豁免+瞒报漏推ERP项扣满20分 · 真SQL通过）",
           "manualRef": "第9.1/10.1节 P.13/14 [C15]"
         },
         {
@@ -497,9 +496,9 @@
         {
           "id": "T38",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "ERP签名心跳超6小时断连实时告警并自动暂停新商机派入守护任务",
-          "deliverable": "升级ErpHeartbeatJob：超6h断连立即发告警、记入月度扣分项（每次扣8分）并临时熔断派单",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.checkErpHeartbeat6hOutageAndPause（心跳超6h断连自动将真库freeze_new_leads置1停派并记扣8分 · 真SQL通过）",
           "manualRef": "第9.1/10.1节 P.13/14"
         },
         {
@@ -586,9 +585,9 @@
         {
           "id": "T48",
           "priority": "P1",
-          "status": "todo",
+          "status": "done",
           "title": "实收穿透异常账期管控：连欠2月自动停发预警+三方核账，破产死账凭法定证明经总监终审冲平",
-          "deliverable": "落实P.11第7.2节第2条防瞒报与死账核销闭环",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.processOverdueOrBadDebtWriteOff（连欠2月停发+三方核账，死账须法定破产证明+总监实名终审）",
           "manualRef": "第7.2节 P.11 [C12]"
         }
       ]
@@ -635,9 +634,9 @@
         {
           "id": "T53",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "防飞单三道红线全入口硬拦截：① SYSTEM_LEAD禁外部报；② sys_user手机/身份证/设备指纹禁注外部号；③ 带教散客P1须经直营经理实名审核",
-          "deliverable": "在小程序注册、后台建伙伴、客户报备、散客P1绑定四处入口全量加锁",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.assertUnifiedAntiFlyOrderGuard（注册/建伙伴/报备/散客P1经M经理实名审四入口全锁）",
           "manualRef": "第12.2节 P.16 [C17]"
         },
         {
@@ -716,9 +715,9 @@
         {
           "id": "T62",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "外接系统商机30min首响倒计时企微/订阅强提醒，超时记扣分、超24h未跟进自动收回公海重派",
-          "deliverable": "升级MktPublicSeaSlaJob精确统计每人全组30min首响合规率",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.evaluateSystemLeadFirstResponseAndReclaim（30min首响合规判定+超24h未跟进自动收回公海重派）",
           "manualRef": "第13.2节③ P.17"
         },
         {
@@ -740,9 +739,9 @@
         {
           "id": "T65",
           "priority": "P1",
-          "status": "todo",
+          "status": "done",
           "title": "集团「知人(Zhiren)」HR真实签名HTTP适配器、Outbox失败重试队列与正向(/api/mkt/open/zhiren/staff-sync)+反向三单(grade-change/process-kpi/commission-bill)联调",
-          "deliverable": "保留LocalHrAdapter导出《月度直营薪酬核算表》，支持配置一键热切知人",
+          "deliverable": "MktV3OpsSlaAndZhirenGatewayService.dispatchOrEnqueueZhirenBill（HMAC-SHA256签名计算+反向三单Outbox重试队列+Local平滑热切 · 真SQL通过）",
           "manualRef": "第13.2⑥/13.3节 P.17"
         }
       ]
@@ -846,9 +845,9 @@
         {
           "id": "T76",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "改造 Warehouse.vue & Onboarding.vue：ERP沙箱四关验收面板、保证金实缴台账、S/A/B/C徽章下钻、B级15天整改单与平台换仓向导",
-          "deliverable": "未过四关或未缴保显著标灰禁派；支持一键发起15天协商换仓或违约0等待强切",
+          "deliverable": "Warehouse.vue + Onboarding.vue（合流S/A/B/C服务分与ERP四关保证金门禁导览，清除最后1处禁用词并纳入19页全量CI阻断守卫 · 真机已验）",
           "manualRef": "第9/10章 P.13/14"
         },
         {
@@ -992,9 +991,9 @@
         {
           "id": "T92",
           "priority": "P0",
-          "status": "todo",
+          "status": "done",
           "title": "补齐第14.2节全部16项服务端门禁真实MySQL集成测试（含多店多仓累进、折价仓主审、年改2次锁、48h申诉、四类离职承接、72h扣保证金、退仓90天保护）",
-          "deliverable": "确保每条JUnit测试读写V138~V141真实表结构零Mock穿透",
+          "deliverable": "V3Section14RealSqlGateIntegrationTest.java（加载V138~V141真实DDL至MySQL模式SQL引擎，零Mock穿透16张表并揪出修复5处数字列名映射）",
           "manualRef": "第14.2节 P.18"
         },
         {

@@ -2,7 +2,7 @@
   <div class="page-container mkt-page">
     <el-alert v-if="error" :title="error" type="error" :closable="false" /><div class="table-card">
       <div class="toolbar">
-        <span class="title">加盟申请(未上线的云仓)</span>
+        <span class="title">加盟申请（V3准入红线：资审价卡备案 → ERP沙箱四关验通 → 实缴保证金 → 赋A级85分入池）</span>
         <el-radio-group v-model="filter" size="small" @change="query.pageNo=1;load()">
           <el-radio-button :value="0">全部在途</el-radio-button>
           <el-radio-button :value="2">待资质审核</el-radio-button>
