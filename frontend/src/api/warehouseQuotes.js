@@ -33,5 +33,13 @@ export const quoteApi = {
   customerAsns: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/asns`, scoped(projectId)),
   createCustomerAsn: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/asns`, payload, scoped(projectId)),
   customerCreditProfile: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/credit-profile`, scoped(projectId)),
-  saveCustomerCreditProfile: (customerId, projectId, payload) => request.put(`/crm/marketing/customer/${customerId}/credit-profile`, payload, scoped(projectId))
+  saveCustomerCreditProfile: (customerId, projectId, payload) => request.put(`/crm/marketing/customer/${customerId}/credit-profile`, payload, scoped(projectId)),
+  relocations: projectId => request.get('/crm/marketing/warehouse/scale/relocations', scoped(projectId)),
+  createRelocation: (projectId, payload) => request.post('/crm/marketing/warehouse/scale/relocations', payload, scoped(projectId)),
+  peakLocks: projectId => request.get('/crm/marketing/warehouse/scale/peak-locks', scoped(projectId)),
+  createPeakLock: (projectId, payload) => request.post('/crm/marketing/warehouse/scale/peak-locks', payload, scoped(projectId)),
+  auditInsurancePrivacy: (projectId, payload) => request.post('/crm/marketing/warehouse/scale/insurance-privacy-audit', payload, scoped(projectId)),
+  sealContractEsign: (contractId, provider = 'ESIGN') => request.post(`/crm/marketing/warehouse/scale/esign-seal/${contractId}`, null, { params: { provider } }),
+  hqCourierPlans: projectId => request.get('/crm/marketing/warehouse/scale/hq-courier-plans', scoped(projectId)),
+  saveHqCourierPlan: (projectId, payload) => request.post('/crm/marketing/warehouse/scale/hq-courier-plans', payload, scoped(projectId))
 }

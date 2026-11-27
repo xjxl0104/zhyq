@@ -18,6 +18,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" /><div class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增云仓(提交加盟申请)</el-button>
+        <el-button type="warning" plain @click="scaleVisible = true">🚀 换仓/大促/隐私/快递集采工作簿 (Sheet 11~15)</el-button>
         <el-button @click="maintenanceVisible = true">加盟云仓维护记录</el-button>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
@@ -132,6 +133,7 @@
     <WarehouseAgreementUpload v-model:visible="agreement.visible" :warehouse="agreement.row" @saved="load" />
     <WarehouseMaintenance v-model="maintenanceVisible" />
     <WarehouseFulfillmentWorkbookDrawer v-model="wbDrawer.visible" :warehouse="wbDrawer.row" :project-id="projectStore.currentProjectId" />
+    <WarehouseScaleBarriersDrawer v-model="scaleVisible" :project-id="projectStore.currentProjectId" />
     <el-dialog v-model="removal.visible" title="删除加盟云仓" width="min(92vw, 520px)"
       :close-on-click-modal="false" :close-on-press-escape="!removal.busy" :show-close="!removal.busy">
       <p>确认删除云仓「{{ removal.row?.name }}」（{{ removal.row?.code }}）？</p>
@@ -152,6 +154,7 @@ import WarehouseAgreementUpload from '@/components/WarehouseAgreementUpload.vue'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
 import WarehouseMaintenance from './WarehouseMaintenance.vue'
 import WarehouseFulfillmentWorkbookDrawer from './WarehouseFulfillmentWorkbookDrawer.vue'
+import WarehouseScaleBarriersDrawer from './WarehouseScaleBarriersDrawer.vue'
 import { hasPermission } from '@/utils/permission'
 import { useProjectStore } from '@/stores/project'
 const projectStore = useProjectStore()
@@ -193,6 +196,7 @@ const total = ref(0)
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', joinStatus: null })
 const canDelete = computed(() => hasPermission('ROLE_admin'))
 const maintenanceVisible = ref(false)
+const scaleVisible = ref(false)
 const removal = reactive({ visible: false, row: null, reason: '', busy: false, error: '' })
 function openDelete(row) {
   if (!canDelete.value || acting.value || removal.busy) return
