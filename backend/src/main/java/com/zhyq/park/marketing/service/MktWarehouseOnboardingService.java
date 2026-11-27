@@ -54,8 +54,13 @@ public class MktWarehouseOnboardingService {
     private final MktAuditService auditService;
     private final WhPhoneClaimService phoneClaims;
 
+    @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MktPublicSeaService publicSeaService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.governance.MktWarehouseInspectionAndSlaService inspectionService;
 
     void setPublicSeaService(MktPublicSeaService publicSeaService) {
         this.publicSeaService = publicSeaService;
@@ -101,6 +106,9 @@ public class MktWarehouseOnboardingService {
     public void passQualification(Long warehouseId, Integer reviewedVersion) {
         if (reviewedVersion == null) throw new BizException("请刷新并查看最新申请资料后再审核");
         validateProfile(require(warehouseId));
+        if (inspectionService != null) {
+            inspectionService.assertAdmitQualifiedIfRecorded(warehouseId);
+        }
         int changed = warehouseMapper.update(null, new LambdaUpdateWrapper<MktWarehouse>()
                 .eq(MktWarehouse::getId, warehouseId).eq(MktWarehouse::getVersion, reviewedVersion)
                 .in(MktWarehouse::getJoinStatus, JS_QUALIFYING)

@@ -21,5 +21,17 @@ export const quoteApi = {
     params: { projectId, waterStatus }
   }),
   prepayPoolDetail: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/prepay-pool`, scoped(projectId)),
-  topupPrepayPool: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/prepay-topup`, payload, scoped(projectId))
+  topupPrepayPool: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/prepay-topup`, payload, scoped(projectId)),
+  warehouseInspection: (warehouseId, projectId) => request.get(`/crm/marketing/warehouse/${warehouseId}/std-inspection`, scoped(projectId)),
+  saveWarehouseInspection: (warehouseId, projectId, payload) => request.put(`/crm/marketing/warehouse/${warehouseId}/std-inspection`, payload, scoped(projectId)),
+  warehouseSlaList: (warehouseId, projectId) => request.get(`/crm/marketing/warehouse/${warehouseId}/std-sla`, scoped(projectId)),
+  saveWarehouseSla: (warehouseId, projectId, payload) => request.post(`/crm/marketing/warehouse/${warehouseId}/std-sla`, payload, scoped(projectId)),
+  claimList: (projectId, warehouseId) => request.get('/crm/marketing/settlement/claims', { params: { projectId, warehouseId } }),
+  createClaim: (projectId, payload) => request.post('/crm/marketing/settlement/claims', payload, scoped(projectId)),
+  customerSkus: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/skus`, scoped(projectId)),
+  saveCustomerSku: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/skus`, payload, scoped(projectId)),
+  customerAsns: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/asns`, scoped(projectId)),
+  createCustomerAsn: (customerId, projectId, payload) => request.post(`/crm/marketing/customer/${customerId}/asns`, payload, scoped(projectId)),
+  customerCreditProfile: (customerId, projectId) => request.get(`/crm/marketing/customer/${customerId}/credit-profile`, scoped(projectId)),
+  saveCustomerCreditProfile: (customerId, projectId, payload) => request.put(`/crm/marketing/customer/${customerId}/credit-profile`, payload, scoped(projectId))
 }

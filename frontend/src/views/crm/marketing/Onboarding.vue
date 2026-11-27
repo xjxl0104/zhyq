@@ -22,8 +22,9 @@
           <template #default="{ row }">{{ ['yunshan', 'manual'].includes(row.orderMode) ? '云山发货量同步' : row.orderMode === 'erp' ? '外部 ERP' : '待选择' }}</template>
         </el-table-column>
         <el-table-column prop="createTime" label="申请时间" width="160" />
-        <el-table-column label="操作" width="420" fixed="right">
+        <el-table-column label="操作" width="470" fixed="right">
           <template #default="{ row }">
+            <el-button :disabled="acting" link type="success" @click="openInspect(row)">STD-05验仓评分</el-button>
             <el-button :disabled="acting" link type="primary" @click="showApplication(row)">查看资料</el-button>
             <template v-if="row.joinStatus === 2">
               <el-button :disabled="acting" link type="success" @click="act(row, 'passQualification')">审核通过</el-button>
@@ -44,16 +45,23 @@
     </div>
     <el-drawer v-model="application.visible" title="加盟资料" size="560px"><div v-loading="application.loading"><el-descriptions v-if="application.row" :column="1" border><el-descriptions-item v-for="(label,key) in fields" :key="key" :label="label">{{application.row[key]??'—'}}</el-descriptions-item></el-descriptions><div v-for="step in application.steps" :key="step.step"><p>{{STEP[step.step]}} · {{step.rejectReason || (step.status===2?'已完成':step.status===1?'处理中':'待处理')}}</p><WarehouseAttachments :model-value="parseFiles(step.attachments)" readonly /></div></div></el-drawer>
     <WarehouseAgreementUpload v-model:visible="agreement.visible" :warehouse="agreement.row" @saved="load" />
+    <WarehouseFulfillmentWorkbookDrawer v-model="inspDrawer.visible" :warehouse="inspDrawer.row" :project-id="currentProjectId" default-tab="sh6" @updated="load" />
   </div>
 </template>
 
 <script setup>
-import { reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
+import { getActivePinia } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktWarehouseApi } from '@/api/marketing'
+import { useProjectStore } from '@/stores/project'
 import WarehouseAgreementUpload from '@/components/WarehouseAgreementUpload.vue'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
+import WarehouseFulfillmentWorkbookDrawer from './WarehouseFulfillmentWorkbookDrawer.vue'
+const currentProjectId = computed(() => { try { return getActivePinia() ? useProjectStore().currentProjectId : null } catch { return null } })
+const inspDrawer = reactive({ visible: false, row: null })
+function openInspect(row) { Object.assign(inspDrawer, { visible: true, row }) }
 const application=reactive({visible:false,loading:false,row:null,steps:[]})
 const router = useRouter()
 const fields={name:'云仓名称',region:'区域',address:'地址',contact:'联系人',phone:'手机号',areaSqm:'面积（㎡）',dailyCapacity:'日处理单量',categories:'经营品类',remark:'补充说明'}

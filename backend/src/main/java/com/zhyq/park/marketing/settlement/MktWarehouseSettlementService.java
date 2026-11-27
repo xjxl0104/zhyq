@@ -47,6 +47,9 @@ public class MktWarehouseSettlementService {
     @Autowired(required = false) @Setter
     private MktRateSnapshotSettlementCalculator snapshotCalculator;
 
+    @Autowired(required = false) @Setter
+    private com.zhyq.park.marketing.governance.MktBackToBackClaimService claimService;
+
     @Transactional
     public MktWarehouseSettlement generate(Long warehouseId, LocalDate start, LocalDate end) {
         MktServiceFeeBillService.validatePeriod(start, end);
@@ -112,6 +115,47 @@ public class MktWarehouseSettlementService {
             catch (Exception e) { throw new BizException("结算快照生成失败"); }
             lines.add(line); total = total.add(cost);
         }
+        // STD-07 背靠背理赔自动直扣：将已定责待扣理赔单从当期应付云仓款中刚性抵扣（保持 line.amount >= 0 兼容对账守卫）
+        List<Long> deductedClaimIds = new ArrayList<>();
+        List<Long> marginClaimIds = new ArrayList<>();
+        if (claimService != null && !lines.isEmpty()) {
+            var pendingClaims = claimService.lockPendingClaims(warehouseId);
+            if (!pendingClaims.isEmpty()) {
+                BigDecimal maxDeductible = total.subtract(new BigDecimal("0.01")).max(BigDecimal.ZERO);
+                BigDecimal appliedTotal = BigDecimal.ZERO;
+                List<String> appliedNos = new ArrayList<>();
+                for (var clm : pendingClaims) {
+                    if (appliedTotal.add(clm.approvedPayout()).compareTo(maxDeductible) <= 0) {
+                        appliedTotal = appliedTotal.add(clm.approvedPayout());
+                        deductedClaimIds.add(clm.id());
+                        appliedNos.add(clm.claimNo());
+                    } else {
+                        marginClaimIds.add(clm.id());
+                    }
+                }
+                if (appliedTotal.signum() > 0) {
+                    BigDecimal rem = appliedTotal;
+                    total = BigDecimal.ZERO;
+                    for (var line : lines) {
+                        BigDecimal gross = line.getAmount();
+                        BigDecimal cut = rem.min(gross);
+                        BigDecimal net = gross.subtract(cut);
+                        rem = rem.subtract(cut);
+                        line.setAmount(net);
+                        total = total.add(net);
+                        if (cut.signum() > 0) {
+                            try {
+                                Map<String, Object> merged = new LinkedHashMap<>(json.readValue(line.getSnapshotJson(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+                                merged.put("grossPayable", gross);
+                                merged.put("claimDeductAmount", cut);
+                                merged.put("claimNos", appliedNos);
+                                line.setSnapshotJson(json.writeValueAsString(merged));
+                            } catch (Exception e) { throw new BizException("理赔抵扣快照合并失败"); }
+                        }
+                    }
+                }
+            }
+        }
         if (total.signum() <= 0) throw new BizException("本期应付结算金额为0,无需生成结算单");
         boolean frozen = snapshot != null && Integer.valueOf(1).equals(snapshot.getFrozen());
         MktWarehouseSettlement s = new MktWarehouseSettlement(); s.setWarehouseId(warehouseId);
@@ -122,6 +166,9 @@ public class MktWarehouseSettlementService {
         try {
             settlementMapper.insert(s);
             for (var line : lines) { line.setSettlementId(s.getId()); lineMapper.insert(line); }
+            if (claimService != null && (!deductedClaimIds.isEmpty() || !marginClaimIds.isEmpty())) {
+                claimService.markClaimsDeducted(deductedClaimIds, marginClaimIds, s.getId());
+            }
         } catch (DuplicateKeyException e) { throw new BizException("账单已进入其他结算批次,请刷新列表"); }
         audit.log("warehouse.settlement.generate", "settlement", s.getId(), "云仓成本快照 " + total);
         noticeService.push(warehouseId, "settlement.ready", "结算单待核对", "批次 " + s.getBatchNo() + " 应付 " + total, "settlement", s.getId());

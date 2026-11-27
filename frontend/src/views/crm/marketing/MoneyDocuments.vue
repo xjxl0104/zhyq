@@ -9,7 +9,7 @@
       </el-form>
     </div>
     <div class="table-card">
-      <div class="toolbar"><el-button v-if="canEdit" type="primary" :loading="choicesLoading" @click="openGenerate">{{ isBill ? '生成 / 补充服务费账单' : '生成 / 补充云仓结算' }}</el-button><el-button v-if="isBill && canGenerate" :loading="generatingFixed" @click="generateFixed">补齐到期固定月费</el-button><el-button v-if="isBill && canPay" :disabled="choicesLoading" @click="openDirect">登记直签平台费到账</el-button><el-button v-if="isBill" @click="showDirectRecords">平台费到账记录</el-button><el-button v-if="isBill" type="success" plain @click="prepayVisible=true">💧 STD-10 预付7天水池监控</el-button><el-button v-if="!isBill" @click="openReconcile">票数对账</el-button><el-button v-if="!isBill" type="warning" plain @click="openWaybillCheck">📦 快递100 轨迹2%抽检</el-button></div>
+      <div class="toolbar"><el-button v-if="canEdit" type="primary" :loading="choicesLoading" @click="openGenerate">{{ isBill ? '生成 / 补充服务费账单' : '生成 / 补充云仓结算' }}</el-button><el-button v-if="isBill && canGenerate" :loading="generatingFixed" @click="generateFixed">补齐到期固定月费</el-button><el-button v-if="isBill && canPay" :disabled="choicesLoading" @click="openDirect">登记直签平台费到账</el-button><el-button v-if="isBill" @click="showDirectRecords">平台费到账记录</el-button><el-button v-if="isBill" type="success" plain @click="prepayVisible=true">💧 STD-10 预付7天水池监控</el-button><el-button v-if="!isBill" @click="openReconcile">票数对账</el-button><el-button v-if="!isBill" type="danger" plain @click="claimDrawerVisible=true">⚖️ STD-07 背靠背理赔直扣台</el-button><el-button v-if="!isBill" type="warning" plain @click="openWaybillCheck">📦 快递100 轨迹2%抽检</el-button></div>
       <el-alert v-if="!isBill && fakeEmptyChecks.length" type="error" :closable="false" show-icon class="notice"
                 :title="`🚨 防刷佣风控预警：近期快递100 轨迹抽检发现 ${fakeEmptyChecks.length} 票异常空单（FAKE_EMPTY），打款前请务必点击「快递100 轨迹2%抽检」复核对应云仓账期！`" />
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="notice"><el-button link @click="load">重新加载</el-button></el-alert>
@@ -93,6 +93,7 @@
       </el-table>
     </el-drawer>
     <CustomerPrepayPoolDrawer v-model="prepayVisible" :project-id="currentProjectId" />
+    <WarehouseFulfillmentWorkbookDrawer v-model="claimDrawerVisible" :project-id="currentProjectId" default-tab="sh8" />
     <el-dialog v-model="wbCheck.visible" title="📦 快递100 真实物流轨迹 2% 防空包刷佣抽检" width="min(620px, 95vw)">
       <el-form label-position="top">
         <el-form-item label="抽检账期月份"><el-date-picker v-model="wbCheck.settleMonth" type="month" value-format="YYYY-MM" class="full" /></el-form-item>
@@ -124,11 +125,13 @@ import { mktBillApi, mktSettlementApi, mktWarehouseApi, mktContractApi, mktConne
 import { useProjectStore } from '@/stores/project'
 import FileUpload from '@/components/FileUpload.vue'
 import CustomerPrepayPoolDrawer from './CustomerPrepayPoolDrawer.vue'
+import WarehouseFulfillmentWorkbookDrawer from './WarehouseFulfillmentWorkbookDrawer.vue'
 import { money } from '@/utils/format'
 import { startFileDownload } from '@/utils/fileDownload'
 import { hasPermission } from '@/utils/permission'
 const currentProjectId=computed(()=>{try{return getActivePinia()?useProjectStore().currentProjectId:null}catch{return null}})
 const prepayVisible=ref(false)
+const claimDrawerVisible=ref(false)
 const canGenerate=hasPermission('crm:marketing:bill:edit')
 const generatingFixed=ref(false)
 const props=defineProps({kind:{type:String,required:true}})
@@ -210,10 +213,11 @@ function parseStdSnapshot(value){
 function snapshotText(value){
   try{
     const s=JSON.parse(value||'{}')
+    const deduct=Number(s.claimDeductAmount||0)>0?` ｜ STD-07理赔直扣 -¥${s.claimDeductAmount}`:''
     if(s.pricingSource==='STD_RATE_CARD_SNAPSHOT'){
-      return `快递 ¥${s.freightCost} + 流向补收 ¥${s.flowSurcharge} + 打包 ¥${s.packingCost} + 包材 ¥${s.boxMaterialCost} + 仓租 ¥${s.storageCost} + 客退增值 ¥${s.returnAndVasCost} + 税额 ¥${s.taxAmount}（${s.packages}票 / ${s.qty}件）`
+      return `快递 ¥${s.freightCost} + 流向补收 ¥${s.flowSurcharge} + 打包 ¥${s.packingCost} + 包材 ¥${s.boxMaterialCost} + 仓租 ¥${s.storageCost} + 客退增值 ¥${s.returnAndVasCost} + 税额 ¥${s.taxAmount}（${s.packages}票 / ${s.qty}件）${deduct}`
     }
-    return `单票 ${s.perOrder} × ${s.packages} 包裹；按件 ${s.perItem} × ${s.qty} 件`
+    return `单票 ${s.perOrder} × ${s.packages} 包裹；按件 ${s.perItem} × ${s.qty} 件${deduct}`
   }catch{return '快照暂不可读'}
 }
 async function downloadProof(proof){const id=String(proof).match(/^file:(\d+)$/)?.[1];if(id)await startFileDownload(id,'交易凭证')}

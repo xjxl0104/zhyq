@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>P1 交互原型 · 云仓履约治理与背靠背风控在线标准工作簿 (Sheet 6~10)</title>
+  <style>
+    :root {
+      --bg: #eef2f6;
+      --card: #ffffff;
+      --head: #f1f5f9;
+      --fx-bg: #f8fafc;
+      --line: #cbd5e1;
+      --text: #0f172a;
+      --sub: #475569;
+      --blue: #1d4ed8;
+      --blue-soft: #eff6ff;
+      --green: #15803d;
+      --green-soft: #dcfce7;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 100;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px 12px; padding: 9px 16px; background: #0f172a; color: #f8fafc;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; }
+    .badge { background: #2563eb; color: #fff; font-size: 11px; padding: 2px 8px; border-radius: 99px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .seg { display: inline-flex; background: #1e293b; padding: 2px; border-radius: 6px; border: 1px solid #334155; }
+    .seg button {
+      border: 0; background: transparent; color: #cbd5e1; font-size: 12px;
+      padding: 4px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+    }
+    .seg button.active { background: #2563eb; color: #fff; font-weight: 600; }
+
+    .stage { margin: 12px auto 28px; padding: 0 12px; transition: width 0.2s ease; }
+    .stage[data-vp="desktop"] { max-width: 1380px; width: 100%; }
+    .stage[data-vp="mobile"] {
+      width: 390px; min-height: 844px; padding: 8px; background: var(--bg);
+      border: 9px solid #1e293b; border-radius: 28px; overflow-x: hidden;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
+    }
+
+    .compare-box {
+      display: none; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;
+    }
+    .compare-box.show { display: grid; }
+    .stage[data-vp="mobile"] .compare-box { grid-template-columns: 1fr; }
+    .cmp-card { border-radius: 8px; padding: 10px 12px; border: 1px solid var(--line); background: #fff; }
+    .cmp-card.before { border-left: 4px solid var(--red); background: #fffafa; }
+    .cmp-card.after { border-left: 4px solid var(--green); background: #f7fee7; }
+
+    .wb-shell {
+      background: var(--card); border: 1px solid #94a3b8; border-radius: 8px;
+      overflow: hidden; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    }
+    .sheet-tabs {
+      display: flex; overflow-x: auto; background: #e2e8f0; border-bottom: 1px solid var(--line);
+      padding: 5px 8px 0; gap: 4px;
+    }
+    .sheet-tabs button {
+      border: 1px solid #94a3b8; border-bottom: 0; background: #cbd5e1; color: #334155;
+      padding: 7px 12px; font-size: 12px; font-weight: 700; border-radius: 6px 6px 0 0;
+      cursor: pointer; white-space: nowrap;
+    }
+    .sheet-tabs button.active { background: #fff; color: var(--blue); box-shadow: inset 0 2px 0 var(--blue); }
+
+    .fx-bar {
+      display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+      background: var(--fx-bg); border-bottom: 1px solid var(--line); font-size: 12px;
+    }
+    .fx-tag {
+      background: var(--blue); color: #fff; font-weight: 800; font-style: italic;
+      padding: 1px 7px; border-radius: 4px; font-size: 11.5px;
+    }
+    .kpi-strip {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+      padding: 10px 12px; background: #f8fafc; border-bottom: 1px solid var(--line);
+    }
+    .stage[data-vp="mobile"] .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .k-box { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+    .k-box .lbl { font-size: 11px; color: var(--sub); }
+    .k-box .val { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .k-box.ok { border-color: #86efac; background: #f0fdf4; }
+    .k-box.warn { border-color: #fde047; background: #fefce8; }
+    .k-box.bad { border-color: #fca5a5; background: #fef2f2; }
+
+    .tbl-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 780px; font-variant-numeric: tabular-nums; }
+    th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: middle; font-size: 12px; }
+    thead th { background: var(--head); font-weight: 700; color: #1e293b; white-space: nowrap; }
+    td.rn { width: 34px; text-align: center; background: var(--head); color: #64748b; font-weight: 600; }
+    td.fx-cell { background: #f8fafc; color: #0f172a; font-weight: 700; }
+    tr.row-block td { background: #fef2f2 !important; color: #991b1b; }
+    tr.grp td { background: #e2e8f0; font-weight: 700; color: #0f172a; }
+
+    .cell-in, .cell-sel {
+      width: 100%; height: 27px; padding: 0 6px;
+      border: 1.5px solid #60a5fa; border-radius: 4px; background: #fff;
+      font-size: 12px; font-weight: 600; color: #0f172a;
+    }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .p-ok { background: var(--green-soft); color: var(--green); }
+    .p-warn { background: var(--amber-soft); color: var(--amber); }
+    .p-bad { background: var(--red-soft); color: var(--red); }
+    .p-info { background: var(--blue-soft); color: var(--blue); }
+
+    .drill-btn {
+      border: 1px solid #93c5fd; background: #eff6ff; color: var(--blue);
+      padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .drill-btn:hover { background: var(--blue); color: #fff; }
+    .hidden { display: none !important; }
+
+    .mask {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 200;
+      display: none; justify-content: flex-end;
+    }
+    .mask.open { display: flex; }
+    .drawer { width: min(520px, 94vw); height: 100%; background: #fff; display: flex; flex-direction: column; }
+    .d-hd { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+    .d-bd { padding: 14px 16px; overflow-y: auto; flex: 1; }
+    .d-blk { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #f8fafc; }
+    code { background: #e2e8f0; padding: 1px 5px; border-radius: 4px; font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge">P1 履约风控工作簿原型 · V1.0</span>
+      <span>云仓准入星级 · SLA日报考核 · 背靠背理赔直扣 · SKU/ASN免检 · 货主授信风控（延续已确认多 Sheet 在线表格形态）</span>
+    </div>
+    <div class="controls">
+      <div class="seg" id="cmpToggle">
+        <button class="active" data-cmp="off">工作簿实操视图</button>
+        <button data-cmp="on">⚖️ 展开改前 / 改后对比</button>
+      </div>
+      <div class="seg" id="vpToggle">
+        <button class="active" data-vp="desktop">🖥 桌面宽表 ≥1280px</button>
+        <button data-vp="mobile">📱 手机横滑 390×844</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="stage" class="stage" data-vp="desktop">
+    <section id="cmpBox" class="compare-box">
+      <div class="cmp-card before">
+        <strong>🔴 改前现状痛点（仅有加盟 5 步流与结算外壳）</strong>
+        <ul style="margin:6px 0 0 18px;padding:0">
+          <li>云仓审核仅人工点通过，无消防/财产险到期拦截，无季度星级派单权重；</li>
+          <li>日常 16:00 截单发货率、抖音 24h 揽收率无系统台账；</li>
+          <li>丢损理赔靠微信群扯皮，无法在生成云仓结算单时自动背靠背直扣；</li>
+          <li>货主盲送无条码/尺寸，入库抽检 ≤2.5% 免单与月结授信无系统硬闸。</li>
+        </ul>
+      </div>
+      <div class="cmp-card after">
+        <strong>🟢 改后 P1 在线标准工作簿（DEV-11～14 + DEV-18 全闭环）</strong>
+        <ul style="margin:6px 0 0 18px;padding:0">
+          <li><strong>Sheet 6</strong>：五证一票否决 + 验仓百分表(&lt;75分硬拦) + 季度星级自动调派单权重(1.3x~0x熔断)；</li>
+          <li><strong>Sheet 7</strong>：6 大 SLA 指标实时算达标率，未达标自动亮红灯扣星级；</li>
+          <li><strong>Sheet 8</strong>：48h 举证超时自动定责，赔款 100% 背靠背挂入云仓结算单负向直扣行；</li>
+          <li><strong>Sheet 9~10</strong>：SKU 自动配箱算泡重、ASN 抽检 ≤2.5% 自动锁 0 元、L0~L3 账期授信联动资金费。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wb-shell">
+      <nav class="sheet-tabs" id="sheetTabs">
+        <button class="active" data-sh="sh6">Sheet 6 · 验仓评分与星级权重 (STD-05 / DEV-11)</button>
+        <button data-sh="sh7">Sheet 7 · 仓配 SLA 考核日报 (STD-06 / DEV-12)</button>
+        <button data-sh="sh8">Sheet 8 · 100% 背靠背理赔直扣 (STD-07 / DEV-13)</button>
+        <button data-sh="sh9">Sheet 9 · SKU 主数据与 ASN 免检 (STD-08 / DEV-14)</button>
+        <button data-sh="sh10">Sheet 10 · 禁限品与月结授信闸 (STD-12 / DEV-18)</button>
+      </nav>
+
+      <div class="fx-bar">
+        <span class="fx-tag">fx</span>
+        <span id="fxFormula">STD-05 公式：准入判定 = 五证一票否决全过 AND 验仓总分 ≥ 75 ｜ 季度星级分 S = 0.45×SLA + 0.25×价格力 + 0.20×低理赔 + 0.10×对账配合</span>
+      </div>
+
+      <!-- ==================== Sheet 6: STD-05 验仓与星级 ==================== -->
+      <div id="sh6" class="sh-pane">
+        <div class="kpi-strip" id="sh6Kpi"></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>核验模块</th>
+                <th>标准科目与硬红线</th>
+                <th style="width:155px">蓝框录入实测值</th>
+                <th>满分 / 阈值</th>
+                <th>fx 系统自动判定</th>
+                <th>三层下钻</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="grp"><td colspan="7">A 区：五项一票否决硬准入红线（任一项不合规直接锁死「审核通过」按钮）</td></tr>
+              <tr id="r_fire">
+                <td class="rn">1</td>
+                <td><code>VETO-02</code></td>
+                <td>建筑消防验收 / 备案凭证（丙二类及以上优先）</td>
+                <td>
+                  <select class="cell-sel" id="in_fire" onchange="calcSh6()">
+                    <option value="PASS">已核验有效凭证</option>
+                    <option value="FAIL">缺失 / 未过消防</option>
+                  </select>
+                </td>
+                <td>一票否决</td>
+                <td class="fx-cell" id="out_fire"></td>
+                <td><button class="drill-btn" onclick="drill('STD-05 消防与保单硬红线','五证任一缺失或保单过期，后端 MktWarehouseOnboardingService.passQualification 直接抛 400 硬阻断。','准入通过 = VETO_01..05 全为 PASS 且 验仓分 ≥ 75','表：crm_warehouse_inspection / STD-05 第一章')">下钻 ›</button></td>
+              </tr>
+              <tr id="r_ins">
+                <td class="rn">2</td>
+                <td><code>VETO-03</code></td>
+                <td>仓储财产一切险剩余有效天数（保额 ≥ 在库货值 100%）</td>
+                <td><input type="number" class="cell-in" id="in_insDays" value="22" oninput="calcSh6()" /></td>
+                <td>&lt;30天黄灯 / ≤0停派</td>
+                <td class="fx-cell" id="out_ins"></td>
+                <td><button class="drill-btn" onclick="drill('保单效期动态巡检','剩余天数 ≤ 0 自动冻结新客推荐；1~29 天触发黄灯催续保通知。','if (daysLeft <= 0) blockDispatch(); else if (daysLeft < 30) warnRenewal();','字段：insurance_expire_date, insured_amount')">下钻 ›</button></td>
+              </tr>
+              <tr class="grp"><td colspan="7">B 区：现场/视频验仓百分制评分表（总分 ≥ 75 分方可上线） & 季度星级派单权重核算</td></tr>
+              <tr>
+                <td class="rn">3</td>
+                <td>硬件场地 (25分)</td>
+                <td>环氧地坪、防雨月台、重型货架编码、防鼠挡板</td>
+                <td><input type="number" class="cell-in" id="in_sc1" min="0" max="25" value="22" oninput="calcSh6()" /></td>
+                <td>25 分</td>
+                <td class="fx-cell">计入验仓总分</td>
+                <td rowspan="4"><button class="drill-btn" onclick="drill('季度星级与智能派单权重','5星(≥90)享 1.30x 置顶推荐；4星(80-89) 1.00x；3星(70-79) 0.50x 限流；2星(<70) 0.00x 熔断停派新客。','星级综合分 = 0.45*SLA得分 + 0.25*价格竞争力 + 0.20*低理赔得分 + 0.10*配合度','表：crm_warehouse_star_rating / STD-05 第三章')">权重公式 ›</button></td>
+              </tr>
+              <tr>
+                <td class="rn">4</td>
+                <td>快递议价 (25分)</td>
+                <td>≥3家通达驻仓直发、0.5kg 底价处同城均值 ±10% 内</td>
+                <td><input type="number" class="cell-in" id="in_sc2" min="0" max="25" value="21" oninput="calcSh6()" /></td>
+                <td>25 分</td>
+                <td class="fx-cell">计入验仓总分</td>
+              </tr>
+              <tr>
+                <td class="rn">5</td>
+                <td>动线品控 (25分)</td>
+                <td>PDA二次复核、打包台独立高清录像留存≥30天、客退专区</td>
+                <td><input type="number" class="cell-in" id="in_sc3" min="0" max="25" value="20" oninput="calcSh6()" /></td>
+                <td>25 分</td>
+                <td class="fx-cell">计入验仓总分</td>
+              </tr>
+              <tr>
+                <td class="rn">6</td>
+                <td>峰值弹性 (25分)</td>
+                <td>大促 2.5~3 倍临时劳务储备协议、驻仓客服 30min 响应</td>
+                <td><input type="number" class="cell-in" id="in_sc4" min="0" max="25" value="19" oninput="calcSh6()" /></td>
+                <td>25 分</td>
+                <td class="fx-cell">计入验仓总分</td>
+              </tr>
+              <tr>
+                <td class="rn">7</td>
+                <td>季度运营表现</td>
+                <td>当季 SLA 折算分（自动取自 Sheet 7） / 价格与理赔表现分</td>
+                <td><input type="number" class="cell-in" id="in_qScore" min="0" max="100" value="91" oninput="calcSh6()" /></td>
+                <td>≥90 五星金牌仓</td>
+                <td class="fx-cell" id="out_star"></td>
+                <td><span class="pill p-info">派单联动</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== Sheet 7: STD-06 SLA 考核 ==================== -->
+      <div id="sh7" class="sh-pane hidden">
+        <div class="kpi-strip" id="sh7Kpi"></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>指标编码</th>
+                <th>STD-06 考核科目</th>
+                <th style="width:140px">分母基数(蓝框可改)</th>
+                <th style="width:140px">达标/异常票数</th>
+                <th>标准红线</th>
+                <th>fx 实测达成率</th>
+                <th>考核判定与背靠背追责</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr id="r_sla1">
+                <td class="rn">1</td>
+                <td><code>SLA-01</code></td>
+                <td>16:00 截单前推单当日真实揽收率</td>
+                <td><input type="number" class="cell-in" id="s7_t1" value="4200" oninput="calcSh7()" /></td>
+                <td><input type="number" class="cell-in" id="s7_p1" value="4175" oninput="calcSh7()" /></td>
+                <td><strong>≥ 99.00%</strong></td>
+                <td class="fx-cell" id="s7_r1"></td>
+                <td id="s7_j1"></td>
+              </tr>
+              <tr id="r_sla2">
+                <td class="rn">2</td>
+                <td><code>SLA-02</code></td>
+                <td>抖音 / 快手渠道 24h 真实揽收率</td>
+                <td><input type="number" class="cell-in" id="s7_t2" value="1800" oninput="calcSh7()" /></td>
+                <td><input type="number" class="cell-in" id="s7_p2" value="1730" oninput="calcSh7()" /></td>
+                <td><strong>≥ 95.00%</strong></td>
+                <td class="fx-cell" id="s7_r2"></td>
+                <td id="s7_j2"></td>
+              </tr>
+              <tr id="r_sla3">
+                <td class="rn">3</td>
+                <td><code>SLA-03</code></td>
+                <td>发货账实准确率（输入错漏串单票数）</td>
+                <td><span class="fx-cell">同总发单 4200</span></td>
+                <td><input type="number" class="cell-in" id="s7_err" value="1" oninput="calcSh7()" /></td>
+                <td><strong>≥ 99.95%</strong></td>
+                <td class="fx-cell" id="s7_r3"></td>
+                <td id="s7_j3"></td>
+              </tr>
+              <tr id="r_sla4">
+                <td class="rn">4</td>
+                <td><code>SLA-04</code></td>
+                <td>仓内包装破损率（输入非免责破损票数）</td>
+                <td><span class="fx-cell">同总发单 4200</span></td>
+                <td><input type="number" class="cell-in" id="s7_dmg" value="2" oninput="calcSh7()" /></td>
+                <td><strong>≤ 0.03% (3‱)</strong></td>
+                <td class="fx-cell" id="s7_r4"></td>
+                <td id="s7_j4"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== Sheet 8: STD-07 背靠背理赔直扣 ==================== -->
+      <div id="sh8" class="sh-pane hidden">
+        <div class="kpi-strip" id="sh8Kpi"></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>理赔工单号</th>
+                <th>异常类型 (可切换体验封顶与免责)</th>
+                <th style="width:130px">申报采购货值(元)</th>
+                <th style="width:155px">48h 打包监控举证</th>
+                <th>fx 核定背靠背赔付额</th>
+                <th>云仓当期结算单直扣状态</th>
+                <th>下钻</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="rn">1</td>
+                <td><code>CLM-202611-01</code></td>
+                <td>
+                  <select class="cell-sel" id="c8_type1" onchange="calcSh8()">
+                    <option value="CLM-LOST-EXP">快递在途丢件（非保价上限500元）</option>
+                    <option value="CLM-DMG-STD">常规标箱破损（上限500元）</option>
+                    <option value="CLM-DMG-FRG">玻璃/液体裸装拒加固（保丢不包损）</option>
+                  </select>
+                </td>
+                <td><input type="number" class="cell-in" id="c8_val1" value="680" oninput="calcSh8()" /></td>
+                <td>
+                  <select class="cell-sel" id="c8_ev1" onchange="calcSh8()">
+                    <option value="TIMEOUT">逾48h未举证(自动判仓全责)</option>
+                    <option value="PROVED_OK">装箱高清录像完整无误(免仓责)</option>
+                  </select>
+                </td>
+                <td class="fx-cell" id="c8_pay1"></td>
+                <td id="c8_st1"></td>
+                <td><button class="drill-btn" onclick="drill('STD-07 100%背靠背结算直扣','定责后自动挂载至该云仓未付款结算单 MktWarehouseSettlement，生成负向抵扣明细，平台零垫资风险。','核定赔额 = 免责? 0 : min(500.00, 核实采购成本价)；当期实付云仓 = 价卡核销应付 - Σ已定责理赔单','表：crm_warehouse_claim_order → crm_warehouse_settlement_line')">下钻 ›</button></td>
+              </tr>
+              <tr>
+                <td class="rn">2</td>
+                <td><code>CLM-202611-02</code></td>
+                <td>
+                  <select class="cell-sel" id="c8_type2" onchange="calcSh8()">
+                    <option value="CLM-DMG-FRG" selected>玻璃/液体裸装拒加固（保丢不包损）</option>
+                    <option value="CLM-DMG-STD">常规标箱破损（上限500元）</option>
+                  </select>
+                </td>
+                <td><input type="number" class="cell-in" id="c8_val2" value="260" oninput="calcSh8()" /></td>
+                <td><span class="pill p-info">系统已存货主拒加固签字</span></td>
+                <td class="fx-cell" id="c8_pay2"></td>
+                <td id="c8_st2"></td>
+                <td><span class="pill p-ok">免责闭环</span></td>
+              </tr>
+              <tr>
+                <td class="rn">3</td>
+                <td><code>CLM-202611-03</code></td>
+                <td><code>CLM-LATE</code> 16:00前推单超时平台罚单</td>
+                <td><input type="number" class="cell-in" id="c8_val3" value="35" oninput="calcSh8()" /></td>
+                <td><span class="pill p-bad">ERP 揽收晚于次日</span></td>
+                <td class="fx-cell" id="c8_pay3"></td>
+                <td><span class="pill p-bad">已挂入结算批次 WH-SB-11 抵扣</span></td>
+                <td><span class="pill p-info">100%穿透</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== Sheet 9: STD-08 SKU & ASN 2.5%免检 ==================== -->
+      <div id="sh9" class="sh-pane hidden">
+        <div class="kpi-strip" id="sh9Kpi"></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>单据模块</th>
+                <th>商品 / ASN 关键参数</th>
+                <th style="width:140px">蓝框录入参数 1</th>
+                <th style="width:140px">蓝框录入参数 2</th>
+                <th>fx 系统自动折算结果</th>
+                <th>计费与风控联动</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="grp"><td colspan="7">A 区：SKU 主数据尺寸实重与推荐标箱/计泡预判（无69码自动触发贴标费 0.20元/张）</td></tr>
+              <tr>
+                <td class="rn">1</td>
+                <td><code>SKU-HS-01</code></td>
+                <td>韩束红蛮腰礼盒 · 外盒体积(cm³) vs 实重(kg)</td>
+                <td><input type="number" class="cell-in" id="s9_vol" value="5600" oninput="calcSh9()" title="长×宽×高 cm³" /></td>
+                <td><input type="number" class="cell-in" id="s9_wt" step="0.05" value="0.52" oninput="calcSh9()" title="实重 kg" /></td>
+                <td class="fx-cell" id="s9_skuOut"></td>
+                <td><span class="pill p-info">自动推荐 7#加大标箱</span></td>
+              </tr>
+              <tr class="grp"><td colspan="7">B 区：ASN 入仓送货预约单 · 入库抽检 ≤ 2.5% 自动免单核算器（对齐附件真实底表）</td></tr>
+              <tr>
+                <td class="rn">2</td>
+                <td><code>ASN-20261127</code></td>
+                <td>本单 ASN 实收总件数 vs 货主要求抽检件数（超额单价 ¥0.15/件）</td>
+                <td><input type="number" class="cell-in" id="s9_totalQty" value="2000" oninput="calcSh9()" /></td>
+                <td><input type="number" class="cell-in" id="s9_inspQty" value="50" oninput="calcSh9()" /></td>
+                <td class="fx-cell" id="s9_asnOut"></td>
+                <td id="s9_asnTag"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ==================== Sheet 10: STD-12 禁限品与月结授信 ==================== -->
+      <div id="sh10" class="sh-pane hidden">
+        <div class="kpi-strip" id="sh10Kpi"></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>风控模块</th>
+                <th>审查维度</th>
+                <th style="width:210px">蓝框选择客户申报状态</th>
+                <th>硬性准入条件</th>
+                <th>fx 系统风控裁决与资金费联动</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr id="r_haz">
+                <td class="rn">1</td>
+                <td>禁限寄一票否决</td>
+                <td>邮政/航空禁限品排查（高压喷雾推进剂/危化酒精/无3C裸电芯）</td>
+                <td>
+                  <select class="cell-sel" id="s10_haz" onchange="calcSh10()">
+                    <option value="CLEAN">常规美妆/日化（已签合规承诺函）</option>
+                    <option value="HAZARD">含高压易燃喷雾（无危化豁免报告）</option>
+                  </select>
+                </td>
+                <td>绝对零容忍</td>
+                <td class="fx-cell" id="s10_hazOut"></td>
+              </tr>
+              <tr>
+                <td class="rn">2</td>
+                <td>月结账期授信闸</td>
+                <td>申请结算账期档位（默认强制 L0 预付7天水池）</td>
+                <td>
+                  <select class="cell-sel" id="s10_credit" onchange="calcSh10()">
+                    <option value="0">L0 标准预存7天（0账期 · 95%客户默认）</option>
+                    <option value="30">L1 白银月结 30 天（需实缴≥500万+1月押金）</option>
+                    <option value="60">L2 黄金月结 60 天（需日均≥3000单+零逾期）</option>
+                    <option value="90">L3 钻石特批 90 天（需银行保函/200%留置货值）</option>
+                  </select>
+                </td>
+                <td>联动 STD-04 资金占用费</td>
+                <td class="fx-cell" id="s10_creditOut"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="mask" id="mask" onclick="if(event.target===this)closeDrw()">
+    <div class="drawer">
+      <div class="d-hd">
+        <strong id="dTitle">L1～L3 标准下钻</strong>
+        <button class="drill-btn" onclick="closeDrw()">✕ 关闭</button>
+      </div>
+      <div class="d-bd" id="dBody"></div>
+    </div>
+  </aside>
+
+  <script>
+    const formulas = {
+      sh6: 'STD-05 公式：准入判定 = 五证一票否决全过 AND 验仓总分 ≥ 75 ｜ 季度星级分 S = 0.45×SLA + 0.25×价格力 + 0.20×低理赔 + 0.10×对账配合',
+      sh7: 'STD-06 公式：16:00截单当日发 ≥ 99.00% ｜ 抖快24h揽收 ≥ 95.00% ｜ 发货准确率 ≥ 99.95% ｜ 包装破损率 ≤ 0.03%（万分之三）',
+      sh8: 'STD-07 公式：背靠背核定赔额 = 免责品类? 0 : min(500.00, 核实采购成本) ｜ 当期云仓实付结算额 = 价卡核销应付总额 - Σ已定责理赔直扣额',
+      sh9: 'STD-08 公式：计费抽检件数 = max(0, 实际抽检件数 - ceil(ASN实收总件数 × 2.5%)) ｜ ≤2.5% 系统自动锁死抽检费 = ¥0.00',
+      sh10: 'STD-12 公式：禁限寄品一票否决禁入 ｜ 月结 30/60/90 天强制叠加 +1% / +2% / +3% 资金占用成本并触发对应级别授信特批闸'
+    };
+
+    document.getElementById('vpToggle').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      document.querySelectorAll('#vpToggle button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      document.getElementById('stage').dataset.vp = b.dataset.vp;
+    });
+    document.getElementById('cmpToggle').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      document.querySelectorAll('#cmpToggle button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      document.getElementById('cmpBox').classList.toggle('show', b.dataset.cmp === 'on');
+    });
+    document.getElementById('sheetTabs').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      document.querySelectorAll('#sheetTabs button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      document.querySelectorAll('.sh-pane').forEach(p => p.classList.add('hidden'));
+      document.getElementById(b.dataset.sh).classList.remove('hidden');
+      document.getElementById('fxFormula').textContent = formulas[b.dataset.sh];
+    });
+
+    function calcSh6() {
+      const fireOk = document.getElementById('in_fire').value === 'PASS';
+      const insDays = Number(document.getElementById('in_insDays').value || 0);
+      const total = ['in_sc1','in_sc2','in_sc3','in_sc4'].reduce((s,id)=>s+Number(document.getElementById(id).value||0),0);
+      const q = Number(document.getElementById('in_qScore').value || 0);
+
+      document.getElementById('r_fire').classList.toggle('row-block', !fireOk);
+      document.getElementById('out_fire').innerHTML = fireOk ? '<span class="pill p-ok">合规放行</span>' : '<span class="pill p-bad">🔴 一票否决·禁止上线</span>';
+
+      document.getElementById('r_ins').classList.toggle('row-block', insDays <= 0);
+      document.getElementById('out_ins').innerHTML = insDays <= 0
+        ? '<span class="pill p-bad">🔴 保单过期·冻结派单</span>'
+        : (insDays < 30 ? `<span class="pill p-warn">🟡 剩 ${insDays} 天·催续保预警</span>` : `<span class="pill p-ok">🟢 有效 (${insDays}天)</span>`);
+
+      const star = q >= 90 ? '★★★★★ 金牌仓 (1.30x 置顶推荐)' : q >= 80 ? '★★★★☆ 优选仓 (1.00x 正常派单)' : q >= 70 ? '★★★☆☆ 观察仓 (0.50x 限流整改)' : '★★☆☆☆ 红牌仓 (0.00x 熔断停派)';
+      document.getElementById('out_star').textContent = star;
+      const admitOk = fireOk && insDays > 0 && total >= 75;
+
+      document.getElementById('sh6Kpi').innerHTML = `
+        <div class="k-box ${admitOk?'ok':'bad'}"><div class="lbl">准入综合裁决</div><div class="val">${admitOk?'🟢 允许签约上线':'🔴 硬阻断拦截'}</div></div>
+        <div class="k-box ${total>=75?'ok':'bad'}"><div class="lbl">现场验仓百分制得分</div><div class="val">${total} / 100 分</div></div>
+        <div class="k-box ${insDays<30?(insDays<=0?'bad':'warn'):'ok'}"><div class="lbl">仓储财产险效期</div><div class="val">${insDays} 天</div></div>
+        <div class="k-box ${q>=80?'ok':(q>=70?'warn':'bad')}"><div class="lbl">季度星级派单权重</div><div class="val">${q>=90?'1.30x':q>=80?'1.00x':q>=70?'0.50x':'0.00x'}</div></div>`;
+    }
+
+    function calcSh7() {
+      const t1 = Math.max(1, Number(document.getElementById('s7_t1').value || 1));
+      const p1 = Number(document.getElementById('s7_p1').value || 0);
+      const t2 = Math.max(1, Number(document.getElementById('s7_t2').value || 1));
+      const p2 = Number(document.getElementById('s7_p2').value || 0);
+      const err = Number(document.getElementById('s7_err').value || 0);
+      const dmg = Number(document.getElementById('s7_dmg').value || 0);
+
+      const r1 = (p1 / t1 * 100), r2 = (p2 / t2 * 100), r3 = ((t1 - err) / t1 * 100), r4 = (dmg / t1 * 100);
+      const ok1 = r1 >= 99, ok2 = r2 >= 95, ok3 = r3 >= 99.95, ok4 = r4 <= 0.03;
+
+      document.getElementById('r_sla1').classList.toggle('row-block', !ok1);
+      document.getElementById('r_sla2').classList.toggle('row-block', !ok2);
+      document.getElementById('r_sla3').classList.toggle('row-block', !ok3);
+      document.getElementById('r_sla4').classList.toggle('row-block', !ok4);
+
+      document.getElementById('s7_r1').textContent = r1.toFixed(2) + '%';
+      document.getElementById('s7_r2').textContent = r2.toFixed(2) + '%';
+      document.getElementById('s7_r3').textContent = r3.toFixed(3) + '%';
+      document.getElementById('s7_r4').textContent = r4.toFixed(3) + '%';
+
+      document.getElementById('s7_j1').innerHTML = ok1 ? '<span class="pill p-ok">达标</span>' : `<span class="pill p-bad">未达标·${t1-p1}票超时罚单背靠背转嫁云仓</span>`;
+      document.getElementById('s7_j2').innerHTML = ok2 ? '<span class="pill p-ok">达标</span>' : '<span class="pill p-bad">未达标·触发抖快揽收专项整改</span>';
+      document.getElementById('s7_j3').innerHTML = ok3 ? '<span class="pill p-ok">达标</span>' : '<span class="pill p-bad">超标·双向补发运费由云仓全担</span>';
+      document.getElementById('s7_j4').innerHTML = ok4 ? '<span class="pill p-ok">达标</span>' : '<span class="pill p-bad">超万分之三红线·强制复盘包装工艺</span>';
+
+      const passCnt = [ok1, ok2, ok3, ok4].filter(Boolean).length;
+      document.getElementById('sh7Kpi').innerHTML = `
+        <div class="k-box ${passCnt===4?'ok':'bad'}"><div class="lbl">当日 SLA 达标项</div><div class="val">${passCnt} / 4 项达标</div></div>
+        <div class="k-box ${ok1?'ok':'bad'}"><div class="lbl">16:00 当日揽收率</div><div class="val">${r1.toFixed(2)}%</div></div>
+        <div class="k-box ${ok2?'ok':'bad'}"><div class="lbl">抖快 24h 揽收率</div><div class="val">${r2.toFixed(2)}%</div></div>
+        <div class="k-box ${ok4?'ok':'bad'}"><div class="lbl">包装破损率 (≤0.03%)</div><div class="val">${r4.toFixed(3)}%</div></div>`;
+    }
+
+    function calcSh8() {
+      const t1 = document.getElementById('c8_type1').value;
+      const v1 = Number(document.getElementById('c8_val1').value || 0);
+      const ev1 = document.getElementById('c8_ev1').value;
+      let p1 = 0;
+      if (ev1 === 'PROVED_OK' || t1 === 'CLM-DMG-FRG') p1 = 0;
+      else p1 = Math.min(500, v1);
+
+      const t2 = document.getElementById('c8_type2').value;
+      const v2 = Number(document.getElementById('c8_val2').value || 0);
+      const p2 = t2 === 'CLM-DMG-FRG' ? 0 : Math.min(500, v2);
+      const p3 = Math.min(50, Number(document.getElementById('c8_val3').value || 0));
+
+      document.getElementById('c8_pay1').textContent = `¥${p1.toFixed(2)}` + (v1 > 500 && p1 === 500 ? ' (触发500封顶)' : '');
+      document.getElementById('c8_st1').innerHTML = p1 > 0 ? '<span class="pill p-bad">自动挂结算单负向直扣</span>' : '<span class="pill p-ok">云仓免责·不扣款</span>';
+      document.getElementById('c8_pay2').textContent = `¥${p2.toFixed(2)}` + (t2 === 'CLM-DMG-FRG' ? ' (保丢不包损免责)' : '');
+      document.getElementById('c8_st2').innerHTML = p2 > 0 ? '<span class="pill p-bad">挂结算单直扣</span>' : '<span class="pill p-ok">玻璃裸装免赔破损</span>';
+      document.getElementById('c8_pay3').textContent = `¥${p3.toFixed(2)}`;
+
+      const sumDeduct = p1 + p2 + p3;
+      const baseSettle = 18500;
+      document.getElementById('sh8Kpi').innerHTML = `
+        <div class="k-box"><div class="lbl">当期价卡核销应付云仓</div><div class="val">¥${baseSettle.toFixed(2)}</div></div>
+        <div class="k-box bad"><div class="lbl">STD-07 背靠背理赔直扣合计</div><div class="val">-¥${sumDeduct.toFixed(2)}</div></div>
+        <div class="k-box ok"><div class="lbl">抵扣后财务最终实付云仓</div><div class="val">¥${(baseSettle - sumDeduct).toFixed(2)}</div></div>
+        <div class="k-box ok"><div class="lbl">园区平台垫资亏损敞口</div><div class="val">¥0.00 (100%穿透)</div></div>`;
+    }
+
+    function calcSh9() {
+      const vol = Number(document.getElementById('s9_vol').value || 0);
+      const wt = Number(document.getElementById('s9_wt').value || 0);
+      const volKg = vol / 8000;
+      const billKg = Math.max(wt, volKg);
+      document.getElementById('s9_skuOut').textContent = `泡重 ${volKg.toFixed(3)}kg ｜ 计费重 ${billKg.toFixed(3)}kg (${volKg > wt ? '触发计泡' : '按实重'})`;
+
+      const tot = Math.max(0, Number(document.getElementById('s9_totalQty').value || 0));
+      const insp = Math.max(0, Number(document.getElementById('s9_inspQty').value || 0));
+      const freeQuota = Math.ceil(tot * 0.025);
+      const billableInsp = Math.max(0, insp - freeQuota);
+      const fee = billableInsp * 0.15;
+      document.getElementById('s9_asnOut').textContent = `免检额度 ${freeQuota} 件 (2.5%) ｜ 超额计费 ${billableInsp} 件 → 抽检费 ¥${fee.toFixed(2)}`;
+      document.getElementById('s9_asnTag').innerHTML = fee === 0
+        ? '<span class="pill p-ok">🟢 ≤2.5% 系统自动免收抽检费</span>'
+        : `<span class="pill p-warn">🟡 超2.5% 自动计收 ¥${fee.toFixed(2)}</span>`;
+
+      document.getElementById('sh9Kpi').innerHTML = `
+        <div class="k-box ok"><div class="lbl">SKU 单品计费重预判</div><div class="val">${billKg.toFixed(3)} kg</div></div>
+        <div class="k-box"><div class="lbl">ASN 2.5% 免费抽检上限</div><div class="val">${freeQuota} 件</div></div>
+        <div class="k-box ${fee===0?'ok':'warn'}"><div class="lbl">本单核定入库抽检费</div><div class="val">¥${fee.toFixed(2)}</div></div>
+        <div class="k-box ok"><div class="lbl">条码合规状态</div><div class="val">69码齐全·免贴标费</div></div>`;
+    }
+
+    function calcSh10() {
+      const haz = document.getElementById('s10_haz').value;
+      const cr = Number(document.getElementById('s10_credit').value || 0);
+      document.getElementById('r_haz').classList.toggle('row-block', haz === 'HAZARD');
+      document.getElementById('s10_hazOut').innerHTML = haz === 'HAZARD'
+        ? '<span class="pill p-bad">🔴 命中航空/邮政禁寄危化品·硬阻断入仓</span>'
+        : '<span class="pill p-ok">🟢 合规放行</span>';
+
+      const map = {
+        0: '🟢 标准预付7天水池（+0% 资金费 · 自动放行）',
+        30: '🟡 触发红线一：强制叠加 +1.0% 资金占用费 · 需财务负责人特批',
+        60: '🟡 触发红线一：强制叠加 +2.0% 资金占用费 · 需园区总经理特批',
+        90: '🔴 触发最高风控闸：强制叠加 +3.0% 资金占用费 · 需集团风控委联签+200%留置货值'
+      };
+      document.getElementById('s10_creditOut').textContent = map[cr];
+      document.getElementById('sh10Kpi').innerHTML = `
+        <div class="k-box ${haz==='CLEAN'?'ok':'bad'}"><div class="lbl">禁限寄准入状态</div><div class="val">${haz==='CLEAN'?'🟢 准许入仓':'🔴 禁入拦截'}</div></div>
+        <div class="k-box ${cr===0?'ok':'warn'}"><div class="lbl">申请账期天数</div><div class="val">${cr === 0 ? '预付7天' : `月结 ${cr} 天`}</div></div>
+        <div class="k-box"><div class="lbl">强制叠加资金占用费率</div><div class="val">+${(cr/30).toFixed(1)}%</div></div>
+        <div class="k-box ${cr===0?'ok':'warn'}"><div class="lbl">要求最低审批层级</div><div class="val">${cr===0?'系统自动放行':cr===30?'财务负责人':cr===60?'园区总经理':'集团风控委'}</div></div>`;
+    }
+
+    function drill(title, l1, l2, l3) {
+      document.getElementById('dTitle').textContent = title;
+      document.getElementById('dBody').innerHTML = `
+        <div class="d-blk"><strong>【L1 业务裁决结论】</strong><br/>${l1}</div>
+        <div class="d-blk"><strong>【L2 核算公式与系统逻辑】</strong><br/><code>${l2}</code></div>
+        <div class="d-blk"><strong>【L3 标准依据与落表物证】</strong><br/>${l3}</div>`;
+      document.getElementById('mask').classList.add('open');
+    }
+    function closeDrw() { document.getElementById('mask').classList.remove('open'); }
+
+    calcSh6(); calcSh7(); calcSh8(); calcSh9(); calcSh10();
+  </script>
+</body>
+</html>

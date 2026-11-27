@@ -51,8 +51,9 @@
           </template>
         </el-table-column>
         <el-table-column label="结算周期" width="90"><template #default="{ row }">{{ CYCLE[row.settleCycle] }}</template></el-table-column>
-        <el-table-column label="操作" width="460" fixed="right">
+        <el-table-column label="操作" width="520" fixed="right">
           <template #default="{ row }">
+            <el-button :disabled="acting" link type="success" @click="openFulfillmentWorkbook(row)">验仓/SLA/理赔</el-button>
             <el-button :disabled="acting" link type="primary" @click="openSteps(row)">进度</el-button>
             <el-button :disabled="acting || [7,8].includes(row.joinStatus)" link type="primary" @click="openDialog(row)">编辑</el-button>
             <template v-if="row.joinStatus === 2">
@@ -130,6 +131,7 @@
     </el-drawer>
     <WarehouseAgreementUpload v-model:visible="agreement.visible" :warehouse="agreement.row" @saved="load" />
     <WarehouseMaintenance v-model="maintenanceVisible" />
+    <WarehouseFulfillmentWorkbookDrawer v-model="wbDrawer.visible" :warehouse="wbDrawer.row" :project-id="projectStore.currentProjectId" />
     <el-dialog v-model="removal.visible" title="删除加盟云仓" width="min(92vw, 520px)"
       :close-on-click-modal="false" :close-on-press-escape="!removal.busy" :show-close="!removal.busy">
       <p>确认删除云仓「{{ removal.row?.name }}」（{{ removal.row?.code }}）？</p>
@@ -149,6 +151,7 @@ import { mktWarehouseApi, mktYunshanApi } from '@/api/marketing'
 import WarehouseAgreementUpload from '@/components/WarehouseAgreementUpload.vue'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
 import WarehouseMaintenance from './WarehouseMaintenance.vue'
+import WarehouseFulfillmentWorkbookDrawer from './WarehouseFulfillmentWorkbookDrawer.vue'
 import { hasPermission } from '@/utils/permission'
 import { useProjectStore } from '@/stores/project'
 const projectStore = useProjectStore()
@@ -282,6 +285,8 @@ async function changeOrderMode(row, mode) {
 async function withReason(row,fn,title){if(acting.value)return;try{const {value}=await ElMessageBox.prompt('请填写原因（写入审计）',title,{inputPattern:/\S+/,inputErrorMessage:'原因必填'});acting.value=true;await mktWarehouseApi[fn](row.id,{reason:value});ElMessage.success('已处理');await load()}catch(e){if(e!=='cancel'&&e!=='close')error.value=e.message||'操作失败'}finally{acting.value=false}}
 const agreement = reactive({ visible: false, row: null })
 function signAgreement(row) { agreement.row = row; agreement.visible = true }
+const wbDrawer = reactive({ visible: false, row: null })
+function openFulfillmentWorkbook(row) { Object.assign(wbDrawer, { visible: true, row }) }
 
 const steps = reactive({ visible: false, row: null, list: [], loading: false, error: '' })
 let stepsRequest = 0

@@ -55,8 +55,9 @@
         <el-table-column label="伙伴可见进度" min-width="180">
           <template #default="{ row }"><el-progress :percentage="progressPercent(row)" :stroke-width="8" /><div class="project-note">{{ row.publicProgress || '待更新进度' }}</div></template>
         </el-table-column>
-        <el-table-column label="操作" :width="canDelete ? 315 : 260" fixed="right">
+        <el-table-column label="操作" :width="canDelete ? 365 : 310" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="row.bizLine !== 1" link type="warning" @click="openSkuCredit(row)">SKU/授信</el-button>
             <el-button v-if="row.bizLine !== 1" link type="success" @click="openPrepay(row)">预付水池</el-button>
             <el-button v-if="row.bizLine !== 1" link type="primary" @click="openPricing(row)">按单佣金</el-button>
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
@@ -75,6 +76,7 @@
 
     <CustomerPricingDrawer v-model="pricing.visible" :customer="pricing.row" />
     <CustomerPrepayPoolDrawer v-model="prepay.visible" :customer="prepay.row" :project-id="projectStore.currentProjectId" />
+    <CustomerSkuAsnCreditDrawer v-model="skuCredit.visible" :customer="skuCredit.row" :project-id="projectStore.currentProjectId" />
     <CustomerCreateDialog v-model="creationVisible" @created="load" />
     <el-drawer v-model="detail.visible" :title="detail.row?.name || '客户详情'" size="min(680px, 94vw)">
       <div v-loading="detail.loading">
@@ -240,6 +242,7 @@ import { mktCompetitionProtectionApi, mktCustomerApi, mktWarehouseApi } from '@/
 import { useProjectStore } from '@/stores/project'
 import CustomerPricingDrawer from './CustomerPricingDrawer.vue'
 import CustomerPrepayPoolDrawer from './CustomerPrepayPoolDrawer.vue'
+import CustomerSkuAsnCreditDrawer from './CustomerSkuAsnCreditDrawer.vue'
 import CustomerCreateDialog from './CustomerCreateDialog.vue'
 import CustomerRequirements from './CustomerRequirements.vue'
 import CustomerQuotePanel from './CustomerQuotePanel.vue'
@@ -371,6 +374,8 @@ function openPricing(row) { Object.assign(pricing, { visible: true, row }) }
 const prepay = reactive({ visible: false, row: null })
 function openPrepay(row) { Object.assign(prepay, { visible: true, row }) }
 function openPrepayOverview() { Object.assign(prepay, { visible: true, row: null }) }
+const skuCredit = reactive({ visible: false, row: null })
+function openSkuCredit(row) { Object.assign(skuCredit, { visible: true, row }) }
 
 function handleMore(action, row) {
   if (action === 'assign') return openAssignment(row)
