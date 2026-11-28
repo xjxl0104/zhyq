@@ -1,12 +1,13 @@
 package com.zhyq.park.marketing.quote;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.zhyq.park.common.exception.BizException;
 
 import java.math.BigDecimal;
 import java.util.*;
 
 /**
- * STD-02 客户发货需求画像采集与规范化校验器（V2 兼容 V1）：
+ * STD-02 客户发货需求画像采集与规范化校验器（V2 兼容 V1 + 外部 AI 评估投影）：
  * 固化包裹内商品数 BU + 独立套袋/气泡袋/泵头套自动折算 +1 BU、重量段占比=100%、全国流向占比、
  * 结算账期（0/30/60/90天 → 强制 0%/1%/2%/3% 资金占用费率）及 KA 爆品套组一口价明细输入。
  */
@@ -45,6 +46,33 @@ public final class QuoteRequirements {
             "productCategoryOther", "productCategories",
             "courierOther", "couriers",
             "erpOther", "erpSystems");
+
+    /** Only standard options and numeric workload may be compared by the external AI.
+     * Never include other/custom names, remarks, contact details or free-text quantities. */
+    public static Map<String, Object> assessmentProfile(JsonNode demand) {
+        var profile = new TreeMap<String, Object>();
+        for (var field : COLLECTIONS.entrySet()) {
+            if ("specialAttrs".equals(field.getKey())) continue;
+            var selected = new ArrayList<String>();
+            for (var value : demand.path(field.getKey())) {
+                if (value.isTextual() && field.getValue().contains(value.textValue()) && !"其他".equals(value.textValue())) {
+                    selected.add(value.textValue());
+                } else if (value.isTextual() && "其他".equals(value.textValue())) {
+                    selected.add(value.textValue());
+                }
+            }
+            if (!selected.isEmpty()) profile.put(field.getKey(), selected);
+        }
+        for (var field : CHOICES.entrySet()) {
+            if ("tempZone".equals(field.getKey())) continue;
+            String choice = demand.path(field.getKey()).asText("");
+            if (field.getValue().contains(choice)) profile.put(field.getKey(), choice);
+        }
+        for (String key : List.of("palletCount", "heavyWeightKg", "itemsPerParcel", "batchPercent")) {
+            if (demand.path(key).isNumber()) profile.put(key, demand.path(key).decimalValue());
+        }
+        return profile;
+    }
 
     public static Map<String, Object> normalize(Object raw) {
         if (!(raw instanceof Map<?, ?> fields)) throw bad("请填写报价需求");
@@ -87,7 +115,6 @@ public final class QuoteRequirements {
         number(fields, result, "returnRatePct", 0, 100, 2);
         number(fields, result, "boxCostOverride", 0, 1000, 4);
 
-        // STD-02 重量分布占比（填写时强制校验总和 = 100%）
         if (fields.get("weightDistribution") != null) {
             if (!(fields.get("weightDistribution") instanceof Map<?, ?> dist)) throw bad("重量分布占比格式不正确");
             Map<String, BigDecimal> distOut = new LinkedHashMap<>();
@@ -113,7 +140,6 @@ public final class QuoteRequirements {
             if (heavy != null && heavy.compareTo(BigDecimal.valueOf(3)) <= 0) throw bad("超重包裹重量应大于3公斤");
         }
 
-        // STD-02 全国区域流向占比（重点捕获黑吉辽蒙青甘宁 7 省与新藏占比）
         if (fields.get("regionFlowPct") != null) {
             if (!(fields.get("regionFlowPct") instanceof Map<?, ?> flow)) throw bad("流向占比格式不正确");
             Map<String, BigDecimal> flowOut = new TreeMap<>();
@@ -126,7 +152,6 @@ public final class QuoteRequirements {
             if (!flowOut.isEmpty()) result.put("regionFlowPct", flowOut);
         }
 
-        // STD-03 / STD-04 结算账期与强制资金占用费率固化（0=0%, 30=1%, 60=2%, 90=3%）
         if (fields.get("creditDays") != null) {
             BigDecimal cd = parseBoundedDecimal(fields.get("creditDays"), 0, 90, 0);
             if (cd != null) {
@@ -150,7 +175,6 @@ public final class QuoteRequirements {
             if (fields.get(boolKey) instanceof Boolean b && b) result.put(boolKey, true);
         }
 
-        // KA 爆品套组一口价明细行
         if (fields.get("kaBundles") != null) {
             result.put("kaBundles", normalizeKaBundles(fields.get("kaBundles")));
         }
@@ -164,7 +188,7 @@ public final class QuoteRequirements {
             }
             if (!quantities.isEmpty()) {
                 if (!result.containsKey("services")) throw bad("请先勾选对应的增值服务");
-                result.put("serviceQuantities", quantities);
+                result.put( "serviceQuantities", quantities);
             }
         }
         if (result.isEmpty()) throw bad("请至少填写一项报价需求");

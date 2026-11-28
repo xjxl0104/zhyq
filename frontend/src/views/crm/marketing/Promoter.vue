@@ -33,7 +33,7 @@
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
         <el-button type="success" plain @click="$router.push('/crm/marketing/v3-direct-kpi')">🎯 直营D/M过程督导与知人同步 ›</el-button>
-        <span class="hint">双轨体系：外部 P0/P1–P4 100%必绑园区内部M/D归口管家（P4授牌绑单层孵化mentor_p4_id）；自聘D1–D5/M1–M5季度双指标定档。</span>
+        <span class="hint">双轨体系：P0 为云仓业务员（固定 0.02 元/单）；外部 P1–P4 必绑园区内部 M/D 归口管家并由 P4 按每单具体金额分配；自聘 D1–D5/M1–M5 季度双指标定档。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -44,7 +44,7 @@
         </el-table-column>
         <el-table-column prop="inviteCode" label="邀请码" width="110" />
         <el-table-column label="角色 / 称号" width="160">
-          <template #default="{ row }"><el-tag>{{ row.positionCode }} · {{ positionName(row.positionCode) }}</el-tag></template>
+          <template #default="{ row }"><el-tag :type="row.positionCode === 'P0' ? 'warning' : ''">{{ row.positionCode }} · {{ positionName(row.positionCode) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template>
@@ -169,7 +169,7 @@
             <el-descriptions-item label="手机">{{ maskPhone(detail.row.phone) }}</el-descriptions-item>
             <el-descriptions-item label="邀请码">{{ detail.row.inviteCode }}</el-descriptions-item>
             <el-descriptions-item label="角色 / 称号">{{ detail.row.positionCode }} · {{ positionName(detail.row.positionCode) }}</el-descriptions-item>
-            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置' }}</el-descriptions-item>
+            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '云仓业务员，固定按 0.02 元/单计佣' : detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置' }}</el-descriptions-item>
             <el-descriptions-item label="上级 ID">{{ detail.row.parentId || '—(根节点)' }}</el-descriptions-item>
             <el-descriptions-item label="路径">{{ detail.row.path }}</el-descriptions-item>
             <el-descriptions-item label="状态">{{ statusText(detail.row.status) }}</el-descriptions-item>

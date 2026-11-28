@@ -4,7 +4,6 @@
     <el-button v-if="error" size="small" @click="load">重新读取最新版本</el-button>
 
     <template v-if="card">
-      <!-- 顶部工作簿状态条与图例 -->
       <div class="wb-bar">
         <div class="wb-meta">
           <el-tag type="success" size="small">当前生效版本 v{{ version }}</el-tag>
@@ -19,7 +18,6 @@
         </div>
       </div>
 
-      <!-- 同城中位数偏离超 ±30% 预警 -->
       <el-alert
         v-if="deviationWarnings.length"
         type="warning"
@@ -29,14 +27,12 @@
         class="mb-8"
       />
 
-      <!-- Excel 公式栏 fx -->
       <div class="fx-bar">
         <span class="fx-ref">{{ fxRef }}</span>
         <span class="fx-sym">fx</span>
         <span class="fx-txt">{{ fxText }}</span>
       </div>
 
-      <!-- Sheet 页签导航 -->
       <div class="sheet-tabs">
         <button :class="{ active: activeSheet === 's1' }" type="button" @click="activeSheet = 's1'">
           Sheet 1 · 仓内打包、坪效仓租与 27 项增值表
@@ -44,12 +40,14 @@
         <button :class="{ active: activeSheet === 's2' }" type="button" @click="activeSheet = 's2'">
           Sheet 2 · 三大快递模版与 1#~10# 标准纸箱表
         </button>
+        <button v-if="schema.tariff?.length" :class="{ active: activeSheet === 'tariff' }" type="button" @click="activeSheet = 'tariff'">
+          Sheet 3 · 省级分区细目报价表
+        </button>
         <button :class="{ active: activeSheet === 's3' }" type="button" @click="openHistorySheet">
-          Sheet 3 · 历史版本快照与 7 天备案记录
+          Sheet 4 · 历史版本快照与 7 天备案记录
         </button>
       </div>
 
-      <!-- ==================== Sheet 1：仓内操作 + 阶梯仓租 + 增值服务表 ==================== -->
       <div v-show="activeSheet === 's1'" class="sheet-pane">
         <div class="scope-row">
           <label>全局适用范围、有效期(≥90天)及补充约定 *</label>
@@ -134,7 +132,6 @@
         </div>
       </div>
 
-      <!-- ==================== Sheet 2：三大快递模版 + 1#~10# 标准纸箱表 ==================== -->
       <div v-show="activeSheet === 's2'" class="sheet-pane">
         <div class="sub-head">
           <strong>一、快递承运商标准底表（支持通达兔新藏与 8% 流向考核补收 / 顺丰阶梯 / 邮政五区分抛）</strong>
@@ -249,7 +246,6 @@
           </div>
         </div>
 
-        <!-- 标准纸箱 1#~10# 与防护辅料表 -->
         <div class="sub-head" style="margin-top: 14px">
           <strong>二、1#~10# 标准纸箱规格尺寸表与常用防护辅料价目表</strong>
           <el-button v-if="editable && !card.boxSpecs.length" size="small" @click="loadBoxPresets">一键载入 1#~10# 标准箱规模板</el-button>
@@ -292,7 +288,10 @@
         </div>
       </div>
 
-      <!-- ==================== Sheet 3：不可变版本历史 ==================== -->
+      <div v-if="schema.tariff?.length" v-show="activeSheet === 'tariff'" class="sheet-pane">
+        <QuoteTariffEditor :sections="schema.tariff" :cells="card.tariff" :editable="editable" />
+      </div>
+
       <div v-show="activeSheet === 's3'" class="sheet-pane">
         <div class="sheet-scroll">
           <table class="sheet-grid">
@@ -338,6 +337,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasPermission } from '@/utils/permission'
+import QuoteTariffEditor from './QuoteTariffEditor.vue'
 import { quoteApi } from '@/api/warehouseQuotes'
 
 const props = defineProps({
@@ -400,6 +400,7 @@ function normalizeLoadedCard(rawCard, rawSchema) {
   const c = rawCard || {}
   return {
     scopeNote: c.scopeNote || '',
+    tariff: JSON.parse(JSON.stringify(c.tariff || {})),
     fields: { ...(c.fields || {}) },
     services: { ...(c.services || {}) },
     auxMaterials: { ...(c.auxMaterials || {}) },
@@ -494,6 +495,7 @@ function buildPayload() {
   }
   return {
     scopeNote: (src.scopeNote || '').trim(),
+    ...(src.tariff && Object.keys(src.tariff).length ? { tariff: src.tariff } : {}),
     fields: cleanNumberMap(src.fields),
     services: cleanNumberMap(src.services),
     auxMaterials: cleanNumberMap(src.auxMaterials),

@@ -44,7 +44,8 @@ export function prepareRateCard(card) {
     scopeNote: card.scopeNote.trim(),
     fields: prices(card.fields),
     services: prices(card.services),
-    carriers
+    carriers,
+    ...(card.tariff ? { tariff: card.tariff } : {})
   }
   if (card.auxMaterials && Object.keys(prices(card.auxMaterials)).length) {
     payload.auxMaterials = prices(card.auxMaterials)

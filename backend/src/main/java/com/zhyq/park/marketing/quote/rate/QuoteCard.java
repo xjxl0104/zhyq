@@ -8,22 +8,35 @@ import java.math.RoundingMode;
 import java.util.*;
 
 /**
- * STD-01 云仓标准在线报价卡模型（V2 兼容 V1）：
- * 统一填报不含税结算底价 + 普/专票税点，支持三大快递异构模版（通达兔新藏与8%流向补收 / 顺丰单量阶梯 / 邮政五区分抛）、
- * 1#~12# 标准纸箱规格表、防护辅料单价表与首续 BU 增值服务表；三态封闭严禁填“面议/另议”。
+ * STD-01 云仓标准在线报价卡模型（兼容 V1 + V133 分区细目 tariff + STD-01 标准纸箱/辅料/首续BU增值）：
+ * 统一填报不含税结算底价 + 普/专票税点，支持三大快递异构模版、详细省级关税表 tariff、
+ * 1#~10# 标准纸箱规格表、防护辅料单价表与首续 BU 增值服务表；三态封闭严禁填“面议/看货定”。
  */
 public record QuoteCard(
         String scopeNote,
         Map<String, BigDecimal> fields,
         List<Carrier> carriers,
         Map<String, BigDecimal> services,
+        Map<String, Map<String, String>> tariff,
         List<BoxSpec> boxSpecs,
         Map<String, BigDecimal> auxMaterials,
         Map<String, TieredService> tieredServices,
         Map<String, BigDecimal> stdRules) {
 
     public QuoteCard(String scopeNote, Map<String, BigDecimal> fields, List<Carrier> carriers, Map<String, BigDecimal> services) {
-        this(scopeNote, fields, carriers, services, List.of(), Map.of(), Map.of(), Map.of());
+        this(scopeNote, fields, carriers, services, Map.of(), List.of(), Map.of(), Map.of(), Map.of());
+    }
+
+    public QuoteCard(String scopeNote, Map<String, BigDecimal> fields, List<Carrier> carriers,
+                     Map<String, BigDecimal> services, Map<String, Map<String, String>> tariff) {
+        this(scopeNote, fields, carriers, services, tariff == null ? Map.of() : tariff, List.of(), Map.of(), Map.of(), Map.of());
+    }
+
+    public QuoteCard(String scopeNote, Map<String, BigDecimal> fields, List<Carrier> carriers,
+                     Map<String, BigDecimal> services, List<BoxSpec> boxSpecs,
+                     Map<String, BigDecimal> auxMaterials, Map<String, TieredService> tieredServices,
+                     Map<String, BigDecimal> stdRules) {
+        this(scopeNote, fields, carriers, services, Map.of(), boxSpecs, auxMaterials, tieredServices, stdRules);
     }
 
     public record BoxSpec(String code, String name, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
@@ -110,7 +123,7 @@ public record QuoteCard(
             new Column("2.5-3", "＞2.5至3 kg", "元/票"));
 
     static final List<Column> EMS_WEIGHTS = List.of(
-            new Column("0-0.5", "0-0.5 kg", "元/票"), new Column("0.5-1", "0.5-1 kg", "元/票"),
+            new Column("0-0.5", "0-0.5 kg", "元/票"), new Column("0.5-1", "0-0.5~1 kg", "元/票"),
             new Column("1-2", "1-2 kg", "元/票"), new Column("2-3", "2-3 kg", "元/票"),
             new Column("3-4", "3-4 kg", "元/票"), new Column("4-5", "4-5 kg", "元/票"),
             new Column("5-6", "5-6 kg", "元/票"), new Column("6-7", "6-7 kg", "元/票"),
@@ -172,6 +185,7 @@ public record QuoteCard(
         map.put("emsWeights", EMS_WEIGHTS);
         map.put("services", SERVICES);
         map.put("couriers", COURIERS);
+        map.put("tariff", QuoteTariff.SECTIONS);
         map.put("auxMaterials", AUX_MATERIALS);
         map.put("stdRules", STD_RULES);
         map.put("provinceHeavyGroups", PROVINCE_HEAVY_GROUPS);
@@ -180,7 +194,7 @@ public record QuoteCard(
     }
 
     public static QuoteCard empty() {
-        return new QuoteCard("", Map.of(), List.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of());
+        return new QuoteCard("", Map.of(), List.of(), Map.of(), Map.of(), List.of(), Map.of(), Map.of(), Map.of());
     }
 
     private static void rejectFuzzyWords(String text) {
@@ -190,7 +204,7 @@ public record QuoteCard(
     }
 
     public static QuoteCard parse(JsonNode root) {
-        keys(root, Set.of("scopeNote", "fields", "carriers", "services", "boxSpecs", "auxMaterials", "tieredServices", "stdRules"));
+        keys(root, Set.of("scopeNote", "fields", "carriers", "services", "tariff", "boxSpecs", "auxMaterials", "tieredServices", "stdRules"));
         String scope = text(root.path("scopeNote"), 500);
         if (scope.isEmpty()) throw bad("请注明报价适用范围、有效期及附加费用");
         rejectFuzzyWords(scope);
@@ -205,6 +219,7 @@ public record QuoteCard(
             throw bad("请填写高单量仓租的起始票数");
 
         var services = numbers(root.path("services"), SERVICES);
+        var tariff = QuoteTariff.parse(root.path("tariff"));
         var auxMaterials = numbers(root.path("auxMaterials"), AUX_MATERIALS);
         var stdRules = numbers(root.path("stdRules"), STD_RULES);
         var boxSpecs = parseBoxes(root.path("boxSpecs"));
@@ -266,7 +281,7 @@ public record QuoteCard(
             carriers.add(new Carrier(name, rates, label, kg, cScope, rule, firstKg, firstFee, stepKg, stepFee, max,
                     tpl, xzRates, xzLabel, xzKg, provinceHeavy, flowLimit, flowAdd, volDiv, remVolDiv, peakAdd, sfTiers, emsZones));
         }
-        return new QuoteCard(scope, fields, List.copyOf(carriers), services, boxSpecs, auxMaterials, tieredServices, stdRules);
+        return new QuoteCard(scope, fields, List.copyOf(carriers), services, tariff, boxSpecs, auxMaterials, tieredServices, stdRules);
     }
 
     private static List<BoxSpec> parseBoxes(JsonNode arr) {
@@ -325,7 +340,17 @@ public record QuoteCard(
             keys(row, Set.of("zone", "provinces", "rates", "over10KgPerKg", "volumetricDivisor"));
             Integer z = positiveInt(row.path("zone"), 8);
             if (z == null) throw bad("邮政区号必填");
-            out.add(new EmsZone(z, text(row.path("provinces"), 200), numbers(row.path("rates"), EMS_WEIGHTS),
+            Map<String, BigDecimal> zRates = new LinkedHashMap<>();
+            JsonNode rNode = row.path("rates");
+            if (rNode != null && rNode.isObject()) {
+                Set<String> allowedKeys = Set.of("0-0.5", "0.5-1", "1-2", "2-3", "3-4", "4-5", "5-6", "6-7", "7-8", "8-9", "9-10");
+                keys(rNode, allowedKeys);
+                for (String k : allowedKeys) {
+                    BigDecimal v = number(rNode.path(k));
+                    if (v != null) zRates.put(k, v);
+                }
+            }
+            out.add(new EmsZone(z, text(row.path("provinces"), 200), zRates,
                     number(row.path("over10KgPerKg")), positiveInt(row.path("volumetricDivisor"), 20000)));
         }
         return List.copyOf(out);
@@ -356,7 +381,7 @@ public record QuoteCard(
         return result;
     }
 
-    private static BigDecimal number(JsonNode v) {
+    static BigDecimal number(JsonNode v) {
         if (v.isMissingNode() || v.isNull() || v.isTextual() && v.asText().isBlank()) return null;
         String raw = v.asText().trim();
         rejectFuzzyWords(raw);

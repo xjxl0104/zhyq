@@ -7,19 +7,14 @@ import java.math.RoundingMode;
 import java.util.*;
 
 /**
- * STD-04 平台价格精算引擎（兼容 V1 区间比价 + V2 九项全成本防亏精算工作簿）：
- * 1. 保留 offers(...) 原有契约不变，确保历史比价与单测 100% 零回归；
- * 2. 新增 actuarialWorkbook(...)：输出「模式A 标准通达配重量段报价表」与「模式B KA爆品套组一口价防亏精算表」，
- *    覆盖加权运费、东北西北>8%流向补收、含BU(+套袋折算)操作费、标箱辅料、坪效仓租每单分摊、理赔预提、
- *    票种税点折算、30/60/90天(1%/2%/3%)账期资金占用费、平台累进服务费(≤5000单 0.15 / >5000单 0.10)，
- *    并对单票净毛利 < 0 执行系统强阻断（hardBlocked=true）及五道非标红线扫描。
+ * STD-04 平台价格精算引擎（兼容 V1 区间比价 + V133 分区细目 tariff + STD-04 九项全成本防亏精算工作簿）。
  */
 public final class QuoteCalculator {
     private QuoteCalculator() {}
 
     private static final BigDecimal ZERO = BigDecimal.ZERO, ONE = BigDecimal.ONE, HUNDRED = BigDecimal.valueOf(100);
 
-    private record Amount(BigDecimal low, BigDecimal high) {
+    record Amount(BigDecimal low, BigDecimal high) {
         static Amount exact(BigDecimal n) { return n == null ? null : new Amount(n, n); }
         static Amount bounds(Collection<BigDecimal> values) { return new Amount(Collections.min(values), Collections.max(values)); }
         Amount times(BigDecimal n) { return new Amount(low.multiply(n), high.multiply(n)); }
@@ -38,7 +33,13 @@ public final class QuoteCalculator {
             named.add(demand.path("courierOther").asText().trim());
         var byName = new LinkedHashMap<String, QuoteCard.Carrier>();
         card.carriers().forEach(c -> byName.put(c.name(), c));
-        if (named.isEmpty()) named.addAll(byName.keySet());
+        if (named.isEmpty()) {
+            named.addAll(byName.keySet());
+            for (var name : QuoteCard.COURIERS) {
+                var key = QuoteTariff.CARRIERS.get(name);
+                if (key != null && QuoteTariff.hasSection(card, key)) named.add(name);
+            }
+        }
         if (named.isEmpty()) named.add("待匹配快递");
         return named.stream().map(name -> offer(card, demand, name, byName.get(name), dailyCapacity)).toList();
     }
@@ -48,8 +49,12 @@ public final class QuoteCalculator {
         var notes = new ArrayList<String>();
         var fields = card.fields();
         var prices = new LinkedHashMap<String, Object>();
-        Amount pack = packing(card, fields, d, missing), materials = materials(card, fields, d, missing);
-        Amount freight = freight(carrier, d, missing), storage = storage(fields, d, missing);
+        String section = QuoteTariff.CARRIERS.get(name);
+        boolean regional = section != null && QuoteTariff.hasSection(card, section);
+        Amount pack = packing(card, d, missing), materials = materials(card, d, missing);
+        var regionalPrice = regional ? RegionalFreight.price(card, section, d, missing, notes) : null;
+        Amount freight = regional ? regionalPrice.amount() : freight(carrier, d, missing);
+        Amount storage = storage(fields, d, missing);
         BigDecimal tax = taxFactor(fields, d.path("invoice").asText(""), missing);
         var services = new ArrayList<Map<String, Object>>();
         boolean extraQty = false;
@@ -60,8 +65,15 @@ public final class QuoteCalculator {
             var line = new LinkedHashMap<String, Object>();
             line.put("label", service); line.put("unit", def.get().unit()); line.put("rate", rate);
             services.add(line);
+            QuoteTariff.section("services").rows().stream()
+                    .filter(row -> service.equals(row.service()) && card.tariff().containsKey(row.id()))
+                    .findFirst()
+                    .ifPresent(row -> {
+                        line.put("unit", row.unit());
+                        line.put("terms", card.tariff().get(row.id()));
+                    });
             if (rate == null) { missing.add("增值服务未报价：" + service); extraQty = true; }
-            else if (rate.signum() > 0) { extraQty = true; missing.add("确认增值用量：" + service + "（" + def.get().unit() + "）"); }
+            else if (rate.signum() > 0) { extraQty = true; missing.add("确认增值用量：" + service + "（" + line.get("unit") + "）"); }
         }
         putRange(prices, "handling", pack);
         putRange(prices, "materials", materials);
@@ -71,7 +83,7 @@ public final class QuoteCalculator {
         Amount billedStorage = storage == null || tax == null ? null : storage.times(tax);
         var result = new LinkedHashMap<String, Object>();
         result.put("carrier", name);
-        result.put("status", carrier == null ? "missing" : missing.isEmpty() ? "estimate" : "partial");
+        result.put("status", carrier == null && !regional ? "missing" : missing.isEmpty() ? "estimate" : "partial");
         putRange(result, "perParcel", parcel);
         putRange(result, "storageMonthly", billedStorage);
         result.put("storageMonthly", billedStorage != null && billedStorage.exact() ? money(billedStorage.low) : null);
@@ -81,9 +93,17 @@ public final class QuoteCalculator {
         result.put("taxFactor", tax);
         result.put("missing", missing);
         result.put("dailyCapacity", dailyCapacity);
-        noteCapacity(d, dailyCapacity, notes);
+        result.put("capacityFit", noteCapacity(d, dailyCapacity, notes));
+        result.put("regionalCoveragePartial", regional && regionalPrice.coveragePartial());
+        if (regional) {
+            List<String> freightTerms = QuoteTariff.section("terms").rows().stream()
+                    .filter(r -> r.id().startsWith("terms." + section))
+                    .map(r -> card.tariff().getOrDefault(r.id(), Map.of()).get("text"))
+                    .filter(Objects::nonNull).toList();
+            result.put("freightTerms", freightTerms);
+        }
         notes.add("票价为仓内打包、标准包材和单一快递合计；仓租按30天另列，增值另列。");
-        notes.add("运费按所选实重档的一般地区协议价估算；泡货、旺季、偏远附加和特约条款需按价卡核对。");
+        if (!regional) notes.add("运费按所选实重档的一般地区协议价估算；泡货、旺季、偏远附加和特约条款需按价卡核对。");
         if (!d.path("weightMix").asText("").isBlank() || options(d, "weightRanges").size() > 1)
             notes.add("重量分布以区间展示；未按自由文字占比推算全国平均价。");
         result.put("notes", notes);
@@ -107,7 +127,6 @@ public final class QuoteCalculator {
         BigDecimal batchMinPct = card.stdRules().getOrDefault("batchMinPercent", BigDecimal.valueOf(70));
         boolean isBatchQualified = daily.compareTo(batchMinOrders) >= 0 && batchPct.compareTo(batchMinPct) > 0;
 
-        // 1. 计费 BU（含独立套袋/气泡袋/泵头套自动 +1 BU 固化规则）
         BigDecimal rawBu = decimal(d, "buPerParcel");
         if (rawBu == null) rawBu = decimalOrDefault(d, "itemsPerParcel", ONE);
         BigDecimal bags = decimalOrDefault(d, "protectiveBagCount", ZERO);
@@ -121,10 +140,8 @@ public final class QuoteCalculator {
         BigDecimal extraBuFee = billableBu.subtract(incBu).max(ZERO).multiply(extraRate);
         BigDecimal opFee = money(basePack.add(extraBuFee));
 
-        // 2. 纸箱与防护辅料成本
         BigDecimal boxCost = resolveBoxAndAuxCost(card, f, d);
 
-        // 3. 阶梯坪效与每单仓租分摊
         BigDecimal pallets = decimalOrDefault(d, "palletCount", ZERO);
         BigDecimal highVol = f.getOrDefault("highVolume", BigDecimal.valueOf(5000));
         boolean highTier = daily.compareTo(highVol) >= 0;
@@ -137,7 +154,6 @@ public final class QuoteCalculator {
         BigDecimal rentPerOrder = freeRent || daily.signum() == 0 ? ZERO
                 : pallets.multiply(unitStore).divide(daily, 4, RoundingMode.HALF_UP);
 
-        // 4. 易碎/液体理赔风险预提 + 税点 + 账期资金占用成本 + 平台超额累进服务费
         List<String> specialAttrs = options(d, "specialAttrs");
         boolean fragileOrLiquid = specialAttrs.contains("玻璃易碎") || specialAttrs.contains("液体膏体乳液");
         BigDecimal claimProvision = fragileOrLiquid ? new BigDecimal("0.0200") : ZERO;
@@ -156,10 +172,8 @@ public final class QuoteCalculator {
             default -> ZERO;
         };
 
-        // V2.7 第一章：≤5,000单 0.15元/单，>5,000单超额部分 0.10元/单
         BigDecimal platFee = computePlatformServiceFee(daily);
 
-        // 5. 主承运商选择与流向超比例补收计算
         QuoteCard.Carrier primary = selectPrimaryCarrier(card, d);
         BigDecimal nw7Pct = decimalOrDefault(d.path("regionFlowPct"), "northWest7Pct", ZERO);
         BigDecimal xzPct = decimalOrDefault(d.path("regionFlowPct"), "xzPct", ZERO);
@@ -168,7 +182,6 @@ public final class QuoteCalculator {
         BigDecimal flowSurcharge = nw7Pct.compareTo(flowLimit) > 0
                 ? nw7Pct.subtract(flowLimit).movePointLeft(2).multiply(flowUnit).setScale(4, RoundingMode.HALF_UP) : ZERO;
 
-        // 6. 生成模式 A：标准通达配重量段报价表
         List<Map<String, Object>> stdSheet = new ArrayList<>();
         if (primary != null) {
             for (QuoteCard.Column band : QuoteCard.WEIGHTS) {
@@ -200,7 +213,6 @@ public final class QuoteCalculator {
             }
         }
 
-        // 7. 生成模式 B：KA 爆品套组一口价防亏精算表 & 负毛利强阻断判定
         List<Map<String, Object>> kaSheet = new ArrayList<>();
         boolean anyHardBlocked = false;
         BigDecimal minNetMargin = null;
@@ -247,7 +259,6 @@ public final class QuoteCalculator {
             }
         }
 
-        // 8. STD-03 五道非标合同霸王条款红线扫描
         List<String> redlines = detectContractRedlines(d, creditDays);
 
         out.put("ready", true);
@@ -323,28 +334,44 @@ public final class QuoteCalculator {
         return f.getOrDefault("material", ZERO);
     }
 
-    private static void noteCapacity(JsonNode demand, Integer dailyCapacity, List<String> notes) {
+    private static String noteCapacity(JsonNode demand, Integer dailyCapacity, List<String> notes) {
         if (dailyCapacity == null) {
             notes.add("云仓尚未登记日处理能力，接单前需核对产能。");
-            return;
+            return "unknown";
         }
+        boolean exceeded = false, uncertain = false, known = false;
         for (var field : Map.of("dailyOrders", "日均单量", "peakOrders", "大促单量").entrySet()) {
             String range = demand.path(field.getKey()).asText("");
             if (range.isEmpty()) continue;
+            known = true;
             var bounds = dailyBounds(range);
             var capacity = BigDecimal.valueOf(dailyCapacity);
             if (bounds[0].compareTo(capacity) > 0) {
+                exceeded = true;
                 notes.add(field.getValue() + "下限已超过云仓登记的日处理能力（" + dailyCapacity + "单/天）。");
             } else if (bounds[1] == null || bounds[1].compareTo(capacity) > 0) {
+                uncertain = true;
                 notes.add(field.getValue() + "可能超过云仓登记的日处理能力（" + dailyCapacity + "单/天），请核对实际单量与排班。");
             }
         }
+        return exceeded ? "exceeded" : uncertain ? "uncertain" : known ? "fits" : "unknown";
     }
 
-    private static Amount packing(QuoteCard card, Map<String, BigDecimal> f, JsonNode d, List<String> missing) {
+    private static Amount packing(QuoteCard card, JsonNode d, List<String> missing) {
+        var f = card.fields();
         BigDecimal batch = f.get("packBatch"), single = f.get("packSingle"), percent = decimal(d, "batchPercent");
         Amount pack;
-        if (percent != null && percent.signum() == 0) pack = Amount.exact(single);
+        var count = RegionalFreight.n(card.tariff().getOrDefault("conditions.batchCount", Map.of()), "value");
+        var ratio = RegionalFreight.n(card.tariff().getOrDefault("conditions.batchRatio", Map.of()), "value");
+        if (count != null && ratio != null) {
+            var orders = dailyBounds(d.path("dailyOrders").asText(""));
+            if (percent != null && percent.compareTo(ratio) > 0 && orders[0].compareTo(count) >= 0) pack = Amount.exact(batch);
+            else if (percent != null && percent.compareTo(ratio) < 0 && orders[1] != null && orders[1].compareTo(count) < 0) pack = Amount.exact(single);
+            else {
+                pack = batch == null || single == null ? null : Amount.bounds(List.of(batch, single));
+                missing.add("需核对批量打包适用条件（日票门槛 " + count + "、批量占比 " + ratio + "%）");
+            }
+        } else if (percent != null && percent.signum() == 0) pack = Amount.exact(single);
         else if (percent != null && percent.compareTo(HUNDRED) == 0) pack = Amount.exact(batch);
         else if (batch == null || single == null) pack = null;
         else if (percent == null) pack = Amount.bounds(List.of(batch, single));
@@ -362,7 +389,8 @@ public final class QuoteCalculator {
         return pack.plus(Amount.exact(extraCount.multiply(extra)));
     }
 
-    private static Amount materials(QuoteCard card, Map<String, BigDecimal> f, JsonNode d, List<String> missing) {
+    private static Amount materials(QuoteCard card, JsonNode d, List<String> missing) {
+        var f = card.fields();
         List<String> who = options(d, "materialProviders");
         if (who.equals(List.of("客户提供"))) return Amount.exact(ZERO);
         if (who.isEmpty()) { missing.add("需确认包材由谁提供"); return null; }
@@ -370,7 +398,19 @@ public final class QuoteCalculator {
         if (unit == null && !d.path("boxSpecCode").asText("").isBlank()) {
             unit = resolveBoxAndAuxCost(card, f, d);
         }
-        if (unit == null) { missing.add("缺少仓供标准包材单价"); return null; }
+        if (unit == null) {
+            var rates = new ArrayList<BigDecimal>();
+            for (var row : QuoteTariff.section("packaging").rows()) {
+                var values = card.tariff().getOrDefault(row.id(), Map.of());
+                var box = RegionalFreight.n(values, "price");
+                var ancillary = RegionalFreight.n(values, "ancillary");
+                if (box != null && ancillary != null) rates.add(box.add(ancillary));
+            }
+            if (rates.isEmpty()) { missing.add("缺少仓供标准包材单价（或纸箱规格与辅料价）"); return null; }
+            if (who.contains("客户提供")) { missing.add("双方供材，需核定各自供应的纸箱及辅料"); return null; }
+            missing.add("仓供包材按已报价规格区间估算，实际规格待确认");
+            return Amount.bounds(rates);
+        }
         if (who.contains("客户提供") && unit.signum() != 0) { missing.add("双方供材，需确认仓供部分的实际成本"); return null; }
         return Amount.exact(unit);
     }
@@ -392,7 +432,6 @@ public final class QuoteCalculator {
         }
         if (prices.size() != weights.size()) return null;
 
-        // 若客户已提供精确重量段占比 weightDistribution，计算精确加权运费（含东北西北>8%流向超标补收）
         JsonNode dist = d.path("weightDistribution");
         if (dist.isObject() && dist.size() > 0) {
             BigDecimal weighted = ZERO;
@@ -411,6 +450,29 @@ public final class QuoteCalculator {
             return Amount.exact(weighted);
         }
         return Amount.bounds(prices);
+    }
+
+    static List<Map<String, Object>> stageRates(QuoteCard card, JsonNode demand) {
+        if (options(demand, "couriers").stream().anyMatch(c -> !"无".equals(c))) return List.of();
+        var result = new ArrayList<Map<String, Object>>();
+        var weights = options(demand, "weightRanges");
+        var rows = QuoteTariff.section("stage").rows();
+        for (int i = 0; i < rows.size(); i++) {
+            String weight = i < QuoteCard.WEIGHTS.size() ? QuoteCard.WEIGHTS.get(i).key() : ">3";
+            if (!weights.contains(weight)) continue;
+            var row = rows.get(i);
+            var cells = card.tariff().getOrDefault(row.id(), Map.of());
+            var total = RegionalFreight.n(cells, "bundle");
+            if (total == null) {
+                var components = List.of("express", "handling", "box", "consumable");
+                if (!cells.keySet().containsAll(components)) continue;
+                total = components.stream().map(k -> RegionalFreight.n(cells, k)).reduce(ZERO, BigDecimal::add);
+            }
+            var discount = RegionalFreight.n(cells, "discount");
+            result.add(Map.of("weight", row.label(), "rate", money(total.subtract(discount == null ? ZERO : discount)),
+                    "scopeNote", cells.getOrDefault("note", ""), "unit", i == 8 ? "元/kg" : "元/票"));
+        }
+        return result;
     }
 
     private static Amount storage(Map<String, BigDecimal> f, JsonNode d, List<String> missing) {
@@ -442,7 +504,7 @@ public final class QuoteCalculator {
         return true;
     }
 
-    private static BigDecimal[] dailyBounds(String range) {
+    static BigDecimal[] dailyBounds(String range) {
         if (range.matches(">=\\d{1,8}")) return new BigDecimal[]{new BigDecimal(range.substring(2)), null};
         if (range.matches("\\d{1,8}-\\d{1,8}")) {
             var a = range.split("-");

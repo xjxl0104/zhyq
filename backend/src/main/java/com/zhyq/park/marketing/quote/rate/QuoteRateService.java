@@ -7,6 +7,7 @@ import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.marketing.entity.MktWarehouse;
 import com.zhyq.park.marketing.mapper.MktWarehouseMapper;
 import com.zhyq.park.marketing.quote.QuoteProjectAccess;
+import com.zhyq.park.marketing.quote.QuoteRequirements;
 import com.zhyq.park.marketing.service.MktAuditService;
 import com.zhyq.park.marketing.service.MktWarehouseOnboardingService;
 import com.zhyq.park.marketing.wh.WhWorkspaceService;
@@ -63,7 +64,6 @@ public class QuoteRateService {
         var identity = workspace.owner().warehouse();
         MktWarehouse checked = checkWarehouse(w, identity.getTenantId(), identity.getProjectId());
         promoteMaturedFilings(checked);
-        // STD-01 铁律：首次填报(version=0)即刻生效；存量云仓调价提交新版本须提前 7 天备案公示，老合同锁快照
         return save(checked, update, "WH_OWNER", true);
     }
 
@@ -144,6 +144,20 @@ public class QuoteRateService {
         long latestVer = Math.max(prev.version(), maxArchivedVersion(w));
         if (prev.version() != update.version() && latestVer != update.version()) throw stale();
 
+        // Older or specialized editors may omit tariff or STD-01 sub-tables; preserve non-submitted peer fields.
+        Map<String, Map<String, String>> mergedTariff = !update.card().has("tariff") && !prev.card().tariff().isEmpty()
+                ? prev.card().tariff() : card.tariff();
+        List<QuoteCard.BoxSpec> mergedBoxes = !update.card().has("boxSpecs") && !prev.card().boxSpecs().isEmpty()
+                ? prev.card().boxSpecs() : card.boxSpecs();
+        Map<String, BigDecimal> mergedAux = !update.card().has("auxMaterials") && !prev.card().auxMaterials().isEmpty()
+                ? prev.card().auxMaterials() : card.auxMaterials();
+        Map<String, QuoteCard.TieredService> mergedTiered = !update.card().has("tieredServices") && !prev.card().tieredServices().isEmpty()
+                ? prev.card().tieredServices() : card.tieredServices();
+        Map<String, BigDecimal> mergedStdRules = !update.card().has("stdRules") && !prev.card().stdRules().isEmpty()
+                ? prev.card().stdRules() : card.stdRules();
+        card = new QuoteCard(card.scopeNote(), card.fields(), card.carriers(), card.services(),
+                mergedTariff, mergedBoxes, mergedAux, mergedTiered, mergedStdRules);
+
         long version = latestVer + 1;
         String data;
         try { data = json.writeValueAsString(card); } catch (JsonProcessingException e) { throw QuoteCard.bad("价格内容格式错误"); }
@@ -170,7 +184,6 @@ public class QuoteRateService {
             return view(w, new Stored(version, card));
         }
 
-        // 存量云仓自主调价：写入 7 天备案公示队列，当前生效版本维持不变直至满 7 天（老合同永久锁快照）
         LocalDateTime effectiveAt = LocalDateTime.now().plusDays(7);
         recordVersionHistory(w, version, "FILING_7D", data, warnings, role, effectiveAt);
         audit.logRequired("warehouse.quote.filing", w, "云仓提交调价7天备案", Map.of("activeVersion", prev.version()),
@@ -217,7 +230,6 @@ public class QuoteRateService {
                     VALUES (?,?,?,?,?,?,?,?,?,NOW(3),?)
                     """, w.getId(), w.getTenantId(), w.getProjectId(), version, status, cardJson, warnJson, actor, role, Timestamp.valueOf(effectiveAt));
         } catch (BadSqlGrammarException ignored) {
-            // 兼容仅加载 V129 临时表的隔离集成测试
         } catch (JsonProcessingException ignored) {}
     }
 
@@ -261,7 +273,6 @@ public class QuoteRateService {
         }
     }
 
-    /** STD-01 平台审核：比对同园区在线云仓核心单价中位数，偏离超 ±30% 自动输出预警标签 */
     private List<String> computePeerDeviationWarnings(MktWarehouse w, QuoteCard card) {
         if (card.fields().isEmpty()) return List.of();
         try {
@@ -346,10 +357,15 @@ public class QuoteRateService {
             wh.put("warehouseId", rs.getLong(1));
             wh.put("warehouseName", rs.getString(2));
             wh.put("version", rs.getLong(3));
+            wh.put("stageRates", QuoteCalculator.stageRates(card, requirements));
             wh.put("offers", QuoteCalculator.offers(card, requirements, cap));
             wh.put("actuarial", QuoteCalculator.actuarialWorkbook(card, requirements, cap));
             return Collections.unmodifiableMap(wh);
         }, tenantId, projectId, MktWarehouseOnboardingService.JS_ONLINE);
-        return Map.of("customerId", customerId, "submittedAt", submission.get("submittedAt"), "warehouses", rows);
+        return Map.of(
+                "customerId", customerId,
+                "submittedAt", submission.get("submittedAt"),
+                "warehouses", rows,
+                "demandProfile", QuoteRequirements.assessmentProfile(requirements));
     }
 }

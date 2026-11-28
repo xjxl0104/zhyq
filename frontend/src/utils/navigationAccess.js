@@ -7,8 +7,8 @@ const SHARED_PATHS = {
   budget: ['/budget/annual', '/budget/monthly'],
   'pur:plan': ['/budget/plan-year', '/budget/plan-month'],
   'pur:request': ['/budget/plan-year', '/budget/plan-month'],
-  'property:check': ['/property/check-clean', '/property/check-green', '/property/check-quality'],
-  'property:feedback': ['/property/complaint', '/property/feedback'],
+  'property:check': ['/property/check-clean', '/property/check-green'],
+  'iot:device': ['/iot/camera', '/iot/parking', '/iot/fire'],
   contract: ['/contract/list'],
   tenant: ['/tenant/list'],
   receivable: ['/finance/receivable-register'],
@@ -82,7 +82,10 @@ const DETAIL_PARENTS = [
   [/^\/contract\/detail\//, '/contract/list'],
   [/^\/budget\/supplier-contract(?:\/|$)/, '/property/responsible-unit'],
   [/^\/app\/vending(?:\/|$)/, '/app/center'],
-  [/^\/screen$/, '/data/center']
+  [/^\/screen$/, '/data/center'],
+  [/^\/energy\/property(?:\/|$)/, '/energy/rent'],
+  [/^\/energy\/water(?:\/|$)/, '/energy/electric'],
+  [/^\/energy\/garbage(?:\/|$)/, '/energy/electric']
 ]
 
 export function canAccessNavigation(path, paths, admin = false) {

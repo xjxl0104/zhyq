@@ -3,7 +3,7 @@
 -- 设计约束：
 --   1. 采用 customer_id 1:1 独立扩展表 crm_public_sea_meta，零 ALTER 存量大表 crm_customer，零锁表风险。
 --   2. 严格限制仅园区内部招商专员(mkt_sales)/运营(mkt_ops)/超管(admin)及加盟云仓主账号可访问，不对外部 P1-P4 开放。
---   3. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci。
+--   3. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS crm_public_sea_meta (
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS crm_public_sea_meta (
     KEY idx_sea_scope_status (tenant_id, project_id, claim_status, sea_source),
     KEY idx_sea_sla (claim_status, first_touched_at, sla_deadline_at),
     KEY idx_sea_holder (claim_holder_type, claim_holder_id, claimed_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='内部专属公海池客户画像与72h认领保活状态表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='内部专属公海池客户画像与72h认领保活状态表';
 
 CREATE TABLE IF NOT EXISTS crm_public_sea_wash_batch (
     id                   BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS crm_public_sea_wash_batch (
     operator             VARCHAR(64)  NOT NULL DEFAULT 'system',
     created_at           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_wash_scope_time (tenant_id, project_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='公海入池三道防撞洗数批次审计表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='公海入池三道防撞洗数批次审计表';
 
 -- 幂等回填历史已处于公海(无推荐人且跟进中)的存量云仓线客户，激活存量死水
 INSERT INTO crm_public_sea_meta (customer_id, tenant_id, project_id, sea_source, category, urgency_level, urgency_reason, block_note, claim_status)
@@ -77,7 +77,7 @@ FROM (
     UNION ALL SELECT 'sea_wh_daily_cap',  '5',  '加盟云仓每日最多认领公海热单户数'
     UNION ALL SELECT 'sea_wh_active_cap', '10', '加盟云仓在途未签约公海客户上限户数'
 ) t
-WHERE NOT EXISTS (SELECT 1 FROM biz_setting b WHERE b.module = 'marketing' AND b.skey = t.k AND b.deleted = 0);
+WHERE NOT EXISTS (SELECT 1 FROM biz_setting b WHERE b.module = 'marketing' AND b.skey COLLATE utf8mb4_general_ci = t.k COLLATE utf8mb4_general_ci AND b.deleted = 0);
 
 -- 注册后台菜单「公海线索池」与细粒度权限点（挂在全民营销/招商目录下，授权 admin / mkt_sales / mkt_ops）
 INSERT INTO sys_menu (parent_id, name, type, path, component, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
@@ -91,7 +91,7 @@ FROM (
     SELECT 'crm:marketing:public-sea:query' AS p, '全民营销-内部公海池-查询与下钻' AS nm
     UNION ALL SELECT 'crm:marketing:public-sea:edit', '全民营销-内部公海池-洗数导入/认领/投喂云仓'
 ) t
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu m WHERE m.perm = t.p AND m.deleted = 0);
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu m WHERE m.perm COLLATE utf8mb4_general_ci = t.p COLLATE utf8mb4_general_ci AND m.deleted = 0);
 
 INSERT INTO sys_role_menu (role_id, menu_id)
 SELECT r.id, m.id
