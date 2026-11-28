@@ -57,12 +57,15 @@ public final class BusinessRouteAccess {
         if (path.equals("/crm/marketing/v3") || path.startsWith("/crm/marketing/v3/")) {
             if ("GET".equals(method)) {
                 return grants.contains("crm:marketing:dashboard:query")
+                        || grants.contains("crm:marketing:promoter:query")
                         || grants.contains("crm:marketing:warehouse:query")
                         || grants.contains("crm:marketing:contract:query")
                         || grants.contains("crm:marketing:settlement:query")
-                        || anyMenu(grants, "/crm/marketing/dashboard", "/crm/marketing/v3-dispatch", "/crm/marketing/v3-direct-kpi");
+                        || anyMenu(grants, "/crm/marketing/dashboard", "/crm/marketing/promoter",
+                                "/crm/marketing/v3-dispatch", "/crm/marketing/v3-direct-kpi");
             }
-            return grants.contains("crm:marketing:warehouse:edit")
+            return grants.contains("crm:marketing:promoter:edit")
+                    || grants.contains("crm:marketing:warehouse:edit")
                     || grants.contains("crm:marketing:contract:edit")
                     || grants.contains("crm:marketing:settlement:edit")
                     || grants.contains("crm:marketing:setting:config");

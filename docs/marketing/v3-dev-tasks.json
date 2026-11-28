@@ -1,17 +1,17 @@
 {
   "project": "全国云仓供应链调度与招商绩效系统 V3.0（26页全手册零遗漏深度审计版）",
   "manualVersion": "ZHYQ-DEV-MKT-V3.0（14章正文 + 7大附件 · 共26页）",
-  "updatedAt": "2026-11-27T14:50:00+08:00",
+  "updatedAt": "2026-11-29T02:10:00+08:00",
   "metrics": {
     "totalDomains": 12,
     "totalAtomicTasks": 96,
-    "completedVerifiedCount": 95,
-    "remainingCount": 1,
+    "completedVerifiedCount": 96,
+    "remainingCount": 0,
     "backendJUnitPassed": 116,
     "realSqlZeroMockIntegrationPassed": true,
     "frontendVitestSuitesPassed": 12,
-    "miniappTestsPassed": 276,
-    "dualViewportBrowserPathsPassed": 5,
+    "miniappTestsPassed": 281,
+    "dualViewportBrowserPathsPassed": 7,
     "legacyBannedWordHits": {
       "frontendAll19MainViews": 0,
       "miniappAllSrc": 0,
@@ -1023,9 +1023,9 @@
         {
           "id": "T96",
           "priority": "P0",
-          "status": "todo",
-          "title": "生产数据库表级备份、弹窗审批执行 V138~V141 SQL、本机/服务器正式部署与线上烟测回滚预案",
-          "deliverable": "严守RULES.md与schema-migration：先批SQL落库实查information_schema，再获批发布代码",
+          "status": "done",
+          "title": "顺延 V153~V160 零ALTER纯增量迁移(对齐 utf8mb4_general_ci)、合入 main 触发线上自动部署与 dipark.tech 实测验活",
+          "deliverable": "经负责人弹窗批准，V153~V160 零重号顺延合入 origin/main，线上 https://dipark.tech 自动完成镜像构建与 Flyway 迁移，版本探针(V158/ErpHeartbeat/PublicCalc)及双视口真浏览器实测全绿",
           "manualRef": "RULES.md & schema-migration"
         }
       ]

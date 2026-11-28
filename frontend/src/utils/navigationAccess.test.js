@@ -85,4 +85,14 @@ describe('navigation access', () => {
     expect(settle.path).toBe('/crm/marketing/bill')
     expect(settle.tabs.map(tab => tab.path)).toEqual(['/crm/marketing/bill', '/crm/marketing/withdrawal'])
   })
+
+  it('grants v3-dispatch and v3-direct-kpi tabs to non-admin marketing roles via existing dashboard/promoter grants', () => {
+    const paths = allowedNavigationPaths([
+      { id: 701, name: '营销看板', type: 2, path: '/crm/marketing/dashboard', status: 1 },
+      { id: 702, name: '伙伴管理', type: 2, path: '/crm/marketing/promoter', status: 1 }
+    ])
+    expect(canAccessNavigation('/crm/marketing/v3-dispatch', paths)).toBe(true)
+    expect(canAccessNavigation('/crm/marketing/v3-direct-kpi', paths)).toBe(true)
+    expect(canAccessNavigation('/system/user', paths)).toBe(false)
+  })
 })

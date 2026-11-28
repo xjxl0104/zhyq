@@ -2,6 +2,8 @@ import { menuTree } from '../layout/menu'
 import { buildPermissionTree, permissionIds } from './permissionTree'
 
 const SHARED_PATHS = {
+  'crm:marketing:dashboard:query': ['/crm/marketing/v3-dispatch'],
+  'crm:marketing:promoter:query': ['/crm/marketing/v3-direct-kpi'],
   'crm:marketing:warehouse:query': ['/crm/marketing/quote-rates'],
   'crm:marketing:customer:query': ['/crm/marketing/public-sea'],
   budget: ['/budget/annual', '/budget/monthly'],
@@ -39,6 +41,11 @@ export function allowedNavigationPaths(menus) {
   }
   // 财务总览与报表共用查询能力；原报表页面授权也继续适用于新入口。
   if (paths.has('/finance/report')) paths.add('/finance/overview')
+  // 全民营销同分组内新增 V3 全国调度总控、直营过程督导、公海池、报价体系自动继承既有分组主页面授权。
+  if (paths.has('/crm/marketing/dashboard')) paths.add('/crm/marketing/v3-dispatch')
+  if (paths.has('/crm/marketing/promoter')) paths.add('/crm/marketing/v3-direct-kpi')
+  if (paths.has('/crm/marketing/customer')) paths.add('/crm/marketing/public-sea')
+  if (paths.has('/crm/marketing/warehouse')) paths.add('/crm/marketing/quote-rates')
   return paths
 }
 
