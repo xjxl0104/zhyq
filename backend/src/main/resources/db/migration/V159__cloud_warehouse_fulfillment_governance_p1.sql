@@ -1,5 +1,5 @@
 -- =====================================================================
--- V158 云仓平台标准体系 P1 第二批：验仓星级(STD-05) / SLA日报(STD-06) / 背靠背理赔直扣(STD-07) / SKU&ASN免检(STD-08) / 货主禁限品授信闸(STD-12)
+-- V159 云仓平台标准体系 P1 第二批：验仓星级(STD-05) / SLA日报(STD-06) / 背靠背理赔直扣(STD-07) / SKU&ASN免检(STD-08) / 货主禁限品授信闸(STD-12)
 -- 设计约束（严格遵循 schema-migration 安全变更防线）：
 --   1. 纯新增独立治理与单据表，零 ALTER / DROP / TRUNCATE 存量表。
 --   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。

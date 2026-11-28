@@ -13,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class V136MigrationContractTest {
 
-    private static final String V136 = "/db/migration/V152__cloud_warehouse_standards_p0.sql";
+    private static final String V136 = "/db/migration/V153__cloud_warehouse_standards_p0.sql";
 
     @Test
     void v136CreatesExtensionSnapshotTablesWithoutAlteringLegacyTables() throws Exception {
         String sql = read(V136);
-        assertFalse(sql.toUpperCase().contains("ALTER TABLE "), "V152 禁止 ALTER 存量大表，确保镜像回退零风险");
+        assertFalse(sql.toUpperCase().contains("ALTER TABLE "), "V153 禁止 ALTER 存量大表，确保镜像回退零风险");
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_quote_rate_card_version"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_contract_std_snapshot"));
         assertTrue(sql.contains("COLLATE=utf8mb4_general_ci"));

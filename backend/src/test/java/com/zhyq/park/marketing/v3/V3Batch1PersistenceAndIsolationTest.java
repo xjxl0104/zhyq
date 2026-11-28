@@ -85,14 +85,14 @@ class V3Batch1PersistenceAndIsolationTest {
     }
 
     @Test
-    @DisplayName("1. V154~V157 四份迁移脚本契约审计：零 ALTER TABLE、UTF8MB4_GENERAL_CI、16 张新表齐备")
+    @DisplayName("1. V155~V158 四份迁移脚本契约审计：零 ALTER TABLE、UTF8MB4_GENERAL_CI、16 张新表齐备")
     void migrationFilesContractAudit() throws IOException {
         Path migDir = Path.of("src/main/resources/db/migration");
         List<String> files = List.of(
-                "V154__wh_service_score_and_anti_poach.sql",
-                "V155__master_contract_multi_wh_claim.sql",
-                "V156__direct_sales_kpi_and_zhiren_gateway.sql",
-                "V157__contract_plan_kpi_appeal_and_device_guard.sql"
+                "V155__wh_service_score_and_anti_poach.sql",
+                "V156__master_contract_multi_wh_claim.sql",
+                "V157__direct_sales_kpi_and_zhiren_gateway.sql",
+                "V158__contract_plan_kpi_appeal_and_device_guard.sql"
         );
         StringBuilder allSql = new StringBuilder();
         for (String f : files) {

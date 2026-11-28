@@ -19,9 +19,9 @@ class V137MigrationContractTest {
 
     @Test
     void v137MigrationFollowsAdditiveZeroAlterAndIdempotencyRules() throws Exception {
-        Path sqlPath = Path.of("src/main/resources/db/migration/V153__erp_v12_snapshot_settlement_and_prepay_pool.sql");
+        Path sqlPath = Path.of("src/main/resources/db/migration/V154__erp_v12_snapshot_settlement_and_prepay_pool.sql");
         if (!Files.exists(sqlPath)) {
-            sqlPath = Path.of("backend/src/main/resources/db/migration/V153__erp_v12_snapshot_settlement_and_prepay_pool.sql");
+            sqlPath = Path.of("backend/src/main/resources/db/migration/V154__erp_v12_snapshot_settlement_and_prepay_pool.sql");
         }
         assertThat(Files.exists(sqlPath)).isTrue();
         String sql = Files.readString(sqlPath, StandardCharsets.UTF_8);

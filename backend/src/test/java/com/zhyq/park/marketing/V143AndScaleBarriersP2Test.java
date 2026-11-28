@@ -21,9 +21,9 @@ class V143AndScaleBarriersP2Test {
 
     @Test
     void v143MigrationIsPurelyAdditiveWithZeroAlterAndUtf8mb4UnicodeCi() throws Exception {
-        Path p = Path.of("src/main/resources/db/migration/V159__cloud_warehouse_scale_barriers_p2_p3.sql");
+        Path p = Path.of("src/main/resources/db/migration/V160__cloud_warehouse_scale_barriers_p2_p3.sql");
         if (!Files.exists(p)) {
-            p = Path.of("backend/src/main/resources/db/migration/V159__cloud_warehouse_scale_barriers_p2_p3.sql");
+            p = Path.of("backend/src/main/resources/db/migration/V160__cloud_warehouse_scale_barriers_p2_p3.sql");
         }
         assertThat(Files.exists(p)).isTrue();
         String sql = Files.readString(p, StandardCharsets.UTF_8);

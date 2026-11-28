@@ -1,5 +1,5 @@
 -- =====================================================================
--- V152 云仓平台标准体系 P0 底座：价卡不可变历史版本与7天备案锁、合同标准快照与红线守卫表、C1~C5标准模板预置
+-- V153 云仓平台标准体系 P0 底座：价卡不可变历史版本与7天备案锁、合同标准快照与红线守卫表、C1~C5标准模板预置
 -- 设计约束（严格遵循 schema-migration 防线）：
 --   1. 纯新增独立快照/版本扩展表，零 ALTER 存量核心表（crm_customer / crm_service_contract / crm_quote_rate_card）。
 --   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。

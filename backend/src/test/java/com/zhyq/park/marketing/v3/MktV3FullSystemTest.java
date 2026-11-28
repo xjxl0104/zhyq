@@ -21,9 +21,9 @@ class MktV3FullSystemTest {
     @Test
     void wp1_v138ToV140MigrationsZeroAlterAndCollationCompliant() throws Exception {
         for (String path : List.of(
-                "/db/migration/V154__wh_service_score_and_anti_poach.sql",
-                "/db/migration/V155__master_contract_multi_wh_claim.sql",
-                "/db/migration/V156__direct_sales_kpi_and_zhiren_gateway.sql")) {
+                "/db/migration/V155__wh_service_score_and_anti_poach.sql",
+                "/db/migration/V156__master_contract_multi_wh_claim.sql",
+                "/db/migration/V157__direct_sales_kpi_and_zhiren_gateway.sql")) {
             try (InputStream in = MktV3FullSystemTest.class.getResourceAsStream(path)) {
                 assertNotNull(in, "缺少迁移文件: " + path);
                 String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);

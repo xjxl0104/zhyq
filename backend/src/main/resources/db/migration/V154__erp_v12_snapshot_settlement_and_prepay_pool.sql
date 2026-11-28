@@ -1,5 +1,5 @@
 -- =====================================================================
--- V153 云仓平台标准体系 P1 核心：ERP v1.2 重量/流向/箱号/卡板扩展表 & 预付7天负数停单水池表
+-- V154 云仓平台标准体系 P1 核心：ERP v1.2 重量/流向/箱号/卡板扩展表 & 预付7天负数停单水池表
 -- 设计约束（严格遵循 schema-migration 防线）：
 --   1. 纯新增独立扩展与台账表，零 ALTER 存量核心表（crm_referral_order / crm_warehouse_settlement / crm_customer）。
 --   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
