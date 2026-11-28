@@ -1,8 +1,8 @@
 -- =====================================================================
--- V138 云仓平台标准体系 P1 第二批：验仓星级(STD-05) / SLA日报(STD-06) / 背靠背理赔直扣(STD-07) / SKU&ASN免检(STD-08) / 货主禁限品授信闸(STD-12)
+-- V158 云仓平台标准体系 P1 第二批：验仓星级(STD-05) / SLA日报(STD-06) / 背靠背理赔直扣(STD-07) / SKU&ASN免检(STD-08) / 货主禁限品授信闸(STD-12)
 -- 设计约束（严格遵循 schema-migration 安全变更防线）：
 --   1. 纯新增独立治理与单据表，零 ALTER / DROP / TRUNCATE 存量表。
---   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci。
+--   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
 --   3. 单据号(uk_claim_no / uk_asn_no)与日维度(uk_wh_sla_day)强制唯一业务幂等键。
 -- =====================================================================
 
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_inspection (
     remark                VARCHAR(500)  NULL COMMENT '验仓与整改备注',
     updated_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_wh_insp_scope (tenant_id, project_id, star_level)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-05 云仓准入五证一票否决、百分制验仓与季度星级派单权重表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-05 云仓准入五证一票否决、百分制验仓与季度星级派单权重表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_sla_daily (
     id                    BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_sla_daily (
     updated_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_wh_sla_day (warehouse_id, biz_date),
     KEY idx_sla_scope_date (tenant_id, project_id, biz_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-06 仓配服务水平SLA六大红线日报与考核台账表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-06 仓配服务水平SLA六大红线日报与考核台账表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_claim_order (
     id                  BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_claim_order (
     updated_at          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_claim_no (claim_no),
     KEY idx_claim_wh_deduct (warehouse_id, deduct_status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-07 仓配异常定责与100%背靠背理赔自动直扣结算单表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-07 仓配异常定责与100%背靠背理赔自动直扣结算单表';
 
 CREATE TABLE IF NOT EXISTS crm_customer_sku (
     id                    BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS crm_customer_sku (
     created_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_cust_sku (customer_id, sku_code),
     KEY idx_sku_scope (tenant_id, project_id, customer_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-08 货主入仓前强制建档商品SKU主数据表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-08 货主入仓前强制建档商品SKU主数据表';
 
 CREATE TABLE IF NOT EXISTS crm_inbound_asn (
     id                    BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS crm_inbound_asn (
     created_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_asn_no (asn_no),
     KEY idx_asn_wh_date (warehouse_id, expected_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-08 ASN入仓送货预约与入库抽检<=2.5%自动免单核算表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-08 ASN入仓送货预约与入库抽检<=2.5%自动免单核算表';
 
 CREATE TABLE IF NOT EXISTS crm_customer_credit_profile (
     customer_id           BIGINT        NOT NULL PRIMARY KEY COMMENT '1:1 关联 crm_customer.id',
@@ -151,4 +151,4 @@ CREATE TABLE IF NOT EXISTS crm_customer_credit_profile (
     remark                VARCHAR(500)  NULL,
     updated_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_credit_scope (tenant_id, project_id, credit_tier)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-12 货主禁限寄品一票否决与L0~L3月结账期授信风控表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-12 货主禁限寄品一票否决与L0~L3月结账期授信风控表';

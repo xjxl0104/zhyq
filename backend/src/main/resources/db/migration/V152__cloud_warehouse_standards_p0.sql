@@ -1,8 +1,8 @@
 -- =====================================================================
--- V136 云仓平台标准体系 P0 底座：价卡不可变历史版本与7天备案锁、合同标准快照与红线守卫表、C1~C5标准模板预置
+-- V152 云仓平台标准体系 P0 底座：价卡不可变历史版本与7天备案锁、合同标准快照与红线守卫表、C1~C5标准模板预置
 -- 设计约束（严格遵循 schema-migration 防线）：
 --   1. 纯新增独立快照/版本扩展表，零 ALTER 存量核心表（crm_customer / crm_service_contract / crm_quote_rate_card）。
---   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci。
+--   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
 --   3. 金额字段统一 DECIMAL(18,4) 明示单位（元/单），枚举 VARCHAR 留足 >=3 倍安全裕量。
 -- =====================================================================
 
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS crm_quote_rate_card_version (
     effective_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '正式生效时间(存量云仓自主调价为提交+7天)',
     UNIQUE KEY uk_rate_card_ver (warehouse_id, tenant_id, project_id, version),
     KEY idx_rate_card_eff (tenant_id, project_id, warehouse_id, filing_status, effective_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-01 云仓标准价卡不可变版本历史与7天调价备案表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-01 云仓标准价卡不可变版本历史与7天调价备案表';
 
 CREATE TABLE IF NOT EXISTS crm_contract_std_snapshot (
     contract_id           BIGINT        NOT NULL PRIMARY KEY COMMENT '1:1 关联 crm_service_contract.id',
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS crm_contract_std_snapshot (
     created_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at            DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_contract_std_scope (tenant_id, project_id, customer_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-03/04 服务合同绑定的价卡报价双快照与五道红线守卫表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-03/04 服务合同绑定的价卡报价双快照与五道红线守卫表';
 
 -- 幂等回填存量已录入的云仓价卡至历史版本快照表
 INSERT INTO crm_quote_rate_card_version (warehouse_id, tenant_id, project_id, version, filing_status, card_json, submitted_by, submitted_role, submitted_at, effective_at)
@@ -80,5 +80,5 @@ FROM (
            JSON_ARRAY('contractNo','customerName','effectiveDate','changeSummary')
 ) t
 WHERE NOT EXISTS (
-    SELECT 1 FROM crm_contract_template existing WHERE existing.name = t.nm AND existing.tpl_version = 1
+    SELECT 1 FROM crm_contract_template existing WHERE existing.name COLLATE utf8mb4_general_ci = t.nm COLLATE utf8mb4_general_ci AND existing.tpl_version = 1
 );

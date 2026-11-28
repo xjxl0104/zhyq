@@ -85,14 +85,14 @@ class V3Batch1PersistenceAndIsolationTest {
     }
 
     @Test
-    @DisplayName("1. V138~V141 四份迁移脚本契约审计：零 ALTER TABLE、UTF8MB4_UNICODE_CI、16 张新表齐备")
+    @DisplayName("1. V154~V157 四份迁移脚本契约审计：零 ALTER TABLE、UTF8MB4_GENERAL_CI、16 张新表齐备")
     void migrationFilesContractAudit() throws IOException {
         Path migDir = Path.of("src/main/resources/db/migration");
         List<String> files = List.of(
-                "V138__wh_service_score_and_anti_poach.sql",
-                "V139__master_contract_multi_wh_claim.sql",
-                "V140__direct_sales_kpi_and_zhiren_gateway.sql",
-                "V141__contract_plan_kpi_appeal_and_device_guard.sql"
+                "V154__wh_service_score_and_anti_poach.sql",
+                "V155__master_contract_multi_wh_claim.sql",
+                "V156__direct_sales_kpi_and_zhiren_gateway.sql",
+                "V157__contract_plan_kpi_appeal_and_device_guard.sql"
         );
         StringBuilder allSql = new StringBuilder();
         for (String f : files) {
@@ -100,7 +100,7 @@ class V3Batch1PersistenceAndIsolationTest {
             assertTrue(Files.exists(p), "缺少迁移文件: " + f);
             String sql = Files.readString(p);
             assertFalse(sql.toUpperCase().contains("ALTER TABLE"), f + " 违反零 ALTER 纯增量建表原则");
-            assertTrue(sql.contains("utf8mb4_unicode_ci"), f + " 必须统一使用 utf8mb4_unicode_ci");
+            assertTrue(sql.contains("utf8mb4_general_ci"), f + " 必须统一使用 utf8mb4_general_ci");
             allSql.append(sql).append("\n");
         }
         List<String> requiredTables = List.of(

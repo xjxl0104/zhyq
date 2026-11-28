@@ -1,6 +1,6 @@
 -- =====================================================================
--- V139 自聘直营双角色五档薪酬（D1~D5拆80:20 / M1~M5岗薪+管理绩效补）、过程管理与「知人」HR网关底座
--- 设计约束：纯新增独立扩展表，零 ALTER 存量表，统一 utf8mb4_unicode_ci，预置10档薪酬标准种子。
+-- V156 自聘直营双角色五档薪酬（D1~D5拆80:20 / M1~M5岗薪+管理绩效补）、过程管理与「知人」HR网关底座
+-- 设计约束：纯新增独立扩展表，零 ALTER 存量表，统一 utf8mb4_general_ci，预置10档薪酬标准种子。
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS crm_promoter_track_ext (
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS crm_promoter_track_ext (
     updated_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_zhiren_emp_no (zhiren_emp_no),
     KEY idx_internal_owner (internal_owner_id, staff_track)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='双轨身份、外部零孤儿归口绑定与集团知人工号映射表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='双轨身份、外部零孤儿归口绑定与集团知人工号映射表';
 
 CREATE TABLE IF NOT EXISTS crm_direct_grade_rule (
     grade_code            VARCHAR(16)   NOT NULL PRIMARY KEY COMMENT 'D1~D5 / M1~M5',
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS crm_direct_grade_rule (
     pure_direct_exempt_orders INT       NOT NULL DEFAULT 0 COMMENT '业务D纯直拓1.5倍免外部P1人数门槛(单/天)',
     min_active_sub_cnt    INT           NOT NULL DEFAULT 0 COMMENT '业务D需活跃P1人数 / 经理M需直管在岗D人数',
     min_senior_sub_cnt    INT           NOT NULL DEFAULT 0 COMMENT '经理M需包含D2+/D3+骨干人数'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='自聘业务D1~D5与直营经理M1~M5五档薪酬及季度定级标准字典';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='自聘业务D1~D5与直营经理M1~M5五档薪酬及季度定级标准字典';
 
 INSERT INTO crm_direct_grade_rule
     (grade_code, role_type, tier_level, base_pay, kpi_base_pay, total_fixed_pay, min_q_daily_orders, pure_direct_exempt_orders, min_active_sub_cnt, min_senior_sub_cnt)
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS crm_visit_checkin (
     checkin_at         DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_visit_promoter_month (promoter_id, checkin_at),
     KEY idx_visit_comgr (co_manager_id, checkin_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='小程序LBS外勤真拜访签到、师徒联合陪访与48h批阅留痕表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='小程序LBS外勤真拜访签到、师徒联合陪访与48h批阅留痕表';
 
 CREATE TABLE IF NOT EXISTS crm_direct_monthly_kpi (
     id                 BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS crm_direct_monthly_kpi (
     zhiren_sync_status VARCHAR(32)   NOT NULL DEFAULT 'LOCAL_ONLY' COMMENT 'LOCAL_ONLY(一期本地闭环)/PUSHED_OK/PUSH_FAILED',
     raw_evidence_json  JSON          NULL COMMENT 'L3过程分明细证据快照',
     UNIQUE KEY uk_direct_kpi_month (eval_month, promoter_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='自聘月度业务20%过程绩与经理管理补贴KPI核定表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='自聘月度业务20%过程绩与经理管理补贴KPI核定表';
 
 CREATE TABLE IF NOT EXISTS crm_direct_payroll_bill (
     id                 BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -105,4 +105,4 @@ CREATE TABLE IF NOT EXISTS crm_direct_payroll_bill (
     zhiren_trace_id    VARCHAR(64)   NULL COMMENT '推送知人算薪中心幂等流水号',
     created_at         DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_direct_payroll (pay_month, promoter_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='自聘四项合算工资表与集团知人系统推送台账';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='自聘四项合算工资表与集团知人系统推送台账';

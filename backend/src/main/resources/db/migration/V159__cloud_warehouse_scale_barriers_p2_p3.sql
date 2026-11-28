@@ -1,11 +1,11 @@
 -- =====================================================================
--- V143 云仓平台标准体系收官批次(P2/P3 · DEV-20~24)：
+-- V159 云仓平台标准体系收官批次(P2/P3 · DEV-20~24)：
 --   1. STD-11 15天换仓调度与违约0等待强切工单表 (crm_warehouse_relocation_order)
 --   2. STD-13 大促/春节提前30天锁量与旺季调节费1:1传导表 (crm_peak_capacity_lock)
 --   3. STD-15 财产险保额覆盖在库货值巡检与隐私禁导审计表 (crm_warehouse_insurance_privacy_audit)
 --   4. STD-03/DEV-23 电子签章回调与合同双快照 SHA-256 哈希存证表 (crm_contract_esign_evidence)
 --   5. STD-16 平台快递总部统谈集采价卡与级差利润池清分表 (crm_hq_courier_pool_plan)
--- 设计约束：纯新增独立表，零 ALTER / DROP / TRUNCATE 存量表，统一 utf8mb4_unicode_ci。
+-- 设计约束：纯新增独立表，零 ALTER / DROP / TRUNCATE 存量表，统一 utf8mb4_general_ci。
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_relocation_order (
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_relocation_order (
     created_at                DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_reloc_no (reloc_no),
     KEY idx_reloc_cust (customer_id, cutover_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-11 园区15天换仓移库与违约0等待强切调度工单表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-11 园区15天换仓移库与违约0等待强切调度工单表';
 
 CREATE TABLE IF NOT EXISTS crm_peak_capacity_lock (
     id                           BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS crm_peak_capacity_lock (
     created_at                   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_peak_lock_no (lock_no),
     KEY idx_peak_wh_date (warehouse_id, start_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-13 电商大促与春节提前30天产能锁定及旺季调节费传导表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-13 电商大促与春节提前30天产能锁定及旺季调节费传导表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_insurance_privacy_audit (
     id                        BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_insurance_privacy_audit (
     plaintext_export_blocked  TINYINT       NOT NULL DEFAULT 1 COMMENT '1强制开启消费者明文手机号防导出锁',
     updated_at                DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_wh_ins_audit (warehouse_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-15 仓储财产险保额覆盖在库货值巡检与面单隐私禁导锁表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-15 仓储财产险保额覆盖在库货值巡检与面单隐私禁导锁表';
 
 CREATE TABLE IF NOT EXISTS crm_contract_esign_evidence (
     contract_id          BIGINT        NOT NULL PRIMARY KEY COMMENT '1:1 关联 crm_service_contract.id',
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS crm_contract_esign_evidence (
     signed_at            DATETIME      NULL COMMENT '双方盖章完成回调时间',
     updated_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_esign_flow_id (flow_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-03/DEV-23 电子签章回调与合同双快照SHA-256防篡改存证表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-03/DEV-23 电子签章回调与合同双快照SHA-256防篡改存证表';
 
 CREATE TABLE IF NOT EXISTS crm_hq_courier_pool_plan (
     id                      BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -99,4 +99,4 @@ CREATE TABLE IF NOT EXISTS crm_hq_courier_pool_plan (
     status                  VARCHAR(24)   NOT NULL DEFAULT 'ACTIVE',
     updated_at              DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_hq_courier_plan (plan_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-16 平台快递总部统谈大账号集采价卡与面单级差利润池清分表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-16 平台快递总部统谈大账号集采价卡与面单级差利润池清分表';

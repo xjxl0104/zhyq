@@ -1,6 +1,6 @@
 -- =====================================================================
--- V138 100%平台主签总控、一单全国多仓智能分仓组网、背靠背理赔与双池穿透冲红台账
--- 设计约束：纯新增独立扩展表，零 ALTER 存量表，统一 utf8mb4_unicode_ci，金额 DECIMAL 明示元单位。
+-- V155 100%平台主签总控、一单全国多仓智能分仓组网、背靠背理赔与双池穿透冲红台账
+-- 设计约束：纯新增独立扩展表，零 ALTER 存量表，统一 utf8mb4_general_ci，金额 DECIMAL 明示元单位。
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS crm_contract_v3_ext (
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS crm_contract_v3_ext (
     plan_change_count_year INT           NOT NULL DEFAULT 0 COMMENT '本自然年负责P4已提交修改工分方案次数(上限2次)',
     cooldown_until         DATETIME(3)   NULL COMMENT '退仓终止后90天归属延续冷却截止时间',
     updated_at             DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='平台主签双结算通道、大件折算与归口扩展表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='平台主签双结算通道、大件折算与归口扩展表';
 
 CREATE TABLE IF NOT EXISTS crm_contract_sub_warehouse (
     id                 BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS crm_contract_sub_warehouse (
     effective_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_contract_wh_active (contract_id, warehouse_id),
     KEY idx_sub_wh_status (tenant_id, warehouse_id, sub_status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='1份主合同·全国多仓智能分仓组网与15天换仓记录表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='1份主合同·全国多仓智能分仓组网与15天换仓记录表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_claim (
     id               BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_claim (
     created_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_wh_claim_no (claim_no),
     KEY idx_wh_claim_month (warehouse_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='货损错漏发超时罚单100%背靠背穿透理赔表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='货损错漏发超时罚单100%背靠背穿透理赔表';
 
 CREATE TABLE IF NOT EXISTS crm_settlement_dispute (
     id               BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS crm_settlement_dispute (
     dispute_status   VARCHAR(32)   NOT NULL DEFAULT 'HOLD_DISPUTE' COMMENT 'HOLD_DISPUTE(挂起核查中)/RESOLVED_NEXT_MONTH(已核清并入次月)',
     created_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_dispute_month (tenant_id, settle_month, dispute_status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='8号锁单局部争议拆单挂起表(不卡全仓主单发放)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='8号锁单局部争议拆单挂起表(不卡全仓主单发放)';
 
 CREATE TABLE IF NOT EXISTS crm_commission_v3_ledger (
     id               BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -82,4 +82,4 @@ CREATE TABLE IF NOT EXISTS crm_commission_v3_ledger (
     created_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     KEY idx_v3_ledger_month (tenant_id, settle_month, hold_status, payee_role),
     KEY idx_v3_ledger_reversal (reversal_of_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='V3双轨双池日结、实收穿透解冻与跨月负向冲红总台账';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='V3双轨双池日结、实收穿透解冻与跨月负向冲红总台账';

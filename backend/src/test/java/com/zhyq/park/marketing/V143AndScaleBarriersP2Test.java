@@ -21,9 +21,9 @@ class V143AndScaleBarriersP2Test {
 
     @Test
     void v143MigrationIsPurelyAdditiveWithZeroAlterAndUtf8mb4UnicodeCi() throws Exception {
-        Path p = Path.of("src/main/resources/db/migration/V143__cloud_warehouse_scale_barriers_p2_p3.sql");
+        Path p = Path.of("src/main/resources/db/migration/V159__cloud_warehouse_scale_barriers_p2_p3.sql");
         if (!Files.exists(p)) {
-            p = Path.of("backend/src/main/resources/db/migration/V143__cloud_warehouse_scale_barriers_p2_p3.sql");
+            p = Path.of("backend/src/main/resources/db/migration/V159__cloud_warehouse_scale_barriers_p2_p3.sql");
         }
         assertThat(Files.exists(p)).isTrue();
         String sql = Files.readString(p, StandardCharsets.UTF_8);
@@ -36,7 +36,7 @@ class V143AndScaleBarriersP2Test {
                 "CREATE TABLE IF NOT EXISTS CRM_HQ_COURIER_POOL_PLAN"
         );
         assertThat(upper).doesNotContain("ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE");
-        assertThat(sql).contains("utf8mb4_unicode_ci");
+        assertThat(sql).contains("utf8mb4_general_ci");
     }
 
     @Test

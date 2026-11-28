@@ -328,7 +328,7 @@ const kpiCards = computed(() => [
     foot: '2号出初评 → 48h内举证 → 5号锁死推算薪',
     l1Conclusion: '当前共有待复核申诉记录，须在 5 号 24:00 终审锁单前完成裁定。',
     l2Formula: 'submitAt - draftAt ≤ 48h 方可入池；连续 2 月 D 档自动生成 PIP 待岗或降档约谈预警单',
-    l3Evidence: ['申诉记录持久化于 V141 crm_direct_kpi_appeal_review 表']
+    l3Evidence: ['申诉记录持久化于 V157 crm_direct_kpi_appeal_review 表']
   },
   {
     key: 'zeroAdvance', title: '15号实收并薪零垫资', value: '¥0.00 垫资', badge: '未回款挂起不扣底薪', tagType: 'success',

@@ -21,14 +21,14 @@ class MktV3FullSystemTest {
     @Test
     void wp1_v138ToV140MigrationsZeroAlterAndCollationCompliant() throws Exception {
         for (String path : List.of(
-                "/db/migration/V138__wh_service_score_and_anti_poach.sql",
-                "/db/migration/V139__master_contract_multi_wh_claim.sql",
-                "/db/migration/V140__direct_sales_kpi_and_zhiren_gateway.sql")) {
+                "/db/migration/V154__wh_service_score_and_anti_poach.sql",
+                "/db/migration/V155__master_contract_multi_wh_claim.sql",
+                "/db/migration/V156__direct_sales_kpi_and_zhiren_gateway.sql")) {
             try (InputStream in = MktV3FullSystemTest.class.getResourceAsStream(path)) {
                 assertNotNull(in, "缺少迁移文件: " + path);
                 String sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 assertFalse(sql.toUpperCase().contains("ALTER TABLE "), path + " 严禁 ALTER 存量核心表，保障镜像回滚安全");
-                assertTrue(sql.contains("COLLATE=utf8mb4_unicode_ci"), path + " 必须统一使用 utf8mb4_unicode_ci");
+                assertTrue(sql.contains("COLLATE=utf8mb4_general_ci"), path + " 必须统一使用 utf8mb4_general_ci");
             }
         }
     }

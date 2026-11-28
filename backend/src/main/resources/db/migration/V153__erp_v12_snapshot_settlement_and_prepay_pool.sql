@@ -1,8 +1,8 @@
 -- =====================================================================
--- V137 云仓平台标准体系 P1 核心：ERP v1.2 重量/流向/箱号/卡板扩展表 & 预付7天负数停单水池表
+-- V153 云仓平台标准体系 P1 核心：ERP v1.2 重量/流向/箱号/卡板扩展表 & 预付7天负数停单水池表
 -- 设计约束（严格遵循 schema-migration 防线）：
 --   1. 纯新增独立扩展与台账表，零 ALTER 存量核心表（crm_referral_order / crm_warehouse_settlement / crm_customer）。
---   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci。
+--   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
 --   3. 资金流水强制 uk_prepay_tx_no 唯一业务幂等键 + SQL 原子更新。
 -- =====================================================================
 
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS crm_erp_shipment_ext (
     created_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_erp_ext_wh_order (warehouse_id, order_no),
     KEY idx_erp_ext_cust (warehouse_id, customer_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-09 ERP v1.2 出库单实重泡重流向箱号扩展明细表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-09 ERP v1.2 出库单实重泡重流向箱号扩展明细表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_pallet_daily (
     id                 BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_pallet_daily (
     updated_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_wh_cust_pallet_day (warehouse_id, customer_id, biz_date),
     KEY idx_pallet_day_scope (tenant_id, project_id, biz_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-09/10 云仓每日在库卡板与客退增值日快照表(用于坪效免租核销)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-09/10 云仓每日在库卡板与客退增值日快照表(用于坪效免租核销)';
 
 CREATE TABLE IF NOT EXISTS crm_customer_prepay_account (
     customer_id      BIGINT        NOT NULL PRIMARY KEY COMMENT '1:1 关联 crm_customer.id',
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS crm_customer_prepay_account (
     locked_at        DATETIME      NULL COMMENT '最近触发停单锁时间',
     updated_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY idx_prepay_scope_lock (tenant_id, project_id, dispatch_locked)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-10 货主预付7天资金水池与余额负数自动停单锁表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-10 货主预付7天资金水池与余额负数自动停单锁表';
 
 CREATE TABLE IF NOT EXISTS crm_customer_prepay_ledger (
     id            BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -78,4 +78,4 @@ CREATE TABLE IF NOT EXISTS crm_customer_prepay_ledger (
     created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uk_prepay_tx_no (tx_no),
     KEY idx_prepay_cust_time (customer_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='STD-10 货主预付资金池幂等原子变动流水表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='STD-10 货主预付资金池幂等原子变动流水表';

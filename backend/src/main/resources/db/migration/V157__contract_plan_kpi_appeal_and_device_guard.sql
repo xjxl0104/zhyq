@@ -1,6 +1,6 @@
 -- =====================================================================
--- V141 补齐预约工分计划表、48h过程KPI申诉与周复盘表及内部员工实名设备指纹互斥表
--- 设计约束：纯新增独立扩展表，零 ALTER 存量核心表，统一 utf8mb4_unicode_ci，金额 DECIMAL 明示元。
+-- V157 补齐预约工分计划表、48h过程KPI申诉与周复盘表及内部员工实名设备指纹互斥表
+-- 设计约束：纯新增独立扩展表，零 ALTER 存量核心表，统一 utf8mb4_general_ci，金额 DECIMAL 明示元。
 -- 对应《ZHYQ-DEV-MKT-V3.0》第 5.4/5.5 节(P.09)、第 12.2 节(P.16)、第 13.2 节(P.17)
 -- =====================================================================
 
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS crm_contract_commission_plan (
     updated_at          DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     KEY idx_plan_contract_month (contract_id, plan_status, effective_month),
     KEY idx_plan_pending_switch (plan_status, effective_month)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='负责P4单项目绩效工分方案、次月1号切换与年改2次管控表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='负责P4单项目绩效工分方案、次月1号切换与年改2次管控表';
 
 CREATE TABLE IF NOT EXISTS crm_direct_kpi_appeal_review (
     id                      BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS crm_direct_kpi_appeal_review (
     submitted_at            DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     reviewed_at             DATETIME(3)   NULL,
     KEY idx_kpi_appeal_month (tenant_id, eval_month, record_type, review_status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='月度过程KPI 48h异常申诉复核、经理周例会复盘与连续D档预警表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='月度过程KPI 48h异常申诉复核、经理周例会复盘与连续D档预警表';
 
 CREATE TABLE IF NOT EXISTS crm_internal_device_mutex_guard (
     id                  BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -53,4 +53,4 @@ CREATE TABLE IF NOT EXISTS crm_internal_device_mutex_guard (
     UNIQUE KEY uk_internal_phone_guard (tenant_id, phone_hash),
     KEY idx_internal_idcard_guard (tenant_id, id_card_hash),
     KEY idx_internal_device_guard (tenant_id, device_fingerprint)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='防飞单铁闸二：内部自聘员工手机/身份证/设备指纹禁注外部号互斥表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='防飞单铁闸二：内部自聘员工手机/身份证/设备指纹禁注外部号互斥表';

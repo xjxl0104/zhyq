@@ -1,8 +1,8 @@
 -- =====================================================================
--- V137 全国云仓滴滴式服务分（S/A/B/C）流量调度与异地防切单三铁闸底座
+-- V154 全国云仓滴滴式服务分（S/A/B/C）流量调度与异地防切单三铁闸底座
 -- 设计约束（严格遵循 schema-migration 防线与 V136 规范）：
 --   1. 纯新增独立扩展/快照表，零 ALTER 存量核心表，确保镜像回滚 100% 兼容零风险。
---   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci。
+--   2. 统一 ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci。
 --   3. 金额统一 DECIMAL(18,2)/DECIMAL(18,4) 明示单位（人民币元），枚举 VARCHAR 留足 >=3 倍安全裕量。
 -- =====================================================================
 
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_dispatch_ext (
     erp_passed_4gates  TINYINT       NOT NULL DEFAULT 1 COMMENT '是否通过ERP沙箱四关验收: 0未通过 1已通过',
     updated_at         DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     KEY idx_wh_disp_tier (tenant_id, tier_grade, freeze_new_leads)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='全国云仓服务分等级、保证金与派单流量开关扩展表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='全国云仓服务分等级、保证金与派单流量开关扩展表';
 
 CREATE TABLE IF NOT EXISTS crm_warehouse_monthly_score (
     id                  BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS crm_warehouse_monthly_score (
     evaluated_at        DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_wh_month_score (warehouse_id, eval_month),
     KEY idx_wh_score_month (tenant_id, eval_month, tier_grade)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='滴滴式全国云仓月度S/A/B/C服务分四维考评快照表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='滴滴式全国云仓月度S/A/B/C服务分四维考评快照表';
 
 CREATE TABLE IF NOT EXISTS crm_wh_inquiry_showing (
     id                     BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -70,4 +70,4 @@ CREATE TABLE IF NOT EXISTS crm_wh_inquiry_showing (
     UNIQUE KEY uk_inquiry_no (inquiry_no),
     UNIQUE KEY uk_showing_code (showing_code),
     KEY idx_showing_protect (warehouse_id, credit_code, protect_until, poach_status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='异地云仓脱敏询价单、电子带看核销码与180天防切单罚没台账';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='异地云仓脱敏询价单、电子带看核销码与180天防切单罚没台账';

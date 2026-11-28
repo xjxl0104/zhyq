@@ -48,9 +48,9 @@ class V138AndFulfillmentGovernanceP1Test {
 
     @Test
     void v142MigrationIsPurelyAdditiveWithZeroAlterAndUtf8mb4UnicodeCi() throws Exception {
-        Path p = Path.of("src/main/resources/db/migration/V142__cloud_warehouse_fulfillment_governance_p1.sql");
+        Path p = Path.of("src/main/resources/db/migration/V158__cloud_warehouse_fulfillment_governance_p1.sql");
         if (!Files.exists(p)) {
-            p = Path.of("backend/src/main/resources/db/migration/V142__cloud_warehouse_fulfillment_governance_p1.sql");
+            p = Path.of("backend/src/main/resources/db/migration/V158__cloud_warehouse_fulfillment_governance_p1.sql");
         }
         assertThat(Files.exists(p)).isTrue();
         String sql = Files.readString(p, StandardCharsets.UTF_8);
@@ -67,7 +67,7 @@ class V138AndFulfillmentGovernanceP1Test {
                 "UNIQUE KEY UK_WH_SLA_DAY"
         );
         assertThat(upper).doesNotContain("ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE");
-        assertThat(sql).contains("utf8mb4_unicode_ci");
+        assertThat(sql).contains("utf8mb4_general_ci");
     }
 
     @Test
