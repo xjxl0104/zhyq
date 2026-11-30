@@ -265,9 +265,10 @@ public final class FeeNoticeCalculator {
             n.setDomesticGarbageFee(domestic);
             n.setIndustrialGarbageFee(industrial);
 
-            // 手工填的 已付 / 前期欠费 / 其他费用 / 备注 在重新生成时保留
+            // 手工填的 已付 / 实收 / 前期欠费 / 其他费用 / 备注 在重新生成时保留
             FeeNotice prev = previous == null ? null : previous.get(noticeKey(n));
             n.setPaidAmount(prev == null ? BigDecimal.ZERO : nz(prev.getPaidAmount()));
+            n.setReceivedAmount(prev == null ? null : prev.getReceivedAmount());
             n.setPaymentStatus(prev != null && Integer.valueOf(1).equals(prev.getPaymentStatus()) ? 1 : 0);
             n.setInvoiceStatus(prev != null && Integer.valueOf(1).equals(prev.getInvoiceStatus()) ? 1 : 0);
             n.setPriorArrears(prev == null ? BigDecimal.ZERO : nz(prev.getPriorArrears()));
@@ -326,6 +327,7 @@ public final class FeeNoticeCalculator {
                 head.setTenantRefId(old.getTenantRefId());
                 head.setTenantName(old.getTenantName());
                 head.setPaidAmount(nz(old.getPaidAmount()));
+                head.setReceivedAmount(old.getReceivedAmount());
                 head.setPaymentStatus(Integer.valueOf(1).equals(old.getPaymentStatus()) ? 1 : 0);
                 head.setInvoiceStatus(Integer.valueOf(1).equals(old.getInvoiceStatus()) ? 1 : 0);
                 head.setPriorArrears(nz(old.getPriorArrears()));
@@ -337,6 +339,11 @@ public final class FeeNoticeCalculator {
                 continue;
             }
             head.setPaidAmount(nz(head.getPaidAmount()).add(nz(old.getPaidAmount())));
+            if (old.getReceivedAmount() != null) {
+                head.setReceivedAmount(head.getReceivedAmount() == null
+                        ? old.getReceivedAmount()
+                        : head.getReceivedAmount().add(old.getReceivedAmount()));
+            }
             head.setPaymentStatus(Integer.valueOf(1).equals(head.getPaymentStatus())
                     && Integer.valueOf(1).equals(old.getPaymentStatus()) ? 1 : 0);
             head.setInvoiceStatus(Integer.valueOf(1).equals(head.getInvoiceStatus())

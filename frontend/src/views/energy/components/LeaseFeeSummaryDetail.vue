@@ -151,8 +151,15 @@
         <el-table-column label="标准租金" width="120" align="right"><template #default="{ row }">¥{{ money(row.standardAmount) }}</template></el-table-column>
         <el-table-column label="费用小计" width="120" align="right"><template #default="{ row }">¥{{ money(row.subtotal) }}</template></el-table-column>
         <el-table-column label="本期应收合计" width="130" align="right"><template #default="{ row }"><strong>¥{{ money(row.totalDue) }}</strong></template></el-table-column>
-        <el-table-column label="账单" width="76" align="center">
-          <template #default="{ row }"><el-tag v-if="row.billId" size="small" type="success" effect="plain">已出账</el-tag><span v-else>-</span></template>
+        <el-table-column label="实收" width="120" align="right">
+          <template #default="{ row }">
+            <span
+              v-if="row.receivedAmount != null"
+              :class="Math.abs(Number(row.receivedAmount) - Number(row.totalDue || 0)) >= 0.01 ? 'received-diff' : 'received-ok'"
+              :title="Math.abs(Number(row.receivedAmount) - Number(row.totalDue || 0)) >= 0.01 ? `实收与应收差额 ¥${money(Number(row.receivedAmount) - Number(row.totalDue || 0))}` : '回执实收与应收一致'"
+            >¥{{ money(row.receivedAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
         </el-table-column>
         <el-table-column label="缴费状态" width="84" align="center">
           <template #default="{ row }"><el-tag :type="Number(row.paymentStatus) === 1 ? 'success' : 'info'" size="small">{{ Number(row.paymentStatus) === 1 ? '已缴费' : '未缴费' }}</el-tag></template>
@@ -193,8 +200,15 @@
         <el-table-column label="标准物业费" width="120" align="right"><template #default="{ row }">¥{{ money(row.standardAmount) }}</template></el-table-column>
         <el-table-column label="费用小计" width="120" align="right"><template #default="{ row }">¥{{ money(row.subtotal) }}</template></el-table-column>
         <el-table-column label="本期应收合计" width="130" align="right"><template #default="{ row }"><strong>¥{{ money(row.totalDue) }}</strong></template></el-table-column>
-        <el-table-column label="账单" width="76" align="center">
-          <template #default="{ row }"><el-tag v-if="row.billId" size="small" type="success" effect="plain">已出账</el-tag><span v-else>-</span></template>
+        <el-table-column label="实收" width="120" align="right">
+          <template #default="{ row }">
+            <span
+              v-if="row.receivedAmount != null"
+              :class="Math.abs(Number(row.receivedAmount) - Number(row.totalDue || 0)) >= 0.01 ? 'received-diff' : 'received-ok'"
+              :title="Math.abs(Number(row.receivedAmount) - Number(row.totalDue || 0)) >= 0.01 ? `实收与应收差额 ¥${money(Number(row.receivedAmount) - Number(row.totalDue || 0))}` : '回执实收与应收一致'"
+            >¥{{ money(row.receivedAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
         </el-table-column>
         <el-table-column label="缴费状态" width="84" align="center">
           <template #default="{ row }"><el-tag :type="Number(row.paymentStatus) === 1 ? 'success' : 'info'" size="small">{{ Number(row.paymentStatus) === 1 ? '已缴费' : '未缴费' }}</el-tag></template>
@@ -730,9 +744,12 @@ function noticeRowClass(row) {
   return Number(row.paymentStatus) === 1 ? 'notice-payment-paid' : ''
 }
 function openPayment(row) { paymentDialog.notice = row; paymentDialog.visible = true }
-function paymentSaved({ id, paymentStatus }) {
+function paymentSaved({ id, paymentStatus, receivedAmount }) {
   const row = notices.value.find((n) => String(n.id) === String(id))
-  if (row) row.paymentStatus = paymentStatus
+  if (row) {
+    row.paymentStatus = paymentStatus
+    if (receivedAmount !== undefined) row.receivedAmount = receivedAmount
+  }
 }
 function openInvoice(row) { invoiceDialog.notice = row; invoiceDialog.visible = true }
 function invoiceSaved({ id, invoiceStatus }) {
@@ -782,6 +799,7 @@ function tenantSummary({ columns, data }) {
 
 function noticeSummary({ columns, data }) {
   const sum = (f) => data.reduce((s, r) => s + Number(f(r) || 0), 0)
+  const hasReceived = data.some((r) => r.receivedAmount != null)
   return columns.map((col, i) => {
     if (i === 0) return '合计'
     switch (col.label) {
@@ -789,6 +807,7 @@ function noticeSummary({ columns, data }) {
       case '标准物业费': return '¥' + money(sum((r) => r.standardAmount))
       case '费用小计': return '¥' + money(sum((r) => r.subtotal))
       case '本期应收合计': return '¥' + money(sum((r) => r.totalDue))
+      case '实收': return hasReceived ? '¥' + money(sum((r) => r.receivedAmount)) : '-'
       default: return ''
     }
   })
@@ -857,4 +876,6 @@ function noticeSummary({ columns, data }) {
 .seal-drop-img { width: 22px; height: 18px; object-fit: contain; }
 .header-opt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; }
 .header-scope-tip { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
+.received-ok { color: #059669; font-weight: 700; font-variant-numeric: tabular-nums; }
+.received-diff { color: #dc2626; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: underline dotted; }
 </style>

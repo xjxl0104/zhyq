@@ -29,6 +29,7 @@
             <el-icon><Document /></el-icon>
             <span class="name" :title="f.originalName">{{ f.originalName }}</span>
             <span class="size">{{ size(f.fileSize) }}</span>
+            <el-button link type="primary" size="small" @click="preview(f)">预览</el-button>
             <el-button link type="primary" size="small" @click="download(f)">下载</el-button>
             <el-button link type="danger" size="small" @click="remove(k, f)">删除</el-button>
           </li>
@@ -38,6 +39,7 @@
         </div>
       </div>
     </div>
+    <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
   </div>
 </template>
 
@@ -47,6 +49,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Upload } from '@element-plus/icons-vue'
 import { fileApi } from '@/api/file'
 import { downloadBlob } from '../feePeriod'
+import FilePreviewDialog from './FilePreviewDialog.vue'
 
 // kinds: [{ key: 'electric' | 'water' | 'garbage' | 'rent' | 'property', label }]
 const props = defineProps({ periodId: { type: Number, default: null }, kinds: { type: Array, required: true } })
@@ -108,6 +111,12 @@ async function onDrop(e, k) {
   }
   await load()
   emit('changed')
+}
+
+const previewState = reactive({ visible: false, file: null })
+function preview(f) {
+  previewState.file = f
+  previewState.visible = true
 }
 
 async function download(f) {

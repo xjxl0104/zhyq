@@ -55,6 +55,9 @@ public class FeeNotice extends BaseEntity {
     private BigDecimal priorArrears;
     /** 本期应收合计 = 小计 − 已付 + 前期欠费 */
     private BigDecimal totalDue;
+    /** 回执实收金额（AI 识别回执或人工核对登记，独立于应收计算） */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private BigDecimal receivedAmount;
     private Long billId;
     private Integer sort;
     private String remark;

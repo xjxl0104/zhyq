@@ -183,6 +183,7 @@
           <ul v-if="rentFiles.length" class="file-list">
             <li v-for="f in rentFiles" :key="f.id">
               <span class="file-name" :title="f.originalName">{{ f.originalName }}</span>
+              <el-button link type="primary" size="small" @click="previewFile(f)">预览</el-button>
               <el-button link type="primary" size="small" @click="downloadFile(f)">下载</el-button>
               <el-button link type="danger" size="small" @click="removeFile('rent', f)">删除</el-button>
             </li>
@@ -236,6 +237,7 @@
           <ul v-if="propertyFiles.length" class="file-list">
             <li v-for="f in propertyFiles" :key="f.id">
               <span class="file-name" :title="f.originalName">{{ f.originalName }}</span>
+              <el-button link type="primary" size="small" @click="previewFile(f)">预览</el-button>
               <el-button link type="primary" size="small" @click="downloadFile(f)">下载</el-button>
               <el-button link type="danger" size="small" @click="removeFile('property', f)">删除</el-button>
             </li>
@@ -255,6 +257,7 @@
         <el-button type="primary" :loading="dialog.saving" @click="saveDeposit">保存登记</el-button>
       </template>
     </el-dialog>
+    <FilePreviewDialog v-model="filePreview.visible" :file="filePreview.file" />
   </div>
 </template>
 
@@ -266,6 +269,13 @@ import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
 import { money } from './feePeriod'
 import DepositPaymentSummary from './components/DepositPaymentSummary.vue'
+import FilePreviewDialog from './components/FilePreviewDialog.vue'
+
+const filePreview = reactive({ visible: false, file: null })
+function previewFile(f) {
+  filePreview.file = f
+  filePreview.visible = true
+}
 
 const BIZ_RENT = 'lease_deposit_rent_receipt'
 const BIZ_PROP = 'lease_deposit_property_receipt'

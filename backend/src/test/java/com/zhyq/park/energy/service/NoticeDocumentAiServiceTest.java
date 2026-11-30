@@ -199,4 +199,63 @@ class NoticeDocumentAiServiceTest {
         assertEquals("44050129162500000277", ex.payeeAccount());
         assertEquals(new BigDecimal("4870.56"), ex.amount());
     }
+
+    @Test
+    void wrappedMobileScreenshotAndMaskedAccountRecognizeCleanly() {
+        String mobileScreenshot = """
+                招商银行企业APP
+                转账成功
+                -4,009.79
+                收款方   广州数智云仓产业园运营有
+                限公司
+                收款账户   4405****0277
+                付款方   广东分享智联供应链管理有
+                限公司
+                """;
+        NoticeCandidate hit = new NoticeCandidate(
+                31L, "DIPARK-202610-07", "广东分享智联供应链管理有限公司", "水电/垃圾费", "2026-10",
+                "广州数智云仓产业园运营有限公司",
+                "户名：广州数智云仓产业园运营有限公司\n账号：44050129162500000277",
+                Set.of("44050129162500000277"),
+                new BigDecimal("4009.79")
+        );
+        ExtractedFields parsed = NoticeDocumentAiService.parseReceiptText(mobileScreenshot, "RAPID_OCR");
+        ExtractedFields recovered = NoticeDocumentAiService.recoverReceiptFromCandidates(
+                mobileScreenshot, List.of(hit), parsed);
+        assertEquals("广东分享智联供应链管理有限公司", recovered.payerName());
+        assertEquals("广州数智云仓产业园运营有限公司", recovered.payeeName());
+        assertEquals("4405****0277", recovered.payeeAccount());
+        assertEquals(new BigDecimal("4009.79"), recovered.amount());
+        assertTrue(NoticeDocumentAiService.evaluateReceipt(hit, recovered).stream().allMatch(CheckItem::passed));
+    }
+
+    @Test
+    void invoiceVerificationCrossChecksAgainstReceiptReceivedAmount() {
+        NoticeCandidate withReceipt = new NoticeCandidate(
+                40L, "DIPARK-202610-06", "广州鑫晨供应链有限公司", "水电/垃圾费", "2026-10",
+                "广州数智云仓产业园运营有限公司", "", Set.of(),
+                new BigDecimal("4870.58"), new BigDecimal("4870.56")
+        );
+        // 发票金额等于通知单(4870.58)，但与回执实收(4870.56)不一致 → 必须拦截并标出「发票与回执实收」失败
+        ExtractedFields inv = new ExtractedFields(
+                null, null, null, null,
+                "广州鑫晨供应链有限公司", "广州数智云仓产业园运营有限公司",
+                new BigDecimal("4870.58"), "26442000000999888777",
+                null, null, "PDF_TEXT", null
+        );
+        List<CheckItem> checks = NoticeDocumentAiService.evaluateInvoice(withReceipt, inv);
+        assertEquals(4, checks.size());
+        assertFalse(checks.stream().allMatch(CheckItem::passed));
+        assertTrue(checks.stream().anyMatch(c -> "发票与回执实收".equals(c.label()) && !c.passed()));
+
+        // 当通知单、回执实收、发票金额三者一致时全部通过
+        NoticeCandidate matchingReceipt = new NoticeCandidate(
+                40L, "DIPARK-202610-06", "广州鑫晨供应链有限公司", "水电/垃圾费", "2026-10",
+                "广州数智云仓产业园运营有限公司", "", Set.of(),
+                new BigDecimal("4870.58"), new BigDecimal("4870.58")
+        );
+        List<CheckItem> ok = NoticeDocumentAiService.evaluateInvoice(matchingReceipt, inv);
+        assertEquals(4, ok.size());
+        assertTrue(ok.stream().allMatch(CheckItem::passed));
+    }
 }

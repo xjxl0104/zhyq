@@ -37,6 +37,9 @@ public class LeaseFeeNotice extends BaseEntity {
     private BigDecimal paidAmount;
     private BigDecimal priorArrears;
     private BigDecimal totalDue;
+    /** 回执实收金额（AI 识别回执或人工核对登记，独立于应收计算） */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private BigDecimal receivedAmount;
     private Long billId;
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer paymentStatus;

@@ -7,6 +7,12 @@ import io.github.mymonstercat.ocr.InferenceEngine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -135,8 +141,14 @@ public class RapidOcrEngine {
         String safeExt = (ext != null && ext.matches("[a-zA-Z0-9]{2,5}")) ? ext.toLowerCase() : "jpg";
         Path tmp = null;
         try {
-            tmp = Files.createTempFile("zhyq-ocr-", "." + safeExt);
-            Files.write(tmp, imageBytes);
+            BufferedImage normalized = normalizeScreenshotForOcr(imageBytes);
+            if (normalized != null) {
+                tmp = Files.createTempFile("zhyq-ocr-", ".png");
+                ImageIO.write(normalized, "png", tmp.toFile());
+            } else {
+                tmp = Files.createTempFile("zhyq-ocr-", "." + safeExt);
+                Files.write(tmp, imageBytes);
+            }
             OcrResult result = getEngine().runOcr(tmp.toAbsolutePath().toString());
             firstInitError = null;
             if (result == null) return new OcrOutput("", "OCR 引擎返回空结果");
@@ -158,6 +170,44 @@ public class RapidOcrEngine {
             if (tmp != null) {
                 try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
             }
+        }
+    }
+
+    /**
+     * 规范化截图为不透明白底 RGB PNG：
+     * 1) 消除微信/手机银行 PNG 透明通道（Alpha）或 ICC 色彩空间导致 OpenCV 解码成黑底或报错；
+     * 2) 自动识别真实图片编码（避免微信把 PNG/WebP 以 .jpg 后缀保存导致 OpenCV 读失败）；
+     * 3) 对过小裁剪截图（宽或高不足 600px）适度 2 倍双三次放大，提升小字号金额与企业名称识别率。
+     */
+    static BufferedImage normalizeScreenshotForOcr(byte[] imageBytes) {
+        try {
+            BufferedImage src = ImageIO.read(new ByteArrayInputStream(imageBytes));
+            if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) return null;
+            int w = src.getWidth();
+            int h = src.getHeight();
+            double scale = 1.0;
+            int maxDim = Math.max(w, h);
+            if (maxDim < 600) {
+                scale = Math.min(2.5, 900.0 / maxDim);
+            } else if (maxDim > 3600) {
+                scale = 3600.0 / maxDim;
+            }
+            int nw = Math.max(1, (int) Math.round(w * scale));
+            int nh = Math.max(1, (int) Math.round(h * scale));
+            BufferedImage rgb = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = rgb.createGraphics();
+            try {
+                g.setColor(Color.WHITE);
+                g.fillRect(0, 0, nw, nh);
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                g.drawImage(src, 0, 0, nw, nh, null);
+            } finally {
+                g.dispose();
+            }
+            return rgb;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

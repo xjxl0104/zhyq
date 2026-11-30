@@ -28,6 +28,7 @@
         <li v-for="file in files" :key="file.id">
           <span class="file-name" :title="file.originalName">{{ file.originalName }}</span>
           <span class="file-size">{{ fileSize(file.fileSize) }}</span>
+          <el-button link type="primary" @click="preview(file)">预览</el-button>
           <el-button link type="primary" @click="download(file)">下载</el-button>
           <el-button link type="danger" :disabled="busy" @click="remove(file)">删除</el-button>
         </li>
@@ -41,25 +42,43 @@
           <el-radio :value="1">已缴费</el-radio>
         </el-radio-group>
       </el-form-item>
+      <el-form-item label="实收金额">
+        <el-input-number
+          v-model="receivedAmount"
+          :min="0"
+          :precision="2"
+          :controls="false"
+          placeholder="AI 识别回执后自动写入，也可手动填写"
+          :disabled="saving || loading || loadFailed"
+          style="width: 240px"
+          @change="receivedDirty = true"
+        />
+        <span class="payment-tip" style="margin-left: 8px">元（后续上传发票将同步核对与实收一致）</span>
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button :disabled="busy" @click="changeVisible(false)">关闭</el-button>
       <el-button type="primary" :loading="saving" :disabled="busy || loadFailed || !notice?.id" @click="save">保存状态</el-button>
     </template>
   </el-dialog>
+  <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { leaseFeeApi } from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
+import FilePreviewDialog from './FilePreviewDialog.vue'
 
 const props = defineProps({ modelValue: Boolean, notice: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue', 'saved'])
 const files = ref([])
 const paymentStatus = ref(0)
+const receivedAmount = ref(null)
+const receivedDirty = ref(false)
+const previewState = reactive({ visible: false, file: null })
 const loading = ref(false)
 const loadFailed = ref(false)
 const pendingUploads = ref(0)
@@ -75,6 +94,8 @@ watch(() => [props.modelValue, props.notice?.id], () => {
   generation++
   files.value = []
   paymentStatus.value = Number(props.notice?.paymentStatus) === 1 ? 1 : 0
+  receivedAmount.value = props.notice?.receivedAmount != null ? Number(props.notice.receivedAmount) : null
+  receivedDirty.value = false
   error.value = ''
   loading.value = loadFailed.value = saving.value = false
   pendingUploads.value = 0
@@ -127,6 +148,10 @@ async function upload({ file }) {
     if (active(current)) pendingUploads.value--
   }
 }
+function preview(file) {
+  previewState.file = file
+  previewState.visible = true
+}
 async function download(file) { await startFileDownload(file.id, file.originalName) }
 async function remove(file) {
   const current = generation
@@ -148,9 +173,16 @@ async function save() {
   if (!active(current) || !id) return
   saving.value = true
   try {
-    const updated = await leaseFeeApi.updateNoticePayment(id, { paymentStatus: paymentStatus.value })
+    const payload = receivedDirty.value
+      ? { paymentStatus: paymentStatus.value, receivedAmount: receivedAmount.value, updateReceivedAmount: true }
+      : { paymentStatus: paymentStatus.value }
+    const updated = await leaseFeeApi.updateNoticePayment(id, payload)
     if (active(current)) {
-      emit('saved', { id, paymentStatus: updated?.paymentStatus ?? paymentStatus.value })
+      const ev = { id, paymentStatus: updated?.paymentStatus ?? paymentStatus.value }
+      if (receivedDirty.value || updated?.receivedAmount !== undefined) {
+        ev.receivedAmount = updated?.receivedAmount ?? (receivedDirty.value ? receivedAmount.value : undefined)
+      }
+      emit('saved', ev)
       ElMessage.success('缴费状态已保存')
       changeVisible(false)
     }

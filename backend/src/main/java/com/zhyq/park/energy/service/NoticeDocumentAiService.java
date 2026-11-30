@@ -132,8 +132,16 @@ public class NoticeDocumentAiService {
             String expectedPayeeName,
             String expectedPaymentAccount,
             Set<String> expectedAccountsDigits,
-            BigDecimal totalDue
-    ) {}
+            BigDecimal totalDue,
+            BigDecimal receivedAmount
+    ) {
+        NoticeCandidate(Long id, String noticeNo, String tenantName, String category, String period,
+                        String expectedPayeeName, String expectedPaymentAccount,
+                        Set<String> expectedAccountsDigits, BigDecimal totalDue) {
+            this(id, noticeNo, tenantName, category, period, expectedPayeeName,
+                    expectedPaymentAccount, expectedAccountsDigits, totalDue, null);
+        }
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public VerifyResult verifyAndUpload(MultipartFile file, String mode, String docType, Long periodId) {
@@ -165,11 +173,13 @@ public class NoticeDocumentAiService {
 
         ExtractionBundle bundle = extractFieldsWithRaw(bytes, fileName, normDoc, ocrText);
         if (DOC_RECEIPT.equals(normDoc)) {
-            VerifyResult first = matchAndApplyReceipt(reusableFile, fileName, normMode, candidates, bundle.fields());
+            ExtractedFields initialFields = recoverReceiptFromCandidates(bundle.rawText(), candidates, bundle.fields());
+            VerifyResult first = matchAndApplyReceipt(reusableFile, fileName, normMode, candidates, initialFields);
             if ("MANUAL_REVIEW".equals(first.status()) && shouldRetryWithDeepSeek(bundle)) {
                 ExtractedFields ds = callDeepSeekExtract(bundle.rawText(), DOC_RECEIPT);
                 if (ds != null) {
-                    ExtractedFields refined = mergeExtracted(bundle.fields(), ds);
+                    ExtractedFields refined = recoverReceiptFromCandidates(
+                            bundle.rawText(), candidates, mergeExtracted(initialFields, ds));
                     VerifyResult second = matchAndApplyReceipt(reusableFile, fileName, normMode, candidates, refined);
                     if (!"MANUAL_REVIEW".equals(second.status()) || countPassed(second) > countPassed(first)) {
                         return second;
@@ -178,11 +188,13 @@ public class NoticeDocumentAiService {
             }
             return first;
         }
-        VerifyResult first = matchAndApplyInvoice(reusableFile, fileName, normMode, candidates, bundle.fields());
+        ExtractedFields initialInv = recoverInvoiceFromCandidates(bundle.rawText(), candidates, bundle.fields());
+        VerifyResult first = matchAndApplyInvoice(reusableFile, fileName, normMode, candidates, initialInv);
         if ("MANUAL_REVIEW".equals(first.status()) && shouldRetryWithDeepSeek(bundle)) {
             ExtractedFields ds = callDeepSeekExtract(bundle.rawText(), DOC_INVOICE);
             if (ds != null) {
-                ExtractedFields refined = mergeExtracted(bundle.fields(), ds);
+                ExtractedFields refined = recoverInvoiceFromCandidates(
+                        bundle.rawText(), candidates, mergeExtracted(initialInv, ds));
                 VerifyResult second = matchAndApplyInvoice(reusableFile, fileName, normMode, candidates, refined);
                 if (!"MANUAL_REVIEW".equals(second.status()) || countPassed(second) > countPassed(first)) {
                     return second;
@@ -212,6 +224,11 @@ public class NoticeDocumentAiService {
     /** 人工核对后手动绑定回执/发票至指定通知单并自动更新缴费/开票状态 */
     @Transactional(rollbackFor = Exception.class)
     public VerifyResult manualBind(MultipartFile file, String mode, String docType, Long noticeId) {
+        return manualBind(file, mode, docType, noticeId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public VerifyResult manualBind(MultipartFile file, String mode, String docType, Long noticeId, BigDecimal receivedAmount) {
         if (file == null || file.isEmpty()) throw new BizException("请上传有效的文件");
         if (noticeId == null || noticeId <= 0) throw new BizException("请选择要绑定的缴费通知单");
         String normMode = MODE_LEASE.equalsIgnoreCase(mode) ? MODE_LEASE : MODE_UTILITY;
@@ -240,16 +257,21 @@ public class NoticeDocumentAiService {
             saved = MODE_LEASE.equals(normMode)
                     ? leaseFeePayments.upload(file, noticeId)
                     : feeNoticePayments.upload(file, noticeId);
+            BigDecimal rec = (receivedAmount != null && receivedAmount.signum() >= 0) ? scale2(receivedAmount) : null;
             if (MODE_LEASE.equals(normMode)) {
-                leaseFeePayments.updateStatus(noticeId, 1);
+                if (rec != null) leaseFeePayments.updateStatusAndReceived(noticeId, 1, rec);
+                else leaseFeePayments.updateStatus(noticeId, 1);
             } else {
-                feeNoticePayments.updateStatus(noticeId, 1);
+                if (rec != null) feeNoticePayments.updateStatusAndReceived(noticeId, 1, rec);
+                else feeNoticePayments.updateStatus(noticeId, 1);
             }
             return new VerifyResult(
                     "MANUAL_BOUND", fileName, DOC_RECEIPT,
                     noticeId, noticeNo, tenantName, category,
                     saved != null ? saved.getId() : null,
-                    "已人工核对并手动绑定回执，缴费状态已更新为「已缴费」",
+                    rec != null
+                            ? "已人工核对并手动绑定回执，记录实收 ¥" + rec + "，缴费状态已更新为「已缴费」"
+                            : "已人工核对并手动绑定回执，缴费状态已更新为「已缴费」",
                     null, List.of()
             );
         } else {
@@ -287,7 +309,8 @@ public class NoticeDocumentAiService {
                         n.getId(), n.getNoticeNo(), n.getTenantName(),
                         isRent ? "租金" : "物业管理费",
                         p.getPeriod(),
-                        payee, acc, extractAccountNumbers(acc), scale2(n.getTotalDue())
+                        payee, acc, extractAccountNumbers(acc), scale2(n.getTotalDue()),
+                        scale2(n.getReceivedAmount())
                 ));
             }
         } else {
@@ -304,7 +327,8 @@ public class NoticeDocumentAiService {
                         n.getId(), n.getNoticeNo(), n.getTenantName(),
                         "水电/垃圾费",
                         p.getPeriod(),
-                        payee, acc, extractAccountNumbers(acc), scale2(n.getTotalDue())
+                        payee, acc, extractAccountNumbers(acc), scale2(n.getTotalDue()),
+                        scale2(n.getReceivedAmount())
                 ));
             }
         }
@@ -343,19 +367,20 @@ public class NoticeDocumentAiService {
 
         if (fullMatches.size() == 1) {
             NoticeCandidate hit = fullMatches.get(0);
+            BigDecimal recAmt = scale2(ex.amount());
             SysFile saved = MODE_LEASE.equals(mode)
                     ? leaseFeePayments.upload(file, hit.id())
                     : feeNoticePayments.upload(file, hit.id());
             if (MODE_LEASE.equals(mode)) {
-                leaseFeePayments.updateStatus(hit.id(), 1);
+                leaseFeePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
             } else {
-                feeNoticePayments.updateStatus(hit.id(), 1);
+                feeNoticePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
             }
             return new VerifyResult(
                     "AUTO_APPROVED", fileName, DOC_RECEIPT,
                     hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
                     saved != null ? saved.getId() : null,
-                    "AI 核对全部一致，已自动上传回执并标记为「已缴费」",
+                    "AI 核对全部一致，已自动上传回执、记录实收 ¥" + recAmt + " 并标记为「已缴费」",
                     ex, evaluateReceipt(hit, ex)
             );
         }
@@ -437,11 +462,10 @@ public class NoticeDocumentAiService {
         boolean payeeOk = payeeNameMatches(c.expectedPayeeName(), ex.payeeName());
         checks.add(new CheckItem("接收单位名称", payeeOk, nvl(c.expectedPayeeName()), nvl(ex.payeeName())));
 
-        String exAccDigits = digitsOnly(ex.payeeAccount());
-        boolean accOk = StringUtils.hasText(exAccDigits) && exAccDigits.length() >= 8
-                && c.expectedAccountsDigits().contains(exAccDigits);
+        boolean accOk = accountMatches(c.expectedAccountsDigits(), ex.payeeAccount());
         String expAccStr = c.expectedAccountsDigits().isEmpty() ? "(未配置收款账号)" : String.join(" / ", c.expectedAccountsDigits());
-        checks.add(new CheckItem("接收单位账号", accOk, expAccStr, StringUtils.hasText(exAccDigits) ? exAccDigits : "(未识别)"));
+        String actualAccDisplay = formatActualAccount(ex.payeeAccount());
+        checks.add(new CheckItem("接收单位账号", accOk, expAccStr, actualAccDisplay));
 
         boolean amtOk = ex.amount() != null && c.totalDue() != null
                 && scale2(ex.amount()).compareTo(scale2(c.totalDue())) == 0;
@@ -470,6 +494,14 @@ public class NoticeDocumentAiService {
         checks.add(new CheckItem("发票含税金额", amtOk,
                 c.totalDue() == null ? "-" : "¥" + scale2(c.totalDue()),
                 ex.taxInclusiveAmount() == null ? "(未识别)" : "¥" + scale2(ex.taxInclusiveAmount())));
+
+        if (c.receivedAmount() != null) {
+            boolean receiptMatch = ex.taxInclusiveAmount() != null
+                    && scale2(ex.taxInclusiveAmount()).compareTo(scale2(c.receivedAmount())) == 0;
+            checks.add(new CheckItem("发票与回执实收", receiptMatch,
+                    "回执实收 ¥" + scale2(c.receivedAmount()),
+                    ex.taxInclusiveAmount() == null ? "(未识别)" : "¥" + scale2(ex.taxInclusiveAmount())));
+        }
         return checks;
     }
 
@@ -765,22 +797,25 @@ public class NoticeDocumentAiService {
     // ------------------------------------------------------------------ 结构化正则解析（纯函数）
 
     private static final Pattern PAYER_NAME_PAT = Pattern.compile(
-            "(?:(?:付款人名称|付款户名|付款方户名|付款方名称|付款人全称|付款账户名称|付款账户名|付款人户名|付方户名|付方名称|付方账户名|付款单位名称|付款单位|转出户名|借方户名)[:： \\t]+|付款人[:：])([^\\r\\n]+)");
+            "(?:付款人名称|付款户名|付款方户名|付款方名称|付款人全称|付款账户名称|付款账户名|付款账号户名|付款人户名|付方户名|付方名称|付方账户名|付款单位名称|付款单位|转出户名|转出账户名|出账户名|汇款人名称|汇款人|汇款户名|扣款户名|本方户名|本方名称|借方户名|付款人|付款方)[:： \\t]+([^\\r\\n]+)");
     private static final Pattern PAYEE_NAME_PAT = Pattern.compile(
-            "(?:(?:收款人名称|收款户名|收款方户名|收款方名称|收款人全称|收款账户名称|收款账户名|收款人户名|收方户名|收方名称|收方账户名|收款单位名称|收款单位|转入户名|贷方户名|对方户名)[:： \\t]+|收款人[:：])([^\\r\\n]+)");
+            "(?:收款人名称|收款户名|收款方户名|收款方名称|收款人全称|收款账户名称|收款账户名|收款账号户名|收款人户名|收方户名|收方名称|收方账户名|收款单位名称|收款单位|转入户名|转入账户名|入账户名|贷方户名|对方户名|对方名称|对方单位|收款人|收款方)[:： \\t]+([^\\r\\n]+)");
     private static final Pattern PAYER_LABEL_ONLY_PAT = Pattern.compile(
-            "^(?:付款人名称|付款户名|付款方户名|付款方名称|付款人全称|付款账户名称|付款人户名|付方户名|付方名称|付款单位名称|付款单位|转出户名|借方户名)[:：]?$");
+            "^(?:付款人名称|付款户名|付款方户名|付款方名称|付款人全称|付款账户名称|付款账户名|付款账号户名|付款人户名|付方户名|付方名称|付款单位名称|付款单位|转出户名|转出账户|出账户名|汇款人名称|汇款人|扣款户名|本方户名|借方户名|付款人|付款方|付款账户)[:：]?$");
     private static final Pattern PAYEE_LABEL_ONLY_PAT = Pattern.compile(
-            "^(?:收款人名称|收款户名|收款方户名|收款方名称|收款人全称|收款账户名称|收款人户名|收方户名|收方名称|收款单位名称|收款单位|转入户名|贷方户名|对方户名)[:：]?$");
+            "^(?:收款人名称|收款户名|收款方户名|收款方名称|收款人全称|收款账户名称|收款账户名|收款账号户名|收款人户名|收方户名|收方名称|收款单位名称|收款单位|转入户名|转入账户|入账户名|贷方户名|对方户名|对方名称|对方单位|收款人|收款方|收款账户)[:：]?$");
     private static final Pattern PAYEE_ACC_PAT = Pattern.compile(
-            "(?:收款人账号|收款账号|收款方账号|收方账号|转入账号|贷方账号|对方账号|收款卡号)[:：\\s]+([0-9\\s\\-]{10,36})");
+            "(?:收款人账号|收款账号|收款方账号|收方账号|收款银行账号|收款人账户|收款方账户|收款账户|转入账号|入账账号|贷方账号|对方账号|收款卡号)[:：\\s]+([0-9*＊\\s\\-]{8,36})");
     private static final Pattern GENERIC_NAME_PAT = Pattern.compile(
             "(?:户[ \\t]*名|账户名称|全称|名[ \\t]*称)[:： \\t]+([^\\r\\n]+)");
     private static final Pattern GENERIC_ACC_PAT = Pattern.compile(
-            "(?:账[ \\t]*号|银行账号|卡号)[:： \\t]+([0-9 \\-]{10,36})");
+            "(?:账[ \\t]*号|银行账号|卡号)[:： \\t]+([0-9*＊ \\-]{8,36})");
     private static final Pattern RECEIPT_AMT_PAT = Pattern.compile(
-            "(?:交易金额|汇款金额|付款金额|转账金额|本次付款金额|实付金额|小写金额|金额[（(]小写[）)]|小写|金\\s*额)[:：\\s]*(?:RMB|CNY|人民币)?\\s*[¥￥]?\\s*([0-9,]+\\.[0-9]{2})");
-    private static final Pattern YEN_AMT_PAT = Pattern.compile("(?:[¥￥]|RMB|CNY)\\s*([0-9,]+\\.[0-9]{2})");
+            "(?:交易金额|汇款金额|付款金额|转账金额|本次付款金额|实付金额|小写金额|金额[（(]小写[）)]|小写|金\\s*额)[:：\\s]*(?:RMB|CNY|人民币)?\\s*[-+－]?\\s*[¥￥]?\\s*[-+－]?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)");
+    private static final Pattern YEN_AMT_PAT = Pattern.compile("(?:[-+－]?\\s*(?:[¥￥]|RMB|CNY)\\s*[-+－]?|[-－])\\s*([0-9,]+\\.[0-9]{2})");
+    private static final Pattern YUAN_AMT_PAT = Pattern.compile("(?<!\\d)([0-9,]+\\.[0-9]{2})\\s*元");
+    private static final Pattern STATUS_AMT_PAT = Pattern.compile(
+            "(?:转账成功|交易成功|汇款成功|付款成功|支付成功|已受理|已汇出|交易完成)[\\s\\S]{0,60}?[-+－]?\\s*[¥￥]?\\s*([0-9,]+\\.[0-9]{2})(?!\\d)");
 
     private static final Pattern INVOICE_BUYER_PAT = Pattern.compile(
             "购\\s*买\\s*方[\\s\\S]{0,80}?名\\s*称[:：\\s]+([^\\r\\n]+)");
@@ -809,11 +844,11 @@ public class NoticeDocumentAiService {
 
     static ExtractedFields parseReceiptText(String rawText, String method) {
         String text = normalizeOcrText(rawText);
-        String payer = cleanExtractedName(firstGroup(PAYER_NAME_PAT, text));
-        String payee = cleanExtractedName(firstGroup(PAYEE_NAME_PAT, text));
-        String payeeAcc = digitsOnly(firstGroup(PAYEE_ACC_PAT, text));
+        String payer = extractNamedFieldWithWrap(PAYER_NAME_PAT, text);
+        String payee = extractNamedFieldWithWrap(PAYEE_NAME_PAT, text);
+        String payeeAcc = normalizeAccountToken(firstGroup(PAYEE_ACC_PAT, text));
 
-        // 兼容农行掌银等手机银行回单：长企业名称因换行落在「收款方户名/付款方户名」标签的上一行或下一行
+        // 兼容农行/招行/建行等手机银行回单截图：长企业名称因换行落在「收款方户名/付款方户名」标签的上一行或下一行
         if (!StringUtils.hasText(payer)) {
             payer = findAdjacentEntityName(text, PAYER_LABEL_ONLY_PAT, payee);
         }
@@ -843,9 +878,10 @@ public class NoticeDocumentAiService {
             List<String> genericAccs = new ArrayList<>();
             Matcher m = GENERIC_ACC_PAT.matcher(text);
             while (m.find()) {
-                String d = digitsOnly(m.group(1));
-                if (d.length() >= 10 && d.length() <= 30) {
-                    genericAccs.add(d);
+                String tok = normalizeAccountToken(m.group(1));
+                int digitLen = digitsOnly(tok).length();
+                if (digitLen >= 8 && digitLen <= 30) {
+                    genericAccs.add(tok);
                 }
             }
             if (genericAccs.size() >= 2) {
@@ -858,6 +894,12 @@ public class NoticeDocumentAiService {
         BigDecimal amt = parseDecimal(firstGroup(RECEIPT_AMT_PAT, text));
         if (amt == null) {
             amt = parseDecimal(firstGroup(YEN_AMT_PAT, text));
+        }
+        if (amt == null) {
+            amt = parseDecimal(firstGroup(YUAN_AMT_PAT, text));
+        }
+        if (amt == null) {
+            amt = parseDecimal(firstGroup(STATUS_AMT_PAT, text));
         }
         return new ExtractedFields(payer, payee, payeeAcc, amt, null, null, null, null, null, null, method, null);
     }
@@ -914,6 +956,214 @@ public class NoticeDocumentAiService {
     /** 匹配常见中国主体名称后缀后紧粘的双栏竖排表头杂字（如「...有限公司收」「...有限公司|付」） */
     private static final Pattern CORP_SUFFIX_TRAILING_NOISE_PAT = Pattern.compile(
             "^(.{2,60}?(?:有限责任公司|股份有限公司|有限公司|集团有限公司|分公司|合伙企业|经营部|服务中心|商行|事务所|研究院|工作室|中心)(?:[（(][^）)]{1,16}[）)])?)(?:[|｜¦\\s]*(?:收款?人?|付款?人?|购买?方?|销售?方?|户名?|账号?|开户行?|纳税人.*|统一社会.*|[收付款人购买销售方户账税行|｜¦]))+$");
+
+    /**
+     * 手机银行/企业网银窄屏截图中长企业名称常在「有限公司」前折行（如「广东分享智联供应链管理有\n限公司」），
+     * 命中标签后若当前行未以完整主体后缀结尾，自动向下一行拼接短续行片段。
+     */
+    private static String extractNamedFieldWithWrap(Pattern pat, String text) {
+        if (!StringUtils.hasText(text)) return null;
+        Matcher m = pat.matcher(text);
+        if (!m.find()) return null;
+        String first = cleanExtractedName(m.group(1));
+        if (!StringUtils.hasText(first)) return null;
+        if (endsWithCompleteEntitySuffix(first)) return first;
+        int endPos = m.end();
+        if (endPos < text.length()) {
+            int nl = text.indexOf('\n', endPos);
+            int nextStart = (nl >= 0) ? nl + 1 : endPos;
+            if (nextStart < text.length()) {
+                int nextEnd = text.indexOf('\n', nextStart);
+                String nextLine = (nextEnd >= 0 ? text.substring(nextStart, nextEnd) : text.substring(nextStart)).trim();
+                String cleanedNext = nextLine.replaceAll("[\\s|｜¦]+", "");
+                if (!cleanedNext.isEmpty() && cleanedNext.length() <= 14
+                        && !cleanedNext.matches(".*(?:账号|卡号|开户行|金额|时间|日期|流水|附言|摘要|备注|成功|回单|余额|手续费).*")
+                        && !cleanedNext.matches(".*\\d{4,}.*")) {
+                    String joined = cleanExtractedName(first + cleanedNext);
+                    if (StringUtils.hasText(joined) && endsWithCompleteEntitySuffix(joined)) {
+                        return joined;
+                    }
+                }
+            }
+        }
+        return first;
+    }
+
+    private static boolean endsWithCompleteEntitySuffix(String s) {
+        if (!StringUtils.hasText(s)) return false;
+        return s.endsWith("有限公司") || s.endsWith("股份有限公司") || s.endsWith("有限责任公司")
+                || s.endsWith("分公司") || s.endsWith("合伙企业") || s.endsWith("经营部")
+                || s.endsWith("服务中心") || s.endsWith("商行") || s.endsWith("事务所")
+                || s.endsWith("研究院") || s.endsWith("工作室") || s.endsWith("中心");
+    }
+
+    /**
+     * 基于 OCR 原文的安全兜底恢复（绝不编造任何未出现在图中的内容）：
+     * 当银行截图使用非常规排版/折行/省略标签导致正则漏提时，仅在去空白 OCR 原文中**原样出现**候选通知单的
+     * 完整企业名称、完整/掩码收款账号或独立精确金额时补齐缺失项；仍交由 evaluateReceipt 执行四项严格核对。
+     */
+    static ExtractedFields recoverReceiptFromCandidates(String rawText, List<NoticeCandidate> candidates, ExtractedFields ex) {
+        if (!StringUtils.hasText(rawText) || candidates == null || candidates.isEmpty()) return ex;
+        String compact = normName(rawText);
+        if (compact.length() < 8) return ex;
+        String payer = ex == null ? null : ex.payerName();
+        String payee = ex == null ? null : ex.payeeName();
+        String payeeAcc = ex == null ? null : ex.payeeAccount();
+        BigDecimal amount = ex == null ? null : ex.amount();
+
+        // 若已提取的付款人/收款人未命中任何候选（多为长名称折行截断），检查原文是否完整包含某候选名称
+        final String origPayer = payer;
+        boolean payerHitsAny = StringUtils.hasText(origPayer) && candidates.stream().anyMatch(c -> nameMatches(c.tenantName(), origPayer));
+        if (!payerHitsAny) {
+            List<String> matchedTenants = candidates.stream()
+                    .map(NoticeCandidate::tenantName)
+                    .filter(StringUtils::hasText)
+                    .map(String::trim)
+                    .distinct()
+                    .filter(name -> compact.contains(normName(name)))
+                    .toList();
+            if (matchedTenants.size() == 1) {
+                payer = matchedTenants.get(0);
+            }
+        }
+
+        final String origPayee = payee;
+        boolean payeeHitsAny = StringUtils.hasText(origPayee) && candidates.stream().anyMatch(c -> payeeNameMatches(c.expectedPayeeName(), origPayee));
+        if (!payeeHitsAny) {
+            final String curPayerNorm = normName(payer);
+            List<String> matchedPayees = candidates.stream()
+                    .map(NoticeCandidate::expectedPayeeName)
+                    .filter(StringUtils::hasText)
+                    .map(String::trim)
+                    .distinct()
+                    .filter(name -> !normName(name).equals(curPayerNorm) && compact.contains(normName(name)))
+                    .toList();
+            if (matchedPayees.size() == 1) {
+                payee = matchedPayees.get(0);
+            }
+        }
+
+        final String origPayeeAcc = payeeAcc;
+        boolean accHitsAny = StringUtils.hasText(origPayeeAcc) && candidates.stream().anyMatch(c -> accountMatches(c.expectedAccountsDigits(), origPayeeAcc));
+        if (!accHitsAny) {
+            String rawNoSep = rawText.replaceAll("[ \\t\\-]", "");
+            List<String> matchedAccs = candidates.stream()
+                    .flatMap(c -> c.expectedAccountsDigits().stream())
+                    .distinct()
+                    .filter(acc -> acc.length() >= 10 && rawNoSep.contains(acc))
+                    .toList();
+            if (matchedAccs.size() == 1) {
+                payeeAcc = matchedAccs.get(0);
+            } else {
+                // 检查截图中是否存在掩码账号（如 4405****0277）
+                Matcher masked = Pattern.compile("(?<!\\d)(\\d{4,10}[*＊]{2,14}\\d{4,8})(?!\\d)").matcher(rawNoSep);
+                while (masked.find()) {
+                    String tok = masked.group(1).replace('＊', '*');
+                    if (candidates.stream().anyMatch(c -> accountMatches(c.expectedAccountsDigits(), tok))) {
+                        payeeAcc = tok;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (amount == null) {
+            // 仅当未提取到任何金额时，从原文本独立出现的带两位小数金额中匹配唯一候选金额（绝不覆盖已识别金额）
+            String normalizedText = normalizeOcrText(rawText);
+            List<BigDecimal> literalAmts = new ArrayList<>();
+            Matcher m = Pattern.compile("(?<!\\d)([0-9]{1,3}(?:,[0-9]{3})+\\.[0-9]{2}|[0-9]+\\.[0-9]{2})(?!\\d)").matcher(normalizedText);
+            while (m.find()) {
+                BigDecimal v = parseDecimal(m.group(1));
+                if (v != null && v.signum() > 0) literalAmts.add(v);
+            }
+            if (literalAmts.size() == 1) {
+                amount = literalAmts.get(0);
+            } else if (literalAmts.size() > 1) {
+                List<BigDecimal> hits = literalAmts.stream()
+                        .distinct()
+                        .filter(v -> candidates.stream().anyMatch(c -> c.totalDue() != null && scale2(c.totalDue()).compareTo(v) == 0))
+                        .toList();
+                if (hits.size() == 1) {
+                    amount = hits.get(0);
+                }
+            }
+        }
+
+        if (ex == null && !StringUtils.hasText(payer) && !StringUtils.hasText(payee) && !StringUtils.hasText(payeeAcc) && amount == null) {
+            return null;
+        }
+        return new ExtractedFields(
+                payer, payee, payeeAcc, amount,
+                ex == null ? null : ex.buyerName(),
+                ex == null ? null : ex.sellerName(),
+                ex == null ? null : ex.taxInclusiveAmount(),
+                ex == null ? null : ex.invoiceNo(),
+                ex == null ? null : ex.billingPeriod(),
+                ex == null ? null : ex.docDate(),
+                ex == null ? "OCR_RECOVERED" : ex.sourceMethod(),
+                ex == null ? null : ex.diagnostic()
+        );
+    }
+
+    static ExtractedFields recoverInvoiceFromCandidates(String rawText, List<NoticeCandidate> candidates, ExtractedFields ex) {
+        if (!StringUtils.hasText(rawText) || candidates == null || candidates.isEmpty()) return ex;
+        String compact = normName(rawText);
+        if (compact.length() < 8) return ex;
+        String buyer = ex == null ? null : ex.buyerName();
+        String seller = ex == null ? null : ex.sellerName();
+        final String origBuyer = buyer;
+        boolean buyerHits = StringUtils.hasText(origBuyer) && candidates.stream().anyMatch(c -> nameMatches(c.tenantName(), origBuyer));
+        if (!buyerHits) {
+            List<String> matched = candidates.stream()
+                    .map(NoticeCandidate::tenantName).filter(StringUtils::hasText).map(String::trim).distinct()
+                    .filter(name -> compact.contains(normName(name))).toList();
+            if (matched.size() == 1) buyer = matched.get(0);
+        }
+        boolean sellerHits = StringUtils.hasText(seller) && isAllowedIssuer(seller);
+        if (!sellerHits) {
+            final String curBuyerNorm = normName(buyer);
+            List<String> matched = candidates.stream()
+                    .map(NoticeCandidate::expectedPayeeName).filter(StringUtils::hasText).map(String::trim).distinct()
+                    .filter(name -> !normName(name).equals(curBuyerNorm) && compact.contains(normName(name))).toList();
+            if (matched.size() == 1) seller = matched.get(0);
+        }
+        if (ex == null) return null;
+        return new ExtractedFields(
+                ex.payerName(), ex.payeeName(), ex.payeeAccount(), ex.amount(),
+                buyer, seller, ex.taxInclusiveAmount(), ex.invoiceNo(),
+                ex.billingPeriod(), ex.docDate(), ex.sourceMethod(), ex.diagnostic()
+        );
+    }
+
+    static String normalizeAccountToken(String raw) {
+        if (!StringUtils.hasText(raw)) return "";
+        String s = raw.replace('＊', '*').replaceAll("[^0-9*]", "");
+        return s;
+    }
+
+    static boolean accountMatches(Set<String> expectedAccountsDigits, String actualRaw) {
+        if (expectedAccountsDigits == null || expectedAccountsDigits.isEmpty() || !StringUtils.hasText(actualRaw)) {
+            return false;
+        }
+        String tok = normalizeAccountToken(actualRaw);
+        if (!tok.contains("*")) {
+            return tok.length() >= 8 && expectedAccountsDigits.contains(tok);
+        }
+        // 兼容手机银行截图掩码账号（如 4405****0277）：要求首尾各至少 4 位数字严格匹配
+        int firstStar = tok.indexOf('*');
+        int lastStar = tok.lastIndexOf('*');
+        String prefix = digitsOnly(tok.substring(0, firstStar));
+        String suffix = digitsOnly(tok.substring(lastStar + 1));
+        if (prefix.length() < 4 || suffix.length() < 4) return false;
+        return expectedAccountsDigits.stream()
+                .anyMatch(exp -> exp.length() >= prefix.length() + suffix.length()
+                        && exp.startsWith(prefix) && exp.endsWith(suffix));
+    }
+
+    private static String formatActualAccount(String raw) {
+        String tok = normalizeAccountToken(raw);
+        return StringUtils.hasText(tok) ? tok : "(未识别)";
+    }
 
     /** 当银行回单标签独占一行（如农行企业掌银「收款方户名」）时，从相邻上下行寻找企业名称 */
     private static String findAdjacentEntityName(String text, Pattern labelOnlyPat, String excludeName) {

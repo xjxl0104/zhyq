@@ -47,7 +47,7 @@ public class LeaseFeeController {
         private List<Long> ids;
     }
 
-    public record PaymentRequest(Object paymentStatus) {}
+    public record PaymentRequest(Object paymentStatus, java.math.BigDecimal receivedAmount, Boolean updateReceivedAmount) {}
     public record InvoiceRequest(Object invoiceStatus) {}
 
     // ---------- 合同基础台账与保证金 ----------
@@ -178,12 +178,15 @@ public class LeaseFeeController {
         return Result.ok(service.editNotice(edit));
     }
 
-    @Operation(summary = "记录通知单缴费状态")
+    @Operation(summary = "记录通知单缴费状态与实收金额")
     @OperationLog(module = "租金物业费账期", action = "记录缴费状态")
     @PutMapping("/notice/{id}/payment")
     public Result<LeaseFeeNotice> payment(@PathVariable Long id, @RequestBody PaymentRequest req) {
         if (req == null || !(req.paymentStatus() instanceof Integer status)) {
             throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        }
+        if (Boolean.TRUE.equals(req.updateReceivedAmount()) || req.receivedAmount() != null) {
+            return Result.ok(payments.updateStatusAndReceived(id, status, req.receivedAmount()));
         }
         return Result.ok(payments.updateStatus(id, status));
     }

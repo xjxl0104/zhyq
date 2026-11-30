@@ -68,7 +68,7 @@
         <div class="card-desc">
           {{ draggingType === 'INVOICE'
             ? '松开鼠标即可开始 PaddleOCR + DeepSeek 自动识别核对发票...'
-            : '拖拽数智云仓/昌记开具的电子发票（支持 JPG / PNG / PDF / OFD）或点击上传。自动核对：购买方、销售方、发票含税金额；完全一致后自动归入对应通知单「发票」并标记已开票。' }}
+            : '拖拽数智云仓/昌记开具的电子发票（支持 JPG / PNG / PDF / OFD）或点击上传。自动核对：购买方、销售方、发票含税金额及与回执实收金额一致；完全一致后自动归入对应通知单「发票」并标记已开票。' }}
         </div>
       </div>
     </div>
@@ -95,6 +95,14 @@
           <span v-if="r.matchedNoticeNo" class="matched-info">
             → {{ r.matchedNoticeNo }}（{{ r.matchedTenantName }}）
           </span>
+          <el-button
+            v-if="r.fileId || r._rawFile"
+            link
+            type="primary"
+            size="small"
+            style="margin-left: auto"
+            @click="previewResult(r)"
+          >预览</el-button>
         </div>
         <div class="result-reason">{{ r.reason }}</div>
         <div v-if="r.checks && r.checks.length" class="check-chips">
@@ -118,7 +126,8 @@
             filterable
             clearable
             placeholder="请选择要绑定的缴费通知单"
-            style="width: 380px; max-width: 100%"
+            style="width: 340px; max-width: 100%"
+            @change="(nid) => onNoticeSelected(r, nid)"
           >
             <el-option
               v-for="opt in noticeOptions"
@@ -127,6 +136,16 @@
               :value="opt.id"
             />
           </el-select>
+          <el-input-number
+            v-if="r.docType === 'RECEIPT'"
+            v-model="r._receivedAmount"
+            size="small"
+            :min="0"
+            :precision="2"
+            :controls="false"
+            placeholder="实收金额(元)"
+            style="width: 130px"
+          />
           <el-button
             size="small"
             type="primary"
@@ -139,15 +158,17 @@
         </div>
       </div>
     </div>
+    <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import { noticeAiApi } from '@/api/energy'
 import { money } from '../feePeriod'
+import FilePreviewDialog from './FilePreviewDialog.vue'
 
 const props = defineProps({
   periodId: { type: Number, default: null },
@@ -162,6 +183,25 @@ const draggingType = ref('')
 const uploadingType = ref('')
 const pendingCount = ref(0)
 const results = ref([])
+const previewState = reactive({ visible: false, file: null })
+
+function previewResult(r) {
+  if (r.fileId) {
+    previewState.file = { id: r.fileId, originalName: r.fileName }
+    previewState.visible = true
+  } else if (r._rawFile) {
+    previewState.file = { localFile: r._rawFile, originalName: r.fileName }
+    previewState.visible = true
+  }
+}
+
+function onNoticeSelected(row, noticeId) {
+  if (row.docType !== 'RECEIPT' || row._receivedAmount != null) return
+  const target = (props.notices || []).find((n) => String(n.id) === String(noticeId))
+  if (target && target.totalDue != null) {
+    row._receivedAmount = Number(target.totalDue)
+  }
+}
 
 const isDone = (r) => r.status === 'AUTO_APPROVED' || r.status === 'MANUAL_BOUND'
 const busy = computed(() => pendingCount.value > 0)
@@ -221,6 +261,7 @@ async function handleOne(docType, file, emitNow = true) {
       ...res,
       _rawFile: res.status === 'AUTO_APPROVED' ? null : file,
       _selectedNoticeId: null,
+      _receivedAmount: res?.extracted?.amount != null ? Number(res.extracted.amount) : null,
       _binding: false
     }
     results.value.unshift(item)
@@ -241,6 +282,7 @@ async function handleOne(docType, file, emitNow = true) {
       checks: [],
       _rawFile: file,
       _selectedNoticeId: null,
+      _receivedAmount: null,
       _binding: false
     })
     return false
@@ -261,6 +303,9 @@ async function bindManually(row) {
     fd.append('mode', props.mode)
     fd.append('docType', row.docType)
     fd.append('noticeId', row._selectedNoticeId)
+    if (row.docType === 'RECEIPT' && row._receivedAmount != null && row._receivedAmount !== '') {
+      fd.append('receivedAmount', String(row._receivedAmount))
+    }
     const res = await noticeAiApi.manualBind(fd)
     Object.assign(row, res, { _rawFile: null, _binding: false })
     ElMessage.success(`已手动绑定到 ${res.matchedNoticeNo}（${res.matchedTenantName}）`)

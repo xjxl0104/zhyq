@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
+
 @Tag(name = "缴费汇总-AI回执与发票自动识别核准")
 @RestController
 @RequestMapping("/energy/notice-ai")
@@ -34,7 +36,8 @@ public class NoticeDocumentAiController {
             @RequestParam("file") MultipartFile file,
             @RequestParam("mode") String mode,
             @RequestParam("docType") String docType,
-            @RequestParam("noticeId") Long noticeId) {
-        return Result.ok(aiService.manualBind(file, mode, docType, noticeId));
+            @RequestParam("noticeId") Long noticeId,
+            @RequestParam(value = "receivedAmount", required = false) BigDecimal receivedAmount) {
+        return Result.ok(aiService.manualBind(file, mode, docType, noticeId, receivedAmount));
     }
 }

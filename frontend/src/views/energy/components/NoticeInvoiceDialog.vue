@@ -34,6 +34,7 @@
         <li v-for="file in files" :key="file.id">
           <span class="file-name" :title="file.originalName">{{ file.originalName }}</span>
           <span class="file-size">{{ fileSize(file.fileSize) }}</span>
+          <el-button link type="primary" @click="preview(file)">预览</el-button>
           <el-button link type="primary" @click="download(file)">下载</el-button>
           <el-button link type="danger" :disabled="busy" @click="remove(file)">删除</el-button>
         </li>
@@ -55,14 +56,16 @@
       <el-button type="primary" :loading="saving" :disabled="busy || loadFailed || !notice?.id" @click="save">保存</el-button>
     </template>
   </el-dialog>
+  <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { feePeriodApi, leaseFeeApi } from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
+import FilePreviewDialog from './FilePreviewDialog.vue'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -167,6 +170,12 @@ async function remove(file) {
   } finally {
     if (active(current)) removingId.value = null
   }
+}
+
+const previewState = reactive({ visible: false, file: null })
+function preview(file) {
+  previewState.file = file
+  previewState.visible = true
 }
 
 async function download(file) {

@@ -18,6 +18,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,6 +67,23 @@ public class LeaseFeePaymentService {
         notices.update(null, new LambdaUpdateWrapper<LeaseFeeNotice>()
                 .eq(LeaseFeeNotice::getId, noticeId).set(LeaseFeeNotice::getPaymentStatus, status));
         current.setPaymentStatus(status);
+        current.setItems(items.selectList(new LambdaQueryWrapper<LeaseFeeNoticeItem>()
+                .eq(LeaseFeeNoticeItem::getNoticeId, noticeId).orderByAsc(LeaseFeeNoticeItem::getSort)));
+        return current;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public LeaseFeeNotice updateStatusAndReceived(Long noticeId, Integer status, BigDecimal receivedAmount) {
+        if (status == null || (status != 0 && status != 1)) throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        if (receivedAmount != null && receivedAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
+        LeaseFeeNotice current = lockNotice(noticeId);
+        BigDecimal normalized = receivedAmount == null ? null : receivedAmount.setScale(2, RoundingMode.HALF_UP);
+        notices.update(null, new LambdaUpdateWrapper<LeaseFeeNotice>()
+                .eq(LeaseFeeNotice::getId, noticeId)
+                .set(LeaseFeeNotice::getPaymentStatus, status)
+                .set(LeaseFeeNotice::getReceivedAmount, normalized));
+        current.setPaymentStatus(status);
+        current.setReceivedAmount(normalized);
         current.setItems(items.selectList(new LambdaQueryWrapper<LeaseFeeNoticeItem>()
                 .eq(LeaseFeeNoticeItem::getNoticeId, noticeId).orderByAsc(LeaseFeeNoticeItem::getSort)));
         return current;

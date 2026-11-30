@@ -18,6 +18,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,22 @@ public class FeeNoticePaymentService {
         notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
                 .set(FeeNotice::getPaymentStatus, status));
         current.setPaymentStatus(status);
+        current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
+                .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
+        return current;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public FeeNotice updateStatusAndReceived(Long noticeId, Integer status, BigDecimal receivedAmount) {
+        if (status == null || (status != 0 && status != 1)) throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        if (receivedAmount != null && receivedAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
+        FeeNotice current = lockNotice(noticeId);
+        BigDecimal normalized = receivedAmount == null ? null : receivedAmount.setScale(2, RoundingMode.HALF_UP);
+        notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
+                .set(FeeNotice::getPaymentStatus, status)
+                .set(FeeNotice::getReceivedAmount, normalized));
+        current.setPaymentStatus(status);
+        current.setReceivedAmount(normalized);
         current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
                 .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
         return current;

@@ -182,15 +182,18 @@ public class FeePeriodController {
         return Result.ok(service.notices(id));
     }
 
-    public record PaymentRequest(Object paymentStatus) {}
+    public record PaymentRequest(Object paymentStatus, BigDecimal receivedAmount, Boolean updateReceivedAmount) {}
     public record InvoiceRequest(Object invoiceStatus) {}
 
-    @Operation(summary = "记录通知单缴费状态，不修改账单或已付金额")
+    @Operation(summary = "记录通知单缴费状态与实收金额，不修改账单或应收金额")
     @OperationLog(module = "缴费账期", action = "记录缴费状态")
     @PutMapping("/notice/{id}/payment")
     public Result<FeeNotice> payment(@PathVariable Long id, @RequestBody PaymentRequest request) {
         if (request == null || !(request.paymentStatus() instanceof Integer status))
             throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        if (Boolean.TRUE.equals(request.updateReceivedAmount()) || request.receivedAmount() != null) {
+            return Result.ok(payments.updateStatusAndReceived(id, status, request.receivedAmount()));
+        }
         return Result.ok(payments.updateStatus(id, status));
     }
 

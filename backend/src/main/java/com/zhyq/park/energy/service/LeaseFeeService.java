@@ -1221,6 +1221,7 @@ public class LeaseFeeService {
             if (old != null) {
                 n.setPaymentStatus(old.getPaymentStatus() == null ? 0 : old.getPaymentStatus());
                 n.setInvoiceStatus(old.getInvoiceStatus() == null ? 0 : old.getInvoiceStatus());
+                n.setReceivedAmount(old.getReceivedAmount());
                 n.setPaidAmount(nz(old.getPaidAmount()));
                 n.setPriorArrears(nz(old.getPriorArrears()));
                 if (StringUtils.hasText(old.getRemark())) n.setRemark(old.getRemark());
