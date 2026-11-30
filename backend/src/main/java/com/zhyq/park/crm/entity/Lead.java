@@ -5,6 +5,7 @@ import com.zhyq.park.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -26,6 +27,8 @@ public class Lead extends BaseEntity {
 
     /** 客户编号 KH-0001,服务端生成 */
     private String leadNo;
+    /** 线索类别：LEASE=租仓线索, SHIPPING=发货线索 */
+    private String leadCategory;
     private LocalDate registerDate;
     /** 客户来源:电话咨询/上门到访/朋友介绍·转介绍/线上广告·短视频/招商中介/展会·园区活动/老客户复购/其他 */
     private String source;
@@ -44,20 +47,36 @@ public class Lead extends BaseEntity {
     private String budgetPrice;
     private String intentPark;
     private String region;
+    /** 详细地址 */
+    private String address;
+    /** 地图经度(高德GCJ-02) */
+    private BigDecimal lng;
+    /** 地图纬度(高德GCJ-02) */
+    private BigDecimal lat;
     private String grade;
     private String ownerName;
     private Integer status;
+    /** 商机阶段完成比例(0-100) */
+    private Integer stagePercent;
+    /** 是否已拜访 0否 1是 */
+    private Integer visited;
     private LocalDate lastFollowDate;
     private Integer followCount;
     /** 下次跟进计划日期 */
     private LocalDateTime nextFollow;
     /** 跟进记录(登记表最后一列的备注式速记,逐次明细见 crm_follow) */
     private String remark;
+    /** 发货线索电商需求JSON(平台/品类/重量/SKU/日单量/快递/痛点等) */
+    private String ecommerceJson;
 
-    // —— 历史字段,保留兼容,新流程不再写入 ——
+    // —— 历史字段与渠道/客户关联 ——
     private Long intentProject;
     private Long ownerId;
     private Long channelId;
+    /** 关联招商独立客户 crm_inv_customer.id */
+    private Long invCustomerId;
+    /** 关联渠道名称快照 */
+    private String channelName;
     /** 推荐伙伴 crm_promoter.id(V57) */
     private Long referrerId;
     /** 推荐时使用的邀请码(V57) */

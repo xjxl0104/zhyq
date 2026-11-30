@@ -114,3 +114,27 @@ export function shortName(name) {
   const s = String(name || '').replace(/(有限公司|股份有限公司|有限责任公司|公司)$/, '').replace(/^(广州|广东|深圳|佛山|中国)/, '').replace(/[（(].*?[)）]/g, '')
   return (s.length > 6 ? s.slice(0, 6) : s) || name
 }
+
+/** 上传回执/发票/保证金收据时自动规范化文件名：月份_公司名称_费用种类与单据类型_金额.后缀 */
+export function renameUploadFile(file, { period = '', tenantName = '', categoryLabel = '', docLabel = '回执', amount = null } = {}) {
+  if (!(file instanceof File)) return file
+  const orig = file.name || ''
+  const dot = orig.lastIndexOf('.')
+  const ext = dot >= 0 ? orig.slice(dot) : ''
+  const clean = (v) => String(v || '').trim().replace(/[\\/:*?"<>|\s]+/g, '')
+  let pText = clean(period)
+  if (/^\d{4}-\d{2}$/.test(pText)) {
+    pText = `${pText.slice(0, 4)}年${Number(pText.slice(5, 7))}月`
+  }
+  const tText = clean(tenantName) || '未命名单位'
+  const cText = clean(categoryLabel)
+  const dText = clean(docLabel) || '回执'
+  const amtNum = amount != null && amount !== '' && Number.isFinite(Number(amount)) ? Number(amount).toFixed(2) : ''
+  const parts = [pText, tText, `${cText}${dText}`, amtNum ? `${amtNum}元` : ''].filter(Boolean)
+  const nextName = `${parts.join('_').slice(0, 140)}${ext}`
+  try {
+    return new File([file], nextName, { type: file.type, lastModified: file.lastModified })
+  } catch {
+    return file
+  }
+}

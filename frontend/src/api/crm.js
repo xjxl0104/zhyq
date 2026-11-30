@@ -3,16 +3,38 @@ import request from '@/utils/request'
 // 招商线索
 export const leadApi = {
   page: (params) => request.get('/crm/lead/page', { params }),
-  stats: () => request.get('/crm/lead/stats'),
+  stats: (params) => request.get('/crm/lead/stats', { params }),
   get: (id) => request.get(`/crm/lead/${id}`),
   add: (data) => request.post('/crm/lead', data),
   update: (data) => request.put('/crm/lead', data),
+  updateStage: (id, data) => request.post(`/crm/lead/${id}/stage`, data),
   remove: (id) => request.delete(`/crm/lead/${id}`),
   convert: (id) => request.post(`/crm/lead/${id}/convert`),
   // 导入《客户信息收集与回访登记表》的「客户信息登记表」页,formData 里带 file
   importExcel: (formData) => request.post('/crm/lead/import', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
+}
+
+// 招商独立客户管理（租仓客户 / 电商客户，与全民营销完全隔离）
+export const invCustomerApi = {
+  page: (params) => request.get('/crm/inv-customer/page', { params }),
+  stats: (params) => request.get('/crm/inv-customer/stats', { params }),
+  list: (params) => request.get('/crm/inv-customer/list', { params }),
+  get: (id) => request.get(`/crm/inv-customer/${id}`),
+  add: (data) => request.post('/crm/inv-customer', data),
+  update: (data) => request.put('/crm/inv-customer', data),
+  remove: (id) => request.delete(`/crm/inv-customer/${id}`)
+}
+
+// 招商地图（全广州市产业园考察 + 发货线索/客户/渠道定位）
+export const invMapApi = {
+  overview: (params) => request.get('/crm/map/overview', { params }),
+  listParks: (params) => request.get('/crm/map/parks', { params }),
+  addPark: (data) => request.post('/crm/map/parks', data),
+  updatePark: (data) => request.put('/crm/map/parks', data),
+  removePark: (id) => request.delete(`/crm/map/parks/${id}`),
+  markLeadVisited: (id, visited) => request.put(`/crm/map/lead/${id}/visited`, { visited })
 }
 
 // 跟进记录

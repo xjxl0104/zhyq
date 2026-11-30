@@ -108,6 +108,8 @@ public final class BusinessRouteAccess {
         if (hasMenu(grants, page)) return true;
         if (parts.length > 3 && hasMenu(grants, page + "/" + parts[3])) return true;
         return switch (area + "/" + resource) {
+            case "crm/inv-customer", "crm/map" -> anyMenu(grants, "/crm/inv-customer", "/crm/map", "/crm/channel", "/crm/lead")
+                    || hasPrefix(grants, "crm:invCustomer:") || hasPrefix(grants, "crm:map:") || hasPrefix(grants, "crm:lead:");
             case "building/floor" -> hasMenu(grants, "/building/building")
                     || hasPrefix(grants, "building:floorPlan:");
             case "building/room" -> hasMenu(grants, "/building/room");

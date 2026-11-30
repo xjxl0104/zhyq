@@ -1,9 +1,25 @@
 <template>
   <div class="page-container">
+    <!-- 顶部渠道大类快捷筛选（中介 / 同行 / 伙伴） -->
+    <div class="cat-bar">
+      <el-button :type="query.channelCategory === '' ? 'primary' : 'default'" @click="pickCategory('')">
+        全部渠道（{{ stats.total }}）
+      </el-button>
+      <el-button :type="query.channelCategory === '中介' ? 'primary' : 'default'" @click="pickCategory('中介')">
+        中介（{{ stats.agencyCount ?? 0 }}）
+      </el-button>
+      <el-button :type="query.channelCategory === '同行' ? 'warning' : 'default'" @click="pickCategory('同行')">
+        同行（{{ stats.peerCount ?? 0 }}）
+      </el-button>
+      <el-button :type="query.channelCategory === '伙伴' ? 'success' : 'default'" @click="pickCategory('伙伴')">
+        伙伴（{{ stats.partnerCount ?? 0 }}）
+      </el-button>
+    </div>
+
     <!-- 统计卡 -->
     <div class="stat-row">
       <el-card class="stat-card" shadow="never">
-        <div class="stat-label">中介总数</div>
+        <div class="stat-label">渠道人员总数</div>
         <div class="stat-value">{{ stats.total }}</div>
       </el-card>
       <el-card class="stat-card" shadow="never">
@@ -11,7 +27,7 @@
         <div class="stat-value">{{ stats.active }}</div>
       </el-card>
       <el-card class="stat-card" shadow="never">
-        <div class="stat-label">A级核心中介</div>
+        <div class="stat-label">A级核心渠道</div>
         <div class="stat-value">{{ stats.gradeA }}</div>
       </el-card>
       <el-card class="stat-card" shadow="never">
@@ -27,16 +43,16 @@
     <!-- 查询区 -->
     <div class="search-bar">
       <el-form :inline="true" :model="query">
-        <el-form-item label="中介名称">
-          <el-input v-model="query.name" placeholder="请输入中介名称" clearable style="width: 170px" />
+        <el-form-item label="渠道类别">
+          <el-select v-model="query.channelCategory" placeholder="全部" clearable style="width: 110px">
+            <el-option v-for="c in CHANNEL_CATEGORY_OPTIONS" :key="c" :label="c" :value="c" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="名称/公司">
+          <el-input v-model="query.name" placeholder="请输入渠道名称或姓名" clearable style="width: 170px" />
         </el-form-item>
         <el-form-item label="联系人">
           <el-input v-model="query.contact" placeholder="请输入联系人" clearable style="width: 130px" />
-        </el-form-item>
-        <el-form-item label="中介类型">
-          <el-select v-model="query.agencyType" placeholder="全部" clearable style="width: 150px">
-            <el-option v-for="t in AGENCY_TYPE_OPTIONS" :key="t" :label="t" :value="t" />
-          </el-select>
         </el-form-item>
         <el-form-item label="合作等级">
           <el-select v-model="query.grade" placeholder="全部" clearable style="width: 140px">
@@ -63,22 +79,35 @@
     <div class="table-card">
       <div class="toolbar">
         <span class="section-title">
-          中介登记表
-          <span class="hint">— 「最近跟进」「跟进次数」由跟进记录自动维护，不用手填</span>
+          渠道人员登记表
+          <span class="hint">— 涵盖中介、同行、伙伴三类招商渠道；「最近跟进」「跟进次数」由跟进记录自动维护</span>
         </span>
         <div>
           <el-button @click="importVisible = true"><el-icon><Upload /></el-icon>导入登记表</el-button>
-          <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增中介</el-button>
+          <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增人员</el-button>
         </div>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
-        <el-table-column prop="agencyNo" label="中介编号" width="100">
+        <el-table-column prop="agencyNo" label="编号" width="100">
           <template #default="{ row }">{{ row.agencyNo || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="name" label="中介名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="agencyType" label="类型" width="120" />
+        <el-table-column label="渠道类别" width="88" align="center">
+          <template #default="{ row }">
+            <el-tag :type="channelCategoryType(row.channelCategory || '中介')" size="small">
+              {{ row.channelCategory || '中介' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="name" label="人员/机构名称" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="agencyType" label="细分类型" width="115" show-overflow-tooltip />
         <el-table-column prop="contact" label="联系人" width="100" />
-        <el-table-column prop="phone" label="电话" width="130" />
+        <el-table-column prop="phone" label="电话" width="128" />
+        <el-table-column label="定位" width="76" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.lng && row.lat" type="success" size="small" effect="plain">已定位</el-tag>
+            <span v-else class="hint">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="合作等级" width="110">
           <template #default="{ row }">
             <el-tag v-if="row.grade" :type="agencyGradeType(row.grade)" size="small">{{ row.grade }}</el-tag>
@@ -131,19 +160,26 @@
     </div>
 
     <!-- 表单弹窗 -->
-    <el-dialog v-model="dialog.visible" :title="dialog.title" width="760px">
+    <el-dialog v-model="dialog.visible" :title="dialog.title" width="800px">
       <el-form :model="form" label-width="110px" ref="formRef" :rules="rules">
         <el-row :gutter="16">
           <el-col :span="12">
-            <el-form-item label="中介名称" prop="name">
-              <el-input v-model="form.name" placeholder="公司名或经纪人姓名" />
+            <el-form-item label="渠道类别" prop="channelCategory">
+              <el-radio-group v-model="form.channelCategory">
+                <el-radio-button v-for="c in CHANNEL_CATEGORY_OPTIONS" :key="c" :value="c">{{ c }}</el-radio-button>
+              </el-radio-group>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="中介类型" prop="agencyType">
-              <el-select v-model="form.agencyType" placeholder="请选择" style="width: 100%">
+            <el-form-item label="细分类型" prop="agencyType">
+              <el-select v-model="form.agencyType" placeholder="请选择" allow-create filterable style="width: 100%">
                 <el-option v-for="t in AGENCY_TYPE_OPTIONS" :key="t" :label="t" :value="t" />
               </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="人员/机构名称" prop="name">
+              <el-input v-model="form.name" placeholder="公司名或个人姓名" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -156,10 +192,20 @@
             <el-form-item label="微信号"><el-input v-model="form.wechat" /></el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="所在地区"><el-input v-model="form.region" placeholder="如：杭州余杭" /></el-form-item>
+            <el-form-item label="所在地区"><el-input v-model="form.region" placeholder="如：广州市白云区" /></el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="办公地址"><el-input v-model="form.address" /></el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="办公地址"><el-input v-model="form.address" /></el-form-item>
+            <el-form-item label="地图定位">
+              <AmapLocationPicker
+                v-model:lng="form.lng"
+                v-model:lat="form.lat"
+                v-model:address="form.address"
+                v-model:region="form.region"
+              />
+            </el-form-item>
           </el-col>
           <el-col :span="24">
             <el-form-item label="擅长业务/资源">
@@ -262,13 +308,23 @@ import { reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { channelApi } from '@/api/crm'
 import ChannelFollowDrawer from './ChannelFollowDrawer.vue'
-import { AGENCY_TYPE_OPTIONS, AGENCY_GRADE_OPTIONS, agencyGradeType } from './agencyOptions'
+import AmapLocationPicker from './AmapLocationPicker.vue'
+import {
+  CHANNEL_CATEGORY_OPTIONS, AGENCY_TYPE_OPTIONS, AGENCY_GRADE_OPTIONS,
+  agencyGradeType, channelCategoryType
+} from './agencyOptions'
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
-const emptyQuery = () => ({ name: '', contact: '', agencyType: '', grade: '', ownerName: '', status: null })
+const emptyQuery = () => ({ name: '', contact: '', agencyType: '', channelCategory: '', grade: '', ownerName: '', status: null })
 const query = reactive({ pageNo: 1, pageSize: 10, ...emptyQuery() })
+
+function pickCategory(cat) {
+  query.channelCategory = cat
+  query.pageNo = 1
+  load()
+}
 
 async function load() {
   loading.value = true
@@ -292,23 +348,25 @@ function reset() {
 const formRef = ref()
 const dialog = reactive({ visible: false, title: '' })
 const emptyForm = () => ({
-  id: null, version: null, name: '', agencyType: '中介公司', contact: '', phone: '', wechat: '',
-  region: '', address: '', resourceDesc: '', grade: '', ownerName: '', commissionRate: 0,
+  id: null, version: null, name: '', channelCategory: '中介', agencyType: '中介公司', contact: '', phone: '', wechat: '',
+  region: '', address: '', lng: null, lat: null, resourceDesc: '', grade: '', ownerName: '', commissionRate: 0,
   agreementSigned: 0, referralCount: 0, dealCount: 0, status: 1, remark: ''
 })
 const form = reactive(emptyForm())
 const rules = {
-  name: [{ required: true, message: '请输入中介名称', trigger: 'blur' }],
-  agencyType: [{ required: true, message: '请选择中介类型', trigger: 'change' }]
+  channelCategory: [{ required: true, message: '请选择渠道类别', trigger: 'change' }],
+  name: [{ required: true, message: '请输入人员/机构名称', trigger: 'blur' }],
+  agencyType: [{ required: true, message: '请选择细分类型', trigger: 'change' }]
 }
 
 function openDialog(row) {
   dialog.visible = true
-  dialog.title = row ? '编辑中介' : '新增中介'
+  dialog.title = row ? '编辑渠道人员' : '新增人员'
   Object.assign(form, emptyForm())
   if (row) {
     // 只取表单字段，编号与跟进统计由后端维护
     Object.keys(form).forEach((k) => { if (row[k] !== undefined && row[k] !== null) form[k] = row[k] })
+    if (!form.channelCategory) form.channelCategory = '中介'
   }
 }
 async function submit() {
@@ -334,7 +392,7 @@ function openFollow(row) {
   followVisible.value = true
 }
 
-const stats = reactive({ total: 0, active: 0, gradeA: 0, monthNew: 0, referral: 0, deal: 0 })
+const stats = reactive({ total: 0, active: 0, gradeA: 0, monthNew: 0, agencyCount: 0, peerCount: 0, partnerCount: 0, referral: 0, deal: 0 })
 async function loadStats() {
   Object.assign(stats, await channelApi.stats())
 }
@@ -380,6 +438,7 @@ onMounted(() => { load(); loadStats() })
 </script>
 
 <style scoped>
+.cat-bar { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .stat-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .stat-card { flex: 1; min-width: 150px; }
 .stat-label { font-size: 13px; color: #909399; }

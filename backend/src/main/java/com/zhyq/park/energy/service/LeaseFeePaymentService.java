@@ -103,15 +103,25 @@ public class LeaseFeePaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile upload(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, BIZ_TYPE);
+        return uploadForType(file, noticeId, BIZ_TYPE, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public SysFile upload(MultipartFile file, Long noticeId, String displayName) {
+        return uploadForType(file, noticeId, BIZ_TYPE, displayName);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile uploadInvoice(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE);
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, null);
     }
 
-    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType) {
+    @Transactional(rollbackFor = Exception.class)
+    public SysFile uploadInvoice(MultipartFile file, Long noticeId, String displayName) {
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, displayName);
+    }
+
+    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType, String displayName) {
         LeaseFeeNotice current = lockNotice(noticeId);
         FileStorageService.StoredResult stored = storage.store(file);
         boolean sync = TransactionSynchronizationManager.isSynchronizationActive();
@@ -126,7 +136,7 @@ public class LeaseFeePaymentService {
         result.setBizType(bizType);
         result.setBizId(current.getId());
         result.setTenantId(current.getTenantId());
-        result.setOriginalName(stored.originalName());
+        result.setOriginalName((displayName != null && !displayName.isBlank()) ? displayName : stored.originalName());
         result.setStorePath(stored.storePath());
         result.setUrl(stored.url());
         result.setFileSize(stored.size());

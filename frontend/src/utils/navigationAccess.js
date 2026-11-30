@@ -46,6 +46,11 @@ export function allowedNavigationPaths(menus) {
   if (paths.has('/crm/marketing/promoter')) paths.add('/crm/marketing/v3-direct-kpi')
   if (paths.has('/crm/marketing/customer')) paths.add('/crm/marketing/public-sea')
   if (paths.has('/crm/marketing/warehouse')) paths.add('/crm/marketing/quote-rates')
+  // 招商板块新增独立客户管理与招商地图，自动继承既有渠道管理或线索管理授权（严禁与全民营销交叉）
+  if (paths.has('/crm/channel') || paths.has('/crm/lead')) {
+    paths.add('/crm/inv-customer')
+    paths.add('/crm/map')
+  }
   return paths
 }
 

@@ -79,5 +79,15 @@ export const noticeAiApi = {
     request.post('/energy/notice-ai/manual-bind', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 120000
+    }),
+  verifyDepositUpload: (formData) =>
+    request.post('/energy/notice-ai/deposit/verify-upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
+    }),
+  manualBindDeposit: (formData) =>
+    request.post('/energy/notice-ai/deposit/manual-bind', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
     })
 }

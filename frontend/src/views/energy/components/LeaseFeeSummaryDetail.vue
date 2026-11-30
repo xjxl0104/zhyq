@@ -12,7 +12,6 @@
       <el-button type="warning" size="small" :loading="generating" @click="generate">立即重新生成</el-button>
     </el-alert>
 
-    <FeeBillFiles v-if="period" :period-id="period.id" :kinds="[BILL_KINDS.rent, BILL_KINDS.property]" />
     <NoticeBatchAiUpload v-if="period" :period-id="period.id" :notices="notices" mode="lease" @matched="load" />
 
     <!-- 收取单位分开提示卡片 -->

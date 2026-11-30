@@ -6,13 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.FeePeriod;
+import com.zhyq.park.energy.entity.LeaseContract;
 import com.zhyq.park.energy.entity.LeaseFeeNotice;
 import com.zhyq.park.energy.entity.LeaseFeePeriod;
 import com.zhyq.park.energy.mapper.FeeNoticeMapper;
 import com.zhyq.park.energy.mapper.FeePeriodMapper;
+import com.zhyq.park.energy.mapper.LeaseContractMapper;
 import com.zhyq.park.energy.mapper.LeaseFeeNoticeMapper;
 import com.zhyq.park.energy.mapper.LeaseFeePeriodMapper;
 import com.zhyq.park.file.entity.SysFile;
+import com.zhyq.park.file.mapper.SysFileMapper;
+import com.zhyq.park.file.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -74,6 +78,14 @@ public class NoticeDocumentAiService {
     private final FeeNoticePaymentService feeNoticePayments;
     private final LeaseFeePaymentService leaseFeePayments;
     private final ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LeaseContractMapper leaseContractMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LeaseFeeService leaseFeeService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SysFileMapper sysFileMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FileStorageService fileStorageService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RapidOcrEngine rapidOcr;
 
@@ -238,26 +250,33 @@ public class NoticeDocumentAiService {
         String noticeNo;
         String tenantName;
         String category;
+        String periodText;
+        BigDecimal fallbackAmount;
         if (MODE_LEASE.equals(normMode)) {
             LeaseFeeNotice n = leaseNoticeMapper.selectById(noticeId);
             if (n == null) throw new BizException(404, "目标租金/物业费通知单不存在，请刷新后重试");
             noticeNo = n.getNoticeNo();
             tenantName = n.getTenantName();
             category = "RENT".equalsIgnoreCase(n.getFeeCategory()) ? "租金" : "物业管理费";
+            periodText = n.getPeriod();
+            fallbackAmount = scale2(n.getTotalDue());
         } else {
             FeeNotice n = feeNoticeMapper.selectById(noticeId);
             if (n == null) throw new BizException(404, "目标水电/垃圾费通知单不存在，请刷新后重试");
             noticeNo = n.getNoticeNo();
             tenantName = n.getTenantName();
             category = "水电/垃圾费";
+            periodText = n.getPeriod();
+            fallbackAmount = scale2(n.getTotalDue());
         }
 
         SysFile saved;
         if (DOC_RECEIPT.equals(normDoc)) {
-            saved = MODE_LEASE.equals(normMode)
-                    ? leaseFeePayments.upload(file, noticeId)
-                    : feeNoticePayments.upload(file, noticeId);
             BigDecimal rec = (receivedAmount != null && receivedAmount.signum() >= 0) ? scale2(receivedAmount) : null;
+            String stdName = buildStandardFileName(periodText, tenantName, category, "回执", rec != null ? rec : fallbackAmount, fileName);
+            saved = MODE_LEASE.equals(normMode)
+                    ? leaseFeePayments.upload(file, noticeId, stdName)
+                    : feeNoticePayments.upload(file, noticeId, stdName);
             if (MODE_LEASE.equals(normMode)) {
                 if (rec != null) leaseFeePayments.updateStatusAndReceived(noticeId, 1, rec);
                 else leaseFeePayments.updateStatus(noticeId, 1);
@@ -266,31 +285,246 @@ public class NoticeDocumentAiService {
                 else feeNoticePayments.updateStatus(noticeId, 1);
             }
             return new VerifyResult(
-                    "MANUAL_BOUND", fileName, DOC_RECEIPT,
+                    "MANUAL_BOUND", stdName, DOC_RECEIPT,
                     noticeId, noticeNo, tenantName, category,
                     saved != null ? saved.getId() : null,
                     rec != null
-                            ? "已人工核对并手动绑定回执，记录实收 ¥" + rec + "，缴费状态已更新为「已缴费」"
-                            : "已人工核对并手动绑定回执，缴费状态已更新为「已缴费」",
+                            ? "已人工核对并手动绑定回执（已自动命名），记录实收 ¥" + rec + "，缴费状态已更新为「已缴费」"
+                            : "已人工核对并手动绑定回执（已自动命名），缴费状态已更新为「已缴费」",
                     null, List.of()
             );
         } else {
+            String stdName = buildStandardFileName(periodText, tenantName, category, "发票", fallbackAmount, fileName);
             saved = MODE_LEASE.equals(normMode)
-                    ? leaseFeePayments.uploadInvoice(file, noticeId)
-                    : feeNoticePayments.uploadInvoice(file, noticeId);
+                    ? leaseFeePayments.uploadInvoice(file, noticeId, stdName)
+                    : feeNoticePayments.uploadInvoice(file, noticeId, stdName);
             if (MODE_LEASE.equals(normMode)) {
                 leaseFeePayments.updateInvoiceStatus(noticeId, 1);
             } else {
                 feeNoticePayments.updateInvoiceStatus(noticeId, 1);
             }
             return new VerifyResult(
-                    "MANUAL_BOUND", fileName, DOC_INVOICE,
+                    "MANUAL_BOUND", stdName, DOC_INVOICE,
                     noticeId, noticeNo, tenantName, category,
                     saved != null ? saved.getId() : null,
-                    "已人工核对并手动绑定发票，开票状态已更新为「已开票」",
+                    "已人工核对并手动绑定发票（已自动命名），开票状态已更新为「已开票」",
                     null, List.of()
             );
         }
+    }
+
+    /** 保证金回执/收据一键拖拽上传 + OCR + DeepSeek 自动识别核准（RENT=租金保证金 / PROPERTY=物业保证金） */
+    @Transactional(rollbackFor = Exception.class)
+    public VerifyResult verifyAndUploadDeposit(MultipartFile file, String category, String ocrText) {
+        if (file == null || file.isEmpty()) throw new BizException("请上传有效的文件");
+        if (leaseContractMapper == null || leaseFeeService == null || sysFileMapper == null || fileStorageService == null) {
+            throw new BizException("保证金识别服务未就绪");
+        }
+        boolean isRent = !"PROPERTY".equalsIgnoreCase(category);
+        String catLabel = isRent ? "租金保证金" : "物业保证金";
+        String fileName = file.getOriginalFilename() == null ? "未命名文件" : file.getOriginalFilename();
+
+        LeaseFeeService.DepositNoticeConfig cfg = leaseFeeService.getDepositConfig();
+        String expectedPayee = isRent ? cfg.rentPayeeName() : cfg.propertyPayeeName();
+        String expectedAcc = isRent ? cfg.rentPaymentAccount() : cfg.propertyPaymentAccount();
+        Set<String> expectedAccDigits = extractAccountNumbers(expectedAcc);
+
+        // 按租户合并有效合同（与保证金汇总通知单口径一致）
+        List<LeaseContract> contracts = leaseContractMapper.selectList(new LambdaQueryWrapper<LeaseContract>()
+                .eq(LeaseContract::getStatus, 1)
+                .orderByAsc(LeaseContract::getSeqNo).orderByAsc(LeaseContract::getId));
+        Map<String, List<LeaseContract>> byTenant = new LinkedHashMap<>();
+        for (LeaseContract c : contracts) {
+            if (!StringUtils.hasText(c.getTenantName())) continue;
+            byTenant.computeIfAbsent(c.getTenantName().trim(), k -> new ArrayList<>()).add(c);
+        }
+        List<NoticeCandidate> candidates = new ArrayList<>();
+        Map<Long, List<LeaseContract>> groupByPrimaryId = new LinkedHashMap<>();
+        int seq = 0;
+        for (Map.Entry<String, List<LeaseContract>> e : byTenant.entrySet()) {
+            BigDecimal sumDue = BigDecimal.ZERO;
+            for (LeaseContract c : e.getValue()) {
+                BigDecimal d = isRent ? c.getRentDeposit() : c.getPropertyDeposit();
+                if (d != null && d.signum() > 0) sumDue = sumDue.add(d);
+            }
+            if (sumDue.signum() <= 0) continue;
+            seq++;
+            LeaseContract primary = e.getValue().get(0);
+            String noticeNo = (StringUtils.hasText(cfg.noticePrefix()) ? cfg.noticePrefix() : "DIPARK")
+                    + "-" + (isRent ? "ZJBZJ" : "WYBZJ") + "-" + String.format("%02d", seq);
+            candidates.add(new NoticeCandidate(
+                    primary.getId(), noticeNo, e.getKey(), catLabel, "保证金",
+                    expectedPayee, expectedAcc, expectedAccDigits, scale2(sumDue), null
+            ));
+            groupByPrimaryId.put(primary.getId(), e.getValue());
+        }
+        if (candidates.isEmpty()) {
+            return manualReview(fileName, DOC_RECEIPT, null, "当前暂无待收" + catLabel + "记录", List.of());
+        }
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (Exception ex) {
+            throw new BizException("读取上传文件失败");
+        }
+        MultipartFile reusable = new InMemoryMultipartFile(file.getName(), fileName, file.getContentType(), bytes);
+        ExtractionBundle bundle = extractFieldsWithRaw(bytes, fileName, DOC_RECEIPT, ocrText);
+        ExtractedFields initial = recoverReceiptFromCandidates(bundle.rawText(), candidates, bundle.fields());
+        VerifyResult first = matchAndApplyDeposit(reusable, fileName, isRent, catLabel, candidates, groupByPrimaryId, initial);
+        if ("MANUAL_REVIEW".equals(first.status()) && shouldRetryWithDeepSeek(bundle)) {
+            ExtractedFields ds = callDeepSeekExtract(bundle.rawText(), DOC_RECEIPT);
+            if (ds != null) {
+                ExtractedFields refined = recoverReceiptFromCandidates(
+                        bundle.rawText(), candidates, mergeExtracted(initial, ds));
+                VerifyResult second = matchAndApplyDeposit(reusable, fileName, isRent, catLabel, candidates, groupByPrimaryId, refined);
+                if (!"MANUAL_REVIEW".equals(second.status()) || countPassed(second) > countPassed(first)) {
+                    return second;
+                }
+            }
+        }
+        return first;
+    }
+
+    private VerifyResult matchAndApplyDeposit(MultipartFile file, String fileName, boolean isRent, String catLabel,
+                                              List<NoticeCandidate> candidates,
+                                              Map<Long, List<LeaseContract>> groupByPrimaryId,
+                                              ExtractedFields ex) {
+        if (ex == null || (!StringUtils.hasText(ex.payerName()) && !StringUtils.hasText(ex.payeeName())
+                && !StringUtils.hasText(ex.payeeAccount()) && ex.amount() == null)) {
+            String diag = (ex != null && StringUtils.hasText(ex.diagnostic())) ? "（诊断：" + ex.diagnostic() + "）" : "";
+            return manualReview(fileName, DOC_RECEIPT, ex,
+                    "无法从该文件提取清晰保证金收据文字，请在下方手动绑定对应租户" + diag, List.of());
+        }
+        List<NoticeCandidate> fullMatches = new ArrayList<>();
+        NoticeCandidate best = null;
+        List<CheckItem> bestChecks = List.of();
+        int bestScore = -1;
+        for (NoticeCandidate c : candidates) {
+            List<CheckItem> checks = evaluateReceipt(c, ex);
+            int passed = (int) checks.stream().filter(CheckItem::passed).count();
+            if (passed == checks.size()) fullMatches.add(c);
+            int score = passed + (nameMatches(c.tenantName(), ex.payerName()) ? 2 : 0);
+            if (score > bestScore) { bestScore = score; best = c; bestChecks = checks; }
+        }
+        if (fullMatches.size() == 1) {
+            NoticeCandidate hit = fullMatches.get(0);
+            BigDecimal recAmt = scale2(ex.amount());
+            String stdName = buildStandardFileName("保证金", hit.tenantName(), catLabel, "回执", recAmt, fileName);
+            SysFile saved = saveDepositReceiptFile(file, isRent, hit.id(), stdName);
+            applyDepositPaymentToGroup(groupByPrimaryId.getOrDefault(hit.id(), List.of()), isRent, recAmt);
+            return new VerifyResult(
+                    "AUTO_APPROVED", stdName, DOC_RECEIPT,
+                    hit.id(), hit.noticeNo(), hit.tenantName(), catLabel,
+                    saved != null ? saved.getId() : null,
+                    "AI 核对全部一致，已自动归档" + catLabel + "回执（已自动命名）、记录实缴 ¥" + recAmt + " 并标记为「已缴纳」",
+                    ex, evaluateReceipt(hit, ex)
+            );
+        }
+        if (fullMatches.size() > 1) {
+            return manualReview(fileName, DOC_RECEIPT, ex,
+                    "命中多份相同金额的保证金通知单，请人工核对后手动绑定", evaluateReceipt(fullMatches.get(0), ex));
+        }
+        return manualReview(fileName, DOC_RECEIPT, ex,
+                buildMismatchSummary(best, bestChecks, catLabel + "回执与台账不完全一致，请人工核对"), bestChecks);
+    }
+
+    /** 人工核对后手动绑定保证金回执至指定合同，同步更新该租户对应保证金已缴金额与状态 */
+    @Transactional(rollbackFor = Exception.class)
+    public VerifyResult manualBindDeposit(MultipartFile file, String category, Long contractId, BigDecimal receivedAmount) {
+        if (file == null || file.isEmpty()) throw new BizException("请上传有效的文件");
+        if (contractId == null || contractId <= 0) throw new BizException("请选择要绑定的租户合同");
+        boolean isRent = !"PROPERTY".equalsIgnoreCase(category);
+        String catLabel = isRent ? "租金保证金" : "物业保证金";
+        LeaseContract target = leaseContractMapper.selectById(contractId);
+        if (target == null) throw new BizException(404, "目标合同不存在");
+
+        List<LeaseContract> group = leaseContractMapper.selectList(new LambdaQueryWrapper<LeaseContract>()
+                .eq(LeaseContract::getStatus, 1)
+                .eq(LeaseContract::getTenantName, target.getTenantName())
+                .orderByAsc(LeaseContract::getSeqNo).orderByAsc(LeaseContract::getId));
+        if (group.isEmpty()) group = List.of(target);
+        BigDecimal totalDue = group.stream()
+                .map(c -> isRent ? c.getRentDeposit() : c.getPropertyDeposit())
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal rec = (receivedAmount != null && receivedAmount.signum() >= 0) ? scale2(receivedAmount) : scale2(totalDue);
+        String fileName = file.getOriginalFilename() == null ? "未命名文件" : file.getOriginalFilename();
+        String stdName = buildStandardFileName("保证金", target.getTenantName(), catLabel, "回执", rec, fileName);
+        SysFile saved = saveDepositReceiptFile(file, isRent, group.get(0).getId(), stdName);
+        applyDepositPaymentToGroup(group, isRent, rec);
+        return new VerifyResult(
+                "MANUAL_BOUND", stdName, DOC_RECEIPT,
+                group.get(0).getId(), target.getAgreementNo() != null ? target.getAgreementNo() : ("HT-" + target.getId()),
+                target.getTenantName(), catLabel,
+                saved != null ? saved.getId() : null,
+                "已人工核对并手动绑定" + catLabel + "回执（已自动命名），已更新实缴 ¥" + rec,
+                null, List.of()
+        );
+    }
+
+    private SysFile saveDepositReceiptFile(MultipartFile file, boolean isRent, Long contractId, String displayName) {
+        FileStorageService.StoredResult stored = fileStorageService.store(file);
+        SysFile sf = new SysFile();
+        sf.setBizType(isRent ? "lease_deposit_rent_receipt" : "lease_deposit_property_receipt");
+        sf.setBizId(contractId);
+        sf.setOriginalName((displayName != null && !displayName.isBlank()) ? displayName : stored.originalName());
+        sf.setStorePath(stored.storePath());
+        sf.setUrl(stored.url());
+        sf.setFileSize(stored.size());
+        sf.setContentType(stored.contentType());
+        sf.setExt(stored.ext());
+        sysFileMapper.insert(sf);
+        return sf;
+    }
+
+    private void applyDepositPaymentToGroup(List<LeaseContract> group, boolean isRent, BigDecimal totalReceived) {
+        if (group == null || group.isEmpty()) return;
+        BigDecimal remain = totalReceived == null ? BigDecimal.ZERO : totalReceived;
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (int i = 0; i < group.size(); i++) {
+            LeaseContract c = group.get(i);
+            BigDecimal due = isRent ? c.getRentDeposit() : c.getPropertyDeposit();
+            if (due == null || due.signum() <= 0) continue;
+            BigDecimal alloc = (i == group.size() - 1) ? remain : remain.min(due);
+            if (alloc.signum() < 0) alloc = BigDecimal.ZERO;
+            remain = remain.subtract(alloc);
+            int st = alloc.compareTo(due) >= 0 ? 2 : (alloc.signum() > 0 ? 1 : 0);
+            LeaseFeeService.DepositUpdate upd = isRent
+                    ? new LeaseFeeService.DepositUpdate(null, null, null, st, alloc, today, c.getPropertyDepositStatus(), c.getPropertyDepositPaid(), c.getPropertyDepositPaidDate(), c.getDepositRemark())
+                    : new LeaseFeeService.DepositUpdate(null, null, null, c.getRentDepositStatus(), c.getRentDepositPaid(), c.getRentDepositPaidDate(), st, alloc, today, c.getDepositRemark());
+            leaseFeeService.updateDeposit(c.getId(), upd);
+        }
+    }
+
+    /** 统一生成规范归档文件名，例如：2026年11月_广东分享智联供应链管理有限公司_租金回执_56400.00元.jpg */
+    static String buildStandardFileName(String period, String tenantName, String categoryLabel,
+                                        String docLabel, BigDecimal amount, String originalName) {
+        String ext = FileStorageService.extOf(originalName);
+        String suffix = StringUtils.hasText(ext) ? ("." + ext) : "";
+        String pLabel = formatPeriodLabel(period);
+        String tenant = sanitizeFilePart(StringUtils.hasText(tenantName) ? tenantName : "未命名单位");
+        String cat = sanitizeFilePart(StringUtils.hasText(categoryLabel) ? categoryLabel : "缴费");
+        String kind = sanitizeFilePart(StringUtils.hasText(docLabel) ? docLabel : "回执");
+        String amtPart = amount != null ? ("_" + scale2(amount).toPlainString() + "元") : "";
+        String prefix = StringUtils.hasText(pLabel) ? (pLabel + "_") : "";
+        String base = prefix + tenant + "_" + cat + kind + amtPart;
+        if (base.length() > 140) base = base.substring(0, 140);
+        return base + suffix;
+    }
+
+    private static String formatPeriodLabel(String period) {
+        if (!StringUtils.hasText(period)) return "";
+        String s = period.trim();
+        if (s.matches("\\d{4}-\\d{2}")) {
+            return s.substring(0, 4) + "年" + Integer.parseInt(s.substring(5, 7)) + "月";
+        }
+        return sanitizeFilePart(s);
+    }
+
+    private static String sanitizeFilePart(String s) {
+        if (!StringUtils.hasText(s)) return "";
+        return s.trim().replaceAll("[\\\\/:*?\"<>|\\s]+", "");
     }
 
     private List<NoticeCandidate> loadCandidates(String mode, Long periodId) {
@@ -368,19 +602,20 @@ public class NoticeDocumentAiService {
         if (fullMatches.size() == 1) {
             NoticeCandidate hit = fullMatches.get(0);
             BigDecimal recAmt = scale2(ex.amount());
+            String stdName = buildStandardFileName(hit.period(), hit.tenantName(), hit.category(), "回执", recAmt, fileName);
             SysFile saved = MODE_LEASE.equals(mode)
-                    ? leaseFeePayments.upload(file, hit.id())
-                    : feeNoticePayments.upload(file, hit.id());
+                    ? leaseFeePayments.upload(file, hit.id(), stdName)
+                    : feeNoticePayments.upload(file, hit.id(), stdName);
             if (MODE_LEASE.equals(mode)) {
                 leaseFeePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
             } else {
                 feeNoticePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
             }
             return new VerifyResult(
-                    "AUTO_APPROVED", fileName, DOC_RECEIPT,
+                    "AUTO_APPROVED", stdName, DOC_RECEIPT,
                     hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
                     saved != null ? saved.getId() : null,
-                    "AI 核对全部一致，已自动上传回执、记录实收 ¥" + recAmt + " 并标记为「已缴费」",
+                    "AI 核对全部一致，已自动上传回执（" + stdName + "）、记录实收 ¥" + recAmt + " 并标记为「已缴费」",
                     ex, evaluateReceipt(hit, ex)
             );
         }
@@ -427,19 +662,21 @@ public class NoticeDocumentAiService {
 
         if (fullMatches.size() == 1) {
             NoticeCandidate hit = fullMatches.get(0);
+            BigDecimal invAmt = scale2(ex.taxInclusiveAmount());
+            String stdName = buildStandardFileName(hit.period(), hit.tenantName(), hit.category(), "发票", invAmt != null ? invAmt : hit.totalDue(), fileName);
             SysFile saved = MODE_LEASE.equals(mode)
-                    ? leaseFeePayments.uploadInvoice(file, hit.id())
-                    : feeNoticePayments.uploadInvoice(file, hit.id());
+                    ? leaseFeePayments.uploadInvoice(file, hit.id(), stdName)
+                    : feeNoticePayments.uploadInvoice(file, hit.id(), stdName);
             if (MODE_LEASE.equals(mode)) {
                 leaseFeePayments.updateInvoiceStatus(hit.id(), 1);
             } else {
                 feeNoticePayments.updateInvoiceStatus(hit.id(), 1);
             }
             return new VerifyResult(
-                    "AUTO_APPROVED", fileName, DOC_INVOICE,
+                    "AUTO_APPROVED", stdName, DOC_INVOICE,
                     hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
                     saved != null ? saved.getId() : null,
-                    "AI 核对全部一致，已自动上传发票并标记为「已开票」",
+                    "AI 核对全部一致，已自动上传发票（" + stdName + "）并标记为「已开票」",
                     ex, evaluateInvoice(hit, ex)
             );
         }

@@ -1,5 +1,8 @@
 <template>
   <div class="deposit-summary">
+    <!-- 保证金回执/收据一键拖拽 OCR + DeepSeek 自动识别上传 -->
+    <DepositBatchAiUpload :contracts="contracts" @matched="emit('calibrated')" />
+
     <!-- 收取单位分开提示卡片（昌记 / 数智云仓） -->
     <div v-if="config" class="payee-bar">
       <div class="payee-card rent">
@@ -314,6 +317,7 @@ import { depositNoticeHtml, printDepositNotices } from '../depositNoticePrint'
 import { downloadNoticesAsSeparatePdfsZip } from '../noticePdfBatchDownload'
 import FeeFilterBar from './FeeFilterBar.vue'
 import NoticeSealDesigner from './NoticeSealDesigner.vue'
+import DepositBatchAiUpload from './DepositBatchAiUpload.vue'
 
 const props = defineProps({
   contracts: { type: Array, default: () => [] },

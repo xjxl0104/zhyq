@@ -40,4 +40,23 @@ public class NoticeDocumentAiController {
             @RequestParam(value = "receivedAmount", required = false) BigDecimal receivedAmount) {
         return Result.ok(aiService.manualBind(file, mode, docType, noticeId, receivedAmount));
     }
+
+    @Operation(summary = "上传保证金回执/收据并由AI自动识别核准（RENT=租金保证金 / PROPERTY=物业保证金）")
+    @PostMapping(value = "/deposit/verify-upload", consumes = "multipart/form-data")
+    public Result<VerifyResult> verifyDepositUpload(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("category") String category,
+            @RequestParam(value = "ocrText", required = false) String ocrText) {
+        return Result.ok(aiService.verifyAndUploadDeposit(file, category, ocrText));
+    }
+
+    @Operation(summary = "人工核对后手动绑定保证金回执到指定租户合同")
+    @PostMapping(value = "/deposit/manual-bind", consumes = "multipart/form-data")
+    public Result<VerifyResult> manualBindDeposit(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("category") String category,
+            @RequestParam("contractId") Long contractId,
+            @RequestParam(value = "receivedAmount", required = false) BigDecimal receivedAmount) {
+        return Result.ok(aiService.manualBindDeposit(file, category, contractId, receivedAmount));
+    }
 }

@@ -34,13 +34,14 @@ public class ChannelController {
     private final ChannelFollowService channelFollowService;
     private final ChannelImportService channelImportService;
 
-    @Operation(summary = "分页查询中介")
+    @Operation(summary = "分页查询渠道人员")
     @GetMapping("/page")
     public Result<PageResult<Channel>> page(@RequestParam(defaultValue = "1") int pageNo,
                                             @RequestParam(defaultValue = "10") int pageSize,
                                             @RequestParam(required = false) String name,
                                             @RequestParam(required = false) String contact,
                                             @RequestParam(required = false) String agencyType,
+                                            @RequestParam(required = false) String channelCategory,
                                             @RequestParam(required = false) String grade,
                                             @RequestParam(required = false) String ownerName,
                                             @RequestParam(required = false) Integer status) {
@@ -48,6 +49,7 @@ public class ChannelController {
         qw.like(StringUtils.hasText(name), Channel::getName, name)
           .like(StringUtils.hasText(contact), Channel::getContact, contact)
           .eq(StringUtils.hasText(agencyType), Channel::getAgencyType, agencyType)
+          .eq(StringUtils.hasText(channelCategory), Channel::getChannelCategory, channelCategory)
           .eq(StringUtils.hasText(grade), Channel::getGrade, grade)
           .like(StringUtils.hasText(ownerName), Channel::getOwnerName, ownerName)
           .eq(status != null, Channel::getStatus, status)
@@ -56,7 +58,7 @@ public class ChannelController {
         return Result.ok(PageResult.of(p.getTotal(), p.getRecords()));
     }
 
-    @Operation(summary = "中介统计卡片")
+    @Operation(summary = "渠道统计卡片")
     @GetMapping("/stats")
     public Result<Map<String, Object>> stats() {
         Map<String, Object> m = new HashMap<>();
@@ -65,6 +67,9 @@ public class ChannelController {
         m.put("gradeA", channelMapper.selectCount(new LambdaQueryWrapper<Channel>().likeRight(Channel::getGrade, "A")));
         m.put("monthNew", channelMapper.selectCount(new LambdaQueryWrapper<Channel>()
                 .ge(Channel::getCreateTime, LocalDate.now().withDayOfMonth(1).atStartOfDay())));
+        m.put("agencyCount", channelMapper.selectCount(new LambdaQueryWrapper<Channel>().eq(Channel::getChannelCategory, "中介")));
+        m.put("peerCount", channelMapper.selectCount(new LambdaQueryWrapper<Channel>().eq(Channel::getChannelCategory, "同行")));
+        m.put("partnerCount", channelMapper.selectCount(new LambdaQueryWrapper<Channel>().eq(Channel::getChannelCategory, "伙伴")));
         List<Channel> counts = channelMapper.selectList(new LambdaQueryWrapper<Channel>()
                 .select(Channel::getReferralCount, Channel::getDealCount));
         m.put("referral", counts.stream().mapToInt(c -> c.getReferralCount() == null ? 0 : c.getReferralCount()).sum());

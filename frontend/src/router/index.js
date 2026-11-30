@@ -30,13 +30,16 @@ const routes = [
       { path: 'building/room', meta: { title: '租控管理' }, component: () => import('@/views/building/RoomControl.vue') },
       { path: 'building/room/detail/:id', meta: { title: '房源详情' }, component: () => import('@/views/building/RoomDetail.vue') },
 
-      // 招商
+      // 招商（严格独立于全民营销）
+      { path: 'crm/channel', meta: { title: '渠道管理' }, component: () => import('@/views/crm/Channel.vue') },
+      { path: 'crm/inv-customer', meta: { title: '客户管理' }, component: () => import('@/views/crm/InvCustomer.vue') },
       { path: 'crm/lead', meta: { title: '线索管理' }, component: () => import('@/views/crm/Lead.vue') },
-      { path: 'crm/customer', meta: { title: '意向客户' }, component: () => import('@/views/crm/Customer.vue') },
-      { path: 'crm/plan', meta: { title: '销售计划' }, component: () => import('@/views/crm/Plan.vue') },
-      { path: 'crm/commission', meta: { title: '渠道中介返佣' }, component: () => import('@/views/crm/Commission.vue') },
+      { path: 'crm/map', meta: { title: '招商地图' }, component: () => import('@/views/crm/InvestmentMap.vue') },
       { path: 'crm/analysis', meta: { title: '招商分析' }, component: () => import('@/views/crm/Analysis.vue') },
-      { path: 'crm/channel', meta: { title: '中介管理' }, component: () => import('@/views/crm/Channel.vue') },
+      // 已下线旧路由平滑重定向，避免旧书签白屏
+      { path: 'crm/customer', redirect: '/crm/inv-customer' },
+      { path: 'crm/plan', redirect: '/crm/lead' },
+      { path: 'crm/commission', redirect: '/crm/channel' },
 
       // 招商 › 全民营销(全国云仓供应链与双轨招商绩效)
       { path: 'crm/marketing/dashboard', meta: { title: '营销看板' }, component: () => import('@/views/crm/marketing/Dashboard.vue') },

@@ -21,14 +21,20 @@ public class Channel extends BaseEntity {
     private String agencyNo;
     /** 中介名称 */
     private String name;
-    /** 中介类型:中介公司/个人经纪人/物流·电商服务商/商会·协会/其他 */
+    /** 中介/渠道细分类型 */
     private String agencyType;
+    /** 渠道大类：中介 / 同行 / 伙伴 */
+    private String channelCategory;
     private String contact;
     private String phone;
     private String wechat;
     /** 所在地区/覆盖区域 */
     private String region;
     private String address;
+    /** 地图经度(高德GCJ-02) */
+    private BigDecimal lng;
+    /** 地图纬度(高德GCJ-02) */
+    private BigDecimal lat;
     /** 擅长业务/客户资源方向 */
     private String resourceDesc;
     /** 合作等级:A-核心合作/B-一般合作/C-潜在合作 */

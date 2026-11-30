@@ -267,7 +267,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { leaseFeeApi } from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
-import { money } from './feePeriod'
+import { money, renameUploadFile } from './feePeriod'
 import DepositPaymentSummary from './components/DepositPaymentSummary.vue'
 import FilePreviewDialog from './components/FilePreviewDialog.vue'
 
@@ -426,8 +426,17 @@ async function uploadReceipt(kind, { file }) {
   const bizType = kind === 'rent' ? BIZ_RENT : BIZ_PROP
   uploading[kind]++
   try {
+    const uploadFile = renameUploadFile(file, {
+      period: '保证金',
+      tenantName: dialog.row?.tenantName || '',
+      categoryLabel: kind === 'rent' ? '租金保证金' : '物业保证金',
+      docLabel: '回执',
+      amount: kind === 'rent'
+        ? (form.rentDepositPaid || form.rentDeposit)
+        : (form.propertyDepositPaid || form.propertyDeposit)
+    })
     const fd = new FormData()
-    fd.append('file', file)
+    fd.append('file', uploadFile)
     fd.append('bizType', bizType)
     fd.append('bizId', id)
     const saved = await fileApi.upload(fd, { timeout: 10 * 60 * 1000 })

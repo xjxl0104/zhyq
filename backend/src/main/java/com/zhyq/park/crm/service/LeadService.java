@@ -22,13 +22,28 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class LeadService {
 
-    /** 状态:登记表 6 态 */
-    public static final int ST_PENDING = 1;   // 待跟进
-    public static final int ST_FOLLOWING = 2; // 跟进中
-    public static final int ST_VISITED = 3;   // 已约看仓/已对接
-    public static final int ST_QUOTED = 4;    // 已报价/洽谈中
-    public static final int ST_SIGNED = 5;    // 已签约/已成交
-    public static final int ST_LOST = 6;      // 已流失/暂缓
+    /** 状态:商机全阶段 */
+    public static final int ST_PENDING = 1;   // 电话咨询/待跟进 (15%)
+    public static final int ST_FOLLOWING = 2; // 跟进中/需求确认 (30%)
+    public static final int ST_VISITED = 3;   // 已约看仓/已对接 (50%)
+    public static final int ST_QUOTED = 4;    // 已报价/洽谈中 (70%)
+    public static final int ST_SIGNED = 5;    // 已签约/已成交 (90%)
+    public static final int ST_LOST = 6;      // 已流失/暂缓 (0%)
+    public static final int ST_MOVED_IN = 7;  // 已入驻/已发货 (100%)
+
+    public static int defaultStagePercent(Integer status) {
+        if (status == null) return 15;
+        return switch (status) {
+            case ST_PENDING -> 15;
+            case ST_FOLLOWING -> 30;
+            case ST_VISITED -> 50;
+            case ST_QUOTED -> 70;
+            case ST_SIGNED -> 90;
+            case ST_MOVED_IN -> 100;
+            case ST_LOST -> 0;
+            default -> 15;
+        };
+    }
 
     private static final String NO_PREFIX = "KH-";
 
@@ -50,6 +65,15 @@ public class LeadService {
         if (lead.getStatus() == null) {
             lead.setStatus(ST_PENDING);
         }
+        if (lead.getLeadCategory() == null || lead.getLeadCategory().isBlank()) {
+            lead.setLeadCategory("LEASE");
+        }
+        if (lead.getStagePercent() == null) {
+            lead.setStagePercent(defaultStagePercent(lead.getStatus()));
+        }
+        if (lead.getVisited() == null) {
+            lead.setVisited(0);
+        }
         validate(lead);
         leadMapper.insert(lead);
         return lead.getId();
@@ -61,8 +85,11 @@ public class LeadService {
             throw new BizException("缺少线索ID");
         }
         validate(lead);
+        int pct = lead.getStagePercent() != null ? Math.max(0, Math.min(100, lead.getStagePercent()))
+                : defaultStagePercent(lead.getStatus());
         int updated = leadMapper.update(null, new LambdaUpdateWrapper<Lead>()
                 .eq(Lead::getId, lead.getId())
+                .set(Lead::getLeadCategory, lead.getLeadCategory() == null || lead.getLeadCategory().isBlank() ? "LEASE" : lead.getLeadCategory())
                 .set(Lead::getRegisterDate, lead.getRegisterDate())
                 .set(Lead::getSource, lead.getSource())
                 .set(Lead::getContact, lead.getContact())
@@ -77,12 +104,44 @@ public class LeadService {
                 .set(Lead::getBudgetPrice, lead.getBudgetPrice())
                 .set(Lead::getIntentPark, lead.getIntentPark())
                 .set(Lead::getRegion, lead.getRegion())
+                .set(Lead::getAddress, lead.getAddress())
+                .set(Lead::getLng, lead.getLng())
+                .set(Lead::getLat, lead.getLat())
                 .set(Lead::getGrade, lead.getGrade())
                 .set(Lead::getOwnerName, lead.getOwnerName())
                 .set(Lead::getStatus, lead.getStatus())
+                .set(Lead::getStagePercent, pct)
+                .set(Lead::getVisited, lead.getVisited() == null ? 0 : lead.getVisited())
+                .set(Lead::getChannelId, lead.getChannelId())
+                .set(Lead::getChannelName, lead.getChannelName())
+                .set(Lead::getInvCustomerId, lead.getInvCustomerId())
                 .set(Lead::getNextFollow, lead.getNextFollow())
-                .set(Lead::getRemark, lead.getRemark()));
+                .set(Lead::getRemark, lead.getRemark())
+                .set(Lead::getEcommerceJson, lead.getEcommerceJson()));
         if (updated == 0) {
+            throw new BizException("线索不存在或已删除");
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void updateStage(Long id, Integer status, Integer stagePercent, Integer visited) {
+        if (id == null) throw new BizException("缺少线索ID");
+        if (status != null && (status < ST_PENDING || status > ST_MOVED_IN)) {
+            throw new BizException("线索状态不合法");
+        }
+        LambdaUpdateWrapper<Lead> uw = new LambdaUpdateWrapper<Lead>().eq(Lead::getId, id);
+        if (status != null) {
+            uw.set(Lead::getStatus, status);
+            uw.set(Lead::getStagePercent, stagePercent != null
+                    ? Math.max(0, Math.min(100, stagePercent))
+                    : defaultStagePercent(status));
+        } else if (stagePercent != null) {
+            uw.set(Lead::getStagePercent, Math.max(0, Math.min(100, stagePercent)));
+        }
+        if (visited != null) {
+            uw.set(Lead::getVisited, visited == 1 ? 1 : 0);
+        }
+        if (leadMapper.update(null, uw) == 0) {
             throw new BizException("线索不存在或已删除");
         }
     }
@@ -109,7 +168,7 @@ public class LeadService {
             throw new BizException("客户姓名不能为空");
         }
         Integer st = lead.getStatus();
-        if (st != null && (st < ST_PENDING || st > ST_LOST)) {
+        if (st != null && (st < ST_PENDING || st > ST_MOVED_IN)) {
             throw new BizException("线索状态不合法");
         }
     }

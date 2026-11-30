@@ -258,4 +258,17 @@ class NoticeDocumentAiServiceTest {
         assertEquals(4, ok.size());
         assertTrue(ok.stream().allMatch(CheckItem::passed));
     }
+
+    @Test
+    void buildStandardFileNameFormatsMonthTenantCategoryDocAndAmount() {
+        assertEquals("2026年11月_广东分享智联供应链管理有限公司_租金回执_56400.00元.jpg",
+                NoticeDocumentAiService.buildStandardFileName("2026-11", "广东分享智联供应链管理有限公司", "租金", "回执",
+                        new BigDecimal("56400.00"), "IMG_9981.JPG"));
+        assertEquals("2026年10月_广州云帕供应链管理有限公司_水电垃圾费发票_34983.86元.pdf",
+                NoticeDocumentAiService.buildStandardFileName("2026-10", "广州云帕供应链管理有限公司", "水电/垃圾费", "发票",
+                        new BigDecimal("34983.86"), "fp-001.pdf"));
+        assertEquals("保证金_广州昌泰供应链科技有限公司_物业保证金回执_18800.00元.png",
+                NoticeDocumentAiService.buildStandardFileName("保证金", "广州昌泰供应链科技有限公司", "物业保证金", "回执",
+                        new BigDecimal("18800"), "wechat.png"));
+    }
 }

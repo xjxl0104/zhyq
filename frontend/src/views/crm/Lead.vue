@@ -1,5 +1,26 @@
 <template>
   <div class="page-container">
+    <!-- 顶部双业务线切换按钮：租仓线索 / 发货线索 -->
+    <div class="lead-cat-bar">
+      <div class="lead-cat-btns">
+        <el-button
+          :type="leadCategory === 'LEASE' ? 'primary' : 'default'"
+          size="large"
+          @click="switchLeadCategory('LEASE')"
+        >
+          租仓线索
+        </el-button>
+        <el-button
+          :type="leadCategory === 'SHIPPING' ? 'warning' : 'default'"
+          size="large"
+          @click="switchLeadCategory('SHIPPING')"
+        >
+          发货线索（云仓电商客户）
+        </el-button>
+      </div>
+      <span class="hint">每条商机均支持记录跟进、动态调整阶段与完成比例、高德地图定位（独立于全民营销）</span>
+    </div>
+
     <!-- 统计卡 -->
     <div class="stat-row">
       <el-card class="stat-card" shadow="never">
@@ -69,12 +90,12 @@
     <div class="table-card">
       <div class="toolbar">
         <span class="section-title">
-          客户信息登记表
-          <span class="hint">— 「最近跟进」「跟进次数」由跟进记录自动维护，不用手填</span>
+          {{ leadCategory === 'SHIPPING' ? '发货线索商机表（云仓/电商发货）' : '租仓线索商机表' }}
+          <span class="hint">— 支持行内动态调整商机阶段与进度；「最近跟进」「跟进次数」由跟进记录自动维护</span>
         </span>
         <div>
           <el-button @click="importVisible = true"><el-icon><Upload /></el-icon>导入登记表</el-button>
-          <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增线索</el-button>
+          <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>{{ leadCategory === 'SHIPPING' ? '新增发货线索' : '新增租仓线索' }}</el-button>
         </div>
       </div>
 
@@ -134,25 +155,65 @@
         <el-table-column prop="contact" label="客户姓名" width="100" fixed />
         <el-table-column prop="phone" label="联系电话" width="130" />
         <el-table-column prop="company" label="公司/店铺" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="source" label="客户来源" width="120" />
-        <el-table-column prop="customerType" label="客户类型" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="coopMode" label="意向合作方式" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="demandArea" label="面积/库容(㎡)" width="120" />
-        <el-table-column prop="goodsType" label="主营品类" width="110" show-overflow-tooltip />
-        <el-table-column prop="orderVolume" label="日均/月单量" width="120" />
-        <el-table-column prop="budgetPrice" label="心理价位" width="110" show-overflow-tooltip />
-        <el-table-column prop="intentPark" label="意向园区/仓库" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="region" label="所在地区" min-width="140" show-overflow-tooltip />
-        <el-table-column label="等级" width="90">
+        <el-table-column label="来源/渠道" width="145" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag v-if="row.channelName" size="small" type="primary" effect="plain" style="margin-right: 4px">渠道</el-tag>
+            <span>{{ row.channelName || row.source || '—' }}</span>
+          </template>
+        </el-table-column>
+        <template v-if="leadCategory === 'SHIPPING'">
+          <el-table-column label="销售平台" min-width="125" show-overflow-tooltip>
+            <template #default="{ row }">{{ parseEcom(row.ecommerceJson).salesPlatforms || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="goodsType" label="主营品类" width="115" show-overflow-tooltip />
+          <el-table-column prop="orderVolume" label="日均单量" width="115" />
+          <el-table-column label="SKU / 仓配现状" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ [parseEcom(row.ecommerceJson).skuCount, parseEcom(row.ecommerceJson).warehouseMode].filter(Boolean).join(' · ') || '—' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="拜访/定位" width="125" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.visited === 1 ? 'success' : 'warning'" size="small" effect="plain">
+                {{ row.visited === 1 ? '已拜访' : '未拜访' }}
+              </el-tag>
+              <el-tag v-if="row.lng && row.lat" type="primary" size="small" effect="plain" style="margin-left: 3px">已定位</el-tag>
+            </template>
+          </el-table-column>
+        </template>
+        <template v-else>
+          <el-table-column prop="customerType" label="客户类型" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="coopMode" label="意向合作方式" min-width="135" show-overflow-tooltip />
+          <el-table-column prop="demandArea" label="面积/库容(㎡)" width="115" />
+          <el-table-column prop="budgetPrice" label="心理价位" width="110" show-overflow-tooltip />
+          <el-table-column prop="intentPark" label="意向园区/仓库" min-width="135" show-overflow-tooltip />
+        </template>
+        <el-table-column prop="region" label="所在地区" min-width="125" show-overflow-tooltip />
+        <el-table-column label="等级" width="76" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.grade" :type="gradeType(row.grade)" size="small">{{ row.grade.charAt(0) }}</el-tag>
             <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column prop="ownerName" label="负责人" width="100" />
-        <el-table-column label="当前状态" width="140">
+        <el-table-column prop="ownerName" label="负责人" width="90" />
+        <el-table-column label="商机阶段与进度" width="215">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+            <div class="stage-cell">
+              <el-select
+                :model-value="row.status"
+                size="small"
+                style="width: 128px"
+                @change="(st) => changeRowStage(row, st)"
+              >
+                <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="`${s.shortLabel} (${s.percent}%)`" :value="s.value" />
+              </el-select>
+              <el-progress
+                :percentage="statusPercent(row.status, row.stagePercent)"
+                :status="row.status === 6 ? 'exception' : (row.status === 5 || row.status === 7 ? 'success' : undefined)"
+                :stroke-width="6"
+                style="width: 100%; margin-top: 4px"
+              />
+            </div>
           </template>
         </el-table-column>
         <el-table-column prop="lastFollowDate" label="最近跟进" width="110" />
@@ -222,9 +283,92 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联渠道人员">
+              <el-select v-model="form.channelId" clearable filterable placeholder="选填：中介/同行/伙伴" style="width: 100%" @change="onChannelPick">
+                <el-option v-for="ch in channelList" :key="ch.id" :label="`[${ch.channelCategory || '中介'}] ${ch.name}`" :value="ch.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联招商客户">
+              <el-select v-model="form.invCustomerId" clearable filterable placeholder="选填：关联客户管理档案" style="width: 100%">
+                <el-option v-for="c in invCustomerList" :key="c.id" :label="`${c.name}（${c.bizType === 'ECOMMERCE' ? '电商' : '租仓'}）`" :value="c.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
         </el-row>
 
-        <el-divider content-position="left">需求信息</el-divider>
+        <template v-if="form.leadCategory === 'SHIPPING'">
+          <el-divider content-position="left">发货线索 · 电商/云仓发货需求</el-divider>
+          <el-row :gutter="16">
+            <el-col :span="24">
+              <el-form-item label="销售平台">
+                <el-checkbox-group v-model="ecomForm.salesPlatforms">
+                  <el-checkbox v-for="v in ECOM_PLATFORM_OPTIONS" :key="v" :value="v" :label="v" />
+                </el-checkbox-group>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="销售品类">
+                <el-checkbox-group v-model="ecomForm.productCategories">
+                  <el-checkbox v-for="v in ECOM_CATEGORY_OPTIONS" :key="v" :value="v" :label="v" />
+                </el-checkbox-group>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="产品重量段">
+                <el-checkbox-group v-model="ecomForm.productWeights">
+                  <el-checkbox v-for="v in ECOM_WEIGHT_OPTIONS" :key="v" :value="v" :label="v" />
+                </el-checkbox-group>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="SKU 数量">
+                <el-select v-model="ecomForm.skuCount" clearable allow-create filterable style="width: 100%">
+                  <el-option v-for="v in ECOM_SKU_OPTIONS" :key="v" :label="v" :value="v" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="日均单量">
+                <el-select v-model="form.orderVolume" clearable allow-create filterable style="width: 100%">
+                  <el-option v-for="v in ECOM_DAILY_ORDER_OPTIONS" :key="v" :label="v" :value="v" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="平均包裹件数">
+                <el-select v-model="ecomForm.itemsPerParcel" clearable allow-create filterable style="width: 100%">
+                  <el-option v-for="v in ECOM_ITEMS_PER_PARCEL_OPTIONS" :key="v" :label="v" :value="v" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="目前仓配方式">
+                <el-select v-model="ecomForm.warehouseMode" clearable style="width: 100%">
+                  <el-option v-for="v in ECOM_WAREHOUSE_MODE_OPTIONS" :key="v" :label="v" :value="v" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="16">
+              <el-form-item label="指定/合作快递">
+                <el-checkbox-group v-model="ecomForm.couriers">
+                  <el-checkbox v-for="v in ECOM_COURIER_OPTIONS" :key="v" :value="v" :label="v" />
+                </el-checkbox-group>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="核心痛点">
+                <el-checkbox-group v-model="ecomForm.painPoints">
+                  <el-checkbox v-for="v in ECOM_PAIN_POINT_OPTIONS" :key="v" :value="v" :label="v" />
+                </el-checkbox-group>
+              </el-form-item>
+            </el-col>
+          </el-row>
+        </template>
+
+        <el-divider content-position="left">需求与地理定位</el-divider>
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="面积/库容(㎡)">
@@ -256,14 +400,29 @@
               <el-input v-model="form.intentPark" />
             </el-form-item>
           </el-col>
-          <el-col :span="24">
+          <el-col :span="12">
             <el-form-item label="客户所在地区">
               <el-input v-model="form.region" placeholder="如：广州市海珠区…" />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="详细地址">
+              <el-input v-model="form.address" placeholder="客户公司/仓库详细地址" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="地图定位">
+              <AmapLocationPicker
+                v-model:lng="form.lng"
+                v-model:lat="form.lat"
+                v-model:address="form.address"
+                v-model:region="form.region"
+              />
+            </el-form-item>
+          </el-col>
         </el-row>
 
-        <el-divider content-position="left">跟进管理</el-divider>
+        <el-divider content-position="left">跟进管理与阶段进度</el-divider>
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="客户等级">
@@ -278,10 +437,23 @@
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="当前状态" prop="status">
-              <el-select v-model="form.status" style="width: 100%">
-                <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
+            <el-form-item label="是否已拜访">
+              <el-radio-group v-model="form.visited">
+                <el-radio :value="1">已拜访</el-radio>
+                <el-radio :value="0">未拜访</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="当前阶段" prop="status">
+              <el-select v-model="form.status" style="width: 100%" @change="(st) => (form.stagePercent = statusPercent(st))">
+                <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="`${s.label}（${s.percent}%）`" :value="s.value" />
               </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="阶段完成比例">
+              <el-slider v-model="form.stagePercent" :step="5" show-input input-size="small" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -347,22 +519,30 @@ import { parkToday as today } from '@/utils/parkDate'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { leadApi } from '@/api/crm'
+import request from '@/utils/request'
 import { fileApi } from '@/api/file'
 import FileUpload from '@/components/FileUpload.vue'
 import LeadFollowDrawer from './LeadFollowDrawer.vue'
+import AmapLocationPicker from './AmapLocationPicker.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
 import { useResponsive } from '@/composables/useResponsive'
 import {
   SOURCE_OPTIONS, CUSTOMER_TYPE_OPTIONS, COOP_MODE_OPTIONS, GRADE_OPTIONS, STATUS_OPTIONS,
-  statusText, statusType, gradeType
+  ECOM_PLATFORM_OPTIONS, ECOM_CATEGORY_OPTIONS, ECOM_WEIGHT_OPTIONS, ECOM_SKU_OPTIONS,
+  ECOM_DAILY_ORDER_OPTIONS, ECOM_ITEMS_PER_PARCEL_OPTIONS, ECOM_COURIER_OPTIONS,
+  ECOM_WAREHOUSE_MODE_OPTIONS, ECOM_PAIN_POINT_OPTIONS,
+  statusText, statusType, statusPercent, gradeType
 } from './leadOptions'
 
 const { isMobile } = useResponsive()
 
+const leadCategory = ref('LEASE')
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const stats = ref({ total: 0, todayNew: 0, monthNew: 0, invalid: 0, convertRate: 0 })
+const channelList = ref([])
+const invCustomerList = ref([])
 
 const defaultQuery = () => ({
   pageNo: 1, pageSize: 10,
@@ -371,10 +551,18 @@ const defaultQuery = () => ({
 })
 const query = reactive(defaultQuery())
 
+function switchLeadCategory(cat) {
+  if (leadCategory.value === cat) return
+  leadCategory.value = cat
+  query.pageNo = 1
+  load()
+  loadStats()
+}
+
 async function load() {
   loading.value = true
   try {
-    const res = await leadApi.page(query)
+    const res = await leadApi.page({ ...query, leadCategory: leadCategory.value })
     list.value = res.records || []
     total.value = res.total || 0
   } finally {
@@ -382,22 +570,47 @@ async function load() {
   }
 }
 async function loadStats() {
-  try { stats.value = await leadApi.stats() } catch (e) { /* 统计失败不挡列表 */ }
+  try { stats.value = await leadApi.stats({ leadCategory: leadCategory.value }) } catch (e) { /* 统计失败不挡列表 */ }
 }
 function search() { query.pageNo = 1; load() }
 function reset() { Object.assign(query, defaultQuery()); load() }
+
+function parseEcom(json) {
+  if (!json) return {}
+  try { return JSON.parse(json) || {} } catch { return {} }
+}
+
+async function changeRowStage(row, nextStatus) {
+  const pct = statusPercent(nextStatus)
+  await leadApi.updateStage(row.id, { status: nextStatus, stagePercent: pct })
+  row.status = nextStatus
+  row.stagePercent = pct
+  ElMessage.success(`阶段已更新为「${statusText(nextStatus)}」（${pct}%）`)
+  loadStats()
+}
+
+async function loadPickerRefs() {
+  try { channelList.value = await request.get('/crm/channel/list') || [] } catch { /* ignore */ }
+  try { invCustomerList.value = await request.get('/crm/inv-customer/list') || [] } catch { /* ignore */ }
+}
 
 // 新增/编辑
 const formRef = ref()
 const dialogVisible = ref(false)
 const saving = ref(false)
 const defaultForm = () => ({
-  id: null, leadNo: '', registerDate: today(), source: '', contact: '', phone: '', company: '',
+  id: null, leadNo: '', leadCategory: leadCategory.value, registerDate: today(), source: '', contact: '', phone: '', company: '',
   customerType: '', coopMode: '', demandArea: '', goodsType: '', orderVolume: '', coopPeriod: '',
-  budgetPrice: '', intentPark: '', region: '', grade: '', ownerName: '', status: 1,
-  nextFollow: '', remark: ''
+  budgetPrice: '', intentPark: '', region: '', address: '', lng: null, lat: null,
+  grade: '', ownerName: '', status: 1, stagePercent: 15, visited: 0,
+  channelId: null, channelName: '', invCustomerId: null,
+  nextFollow: '', remark: '', ecommerceJson: ''
 })
 const form = reactive(defaultForm())
+const ecomForm = reactive({
+  salesPlatforms: [], productCategories: [], productWeights: [], skuCount: '', itemsPerParcel: '',
+  warehouseMode: '', couriers: [], painPoints: []
+})
 const attachFiles = ref([])
 const rules = {
   contact: [{ required: true, message: '请填写客户姓名', trigger: 'blur' }],
@@ -405,11 +618,35 @@ const rules = {
   status: [{ required: true, message: '请选择当前状态', trigger: 'change' }]
 }
 
+function onChannelPick(cid) {
+  const ch = channelList.value.find((c) => String(c.id) === String(cid))
+  form.channelName = ch ? ch.name : ''
+}
+
+const splitCsv = (s) => (s ? String(s).split(/[、,，]/).map((x) => x.trim()).filter(Boolean) : [])
+
 async function openDialog(row) {
   Object.assign(form, defaultForm())
+  Object.assign(ecomForm, {
+    salesPlatforms: [], productCategories: [], productWeights: [], skuCount: '', itemsPerParcel: '',
+    warehouseMode: '', couriers: [], painPoints: []
+  })
   attachFiles.value = []
+  loadPickerRefs()
   if (row) {
-    Object.assign(form, await leadApi.get(row.id))
+    const detail = await leadApi.get(row.id)
+    Object.assign(form, detail)
+    form.leadCategory = detail?.leadCategory || leadCategory.value
+    form.stagePercent = statusPercent(detail?.status, detail?.stagePercent)
+    const ec = parseEcom(detail?.ecommerceJson)
+    ecomForm.salesPlatforms = splitCsv(ec.salesPlatforms)
+    ecomForm.productCategories = splitCsv(ec.productCategories)
+    ecomForm.productWeights = splitCsv(ec.productWeights)
+    ecomForm.skuCount = ec.skuCount || ''
+    ecomForm.itemsPerParcel = ec.itemsPerParcel || ''
+    ecomForm.warehouseMode = ec.warehouseMode || ''
+    ecomForm.couriers = splitCsv(ec.couriers)
+    ecomForm.painPoints = splitCsv(ec.painPoints)
     try { attachFiles.value = await fileApi.list('crm_lead', row.id) } catch (e) { /* 忽略 */ }
   }
   dialogVisible.value = true
@@ -419,6 +656,21 @@ async function submit() {
   await formRef.value.validate()
   saving.value = true
   try {
+    if (form.leadCategory === 'SHIPPING') {
+      if (!form.goodsType && ecomForm.productCategories.length) {
+        form.goodsType = ecomForm.productCategories.join('、')
+      }
+      form.ecommerceJson = JSON.stringify({
+        salesPlatforms: ecomForm.salesPlatforms.join('、'),
+        productCategories: ecomForm.productCategories.join('、'),
+        productWeights: ecomForm.productWeights.join('、'),
+        skuCount: ecomForm.skuCount,
+        itemsPerParcel: ecomForm.itemsPerParcel,
+        warehouseMode: ecomForm.warehouseMode,
+        couriers: ecomForm.couriers.join('、'),
+        painPoints: ecomForm.painPoints.join('、')
+      })
+    }
     let leadId = form.id
     if (form.id) {
       await leadApi.update(form)
@@ -491,6 +743,14 @@ onMounted(() => { load(); loadStats() })
 </script>
 
 <style scoped>
+.lead-cat-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px; margin-bottom: 12px;
+  padding: 10px 14px; background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+}
+.lead-cat-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+.stage-cell { display: flex; flex-direction: column; align-items: flex-start; }
 .stat-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .stat-card { flex: 1; min-width: 150px; }
 .stat-label { font-size: 13px; color: #909399; }

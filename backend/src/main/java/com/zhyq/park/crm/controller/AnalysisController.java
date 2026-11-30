@@ -46,13 +46,13 @@ public class AnalysisController {
         long total = count("SELECT COUNT(*) FROM crm_lead WHERE deleted=0");
         long following = count("SELECT COUNT(*) FROM crm_lead WHERE status IN (2,3) AND deleted=0");
         long intent = count("SELECT COUNT(*) FROM crm_lead WHERE status=4 AND deleted=0")
-                + count("SELECT COUNT(*) FROM crm_customer WHERE status=1 AND deleted=0");
-        long converted = count("SELECT COUNT(*) FROM crm_lead WHERE status=5 AND deleted=0");
+                + count("SELECT COUNT(*) FROM crm_inv_customer WHERE status=1 AND deleted=0");
+        long converted = count("SELECT COUNT(*) FROM crm_lead WHERE status IN (5,7) AND deleted=0");
         List<Map<String, Object>> out = new ArrayList<>();
         out.add(item("总线索", total));
         out.add(item("跟进中", following));
-        out.add(item("意向", intent));
-        out.add(item("已转化", converted));
+        out.add(item("意向/报价", intent));
+        out.add(item("已签约/入驻", converted));
         return Result.ok(out);
     }
 
@@ -112,10 +112,10 @@ public class AnalysisController {
     @GetMapping("/summary")
     public Result<Map<String, Object>> summary() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("customerTotal", count("SELECT COUNT(*) FROM crm_customer WHERE deleted=0"));
-        m.put("levelA", count("SELECT COUNT(*) FROM crm_customer WHERE intent_level='A' AND deleted=0"));
-        m.put("signed", count("SELECT COUNT(*) FROM crm_customer WHERE status=2 AND deleted=0"));
-        m.put("commissionPending", sum("SELECT COALESCE(SUM(commission),0) FROM crm_commission WHERE status=1 AND deleted=0"));
+        m.put("customerTotal", count("SELECT COUNT(*) FROM crm_inv_customer WHERE deleted=0"));
+        m.put("levelA", count("SELECT COUNT(*) FROM crm_inv_customer WHERE grade LIKE 'A%' AND deleted=0"));
+        m.put("signed", count("SELECT COUNT(*) FROM crm_inv_customer WHERE status=2 AND deleted=0"));
+        m.put("commissionPending", count("SELECT COUNT(*) FROM crm_channel WHERE status=1 AND deleted=0"));
         m.put("monthLead", count("SELECT COUNT(*) FROM crm_lead WHERE deleted=0 AND DATE_FORMAT(create_time,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')"));
         return Result.ok(m);
     }

@@ -70,6 +70,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { leaseFeeApi } from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
+import { renameUploadFile } from '../feePeriod'
 import FilePreviewDialog from './FilePreviewDialog.vue'
 
 const props = defineProps({ modelValue: Boolean, notice: { type: Object, default: null } })
@@ -135,8 +136,16 @@ async function upload({ file }) {
   pendingUploads.value++
   error.value = ''
   try {
+    const cat = props.notice?.feeCategory === 'RENT' ? '租金' : '物业管理费'
+    const uploadFile = renameUploadFile(file, {
+      period: props.notice?.period || '',
+      tenantName: props.notice?.tenantName || '',
+      categoryLabel: cat,
+      docLabel: '回执',
+      amount: receivedAmount.value ?? props.notice?.receivedAmount ?? props.notice?.totalDue
+    })
     const data = new FormData()
-    data.append('file', file)
+    data.append('file', uploadFile)
     data.append('bizType', BIZ_TYPE)
     data.append('bizId', id)
     const saved = await fileApi.upload(data, { timeout: 10 * 60 * 1000 })
