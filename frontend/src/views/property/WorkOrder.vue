@@ -1,5 +1,16 @@
 <template>
   <div class="page-container">
+    <!-- 顶部合并视图切换：默认显示物业报修，可一键切换工单汇总 -->
+    <div class="wo-view-bar">
+      <el-radio-group v-model="activeView" size="default" class="wo-view-switch">
+        <el-radio-button value="list">物业报修</el-radio-button>
+        <el-radio-button value="summary">工单汇总</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <WorkOrderSummary v-if="activeView === 'summary'" embedded @filter-status="onSummaryFilterStatus" />
+
+    <template v-else>
     <!-- 统计卡片 -->
     <div class="stat-row">
       <div class="stat-card">
@@ -395,12 +406,13 @@
       </el-timeline>
       <el-empty v-else description="暂无流转记录" :image-size="80" />
     </el-dialog>
+    </template>
   </div>
 </template>
 
 <script setup>
 import { canLocateOrder, spatialWorkOrder } from '@/views/twin/workOrderSpatial'
-import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
@@ -414,6 +426,7 @@ import FloorPlanViewer from '@/components/FloorPlanViewer.vue'
 import WorkOrderPhotoGallery from '@/components/WorkOrderPhotoGallery.vue'
 import HighlightNotice from '@/components/HighlightNotice.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
+import WorkOrderSummary from './WorkOrderSummary.vue'
 import { SOURCE_ROUTES, useHighlightFilter } from '@/composables/useSourceLink'
 import { useResponsive } from '@/composables/useResponsive'
 import { rectificationOptions, rectificationOverdue, formatRectificationDeadline } from '@/utils/workOrderDeadline'
@@ -421,6 +434,18 @@ import { rectificationOptions, rectificationOverdue, formatRectificationDeadline
 const router = useRouter()
 const route = useRoute()
 const { isMobile } = useResponsive()
+
+const activeView = ref(route.query?.view === 'summary' ? 'summary' : 'list')
+watch(() => route.query?.view, (v) => {
+  if (v === 'summary') activeView.value = 'summary'
+  else if (v === 'list') activeView.value = 'list'
+})
+function onSummaryFilterStatus(status) {
+  query.status = status
+  query.pageNo = 1
+  activeView.value = 'list'
+  load()
+}
 
 const orderTypes = ['报修', '巡检', '告警', '其他']
 const urgencyMap = {
@@ -783,6 +808,15 @@ onUnmounted(() => window.clearInterval(clockTimer))
 </script>
 
 <style scoped>
+.wo-view-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.wo-view-switch :deep(.el-radio-button__inner) {
+  font-weight: 600;
+  padding: 8px 20px;
+}
 .completion-photo-tip { margin: 0 0 10px; color: var(--text-secondary); line-height: 1.6; }
 .completion-photos { margin-top: 10px; }
 .detail-files { margin-bottom: 16px; }

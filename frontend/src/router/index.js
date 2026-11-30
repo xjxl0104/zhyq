@@ -90,7 +90,7 @@ const routes = [
       { path: 'finance/setting', meta: { title: '财务设置' }, component: () => import('@/views/finance/Setting.vue') },
 
       // 物业服务
-      { path: 'property/workorder-summary', meta: { title: '工单汇总' }, component: () => import('@/views/property/WorkOrderSummary.vue') },
+      { path: 'property/workorder-summary', redirect: () => ({ path: '/property/workorder', query: { view: 'summary' } }) },
       { path: 'property/workorder', meta: { title: '物业报修' }, component: () => import('@/views/property/WorkOrder.vue') },
       { path: 'property/responsible-unit', meta: { title: '供应商档案' }, component: () => import('@/views/budget/Supplier.vue') },
       { path: 'property/asset', meta: { title: '物资管理' }, component: () => import('@/views/property/Asset.vue') },

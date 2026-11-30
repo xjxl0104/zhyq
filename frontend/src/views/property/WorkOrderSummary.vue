@@ -1,5 +1,5 @@
 <template>
-  <div class="page-container">
+  <div :class="embedded ? '' : 'page-container'">
     <div class="search-bar">
       <el-form :inline="true">
         <el-form-item label="统计范围">
@@ -117,6 +117,11 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { workOrderApi } from '@/api/property'
 
+const props = defineProps({
+  embedded: { type: Boolean, default: false }
+})
+const emit = defineEmits(['filter-status'])
+
 const router = useRouter()
 const loading = ref(false)
 const days = ref(30)
@@ -170,6 +175,10 @@ function trendHeight(n) {
 
 // 点状态卡片跳到工单列表,带上状态便于继续处理
 function gotoList(status) {
+  if (props.embedded) {
+    emit('filter-status', status)
+    return
+  }
   router.push({ path: '/property/workorder', query: { status } })
 }
 

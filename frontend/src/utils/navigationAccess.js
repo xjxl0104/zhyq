@@ -92,7 +92,8 @@ const DETAIL_PARENTS = [
   [/^\/screen$/, '/data/center'],
   [/^\/energy\/property(?:\/|$)/, '/energy/rent'],
   [/^\/energy\/water(?:\/|$)/, '/energy/electric'],
-  [/^\/energy\/garbage(?:\/|$)/, '/energy/electric']
+  [/^\/energy\/garbage(?:\/|$)/, '/energy/electric'],
+  [/^\/property\/workorder-summary(?:\/|$)/, '/property/workorder']
 ]
 
 export function canAccessNavigation(path, paths, admin = false) {

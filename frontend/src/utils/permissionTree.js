@@ -10,7 +10,8 @@ const ALIASES = {
   '/crm/marketing/template': '/crm/marketing/contract',
   '/energy/property': '/energy/rent',
   '/energy/water': '/energy/electric',
-  '/energy/garbage': '/energy/electric'
+  '/energy/garbage': '/energy/electric',
+  '/property/workorder-summary': '/property/workorder'
 }
 const RETIRED_PATHS = new Set([
   '/system/dept', '/system/post',
