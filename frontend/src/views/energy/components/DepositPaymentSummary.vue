@@ -738,7 +738,7 @@ onMounted(loadConfigAndSeals)
 </script>
 
 <style scoped>
-.payee-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.payee-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; margin-bottom: 12px; }
 .payee-card { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--el-border-color-lighter); background: var(--el-fill-color-blank); }
 .payee-card.rent { border-left: 4px solid var(--el-color-primary); }
 .payee-card.property { border-left: 4px solid var(--el-color-success); }

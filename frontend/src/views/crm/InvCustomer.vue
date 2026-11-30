@@ -48,7 +48,8 @@
     </div>
 
     <!-- 筛选区 -->
-    <div class="search-bar">
+    <details class="search-bar" :open="!isMobile">
+      <summary class="search-bar__summary">查询与筛选</summary>
       <el-form :inline="true" :model="query">
         <el-form-item label="关键词">
           <el-input v-model="query.keyword" placeholder="公司/店铺/品牌/联系人/电话" clearable style="width: 210px" />
@@ -82,7 +83,7 @@
           <el-button @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
-    </div>
+    </details>
 
     <!-- 列表区 -->
     <div class="table-card">
@@ -93,7 +94,58 @@
         </el-button>
       </div>
 
-      <el-table :data="list" v-loading="loading" border stripe>
+      <MobileRecordList v-if="isMobile" :items="list" :loading="loading" :empty-text="isEcom ? '暂无电商客户' : '暂无租仓客户'">
+        <template #title="{ row }">
+          <span class="m-title-main">{{ row.name }}</span>
+          <el-tag :type="row.status === 2 ? 'success' : (row.status === 3 ? 'danger' : 'primary')" size="small">
+            {{ row.status === 2 ? '已签约' : (row.status === 3 ? '已暂缓' : '跟进中') }}
+          </el-tag>
+        </template>
+        <template #default="{ row }">
+          <div class="mobile-record-summary">
+            <strong>{{ row.customerNo || '未编号' }}</strong>
+            <el-tag v-if="row.grade" :type="gradeType(row.grade)" size="small">{{ row.grade.charAt(0) }}级</el-tag>
+            <el-tag :type="row.visited === 1 ? 'success' : 'warning'" size="small" effect="plain">
+              {{ row.visited === 1 ? '已拜访' : '未拜访' }}
+            </el-tag>
+            <el-tag v-if="row.lng && row.lat" type="primary" size="small" effect="plain">已定位</el-tag>
+          </div>
+          <div class="mobile-record-meta">
+            联系人：{{ row.contact || '—' }}<span v-if="row.contactPosition">({{ row.contactPosition }})</span>
+            <template v-if="row.phone">
+              · <a :href="`tel:${row.phone}`" class="tel-link">{{ row.phone }}</a>
+            </template>
+          </div>
+          <div class="mobile-record-meta">
+            来源：
+            <template v-if="row.channelId">
+              <el-tag size="small" :type="channelCategoryType(row.channelCategory)" effect="plain" style="margin-right: 4px">{{ row.channelCategory || '中介' }}</el-tag>
+              {{ row.channelName || `#${row.channelId}` }}
+            </template>
+            <span v-else>{{ row.source || '自主开发' }}</span>
+          </div>
+          <div v-if="!isEcom" class="mobile-record-meta">
+            需求：{{ [row.demandArea ? `面积 ${row.demandArea}` : '', row.coopMode, row.budgetPrice].filter(Boolean).join(' · ') || '—' }}
+          </div>
+          <div v-else class="mobile-record-meta">
+            电商：{{ [row.salesPlatforms, row.productCategories, row.dailyOrders ? `日单 ${row.dailyOrders}` : '', row.warehouseMode].filter(Boolean).join(' · ') || '—' }}
+          </div>
+          <div v-if="row.address || row.region" class="mobile-record-meta">
+            地址：{{ row.address || row.region }} · 负责人 {{ row.ownerName || '—' }}
+          </div>
+        </template>
+        <template #actions="{ row }">
+          <el-button link :type="row.visited === 1 ? 'info' : 'success'" @click="toggleVisited(row)">
+            {{ row.visited === 1 ? '改为未拜访' : '标记已拜访' }}
+          </el-button>
+          <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
+          <el-popconfirm title="确认删除该客户？" @confirm="remove(row.id)">
+            <template #reference><el-button link type="danger">删除</el-button></template>
+          </el-popconfirm>
+        </template>
+      </MobileRecordList>
+
+      <el-table v-else :data="list" v-loading="loading" border stripe>
         <el-table-column prop="customerNo" label="编号" width="98" fixed />
         <el-table-column prop="name" label="客户/公司/店铺名称" min-width="180" fixed show-overflow-tooltip>
           <template #default="{ row }">
@@ -140,7 +192,14 @@
 
         <el-table-column label="定位/拜访" width="135" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.visited === 1 ? 'success' : 'warning'" size="small" effect="plain">
+            <el-tag
+              :type="row.visited === 1 ? 'success' : 'warning'"
+              size="small"
+              effect="plain"
+              style="cursor: pointer"
+              title="点击切换拜访状态"
+              @click="toggleVisited(row)"
+            >
               {{ row.visited === 1 ? '已拜访' : '未拜访' }}
             </el-tag>
             <el-tag v-if="row.lng && row.lat" type="primary" size="small" effect="plain" style="margin-left: 4px">已定位</el-tag>
@@ -401,7 +460,10 @@ import {
   GRADE_OPTIONS, SOURCE_OPTIONS, gradeType
 } from './leadOptions'
 import AmapLocationPicker from './AmapLocationPicker.vue'
+import MobileRecordList from '@/components/MobileRecordList.vue'
+import { useResponsive } from '@/composables/useResponsive'
 
+const { isMobile } = useResponsive()
 const bizType = ref('WAREHOUSE_LEASE')
 const isEcom = computed(() => bizType.value === 'ECOMMERCE')
 
@@ -522,6 +584,15 @@ async function submit() {
   }
 }
 
+async function toggleVisited(row) {
+  const next = row.visited === 1 ? 0 : 1
+  await invCustomerApi.markVisited(row.id, next)
+  row.visited = next
+  ElMessage.success(next === 1 ? '已标记为已拜访' : '已改为未拜访')
+  const statsRes = await invCustomerApi.stats({ bizType: bizType.value })
+  Object.assign(stats, statsRes || {})
+}
+
 async function remove(id) {
   await invCustomerApi.remove(id)
   ElMessage.success('已删除')
@@ -537,12 +608,12 @@ onMounted(async () => {
 <style scoped>
 .biz-switch-bar {
   display: flex; align-items: center; justify-content: space-between;
-  flex-wrap: wrap; gap: 12px; margin-bottom: 14px;
+  flex-wrap: wrap; gap: 10px; margin-bottom: 14px;
   padding: 12px 16px; background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 10px;
 }
 .biz-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
-.biz-tip { font-size: 12px; color: var(--el-text-color-secondary); }
+.biz-tip { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; }
 .stat-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 14px; }
 @media (max-width: 960px) { .stat-row { grid-template-columns: repeat(2, 1fr); } }
 .stat-card { border-radius: 8px; }
@@ -550,10 +621,17 @@ onMounted(async () => {
 .stat-value { font-size: 24px; font-weight: 700; }
 .search-bar { background: var(--el-fill-color-blank); padding: 14px 16px 0; border-radius: 8px; margin-bottom: 14px; }
 .table-card { background: var(--el-fill-color-blank); padding: 14px 16px; border-radius: 8px; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
 .section-title { font-size: 15px; font-weight: 600; }
 .pager { margin-top: 14px; justify-content: flex-end; }
 .sub-txt { font-size: 11px; color: var(--el-text-color-secondary); }
 .sub-inline { font-size: 11px; color: var(--el-text-color-secondary); margin-left: 3px; }
 .muted { color: var(--el-text-color-placeholder); font-size: 12px; }
+.m-title-main { flex: 1; min-width: 0; }
+.tel-link { color: var(--el-color-primary); text-decoration: none; font-weight: 500; }
+@media (max-width: 767px) {
+  .biz-switch-bar { padding: 10px 12px; gap: 8px; }
+  .biz-buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .biz-buttons .el-button { margin-left: 0; width: 100%; padding-inline: 8px; font-size: 13px; }
+}
 </style>

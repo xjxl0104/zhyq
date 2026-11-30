@@ -244,5 +244,7 @@ defineExpose({ refresh: load })
 }
 @media (max-width: 760px) {
   .months { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fmp { padding: 10px 12px; }
+  .fmp-controls { width: 100%; justify-content: space-between; }
 }
 </style>

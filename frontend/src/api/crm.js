@@ -24,6 +24,7 @@ export const invCustomerApi = {
   get: (id) => request.get(`/crm/inv-customer/${id}`),
   add: (data) => request.post('/crm/inv-customer', data),
   update: (data) => request.put('/crm/inv-customer', data),
+  markVisited: (id, visited) => request.put(`/crm/inv-customer/${id}/visited`, { visited }),
   remove: (id) => request.delete(`/crm/inv-customer/${id}`)
 }
 
@@ -34,7 +35,8 @@ export const invMapApi = {
   addPark: (data) => request.post('/crm/map/parks', data),
   updatePark: (data) => request.put('/crm/map/parks', data),
   removePark: (id) => request.delete(`/crm/map/parks/${id}`),
-  markLeadVisited: (id, visited) => request.put(`/crm/map/lead/${id}/visited`, { visited })
+  markLeadVisited: (id, visited) => request.put(`/crm/map/lead/${id}/visited`, { visited }),
+  markCustomerVisited: (id, visited) => request.put(`/crm/map/customer/${id}/visited`, { visited })
 }
 
 // 跟进记录

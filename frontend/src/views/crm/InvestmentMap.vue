@@ -4,46 +4,53 @@
     <div class="map-top-bar">
       <div class="mode-tabs">
         <el-button :type="mapMode === 'LEASE_PARK' ? 'primary' : 'default'" @click="switchMode('LEASE_PARK')">
-          租仓业务地图（广州产业园 {{ parks.length }}）
+          <span class="tab-long">租仓业务地图（广州产业园 {{ parks.length }}）</span>
+          <span class="tab-short">产业园({{ parks.length }})</span>
         </el-button>
         <el-button :type="mapMode === 'SHIPPING' ? 'warning' : 'default'" @click="switchMode('SHIPPING')">
-          发货线索地图（发货线索 {{ shippingLeads.length }} / 电商客户 {{ ecommerceCustomers.length }}）
+          <span class="tab-long">发货线索地图（发货线索 {{ shippingLeads.length }} / 电商客户 {{ ecommerceCustomers.length }}）</span>
+          <span class="tab-short">发货({{ shippingLeads.length + ecommerceCustomers.length }})</span>
         </el-button>
         <el-button :type="mapMode === 'ALL' ? 'success' : 'default'" @click="switchMode('ALL')">
-          全量点位总览（含渠道 {{ channels.length }} / 租仓客户 {{ leaseCustomers.length }}）
+          <span class="tab-long">全量点位总览（含渠道 {{ channels.length }} / 租仓客户 {{ leaseCustomers.length }}）</span>
+          <span class="tab-short">全量({{ parks.length + shippingLeads.length + ecommerceCustomers.length + leaseLeads.length + leaseCustomers.length + channels.length }})</span>
         </el-button>
       </div>
 
       <div class="map-actions">
-        <el-select v-model="districtFilter" placeholder="全广州市" clearable size="small" style="width: 118px" @change="loadData">
-          <el-option v-for="d in GUANGZHOU_DISTRICTS" :key="d" :label="d" :value="d" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          size="small"
-          clearable
-          placeholder="搜索产业园 / 客户 / 行业"
-          style="width: 190px"
-          @keyup.enter="loadData"
-        />
-        <el-button size="small" @click="loadData">筛选</el-button>
-        <el-button size="small" type="info" plain :loading="locating" @click="locateMe">
-          <el-icon><Aim /></el-icon>自动定位
-        </el-button>
-        <el-button
-          size="small"
-          :type="pinMode === 'PARK' ? 'danger' : 'primary'"
-          @click="togglePinMode('PARK')"
-        >
-          <el-icon><Plus /></el-icon>{{ pinMode === 'PARK' ? '取消标点（点击地图选产业园位置）' : '地图标点新增产业园' }}
-        </el-button>
-        <el-button
-          size="small"
-          :type="pinMode === 'SHIPPING_LEAD' ? 'danger' : 'warning'"
-          @click="togglePinMode('SHIPPING_LEAD')"
-        >
-          <el-icon><Location /></el-icon>{{ pinMode === 'SHIPPING_LEAD' ? '取消标点（点击地图选发货客户位置）' : '地图标点新增发货线索' }}
-        </el-button>
+        <div class="map-filter-group">
+          <el-select v-model="districtFilter" placeholder="全广州市" clearable size="small" class="district-sel" @change="loadData">
+            <el-option v-for="d in GUANGZHOU_DISTRICTS" :key="d" :label="d" :value="d" />
+          </el-select>
+          <el-input
+            v-model="keyword"
+            size="small"
+            clearable
+            placeholder="搜索产业园 / 客户 / 行业"
+            class="kw-input"
+            @keyup.enter="loadData"
+          />
+          <el-button size="small" @click="loadData">筛选</el-button>
+        </div>
+        <div class="map-pin-group">
+          <el-button size="small" type="info" plain :loading="locating" @click="locateMe">
+            <el-icon><Aim /></el-icon>自动定位
+          </el-button>
+          <el-button
+            size="small"
+            :type="pinMode === 'PARK' ? 'danger' : 'primary'"
+            @click="togglePinMode('PARK')"
+          >
+            <el-icon><Plus /></el-icon>{{ pinMode === 'PARK' ? '取消标点' : '标点产业园' }}
+          </el-button>
+          <el-button
+            size="small"
+            :type="pinMode === 'SHIPPING_LEAD' ? 'danger' : 'warning'"
+            @click="togglePinMode('SHIPPING_LEAD')"
+          >
+            <el-icon><Location /></el-icon>{{ pinMode === 'SHIPPING_LEAD' ? '取消标点' : '标点发货线索' }}
+          </el-button>
+        </div>
       </div>
     </div>
 
@@ -95,11 +102,11 @@
               <div class="si-ops" @click.stop>
                 <el-button v-if="item._kind === 'PARK'" link type="primary" size="small" @click="openParkDialog(item)">编辑</el-button>
                 <el-button
-                  v-if="item._kind === 'SHIPPING_LEAD'"
+                  v-if="item._kind === 'SHIPPING_LEAD' || item._kind === 'ECOM_CUST'"
                   link
                   :type="item.visited === 1 ? 'info' : 'success'"
                   size="small"
-                  @click="toggleLeadVisited(item)"
+                  @click="toggleItemVisited(item)"
                 >
                   {{ item.visited === 1 ? '改未拜访' : '标记已拜访' }}
                 </el-button>
@@ -167,8 +174,8 @@
             <el-descriptions-item label="地址">{{ selectedItem.address || selectedItem.region || '-' }}</el-descriptions-item>
             <el-descriptions-item label="备注">{{ selectedItem.remark || '-' }}</el-descriptions-item>
           </el-descriptions>
-          <div style="margin-top: 14px; display: flex; gap: 8px">
-            <el-button type="success" @click="toggleLeadVisited(selectedItem)">
+          <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap">
+            <el-button type="success" @click="toggleItemVisited(selectedItem)">
               {{ selectedItem.visited === 1 ? '标记为未拜访' : '标记为已拜访' }}
             </el-button>
             <el-button @click="openAmapNav(selectedItem.lng, selectedItem.lat, selectedItem.company || selectedItem.contact)">高德导航</el-button>
@@ -179,7 +186,10 @@
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="类型">{{ selectedItem._tag }}</el-descriptions-item>
             <el-descriptions-item label="名称">{{ selectedItem._title }}</el-descriptions-item>
-            <el-descriptions-item label="联系人 / 电话">{{ selectedItem.contact || '-' }} {{ selectedItem.phone || '' }}</el-descriptions-item>
+            <el-descriptions-item label="联系人 / 电话">
+              {{ selectedItem.contact || '-' }}
+              <a v-if="selectedItem.phone" :href="`tel:${selectedItem.phone}`" class="tel-link" style="margin-left: 6px">{{ selectedItem.phone }}</a>
+            </el-descriptions-item>
             <el-descriptions-item v-if="selectedItem.industry" label="行业/品类">{{ selectedItem.industry }}</el-descriptions-item>
             <el-descriptions-item v-if="selectedItem.dailyOrders" label="日均单量">{{ selectedItem.dailyOrders }}</el-descriptions-item>
             <el-descriptions-item v-if="selectedItem.visited != null" label="是否已拜访">
@@ -188,7 +198,10 @@
             <el-descriptions-item label="地址">{{ selectedItem.address || selectedItem.region || '-' }}</el-descriptions-item>
             <el-descriptions-item label="备注">{{ selectedItem.remark || '-' }}</el-descriptions-item>
           </el-descriptions>
-          <div style="margin-top: 14px">
+          <div style="margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap">
+            <el-button v-if="selectedItem._kind === 'ECOM_CUST' || selectedItem._kind === 'LEASE_CUST'" type="success" @click="toggleItemVisited(selectedItem)">
+              {{ selectedItem.visited === 1 ? '标记为未拜访' : '标记为已拜访' }}
+            </el-button>
             <el-button @click="openAmapNav(selectedItem.lng, selectedItem.lat, selectedItem._title)">高德导航</el-button>
           </div>
         </template>
@@ -330,6 +343,7 @@ import { ElMessage } from 'element-plus'
 import { Aim, Location, Plus } from '@element-plus/icons-vue'
 import { invMapApi, leadApi } from '@/api/crm'
 import { GUANGZHOU_CENTER, GUANGZHOU_DISTRICTS, loadAMap, locateCurrentPosition, reverseGeocode } from '@/utils/amap'
+import { parkToday } from '@/utils/parkDate'
 import AmapLocationPicker from './AmapLocationPicker.vue'
 
 const mapMode = ref('LEASE_PARK') // LEASE_PARK | SHIPPING | ALL
@@ -355,6 +369,15 @@ const detailVisible = ref(false)
 let amapLib = null
 let mapInstance = null
 let activeMarkers = []
+let myLocationMarker = null
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
 
 const sideTitle = computed(() => {
   if (mapMode.value === 'LEASE_PARK') return '广州产业园考察点'
@@ -434,7 +457,7 @@ function renderMarkers() {
   for (const item of sideItems.value) {
     if (item.lng == null || item.lat == null) continue
     const color = markerColor(item)
-    const labelText = String(item._title || '').slice(0, 12)
+    const labelText = escapeHtml(String(item._title || '').slice(0, 12))
     const html = `<div style="display:flex;align-items:center;gap:4px;background:${color};color:#fff;padding:3px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.28);border:2px solid #fff;">${labelText}</div>`
     const m = new amapLib.Marker({
       position: [Number(item.lng), Number(item.lat)],
@@ -486,7 +509,17 @@ async function locateMe() {
   locating.value = true
   try {
     const pos = await locateCurrentPosition(amapLib)
-    if (mapInstance) mapInstance.setZoomAndCenter(15, [pos.lng, pos.lat])
+    if (mapInstance && amapLib) {
+      mapInstance.setZoomAndCenter(15, [pos.lng, pos.lat])
+      if (myLocationMarker) mapInstance.remove(myLocationMarker)
+      myLocationMarker = new amapLib.Marker({
+        position: [pos.lng, pos.lat],
+        content: '<div style="width:16px;height:16px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,0.28);"></div>',
+        offset: new amapLib.Pixel(-8, -8),
+        zIndex: 120
+      })
+      mapInstance.add(myLocationMarker)
+    }
     ElMessage.success(`已定位到当前位置（${pos.address || `${pos.lng}, ${pos.lat}`}）`)
     if (pinMode.value === 'PARK') {
       openParkDialog({ lng: pos.lng, lat: pos.lat, address: pos.address, district: pos.district, visitStatus: 1 })
@@ -533,7 +566,7 @@ function openParkDialog(src = {}) {
     minLeaseArea: src.minLeaseArea || '',
     rentFreePolicy: src.rentFreePolicy || '',
     visitStatus: src.visitStatus ?? 1,
-    visitDate: src.visitDate || new Date().toISOString().slice(0, 10),
+    visitDate: src.visitDate || parkToday(),
     visitorName: src.visitorName || '',
     advantageDesc: src.advantageDesc || '',
     remark: src.remark || ''
@@ -572,7 +605,7 @@ function openQuickLeadDialog(pos = {}) {
   Object.keys(leadForm).forEach((k) => delete leadForm[k])
   Object.assign(leadForm, {
     leadCategory: 'SHIPPING',
-    registerDate: new Date().toISOString().slice(0, 10),
+    registerDate: parkToday(),
     company: '',
     contact: '',
     phone: '',
@@ -606,12 +639,16 @@ async function saveQuickShippingLead() {
   }
 }
 
-async function toggleLeadVisited(item) {
+async function toggleItemVisited(item) {
   const next = item.visited === 1 ? 0 : 1
-  await invMapApi.markLeadVisited(item.id, next)
+  if (item._kind === 'ECOM_CUST' || item._kind === 'LEASE_CUST') {
+    await invMapApi.markCustomerVisited(item.id, next)
+  } else {
+    await invMapApi.markLeadVisited(item.id, next)
+  }
   ElMessage.success(next === 1 ? '已标记为已拜访' : '已改为未拜访')
   await loadData()
-  if (selectedItem.value && selectedItem.value.id === item.id) {
+  if (selectedItem.value && selectedItem.value.id === item.id && selectedItem.value._kind === item._kind) {
     selectedItem.value = { ...selectedItem.value, visited: next }
   }
 }
@@ -668,26 +705,30 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 10px;
   padding: 12px 14px; background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 10px;
 }
 .mode-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tab-short { display: none; }
 .map-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.map-filter-group, .map-pin-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.district-sel { width: 118px; }
+.kw-input { width: 190px; }
 .map-workspace { display: grid; grid-template-columns: 1fr 340px; gap: 12px; min-height: 640px; }
 @media (max-width: 1080px) {
-  .map-workspace { grid-template-columns: 1fr; }
+  .map-workspace { grid-template-columns: 1fr; min-height: auto; }
 }
 .map-canvas-wrap {
   position: relative; border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px; overflow: hidden; background: #fff;
+  border-radius: 10px; overflow: hidden; background: #fff;
 }
 .legend-strip {
-  position: absolute; top: 10px; left: 10px; z-index: 10;
-  display: flex; flex-wrap: wrap; gap: 10px;
-  padding: 6px 10px; border-radius: 6px; font-size: 12px;
+  position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10;
+  display: flex; flex-wrap: wrap; gap: 8px 10px; width: fit-content; max-width: calc(100% - 20px);
+  padding: 6px 10px; border-radius: 8px; font-size: 12px;
   background: rgba(255, 255, 255, 0.94); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
-.legend-strip span { display: inline-flex; align-items: center; gap: 4px; }
-.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+.legend-strip span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 .dot-park-done { background: #1d4ed8; }
 .dot-park-todo { background: #64748b; }
 .dot-ship-visited { background: #059669; }
@@ -698,7 +739,7 @@ onBeforeUnmount(() => {
 .map-side {
   display: flex; flex-direction: column; max-height: 640px;
   background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 10px; overflow: hidden;
 }
 .side-head {
   padding: 10px 12px; border-bottom: 1px solid var(--el-border-color-lighter);
@@ -706,15 +747,37 @@ onBeforeUnmount(() => {
 }
 .side-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .side-item {
-  padding: 9px 10px; border-radius: 6px; cursor: pointer;
+  padding: 10px 11px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--el-border-color-lighter); transition: all 0.15s;
 }
 .side-item:hover, .side-item.active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .si-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
-.si-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-name { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .si-sub { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 4px; }
-.si-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; color: var(--el-text-color-placeholder); }
+.si-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; color: var(--el-text-color-placeholder); }
 .si-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .si-ops { display: flex; gap: 4px; flex-shrink: 0; }
 .muted { font-size: 12px; color: var(--el-text-color-secondary); }
+.tel-link { color: var(--el-color-primary); text-decoration: none; font-weight: 500; }
+
+@media (max-width: 767px) {
+  .map-top-bar { padding: 10px; gap: 8px; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
+  .mode-tabs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .mode-tabs .el-button { margin-left: 0; width: 100%; padding: 6px 4px; font-size: 12.5px; }
+  .map-actions { width: 100%; flex-direction: column; align-items: stretch; gap: 8px; }
+  .map-filter-group { width: 100%; display: grid; grid-template-columns: 98px 1fr auto; gap: 6px; }
+  .district-sel, .kw-input { width: 100% !important; }
+  .map-pin-group { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .map-pin-group .el-button { margin-left: 0; width: 100%; padding: 6px 4px; font-size: 12px; }
+  .amap-canvas { height: 48dvh; min-height: 300px; max-height: 430px; }
+  .legend-strip {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    top: 8px; left: 8px; right: 8px; max-width: calc(100% - 16px);
+    padding: 5px 8px; font-size: 11px; gap: 8px;
+  }
+  .legend-strip::-webkit-scrollbar { display: none; }
+  .map-side { max-height: 420px; }
+}
 </style>

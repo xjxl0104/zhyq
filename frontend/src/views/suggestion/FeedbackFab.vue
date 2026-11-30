@@ -157,7 +157,13 @@ onUnmounted(() => document.removeEventListener('paste', handlePaste))
 .feedback-upload-surface { width: 100%; }
 
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) {
-.feedback-fab { width: 44px; height: 44px; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 100; }
-
+  .feedback-fab {
+    width: 42px; height: 42px;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(46px + env(safe-area-inset-bottom));
+    z-index: 100;
+    opacity: .92;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, .32);
+  }
 }
 </style>

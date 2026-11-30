@@ -30,4 +30,9 @@ function reset() {
 <style scoped>
 .ffb { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .ffb-result { font-size: 13px; color: var(--el-color-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .ffb { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .ffb :deep(.el-select) { width: 100% !important; }
+  .ffb-result { grid-column: 1 / -1; font-size: 12.5px; }
+}
 </style>

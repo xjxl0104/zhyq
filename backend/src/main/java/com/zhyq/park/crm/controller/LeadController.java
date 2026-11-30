@@ -1,11 +1,18 @@
 package com.zhyq.park.crm.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.result.PageResult;
 import com.zhyq.park.common.result.Result;
+import com.zhyq.park.crm.entity.Channel;
+import com.zhyq.park.crm.entity.InvCustomer;
 import com.zhyq.park.crm.entity.Lead;
+import com.zhyq.park.crm.mapper.ChannelMapper;
+import com.zhyq.park.crm.mapper.InvCustomerMapper;
 import com.zhyq.park.crm.mapper.LeadMapper;
 import com.zhyq.park.crm.service.LeadImportService;
 import com.zhyq.park.crm.service.LeadService;
@@ -13,6 +20,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
@@ -34,6 +42,9 @@ public class LeadController {
     private final LeadMapper leadMapper;
     private final LeadService leadService;
     private final LeadImportService leadImportService;
+    private final InvCustomerMapper invCustomerMapper;
+    private final ChannelMapper channelMapper;
+    private final ObjectMapper objectMapper;
 
     @Operation(summary = "分页查询线索")
     @PreAuthorize("hasAuthority('crm:lead:query')")
@@ -158,11 +169,75 @@ public class LeadController {
         return Result.ok();
     }
 
-    @Operation(summary = "转客户(线索转化,置为已签约/已成交)")
+    @Operation(summary = "转客户(线索转化,置为已签约并自动同步到独立招商客户管理)")
     @PreAuthorize("hasAuthority('crm:lead:edit')")
+    @Transactional(rollbackFor = Exception.class)
     @PostMapping("/{id}/convert")
-    public Result<Void> convert(@PathVariable Long id) {
+    public Result<Long> convert(@PathVariable Long id) {
         leadService.updateStage(id, LeadService.ST_SIGNED, 90, null);
-        return Result.ok();
+        Lead lead = leadMapper.selectById(id);
+        if (lead == null) return Result.ok(null);
+        if (lead.getInvCustomerId() != null) {
+            return Result.ok(lead.getInvCustomerId());
+        }
+        boolean isShipping = "SHIPPING".equalsIgnoreCase(lead.getLeadCategory());
+        String biz = isShipping ? InvCustomer.BIZ_ECOMMERCE : InvCustomer.BIZ_LEASE;
+        String prefix = isShipping ? "DS-" : "ZK-";
+        InvCustomer cust = new InvCustomer();
+        cust.setBizType(biz);
+        cust.setCustomerNo(prefix + String.format("%04d", invCustomerMapper.maxNoSeq(prefix) + 1));
+        cust.setName(StringUtils.hasText(lead.getCompany()) ? lead.getCompany().trim() : lead.getContact().trim());
+        cust.setContact(lead.getContact());
+        cust.setPhone(lead.getPhone());
+        cust.setIndustry(lead.getGoodsType());
+        cust.setSource(lead.getSource());
+        cust.setChannelId(lead.getChannelId());
+        cust.setChannelName(lead.getChannelName());
+        if (lead.getChannelId() != null) {
+            Channel ch = channelMapper.selectById(lead.getChannelId());
+            if (ch != null) {
+                cust.setChannelName(ch.getName());
+                cust.setChannelCategory(StringUtils.hasText(ch.getChannelCategory()) ? ch.getChannelCategory() : "中介");
+            }
+        }
+        cust.setDemandArea(lead.getDemandArea());
+        cust.setCoopMode(lead.getCoopMode());
+        cust.setBudgetPrice(lead.getBudgetPrice());
+        cust.setCoopPeriod(lead.getCoopPeriod());
+        cust.setIntentPark(lead.getIntentPark());
+        cust.setDailyOrders(lead.getOrderVolume());
+        cust.setRegion(lead.getRegion());
+        cust.setAddress(lead.getAddress());
+        cust.setLng(lead.getLng());
+        cust.setLat(lead.getLat());
+        cust.setVisited(lead.getVisited() != null ? lead.getVisited() : 0);
+        cust.setGrade(lead.getGrade());
+        cust.setOwnerName(lead.getOwnerName());
+        cust.setStatus(2); // 已签约
+        cust.setRemark(lead.getRemark());
+        if (StringUtils.hasText(lead.getEcommerceJson())) {
+            try {
+                JsonNode n = objectMapper.readTree(lead.getEcommerceJson());
+                cust.setSalesPlatforms(textOrNull(n, "salesPlatforms"));
+                cust.setProductCategories(textOrNull(n, "productCategories"));
+                cust.setProductWeights(textOrNull(n, "productWeights"));
+                cust.setSkuCount(textOrNull(n, "skuCount"));
+                cust.setItemsPerParcel(textOrNull(n, "itemsPerParcel"));
+                cust.setWarehouseMode(textOrNull(n, "warehouseMode"));
+                cust.setCouriers(textOrNull(n, "couriers"));
+                cust.setPainPoints(textOrNull(n, "painPoints"));
+            } catch (Exception ignored) { /* malformed json does not block conversion */ }
+        }
+        invCustomerMapper.insert(cust);
+        leadMapper.update(null, new LambdaUpdateWrapper<Lead>()
+                .eq(Lead::getId, id)
+                .set(Lead::getInvCustomerId, cust.getId()));
+        return Result.ok(cust.getId());
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) return null;
+        String s = node.get(field).asText("").trim();
+        return s.isEmpty() ? null : s;
     }
 }

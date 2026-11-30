@@ -108,9 +108,40 @@
           <div class="mobile-record-summary">
             <strong>{{ row.leadNo || '未分配编号' }}</strong>
             <el-tag v-if="row.grade" :type="gradeType(row.grade)" size="small">{{ row.grade }}</el-tag>
+            <el-tag v-if="row.channelName" size="small" type="primary" effect="plain">渠道·{{ row.channelName }}</el-tag>
+            <el-tag v-if="leadCategory === 'SHIPPING'" :type="row.visited === 1 ? 'success' : 'warning'" size="small" effect="plain">
+              {{ row.visited === 1 ? '已拜访' : '未拜访' }}
+            </el-tag>
+            <el-tag v-if="row.lng && row.lat" size="small" type="success" effect="plain">已定位</el-tag>
           </div>
-          <div class="mobile-record-meta">{{ row.phone || '未填写电话' }} · {{ row.company || '未填写公司/店铺' }}</div>
+          <div class="mobile-record-meta">
+            <a v-if="row.phone" :href="`tel:${row.phone}`" class="tel-link">{{ row.phone }}</a>
+            <span v-else>未填写电话</span>
+            · {{ row.company || '未填写公司/店铺' }}
+          </div>
+          <div v-if="leadCategory === 'SHIPPING'" class="mobile-record-meta">
+            电商：{{ [parseEcom(row.ecommerceJson).salesPlatforms, row.goodsType, row.orderVolume ? `日单 ${row.orderVolume}` : ''].filter(Boolean).join(' · ') || '—' }}
+          </div>
           <div class="mobile-record-meta">负责人 {{ row.ownerName || '未分配' }} · 下次跟进 {{ row.nextFollow || '—' }}</div>
+          <!-- 手机端直调商机阶段与进度条 -->
+          <div class="m-stage-box">
+            <div class="m-stage-row">
+              <span class="m-stage-label">商机阶段</span>
+              <el-select
+                :model-value="row.status"
+                size="small"
+                style="flex: 1"
+                @change="(st) => changeRowStage(row, st)"
+              >
+                <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="`${s.shortLabel} (${s.percent}%)`" :value="s.value" />
+              </el-select>
+            </div>
+            <el-progress
+              :percentage="statusPercent(row.status, row.stagePercent)"
+              :status="row.status === 6 ? 'exception' : (row.status === 5 || row.status === 7 ? 'success' : undefined)"
+              :stroke-width="7"
+            />
+          </div>
           <details class="mobile-record-details">
             <summary :aria-label="`查看线索 ${row.leadNo || row.contact || row.company || row.id} 全部信息`">查看全部信息</summary>
             <dl class="mobile-record-fields">
@@ -142,7 +173,7 @@
         <template #actions="{ row }">
           <el-button :aria-label="`查看线索 ${row.leadNo || row.contact || row.company || row.id} 跟进记录`" link type="primary" @click="openFollow(row)">跟进记录</el-button>
           <el-button :aria-label="`编辑线索 ${row.leadNo || row.contact || row.company || row.id}`" link type="primary" @click="openDialog(row)">编辑</el-button>
-          <el-button v-if="row.status !== 5" :aria-label="`将线索 ${row.leadNo || row.contact || row.company || row.id} 转为客户`" link type="success" @click="convert(row)">转客户</el-button>
+          <el-button v-if="row.status !== 5 && row.status !== 7" :aria-label="`将线索 ${row.leadNo || row.contact || row.company || row.id} 转为客户`" link type="success" @click="convert(row)">转客户</el-button>
           <el-popconfirm title="确认删除该线索?" @confirm="remove(row.id)">
             <template #reference><el-button :aria-label="`删除线索 ${row.leadNo || row.contact || row.company || row.id}`" link type="danger">删除</el-button></template>
           </el-popconfirm>
@@ -219,11 +250,11 @@
         <el-table-column prop="lastFollowDate" label="最近跟进" width="110" />
         <el-table-column prop="followCount" label="跟进次数" width="100" align="center" />
         <el-table-column prop="nextFollow" label="下次跟进计划" width="170" />
-        <el-table-column label="操作" width="260" fixed="right">
+          <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
             <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
-            <el-button v-if="row.status !== 5" link type="success" @click="convert(row)">转客户</el-button>
+            <el-button v-if="row.status !== 5 && row.status !== 7" link type="success" @click="convert(row)">转客户</el-button>
             <el-popconfirm title="确认删除该线索?" @confirm="remove(row.id)">
               <template #reference><el-button link type="danger">删除</el-button></template>
             </el-popconfirm>
@@ -370,7 +401,7 @@
 
         <el-divider content-position="left">需求与地理定位</el-divider>
         <el-row :gutter="16">
-          <el-col :span="8">
+          <el-col v-if="form.leadCategory !== 'SHIPPING'" :span="8">
             <el-form-item label="面积/库容(㎡)">
               <el-input v-model="form.demandArea" placeholder="如：5000" />
             </el-form-item>
@@ -380,7 +411,7 @@
               <el-input v-model="form.goodsType" placeholder="如：化妆品" />
             </el-form-item>
           </el-col>
-          <el-col :span="8">
+          <el-col v-if="form.leadCategory !== 'SHIPPING'" :span="8">
             <el-form-item label="日均/月发货量">
               <el-input v-model="form.orderVolume" placeholder="如：1万单" />
             </el-form-item>
@@ -695,10 +726,10 @@ async function submit() {
   }
 }
 
-// 转客户:后端置为「已签约/已成交」,与意向客户页的既有流程衔接
+// 转客户:后端置为「已签约/已成交」并同步创建独立「客户管理」档案
 async function convert(row) {
   await leadApi.convert(row.id)
-  ElMessage.success('已转为客户，状态置为已签约/已成交')
+  ElMessage.success('已转为客户，状态置为已签约并同步到「客户管理」')
   await Promise.all([load(), loadStats()])
 }
 
@@ -747,19 +778,34 @@ onMounted(() => { load(); loadStats() })
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 10px; margin-bottom: 12px;
   padding: 10px 14px; background: var(--el-fill-color-blank);
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 10px;
 }
 .lead-cat-btns { display: flex; gap: 10px; flex-wrap: wrap; }
 .stage-cell { display: flex; flex-direction: column; align-items: flex-start; }
+.m-stage-box {
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-subtle, #f7f8fc); border: 1px solid var(--border, #ebedf0);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.m-stage-row { display: flex; align-items: center; gap: 8px; }
+.m-stage-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); flex-shrink: 0; }
+.tel-link { color: var(--el-color-primary); text-decoration: none; font-weight: 500; }
 .stat-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .stat-card { flex: 1; min-width: 150px; }
 .stat-label { font-size: 13px; color: #909399; }
 .stat-value { font-size: 24px; font-weight: 700; color: #303133; margin-top: 4px; }
 .section-title { font-size: 15px; font-weight: 600; color: #303133; }
 .hint { font-size: 13px; font-weight: 400; color: #909399; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
 .pager { margin-top: 16px; justify-content: flex-end; }
 .picked { margin-top: 10px; font-size: 13px; color: #606266; }
 .import-result { margin-top: 14px; }
 .err-list { margin: 10px 0 0; padding-left: 18px; color: #f56c6c; font-size: 13px; max-height: 160px; overflow: auto; }
+@media (max-width: 767px) {
+  .lead-cat-bar { padding: 10px 12px; gap: 8px; }
+  .lead-cat-btns { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .lead-cat-btns .el-button { margin-left: 0; width: 100%; padding-inline: 8px; font-size: 13px; }
+  .toolbar > div { width: 100%; display: flex; gap: 8px; }
+  .toolbar > div .el-button { flex: 1; }
+}
 </style>

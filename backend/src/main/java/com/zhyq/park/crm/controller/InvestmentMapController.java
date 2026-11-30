@@ -1,6 +1,7 @@
 package com.zhyq.park.crm.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.crm.entity.Channel;
@@ -56,6 +57,7 @@ public class InvestmentMapController {
 
         List<Lead> leadsWithGeo = leadMapper.selectList(new LambdaQueryWrapper<Lead>()
                 .isNotNull(Lead::getLng).isNotNull(Lead::getLat)
+                .and(StringUtils.hasText(district), w -> w.like(Lead::getRegion, district).or().like(Lead::getAddress, district))
                 .and(StringUtils.hasText(keyword), w -> w.like(Lead::getCompany, keyword)
                         .or().like(Lead::getContact, keyword)
                         .or().like(Lead::getGoodsType, keyword)
@@ -69,6 +71,7 @@ public class InvestmentMapController {
 
         List<InvCustomer> customers = invCustomerMapper.selectList(new LambdaQueryWrapper<InvCustomer>()
                 .isNotNull(InvCustomer::getLng).isNotNull(InvCustomer::getLat)
+                .and(StringUtils.hasText(district), w -> w.like(InvCustomer::getRegion, district).or().like(InvCustomer::getAddress, district))
                 .and(StringUtils.hasText(keyword), w -> w.like(InvCustomer::getName, keyword)
                         .or().like(InvCustomer::getBrandName, keyword)
                         .or().like(InvCustomer::getIndustry, keyword)
@@ -77,6 +80,7 @@ public class InvestmentMapController {
 
         List<Channel> channels = channelMapper.selectList(new LambdaQueryWrapper<Channel>()
                 .isNotNull(Channel::getLng).isNotNull(Channel::getLat)
+                .and(StringUtils.hasText(district), w -> w.like(Channel::getRegion, district).or().like(Channel::getAddress, district))
                 .and(StringUtils.hasText(keyword), w -> w.like(Channel::getName, keyword)
                         .or().like(Channel::getContact, keyword)
                         .or().like(Channel::getAddress, keyword))
@@ -149,6 +153,18 @@ public class InvestmentMapController {
     @PutMapping("/lead/{id}/visited")
     public Result<Void> markLeadVisited(@PathVariable Long id, @RequestBody VisitToggle req) {
         leadService.updateStage(id, null, null, req != null && Integer.valueOf(1).equals(req.visited()) ? 1 : 0);
+        return Result.ok();
+    }
+
+    @Operation(summary = "地图上快速标记招商客户是否已拜访")
+    @PutMapping("/customer/{id}/visited")
+    public Result<Void> markCustomerVisited(@PathVariable Long id, @RequestBody VisitToggle req) {
+        int v = req != null && Integer.valueOf(1).equals(req.visited()) ? 1 : 0;
+        if (invCustomerMapper.update(null, new LambdaUpdateWrapper<InvCustomer>()
+                .eq(InvCustomer::getId, id)
+                .set(InvCustomer::getVisited, v)) == 0) {
+            throw new BizException("客户不存在或已删除");
+        }
         return Result.ok();
     }
 }

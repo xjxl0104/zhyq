@@ -172,7 +172,7 @@ async function downloadCurrent() {
 <style scoped>
 .preview-body { min-height: 240px; }
 .img-toolbar {
-  display: flex; align-items: center; justify-content: center; gap: 8px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .zoom-txt { font-size: 12px; color: var(--el-text-color-secondary); min-width: 42px; text-align: center; }
@@ -197,4 +197,10 @@ async function downloadCurrent() {
 }
 .unsupported-name { font-size: 15px; font-weight: 600; margin-bottom: 8px; word-break: break-all; }
 .unsupported-tip { font-size: 13px; color: var(--el-text-color-secondary); margin-bottom: 16px; }
+@media (max-width: 767px) {
+  .img-stage { max-height: 58dvh; padding: 8px; }
+  .preview-img { max-height: 54dvh; }
+  .preview-pdf { height: 60dvh; }
+  .unsupported-box { padding: 28px 12px; }
+}
 </style>

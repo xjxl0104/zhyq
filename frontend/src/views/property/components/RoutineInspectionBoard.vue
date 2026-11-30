@@ -977,7 +977,7 @@ onBeforeUnmount(() => {
 }
 .photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .loading-img { color: #cbd5e1; font-size: 11px; }
-.del-p { position: absolute; right: 2px; top: 2px; width: 18px; height: 18px; min-height: 18px; padding: 0; }
+.del-p { position: absolute; right: 2px; top: 2px; width: 22px; height: 22px; min-width: 22px !important; min-height: 22px !important; padding: 0 !important; }
 .photo-meta { font-size: 12px; color: var(--el-text-color-regular); line-height: 1.6; }
 .abn-txt { color: #dc2626; font-weight: 600; }
 .ci-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -1000,4 +1000,16 @@ onBeforeUnmount(() => {
 .m-task-card.done { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
 .mt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mt-prog { margin-top: 2px; }
+@media (max-width: 767px) {
+  .top-left { width: 100%; }
+  .top-left :deep(.el-radio-group) { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .top-left :deep(.el-radio-button),
+  .top-left :deep(.el-radio-button__inner) { width: 100%; justify-content: center; border-radius: 8px !important; border: 1px solid var(--border-strong) !important; box-shadow: none !important; }
+  .day-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .day-kpi > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .dk-card { padding: 10px 12px; }
+  .dk-card strong { font-size: 20px; }
+  .f-left, .f-right { width: 100%; }
+  .f-right .el-button { flex: 1; }
+}
 </style>

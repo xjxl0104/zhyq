@@ -337,13 +337,14 @@ async function bindManually(row) {
 }
 .ai-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 12px;
 }
 .drop-card {
   border: 1.5px dashed var(--el-border-color);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 10px 12px;
+  min-width: 0;
   transition: border-color 0.2s, background-color 0.2s;
 }
 .drop-card.receipt.is-dragging {
@@ -362,6 +363,7 @@ async function bindManually(row) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 .card-title {
@@ -447,5 +449,11 @@ async function bindManually(row) {
 .bind-label {
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+@media (max-width: 767px) {
+  .fname { max-width: 100%; }
+  .manual-bind-bar > .el-select,
+  .manual-bind-bar > .el-input-number,
+  .manual-bind-bar > .el-button { width: 100% !important; }
 }
 </style>

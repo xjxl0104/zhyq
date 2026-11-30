@@ -41,7 +41,8 @@
     </div>
 
     <!-- 查询区 -->
-    <div class="search-bar">
+    <details class="search-bar" :open="!isMobile">
+      <summary class="search-bar__summary">查询与筛选</summary>
       <el-form :inline="true" :model="query">
         <el-form-item label="渠道类别">
           <el-select v-model="query.channelCategory" placeholder="全部" clearable style="width: 110px">
@@ -73,7 +74,7 @@
           <el-button @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
-    </div>
+    </details>
 
     <!-- 表格区 -->
     <div class="table-card">
@@ -82,12 +83,53 @@
           渠道人员登记表
           <span class="hint">— 涵盖中介、同行、伙伴三类招商渠道；「最近跟进」「跟进次数」由跟进记录自动维护</span>
         </span>
-        <div>
+        <div class="toolbar-ops">
           <el-button @click="importVisible = true"><el-icon><Upload /></el-icon>导入登记表</el-button>
           <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增人员</el-button>
         </div>
       </div>
-      <el-table :data="list" v-loading="loading" border stripe>
+
+      <MobileRecordList v-if="isMobile" :items="list" :loading="loading" empty-text="暂无渠道人员">
+        <template #title="{ row }">
+          <span class="m-title-main">{{ row.name }}</span>
+          <div class="m-title-tags">
+            <el-tag :type="channelCategoryType(row.channelCategory || '中介')" size="small">{{ row.channelCategory || '中介' }}</el-tag>
+            <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">{{ row.status === 1 ? '合作中' : '暂停' }}</el-tag>
+          </div>
+        </template>
+        <template #default="{ row }">
+          <div class="mobile-record-summary">
+            <strong>{{ row.agencyNo || '未编号' }}</strong>
+            <el-tag v-if="row.grade" :type="agencyGradeType(row.grade)" size="small">{{ row.grade }}</el-tag>
+            <el-tag v-if="row.lng && row.lat" type="success" size="small" effect="plain">已定位</el-tag>
+            <el-tag :type="row.agreementSigned === 1 ? 'success' : 'info'" size="small" effect="plain">{{ row.agreementSigned === 1 ? '已签协议' : '未签协议' }}</el-tag>
+          </div>
+          <div class="mobile-record-meta">
+            联系人：{{ row.contact || '—' }}
+            <template v-if="row.phone">
+              · <a :href="`tel:${row.phone}`" class="tel-link">{{ row.phone }}</a>
+            </template>
+          </div>
+          <div class="mobile-record-meta">
+            {{ row.agencyType || '—' }} · 佣金 {{ row.commissionRate ?? 0 }}% · 推荐/成交 {{ row.referralCount ?? 0 }}/{{ row.dealCount ?? 0 }}
+          </div>
+          <div class="mobile-record-meta">
+            负责人 {{ row.ownerName || '—' }} · 跟进 {{ row.followCount ?? 0 }} 次{{ row.lastFollowDate ? `（最近 ${row.lastFollowDate}）` : '' }}
+          </div>
+          <div v-if="row.address || row.region" class="mobile-record-meta">
+            地址：{{ row.address || row.region }}
+          </div>
+        </template>
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
+          <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
+          <el-popconfirm title="确认删除?" @confirm="remove(row.id)">
+            <template #reference><el-button link type="danger">删除</el-button></template>
+          </el-popconfirm>
+        </template>
+      </MobileRecordList>
+
+      <el-table v-else :data="list" v-loading="loading" border stripe>
         <el-table-column prop="agencyNo" label="编号" width="100">
           <template #default="{ row }">{{ row.agencyNo || '—' }}</template>
         </el-table-column>
@@ -266,7 +308,7 @@
     </el-dialog>
 
     <!-- 导入 -->
-    <el-dialog v-model="importVisible" title="导入中介登记表" width="580px" @close="importResult = null">
+    <el-dialog v-model="importVisible" title="导入渠道人员登记表" width="580px" @close="importResult = null">
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 14px"
                 title="按表头文字认列，不要求列顺序；表头至少要有「中介名称」或「公司名称」列。同名称+电话已存在的会自动跳过，重复导入不会产生副本。" />
       <el-upload drag :auto-upload="false" :limit="1" :accept="IMPORT_ACCEPT"
@@ -309,10 +351,14 @@ import { ElMessage } from 'element-plus'
 import { channelApi } from '@/api/crm'
 import ChannelFollowDrawer from './ChannelFollowDrawer.vue'
 import AmapLocationPicker from './AmapLocationPicker.vue'
+import MobileRecordList from '@/components/MobileRecordList.vue'
+import { useResponsive } from '@/composables/useResponsive'
 import {
   CHANNEL_CATEGORY_OPTIONS, AGENCY_TYPE_OPTIONS, AGENCY_GRADE_OPTIONS,
   agencyGradeType, channelCategoryType
 } from './agencyOptions'
+
+const { isMobile } = useResponsive()
 
 const loading = ref(false)
 const list = ref([])
@@ -423,13 +469,13 @@ async function doImport() {
   }
 }
 function downloadTemplate() {
-  const sample = ['示例中介公司', '中介公司', '张三', '13800000000', 'zhangsan', '杭州余杭', '',
+  const sample = ['示例渠道机构', '中介公司', '张三', '13800000000', 'zhangsan', '广州市白云区', '',
     '电商卖家资源多', 'A-核心合作', '小林', '2', '已签', '0', '0', '合作中', '']
   // 带 BOM，Excel 双击打开不乱码
   const csv = String.fromCharCode(0xfeff) +[TEMPLATE_HEADERS, sample].map((r) => r.join(',')).join('\r\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  a.download = '中介登记表模板.csv'
+  a.download = '渠道人员登记表模板.csv'
   a.click()
   URL.revokeObjectURL(a.href)
 }
@@ -438,17 +484,27 @@ onMounted(() => { load(); loadStats() })
 </script>
 
 <style scoped>
-.cat-bar { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.cat-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .stat-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .stat-card { flex: 1; min-width: 150px; }
 .stat-label { font-size: 13px; color: #909399; }
 .stat-value { font-size: 24px; font-weight: 700; color: #303133; margin-top: 4px; }
 .section-title { font-size: 15px; font-weight: 600; color: #303133; }
 .hint { font-size: 13px; font-weight: 400; color: #909399; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }
+.toolbar-ops { display: flex; gap: 8px; flex-wrap: wrap; }
 .picked { margin-top: 10px; font-size: 13px; color: #606266; }
 .import-result { margin-top: 14px; }
 .err-list { margin: 10px 0 0; padding-left: 18px; color: #f56c6c; font-size: 13px; max-height: 160px; overflow: auto; }
 .unit { margin-left: 8px; color: #909399; }
 .pager { margin-top: 16px; justify-content: flex-end; }
+.m-title-main { flex: 1; min-width: 0; }
+.m-title-tags { display: flex; gap: 4px; flex-shrink: 0; }
+.tel-link { color: var(--el-color-primary); text-decoration: none; font-weight: 500; }
+@media (max-width: 767px) {
+  .cat-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cat-bar .el-button { margin-left: 0; width: 100%; }
+  .toolbar-ops { width: 100%; }
+  .toolbar-ops .el-button { flex: 1; }
+}
 </style>

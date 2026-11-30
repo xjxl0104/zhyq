@@ -10,7 +10,26 @@
         <el-button type="primary" @click="openDialog"><el-icon><Plus /></el-icon>新增跟进</el-button>
       </div>
 
-      <el-table :data="list" v-loading="loading" border stripe>
+      <div v-if="isMobile" v-loading="loading" class="follow-timeline">
+        <div v-for="row in list" :key="row.id" class="ft-card">
+          <div class="ft-head">
+            <strong>{{ row.followDate || '—' }}</strong>
+            <div class="ft-tags">
+              <el-tag size="small" effect="plain">{{ row.type || '跟进' }}</el-tag>
+              <el-tag v-if="row.intentChange" :type="intentType(row.intentChange)" size="small">{{ row.intentChange }}</el-tag>
+            </div>
+          </div>
+          <div class="ft-content">{{ row.content }}</div>
+          <div v-if="row.issue" class="ft-sub">需协调：{{ row.issue }}</div>
+          <div v-if="row.result" class="ft-sub">待办/结果：{{ row.result }}</div>
+          <div class="ft-foot">
+            <span>跟进人：{{ row.followBy || '—' }}</span>
+            <span v-if="row.nextFollow">下次：{{ row.nextFollow }}</span>
+          </div>
+        </div>
+      </div>
+
+      <el-table v-else :data="list" v-loading="loading" border stripe>
         <el-table-column type="index" label="序号" width="70" />
         <el-table-column prop="followNo" label="跟进编号" width="120" />
         <el-table-column prop="followDate" label="跟进日期" width="120" />
@@ -99,7 +118,10 @@ import { parkToday as today } from '@/utils/parkDate'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { followApi } from '@/api/crm'
+import { useResponsive } from '@/composables/useResponsive'
 import { FOLLOW_TYPE_OPTIONS, INTENT_CHANGE_OPTIONS } from './leadOptions'
+
+const { isMobile } = useResponsive()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -171,6 +193,13 @@ async function submit() {
 <style scoped>
 .section-title { font-size: 15px; font-weight: 600; color: #303133; }
 .hint { font-size: 13px; font-weight: 400; color: #909399; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
 .empty-tip { text-align: center; color: #909399; padding: 16px 0; }
+.follow-timeline { display: flex; flex-direction: column; gap: 10px; }
+.ft-card { padding: 12px; border-radius: 10px; border: 1px solid var(--border, #ebedf0); background: var(--bg-subtle, #f8f9fb); }
+.ft-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.ft-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.ft-content { font-size: 13.5px; line-height: 1.55; color: var(--text-title, #111827); white-space: pre-wrap; }
+.ft-sub { margin-top: 6px; font-size: 12.5px; color: var(--text-secondary, #6b7280); line-height: 1.45; }
+.ft-foot { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border, #e5e7eb); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--text-muted, #9aa1ac); }
 </style>

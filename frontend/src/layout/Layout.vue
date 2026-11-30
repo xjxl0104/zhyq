@@ -6,13 +6,22 @@
         <el-icon><Menu /></el-icon>
       </button>
       <div class="mobile-heading">
-        <span class="mobile-heading__brand">智慧园区</span>
-        <strong :title="currentTitle">{{ currentTitle }}</strong>
+        <span class="mobile-heading__brand">DIPARK · 智慧园区</span>
+        <strong :title="currentTitle">{{ currentTitle || '智慧园区' }}</strong>
       </div>
       <ProjectSwitcher class="mobile-project" @switched="onProjectSwitched" />
     </header>
-    <el-drawer v-model="mobileMenuOpen" title="全部功能" direction="ltr" size="min(320px, 90vw)"
+    <el-drawer v-model="mobileMenuOpen" title="全部功能" direction="ltr" size="min(300px, 84vw)"
                class="mobile-navigation" append-to-body :destroy-on-close="true">
+      <template #header>
+        <div class="mobile-drawer-head">
+          <img class="mobile-drawer-logo" src="@/assets/brand/dipark.svg" alt="DIPARK" />
+          <div class="mobile-drawer-title">
+            <strong>智慧园区管理系统</strong>
+            <span>全部功能导航</span>
+          </div>
+        </div>
+      </template>
       <nav id="mobile-navigation" aria-label="主导航">
         <el-menu :default-active="activePath" router unique-opened class="mobile-drawer-menu">
           <MenuItem v-for="(item, i) in menuTree" :key="item.title" :item="item" :top-index="item.topIndex ?? i" @leaf="onClick" />
@@ -21,10 +30,13 @@
       <template #footer>
         <div class="mobile-account">
           <div class="mobile-account__identity">
-            <span :title="uname">{{ uname }}</span>
-            <code class="build-version" :title="buildVersionTitle" :aria-label="buildVersionTitle">{{ buildVersion }}</code>
+            <el-avatar :size="30" class="mobile-account__avatar">{{ uname.charAt(0) }}</el-avatar>
+            <div class="mobile-account__meta">
+              <span :title="uname">{{ uname }}</span>
+              <code class="build-version" :title="buildVersionTitle" :aria-label="buildVersionTitle">{{ buildVersion }}</code>
+            </div>
           </div>
-          <el-button @click="onUserCmd('logout')">退出登录</el-button>
+          <el-button size="small" type="danger" plain @click="onUserCmd('logout')">退出登录</el-button>
         </div>
       </template>
     </el-drawer>
@@ -529,35 +541,65 @@ function onClick(c) {
 </style>
 
 <style scoped>
-.app-wrapper.is-mobile { display: flex; flex-direction: column; height: 100dvh; }
+.app-wrapper.is-mobile { display: flex; flex-direction: column; height: 100dvh; background: var(--bg-body); }
 .mobile-header {
+  position: relative; z-index: 20;
   display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-  padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
-  color: #fff; background: #292461; border-bottom: 1px solid rgba(255, 255, 255, .12);
+  padding: calc(10px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  color: #fff;
+  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #4338ca 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 4px 16px rgba(30, 27, 75, .18);
 }
-.mobile-menu-toggle { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; color: inherit; border: 1px solid rgba(255, 255, 255, .24); border-radius: 10px; background: transparent; cursor: pointer; }
-.mobile-menu-toggle .el-icon { font-size: 22px; }
+.mobile-menu-toggle {
+  display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; padding: 0;
+  color: #fff; border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px;
+  background: rgba(255, 255, 255, .12); cursor: pointer;
+  transition: background .16s ease, transform .12s ease;
+}
+.mobile-menu-toggle:active { transform: scale(.94); background: rgba(255, 255, 255, .22); }
+.mobile-menu-toggle .el-icon { font-size: 20px; }
 .mobile-menu-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.mobile-heading { display: grid; gap: 2px; flex: 1; min-width: 0; }
-.mobile-heading__brand { font-size: 11px; color: #d4d1ef; }
-.mobile-heading strong { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-project { width: 128px; flex: 0 0 128px; }
-.mobile-project :deep(.el-select__wrapper) { min-height: 44px; background: #fff; }
+.mobile-heading { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.mobile-heading__brand { font-size: 10.5px; letter-spacing: .04em; color: rgba(224, 231, 255, .82); line-height: 1.2; }
+.mobile-heading strong { font-size: 15.5px; font-weight: 650; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-project { width: 120px; flex: 0 0 120px; }
+.mobile-project :deep(.el-select__wrapper) {
+  min-height: 36px; border-radius: 10px;
+  background: rgba(255, 255, 255, .14);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .24) inset !important;
+}
+.mobile-project :deep(.el-select__selected-item),
+.mobile-project :deep(.el-select__placeholder) { color: #fff; font-size: 12.5px; }
+.mobile-project :deep(.el-select__caret),
+.mobile-project :deep(.el-select__prefix) { color: rgba(224, 231, 255, .9); }
+.mobile-project :deep(.project-empty) { color: rgba(224, 231, 255, .88); font-size: 12px; }
 .is-mobile .body-row { flex: 1; min-height: 0; height: auto; --paper-gap: 0px; --paper-radius: 0px; background: var(--bg-body); }
 .is-mobile .body-row::after { display: none; }
-.is-mobile .el-main { height: 100%; margin: 0; min-width: 0; padding-bottom: 0; border-radius: 0; clip-path: none; isolation: auto; scrollbar-gutter: auto; overflow-x: auto; }
+.is-mobile .el-main {
+  height: 100%; margin: 0; min-width: 0; padding-bottom: 0;
+  border-radius: 0; clip-path: none; isolation: auto; scrollbar-gutter: auto;
+  overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
 .mobile-icp {
   --icp-text: var(--el-text-color-secondary); --icp-link: var(--el-text-color-secondary); --icp-link-hover: var(--el-color-primary);
   --icp-pad: 6px max(12px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  flex: 0 0 auto; background: var(--bg-body); border-top: 1px solid var(--el-border-color-lighter);
+  flex: 0 0 auto; background: #fff; border-top: 1px solid var(--el-border-color-lighter);
 }
-.mobile-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.mobile-account__identity { min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; }
-.mobile-account__identity > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-drawer-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mobile-drawer-logo { height: 20px; width: auto; filter: brightness(0) saturate(100%) invert(24%) sepia(79%) saturate(2675%) hue-rotate(234deg) brightness(93%) contrast(94%); flex-shrink: 0; }
+.mobile-drawer-title { display: flex; flex-direction: column; min-width: 0; }
+.mobile-drawer-title strong { font-size: 14.5px; font-weight: 700; color: var(--text-title); line-height: 1.25; }
+.mobile-drawer-title span { font-size: 11px; color: var(--text-secondary); }
+.mobile-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mobile-account__identity { min-width: 0; display: flex; align-items: center; gap: 9px; text-align: left; }
+.mobile-account__avatar { background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
+.mobile-account__meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mobile-account__meta > span { font-size: 13.5px; font-weight: 600; color: var(--text-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-account > .el-button { flex-shrink: 0; }
-.mobile-account .build-version { color: var(--el-text-color-secondary); }
-.mobile-drawer-menu { border: 0; --el-menu-item-height: 48px; --el-menu-sub-item-height: 48px; }
-.mobile-drawer-menu :deep(.el-menu-item), .mobile-drawer-menu :deep(.el-sub-menu__title) { min-height: 48px; }
-.mobile-drawer-menu :deep(.el-menu-item.is-active) { background: var(--el-color-primary-light-9); }
+.mobile-account .build-version { color: var(--el-text-color-secondary); font-size: 10.5px; }
+.mobile-drawer-menu { border: 0; --el-menu-item-height: 44px; --el-menu-sub-item-height: 42px; padding: 6px 4px; }
+.mobile-drawer-menu :deep(.el-menu-item), .mobile-drawer-menu :deep(.el-sub-menu__title) { min-height: 44px; border-radius: 10px; margin-bottom: 2px; font-size: 14px; }
+.mobile-drawer-menu :deep(.el-menu-item.is-active) { background: var(--el-color-primary-light-9); color: var(--brand); font-weight: 600; }
 .mobile-drawer-menu :deep(.tongue-glass), .mobile-drawer-menu :deep(.menu-index) { display: none; }
 </style>

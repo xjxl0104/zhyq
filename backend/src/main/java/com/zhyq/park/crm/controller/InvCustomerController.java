@@ -1,6 +1,7 @@
 package com.zhyq.park.crm.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhyq.park.common.exception.BizException;
@@ -133,6 +134,20 @@ public class InvCustomerController {
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         customerMapper.deleteById(id);
+        return Result.ok();
+    }
+
+    public record VisitBody(Integer visited) {}
+
+    @Operation(summary = "一键切换拜访状态")
+    @PutMapping("/{id}/visited")
+    public Result<Void> markVisited(@PathVariable Long id, @RequestBody VisitBody body) {
+        int v = body != null && Integer.valueOf(1).equals(body.visited()) ? 1 : 0;
+        if (customerMapper.update(null, new LambdaUpdateWrapper<InvCustomer>()
+                .eq(InvCustomer::getId, id)
+                .set(InvCustomer::getVisited, v)) == 0) {
+            throw new BizException("客户不存在或已删除");
+        }
         return Result.ok();
     }
 

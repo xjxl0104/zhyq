@@ -254,9 +254,14 @@ function destroyMap() {
 .loc-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .picker-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .poi-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.poi-chip { cursor: pointer; }
-.picker-map { width: 100%; height: 420px; border: 1px solid var(--el-border-color); border-radius: 8px; background: #f5f7fa; }
+.poi-chip { cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.picker-map { width: 100%; height: 420px; border: 1px solid var(--el-border-color); border-radius: 10px; background: #f5f7fa; }
 .picked-info { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .picked-addr-row { width: 100%; }
 .muted { color: var(--el-text-color-placeholder); }
+@media (max-width: 767px) {
+  .picker-toolbar { flex-direction: column; align-items: stretch; }
+  .picker-toolbar > .el-button { width: 100%; margin-left: 0; }
+  .picker-map { height: 42dvh; min-height: 250px; max-height: 340px; }
+}
 </style>

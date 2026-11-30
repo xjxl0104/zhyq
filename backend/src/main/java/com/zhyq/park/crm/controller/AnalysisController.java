@@ -65,7 +65,7 @@ public class AnalysisController {
                 "GROUP BY ym ORDER BY ym");
         List<Map<String, Object>> convRows = jdbc.queryForList(
                 "SELECT DATE_FORMAT(create_time,'%Y-%m') AS ym, COUNT(*) AS cnt " +
-                "FROM crm_lead WHERE deleted=0 AND status=5 AND create_time >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) " +
+                "FROM crm_lead WHERE deleted=0 AND status IN (5,7) AND create_time >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH) " +
                 "GROUP BY ym ORDER BY ym");
 
         Map<String, Object> leadMap = new LinkedHashMap<>();
@@ -111,11 +111,13 @@ public class AnalysisController {
     @Operation(summary = "招商概览")
     @GetMapping("/summary")
     public Result<Map<String, Object>> summary() {
+        long activeChannel = count("SELECT COUNT(*) FROM crm_channel WHERE status=1 AND deleted=0");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("customerTotal", count("SELECT COUNT(*) FROM crm_inv_customer WHERE deleted=0"));
         m.put("levelA", count("SELECT COUNT(*) FROM crm_inv_customer WHERE grade LIKE 'A%' AND deleted=0"));
         m.put("signed", count("SELECT COUNT(*) FROM crm_inv_customer WHERE status=2 AND deleted=0"));
-        m.put("commissionPending", count("SELECT COUNT(*) FROM crm_channel WHERE status=1 AND deleted=0"));
+        m.put("activeChannel", activeChannel);
+        m.put("commissionPending", activeChannel);
         m.put("monthLead", count("SELECT COUNT(*) FROM crm_lead WHERE deleted=0 AND DATE_FORMAT(create_time,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m')"));
         return Result.ok(m);
     }

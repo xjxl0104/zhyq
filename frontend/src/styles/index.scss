@@ -574,6 +574,8 @@ body {
 
 /* 抽屉 */
 .el-drawer { border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
+.el-drawer.ltr { border-radius: 0 var(--radius-lg) var(--radius-lg) 0; }
+.el-drawer.btt { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .el-drawer__header { margin-bottom: 12px; color: var(--text-title); font-weight: 600; }
 
 /* 表单标签颜色统一 */
