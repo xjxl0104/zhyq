@@ -84,6 +84,23 @@ public class MktDocumentAccessService {
             // Uploads go through FloorPlanController to validate image and floor ownership.
             if (write) throw new BizException(403, "请在建筑管理的楼层平面图入口上传");
             permissions = List.of("building:floorPlan:query", "building:floorPlan:edit", "property:workorder:query", "property:workorder:edit");
+        } else if ("pm_routine_photo".equals(type)) {
+            // 设备巡检 / 安防巡更 / 保洁检查 / 绿化检查 现场即时水印照片（支持菜单权限与细粒度操作权限）
+            permissions = write
+                    ? List.of(
+                            "MENU:/property/inspection", "MENU:/property/patrol",
+                            "MENU:/property/check-clean", "MENU:/property/check-green",
+                            "property:inspection:add", "property:inspection:edit",
+                            "property:patrol:add", "property:patrol:edit",
+                            "property:check:add", "property:check:edit")
+                    : List.of(
+                            "MENU:/property/inspection", "MENU:/property/patrol",
+                            "MENU:/property/check-clean", "MENU:/property/check-green",
+                            "MENU:/property/workorder",
+                            "property:inspection:query", "property:inspection:add", "property:inspection:edit",
+                            "property:patrol:query", "property:patrol:add", "property:patrol:edit",
+                            "property:check:query", "property:check:add", "property:check:edit",
+                            "property:workorder:query", "property:workorder:edit");
         } else if (type != null && type.startsWith("mkt_")) {
             List<String> marketing = switch (type) {
                 case "mkt_warehouse" -> write ? List.of("warehouse:edit", "onboarding:audit", "contract:edit", "contract:audit") : List.of("warehouse:query", "onboarding:query", "contract:query");

@@ -83,5 +83,26 @@ class MktDocumentAccessServiceTest {
         assertThatThrownBy(() -> access.read("work_order_finish")).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> access.read("work_order_verify")).isInstanceOf(BizException.class);
     }
+    @Test void routinePhotosAllowPropertyInspectorsAndDenyUnrelatedRoles() {
+        login("ROLE_admin");
+        access.write("pm_routine_photo");
+        access.read("pm_routine_photo");
+
+        login("MENU:/property/check-clean");
+        access.write("pm_routine_photo");
+        access.read("pm_routine_photo");
+
+        login("MENU:/property/inspection");
+        access.write("pm_routine_photo");
+        access.read("pm_routine_photo");
+
+        login("property:patrol:edit");
+        access.write("pm_routine_photo");
+        access.read("pm_routine_photo");
+
+        login("crm:customer:query");
+        assertThatThrownBy(() -> access.write("pm_routine_photo")).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> access.read("pm_routine_photo")).isInstanceOf(BizException.class);
+    }
     private void login(String permission){SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("ops",null,List.of(new SimpleGrantedAuthority(permission))));}
 }

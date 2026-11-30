@@ -29,11 +29,12 @@ class RoutineInspectionServiceTest {
     @Mock PmRoutineTaskMapper taskMapper;
     @Mock PmRoutineTaskItemMapper taskItemMapper;
     @Mock WorkOrderMapper workOrderMapper;
+    @Mock com.zhyq.park.file.mapper.SysFileMapper sysFileMapper;
 
     private RoutineInspectionService service() {
         return new RoutineInspectionService(
                 inspectorMapper, templateMapper, templateItemMapper,
-                taskMapper, taskItemMapper, workOrderMapper, new ObjectMapper()
+                taskMapper, taskItemMapper, workOrderMapper, sysFileMapper, new ObjectMapper()
         );
     }
 

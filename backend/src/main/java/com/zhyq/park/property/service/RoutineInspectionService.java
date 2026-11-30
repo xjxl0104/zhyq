@@ -1,8 +1,11 @@
 package com.zhyq.park.property.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.file.entity.SysFile;
+import com.zhyq.park.file.mapper.SysFileMapper;
 import com.zhyq.park.property.entity.PmInspector;
 import com.zhyq.park.property.entity.PmRoutineTask;
 import com.zhyq.park.property.entity.PmRoutineTaskItem;
@@ -53,6 +56,7 @@ public class RoutineInspectionService {
     private final PmRoutineTaskMapper taskMapper;
     private final PmRoutineTaskItemMapper taskItemMapper;
     private final WorkOrderMapper workOrderMapper;
+    private final SysFileMapper sysFileMapper;
     private final ObjectMapper objectMapper;
 
     public record SlotDef(String label, LocalDateTime start, LocalDateTime deadline) {}
@@ -252,8 +256,9 @@ public class RoutineInspectionService {
             throw new BizException("请至少填写一条有效检查项内容");
         }
 
-        // 若模板启用，立即幂等补齐今日尚未生成的巡检任务
+        // 若模板启用，同步刷新今日尚未开始(PENDING且0项已拍)的任务内容，并补齐今日尚未生成的巡检班次
         if (Integer.valueOf(1).equals(tpl.getStatus())) {
+            syncTodayPendingTasks(tpl, savedItems, LocalDate.now());
             ensureTasksForTemplateOnDate(tpl, savedItems, LocalDate.now(), LocalDateTime.now());
         }
 
@@ -315,6 +320,43 @@ public class RoutineInspectionService {
             }
         }
         refreshOverdueStatus(now);
+    }
+
+    /** 修改模板后，把今日尚未开始打卡的任务同步到最新巡检人、区域与预设检查项（已开始或已完成的保留历史快照） */
+    private void syncTodayPendingTasks(PmRoutineTemplate tpl, List<PmRoutineTemplateItem> items, LocalDate today) {
+        List<PmRoutineTask> untouched = taskMapper.selectList(new LambdaQueryWrapper<PmRoutineTask>()
+                .eq(PmRoutineTask::getTemplateId, tpl.getId())
+                .eq(PmRoutineTask::getTaskDate, today)
+                .in(PmRoutineTask::getStatus, PmRoutineTask.ST_PENDING, PmRoutineTask.ST_OVERDUE)
+                .eq(PmRoutineTask::getCompletedItems, 0));
+        for (PmRoutineTask t : untouched) {
+            t.setTemplateName(tpl.getName());
+            t.setArea(tpl.getArea());
+            t.setInspectorId(tpl.getInspectorId());
+            t.setInspectorName(tpl.getInspectorName());
+            t.setInspectorPhone(tpl.getInspectorPhone());
+            t.setInspectorPosition(tpl.getInspectorPosition());
+            t.setTotalItems(items.size());
+            taskMapper.updateById(t);
+
+            taskItemMapper.delete(new LambdaQueryWrapper<PmRoutineTaskItem>()
+                    .eq(PmRoutineTaskItem::getTaskId, t.getId()));
+            int seq = 1;
+            for (PmRoutineTemplateItem ti : items) {
+                PmRoutineTaskItem item = new PmRoutineTaskItem();
+                item.setTaskId(t.getId());
+                item.setTemplateItemId(ti.getId());
+                item.setSeqNo(seq++);
+                item.setItemName(ti.getItemName());
+                item.setAreaPoint(StringUtils.hasText(ti.getAreaPoint()) ? ti.getAreaPoint() : tpl.getArea());
+                item.setStandard(ti.getStandard());
+                item.setRequirePhoto(1);
+                item.setMinPhotos(ti.getMinPhotos() == null || ti.getMinPhotos() < 1 ? 1 : ti.getMinPhotos());
+                item.setChecked(0);
+                item.setResult("NORMAL");
+                taskItemMapper.insert(item);
+            }
+        }
     }
 
     private void ensureTasksForTemplateOnDate(PmRoutineTemplate tpl, List<PmRoutineTemplateItem> items,
@@ -539,6 +581,16 @@ public class RoutineInspectionService {
         item.setCapturedBy(StringUtils.hasText(req.capturedBy()) ? req.capturedBy().trim() : nvl(task.getInspectorName()));
         item.setCapturedTime(now);
         taskItemMapper.updateById(item);
+
+        // 回填 sys_file.biz_id = item.getId()，确保其他有权限的管理员/巡检负责人均可鉴权查验现场水印照片
+        List<Long> photoIdList = validPhotos.stream().map(PhotoProof::fileId).distinct().toList();
+        if (!photoIdList.isEmpty() && sysFileMapper != null) {
+            sysFileMapper.update(null, new UpdateWrapper<SysFile>()
+                    .in("id", photoIdList)
+                    .eq("biz_type", "pm_routine_photo")
+                    .isNull("biz_id")
+                    .set("biz_id", item.getId()));
+        }
 
         // 重新统计全任务进度，仅当全部检查项均已拍照完成后自动标为 COMPLETED
         List<PmRoutineTaskItem> allItems = taskItemMapper.selectList(new LambdaQueryWrapper<PmRoutineTaskItem>()

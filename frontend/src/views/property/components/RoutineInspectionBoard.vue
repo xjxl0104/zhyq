@@ -52,9 +52,46 @@
         <div class="dk-card" :class="{ warn: totalIssueCount > 0 }"><span>发现异常项</span><strong>{{ totalIssueCount }}</strong></div>
       </div>
 
-      <!-- 巡检任务表格（未完成整行淡红底 + 红色标签；禁止手动标完成！） -->
+      <!-- 巡检任务列表：手机端卡片流 + PC端表格（未完成标红；禁止手动标完成！） -->
       <div class="table-card" v-loading="tasksLoading">
-        <el-table :data="taskList" border :row-class-name="taskRowClass">
+        <div v-if="isMobile" class="mobile-task-list">
+          <div
+            v-for="row in taskList"
+            :key="row.task.id"
+            class="m-task-card"
+            :class="{ red: row.task.status !== 'COMPLETED', done: row.task.status === 'COMPLETED' }"
+          >
+            <div class="mt-head">
+              <span class="slot-main">{{ row.task.slotLabel }}</span>
+              <el-tag v-if="row.task.status === 'COMPLETED'" type="success" effect="dark" size="small">已自动完成</el-tag>
+              <el-tag v-else-if="row.task.status === 'OVERDUE'" type="danger" effect="dark" size="small">已逾期未完成</el-tag>
+              <el-tag v-else type="danger" effect="plain" size="small">未完成</el-tag>
+            </div>
+            <div class="t-name">{{ row.task.templateName }}</div>
+            <div class="t-area">{{ row.task.area || '-' }} · {{ row.task.inspectorName || '未指派' }}</div>
+            <div class="mt-prog">
+              <el-progress
+                :percentage="progressPct(row.task)"
+                :status="row.task.status === 'COMPLETED' ? 'success' : 'exception'"
+                :stroke-width="8"
+              />
+              <div class="prog-txt">
+                已拍 {{ row.task.completedItems || 0 }} / {{ row.task.totalItems || 0 }} 项 · 截止 {{ shortTime(row.task.deadlineTime) }}
+                <span v-if="row.task.issueCount > 0" class="issue-pill">异常 {{ row.task.issueCount }}</span>
+              </div>
+            </div>
+            <el-button
+              style="width: 100%; margin-top: 8px"
+              :type="row.task.status === 'COMPLETED' ? 'success' : 'danger'"
+              :plain="row.task.status === 'COMPLETED'"
+              @click="openTaskDrawer(row)"
+            >
+              {{ row.task.status === 'COMPLETED' ? '查看水印记录' : '去现场拍照打卡' }}
+            </el-button>
+          </div>
+        </div>
+
+        <el-table v-else :data="taskList" border :row-class-name="taskRowClass">
           <el-table-column label="班次 / 24h窗口" width="165">
             <template #default="{ row }">
               <div class="slot-main">{{ row.task.slotLabel }}</div>
@@ -201,7 +238,7 @@
     </template>
 
     <!-- ==================== 任务执行抽屉（逐项即时拍照打卡） ==================== -->
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="780px" destroy-on-close>
+    <el-drawer v-model="drawerVisible" :title="drawerTitle" :size="isMobile ? '96%' : '780px'" destroy-on-close>
       <template v-if="currentTask">
         <div class="drawer-head-card" :class="{ done: currentTask.task.status === 'COMPLETED', red: currentTask.task.status !== 'COMPLETED' }">
           <div>
@@ -284,7 +321,7 @@
     </el-drawer>
 
     <!-- ==================== 现场即时拍照 + 自动水印弹窗 ==================== -->
-    <el-dialog v-model="captureDlg.visible" title="现场即时拍照打卡（自动加水印 · 禁止相册传图）" width="700px" destroy-on-close append-to-body>
+    <el-dialog v-model="captureDlg.visible" title="现场即时拍照打卡" :width="isMobile ? '94vw' : '680px'" top="5vh" destroy-on-close append-to-body>
       <template v-if="captureDlg.item && currentTask">
         <div class="cap-info">
           <div><strong>检查项：</strong>{{ captureDlg.item.itemName }}</div>
@@ -292,9 +329,9 @@
           <div v-if="captureDlg.item.standard"><strong>检查标准：</strong>{{ captureDlg.item.standard }}</div>
         </div>
 
-        <el-form :model="captureDlg" label-width="86px" size="small" style="margin-bottom: 10px">
+        <el-form :model="captureDlg" label-width="82px" size="small" style="margin-bottom: 10px">
           <el-row :gutter="10">
-            <el-col :span="12">
+            <el-col :xs="24" :sm="12">
               <el-form-item label="检查结论">
                 <el-radio-group v-model="captureDlg.result">
                   <el-radio value="NORMAL">正常</el-radio>
@@ -302,20 +339,20 @@
                 </el-radio-group>
               </el-form-item>
             </el-col>
-            <el-col :span="12">
+            <el-col :xs="24" :sm="12">
               <el-form-item label="现场巡检人">
                 <el-input v-model="captureDlg.capturedBy" placeholder="自动带入模板巡检人" />
               </el-form-item>
             </el-col>
             <template v-if="captureDlg.result === 'ABNORMAL'">
-              <el-col :span="10">
+              <el-col :xs="24" :sm="10">
                 <el-form-item label="异常分类" required>
                   <el-select v-model="captureDlg.issueCategory" style="width: 100%">
                     <el-option v-for="c in issueCategories" :key="c" :label="c" :value="c" />
                   </el-select>
                 </el-form-item>
               </el-col>
-              <el-col :span="14">
+              <el-col :xs="24" :sm="14">
                 <el-form-item label="问题描述" required>
                   <el-input v-model="captureDlg.issueDesc" placeholder="请简述现场发现的问题" />
                 </el-form-item>
@@ -359,7 +396,7 @@
     </el-dialog>
 
     <!-- ==================== 巡检模板新增/编辑弹窗 ==================== -->
-    <el-dialog v-model="tplDlg.visible" :title="tplDlg.form.id ? '编辑巡检模板' : '新增巡检模板'" width="880px" top="4vh" destroy-on-close>
+    <el-dialog v-model="tplDlg.visible" :title="tplDlg.form.id ? '编辑巡检模板' : '新增巡检模板'" :width="isMobile ? '96vw' : '880px'" top="4vh" destroy-on-close>
       <el-form :model="tplDlg.form" label-width="110px" size="small">
         <el-row :gutter="12">
           <el-col :span="12">
@@ -469,7 +506,7 @@
     </el-dialog>
 
     <!-- ==================== 新建/编辑巡检人弹窗 ==================== -->
-    <el-dialog v-model="insDlg.visible" :title="insDlg.form.id ? '编辑巡检人' : '新建巡检人'" width="480px" append-to-body destroy-on-close>
+    <el-dialog v-model="insDlg.visible" :title="insDlg.form.id ? '编辑巡检人' : '新建巡检人'" :width="isMobile ? '92vw' : '480px'" append-to-body destroy-on-close>
       <el-form :model="insDlg.form" label-width="88px" size="small">
         <el-form-item label="姓名" required><el-input v-model="insDlg.form.name" placeholder="请输入姓名" /></el-form-item>
         <el-form-item label="联系电话" required><el-input v-model="insDlg.form.phone" placeholder="请输入手机号码" /></el-form-item>
@@ -497,7 +534,7 @@
     </el-dialog>
 
     <!-- 水印照片高清大图预览 -->
-    <el-dialog v-model="previewDlg.visible" title="现场水印照片查验" width="860px" append-to-body>
+    <el-dialog v-model="previewDlg.visible" title="现场水印照片查验" :width="isMobile ? '95vw' : '860px'" append-to-body>
       <div class="big-preview">
         <img v-if="previewDlg.url" :src="previewDlg.url" alt="现场水印照片" />
       </div>
@@ -511,8 +548,11 @@ import { ElMessage } from 'element-plus'
 import { Camera, Plus } from '@element-plus/icons-vue'
 import { routineInspectionApi } from '@/api/property'
 import { fileApi } from '@/api/file'
+import { useResponsive } from '@/composables/useResponsive'
 import LiveWatermarkCamera from './LiveWatermarkCamera.vue'
 import RoutineAnalyticsPanel from './RoutineAnalyticsPanel.vue'
+
+const { isMobile } = useResponsive()
 
 const props = defineProps({
   /** EQUIPMENT | PATROL | CLEANING | GREENING */
@@ -951,4 +991,13 @@ onBeforeUnmount(() => {
 .items-editor-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 8px; font-size: 13px; }
 .big-preview { display: flex; justify-content: center; background: #0f172a; border-radius: 8px; padding: 8px; }
 .big-preview img { max-width: 100%; max-height: 75vh; object-fit: contain; }
+.mobile-task-list { display: flex; flex-direction: column; gap: 10px; }
+.m-task-card {
+  padding: 12px 14px; border-radius: 10px; border: 1px solid var(--el-border-color);
+  background: var(--el-fill-color-blank); display: flex; flex-direction: column; gap: 6px;
+}
+.m-task-card.red { border-color: var(--el-color-danger-light-5); background: var(--el-color-danger-light-9); }
+.m-task-card.done { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
+.mt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mt-prog { margin-top: 2px; }
 </style>
