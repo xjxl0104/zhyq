@@ -141,9 +141,11 @@
         </el-table-column>
         <el-table-column prop="issueDesc" label="问题描述" min-width="190" show-overflow-tooltip />
         <el-table-column prop="capturedBy" label="上报巡检人" width="95" />
-        <el-table-column label="整改联动" width="135" fixed="right">
+        <el-table-column label="整改联动" width="155" fixed="right">
           <template #default="{ row }">
-            <el-tag v-if="row.workOrderCode" size="small" type="success">{{ row.workOrderCode }}</el-tag>
+            <el-button v-if="row.workOrderCode" link type="success" size="small" @click="viewOrder(row)">
+              {{ row.workOrderCode }}
+            </el-button>
             <el-button v-else link type="warning" size="small" @click="toOrder(row)">转报修工单</el-button>
           </template>
         </el-table-column>
@@ -155,9 +157,11 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { routineInspectionApi } from '@/api/property'
 import { useChart } from '@/composables/useChart'
+
+const router = useRouter()
 
 const props = defineProps({
   moduleType: { type: String, required: true }
@@ -274,10 +278,18 @@ async function load() {
   }
 }
 
-async function toOrder(row) {
-  const res = await routineInspectionApi.toWorkOrder(row.itemId)
-  ElMessage.success(`已生成物业报修工单：${res.workOrderCode}`)
-  await load()
+function toOrder(row) {
+  router.push({
+    path: '/property/workorder',
+    query: { createFromRoutineItem: String(row.itemId) }
+  })
+}
+
+function viewOrder(row) {
+  router.push({
+    path: '/property/workorder',
+    query: row.workOrderId ? { highlightId: String(row.workOrderId) } : {}
+  })
 }
 
 watch(() => props.moduleType, load, { immediate: true })

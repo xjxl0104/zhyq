@@ -128,7 +128,9 @@ export const routineInspectionApi = {
   tasks: (params) => request.get('/property/routine/tasks', { params }),
   getTask: (taskId) => request.get(`/property/routine/tasks/${taskId}`),
   captureItem: (taskId, itemId, data) => request.post(`/property/routine/tasks/${taskId}/items/${itemId}/capture`, data),
-  toWorkOrder: (itemId) => request.post(`/property/routine/items/${itemId}/to-workorder`),
+  workOrderDraft: (itemId) => request.get(`/property/routine/items/${itemId}/workorder-draft`),
+  bindWorkOrder: (itemId, data) => request.post(`/property/routine/items/${itemId}/bind-workorder`, data),
+  toWorkOrder: (itemId) => request.post(`/property/routine/items/${itemId}/to-workorder`, {}),
   // 可视化汇总分析（日/月/年、巡检人、问题分析）
   analytics: (params) => request.get('/property/routine/analytics', { params })
 }

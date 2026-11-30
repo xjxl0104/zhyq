@@ -193,6 +193,14 @@
 
     <!-- 新增工单弹窗 -->
     <el-dialog v-model="dialog.visible" :title="dialog.title" width="min(820px, 94vw)" destroy-on-close :close-on-click-modal="false">
+      <el-alert
+        v-if="routineDraft.itemId"
+        type="info"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+        :title="`已自动带入「${routineDraft.moduleLabel || '巡检'}」异常信息，请完善楼层定位、供应商、紧急度或整改时限后点击确定创建工单，保存后将自动关联回该巡检记录。`"
+      />
       <el-form :model="form" label-width="112px" ref="formRef" :rules="rules">
         <el-form-item label="标题" prop="title"><el-input v-model="form.title" /></el-form-item>
         <el-form-item label="类型">
@@ -251,7 +259,22 @@
         <el-form-item v-if="form.tenantContactRefId || form.tenantRefId" label="租客电话">
           <el-input v-model="form.tenantContactPhone" placeholder="选联系人后自动带出" :readonly="!!form.tenantContactRefId" />
         </el-form-item>
-        <el-form-item label="其他备注"><el-input v-model="form.remark" type="textarea" /></el-form-item>
+        <el-form-item label="其他备注"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item>
+        <el-form-item v-if="routineDraft.itemId && routineDraft.photos.length" label="巡检现场照片">
+          <div class="routine-draft-photos">
+            <el-tag
+              v-for="(p, idx) in routineDraft.photos"
+              :key="p.id"
+              closable
+              type="success"
+              effect="plain"
+              @close="routineDraft.photos.splice(idx, 1)"
+            >
+              {{ p.originalName || `现场水印照_${p.id}.jpg` }}
+            </el-tag>
+            <div class="routine-draft-tip">提交工单后将自动复制到本工单附件中，也可在下方继续补充拍照。</div>
+          </div>
+        </el-form-item>
         <el-form-item label="附件"><FileUpload :key="locationKey" v-model="attachFiles" biz-type="work_order" :biz-id="form.id" camera @busy="attachmentBusy = $event" /></el-form-item>
       </el-form>
       <template #footer>
@@ -417,6 +440,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
 import { workOrderApi } from '@/api/property'
+import request from '@/utils/request'
 import { supplierApi } from '@/api/supplier'
 import { buildingApi, floorApi } from '@/api/building'
 import { fileApi } from '@/api/file'
@@ -587,7 +611,15 @@ const rules = {
   title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
   slaResolveMin: [{ required: true, message: '请选择整改时限', trigger: 'change' }]
 }
+const routineDraft = reactive({ itemId: null, moduleLabel: '', photos: [] })
+function clearRoutineDraft() {
+  routineDraft.itemId = null
+  routineDraft.moduleLabel = ''
+  routineDraft.photos = []
+}
+
 function openDialog() {
+  clearRoutineDraft()
   dialog.visible = true
   dialog.title = '新增工单'
   Object.keys(form).forEach(key => delete form[key])
@@ -595,7 +627,40 @@ function openDialog() {
   resetLocation()
   attachFiles.value = []
 }
+
+async function openFromRoutineItem(rawItemId) {
+  const itemId = Number(rawItemId)
+  if (!Number.isFinite(itemId) || itemId <= 0) return
+  activeView.value = 'list'
+  try {
+    const draft = await request.get(`/property/routine/items/${itemId}/workorder-draft`)
+    if (draft?.existed && draft?.workOrderId) {
+      ElMessage.info(`该巡检异常已关联工单 ${draft.workOrderCode || ''}，已为您定位`)
+      const rest = { ...route.query }
+      delete rest.createFromRoutineItem
+      router.replace({ path: route.path, query: { ...rest, highlightId: String(draft.workOrderId) } })
+      return
+    }
+    openDialog()
+    dialog.title = `新增工单（来自${draft?.moduleLabel || '巡检异常'}）`
+    form.title = draft?.title || ''
+    form.orderType = draft?.orderType || '巡检'
+    form.location = draft?.location || ''
+    form.category = draft?.category || ''
+    form.urgency = draft?.urgency || 2
+    form.slaResolveMin = draft?.slaResolveMin || 7 * 24 * 60
+    form.source = draft?.source || ''
+    form.remark = draft?.remark || ''
+    routineDraft.itemId = itemId
+    routineDraft.moduleLabel = draft?.moduleLabel || '巡检'
+    routineDraft.photos = Array.isArray(draft?.photos) ? draft.photos.map((p) => ({ ...p })) : []
+  } catch (e) {
+    ElMessage.error(e?.message || '读取巡检异常信息失败')
+  }
+}
+
 async function openEdit(row) {
+  clearRoutineDraft()
   dialog.visible = true
   dialog.title = '修改工单'
   Object.keys(form).forEach(key => delete form[key])
@@ -626,6 +691,22 @@ async function submit() {
       if (pendingIds.some(id => !linkedById.has(id))) {
         ElMessage.warning('工单已保存，部分照片未关联，请检查附件后重试')
         return
+      }
+    }
+    if (routineDraft.itemId && form.id) {
+      try {
+        await request.post(`/property/routine/items/${routineDraft.itemId}/bind-workorder`, {
+          workOrderId: form.id,
+          copyPhotoIds: routineDraft.photos.map((p) => p.id).filter(Boolean)
+        })
+      } catch {
+        ElMessage.warning('工单已创建，但回绑巡检记录失败，请稍后刷新查看')
+      }
+      clearRoutineDraft()
+      if (route.query?.createFromRoutineItem) {
+        const rest = { ...route.query }
+        delete rest.createFromRoutineItem
+        router.replace({ path: route.path, query: rest })
       }
     }
     ElMessage.success('保存成功')
@@ -789,6 +870,16 @@ async function testWecom() {
   }
 }
 
+watch(() => route.query?.highlightId, (val) => {
+  if (val && applyHighlight()) {
+    activeView.value = 'list'
+    load()
+  }
+})
+watch(() => route.query?.createFromRoutineItem, (val) => {
+  if (val) openFromRoutineItem(val)
+})
+
 onMounted(() => {
   clockTimer = window.setInterval(() => { clock.value = Date.now() }, 60_000)
   // 支持从工单汇总页点状态卡片跳进来时带上筛选
@@ -797,6 +888,9 @@ onMounted(() => {
   // 从源记录「关联工单」跳来时按 id 定位,先落条件再取数
   applyHighlight()
   refresh()
+  if (route.query?.createFromRoutineItem) {
+    openFromRoutineItem(route.query.createFromRoutineItem)
+  }
   loadStaff()
   loadUnitOptions()
   loadWecom()
@@ -817,6 +911,8 @@ onUnmounted(() => window.clearInterval(clockTimer))
   font-weight: 600;
   padding: 8px 20px;
 }
+.routine-draft-photos { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.routine-draft-tip { width: 100%; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
 .completion-photo-tip { margin: 0 0 10px; color: var(--text-secondary); line-height: 1.6; }
 .completion-photos { margin-top: 10px; }
 .detail-files { margin-bottom: 16px; }

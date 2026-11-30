@@ -103,10 +103,32 @@ public class RoutineInspectionController {
         return Result.ok(service.submitItemCapture(taskId, itemId, req));
     }
 
+    @Operation(summary = "获取巡检异常项转报修工单的预填草稿")
+    @GetMapping("/items/{itemId}/workorder-draft")
+    public Result<Map<String, Object>> workOrderDraft(@PathVariable Long itemId) {
+        return Result.ok(service.buildWorkOrderDraft(itemId));
+    }
+
+    public record BindWorkOrderReq(Long workOrderId, List<Long> copyPhotoIds) {}
+
+    @Operation(summary = "将新建完成的报修工单回绑到巡检异常项")
+    @PostMapping("/items/{itemId}/bind-workorder")
+    public Result<Map<String, Object>> bindWorkOrder(@PathVariable Long itemId,
+                                                     @RequestBody BindWorkOrderReq req) {
+        return Result.ok(service.bindWorkOrderToItem(itemId,
+                req == null ? null : req.workOrderId(),
+                req == null ? null : req.copyPhotoIds()));
+    }
+
     @Operation(summary = "巡检发现异常一键转物业报修工单")
     @PostMapping("/items/{itemId}/to-workorder")
-    public Result<Map<String, Object>> toWorkOrder(@PathVariable Long itemId) {
-        return Result.ok(service.createWorkOrderFromItem(itemId));
+    public Result<Map<String, Object>> toWorkOrder(@PathVariable Long itemId,
+                                                   @RequestBody(required = false) Map<String, Object> body) {
+        Long projectId = null;
+        if (body != null && body.get("projectId") != null) {
+            try { projectId = Long.valueOf(String.valueOf(body.get("projectId"))); } catch (NumberFormatException ignored) {}
+        }
+        return Result.ok(service.createWorkOrderFromItem(itemId, projectId));
     }
 
     // ---- 可视化分析统计 ----

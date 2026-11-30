@@ -623,27 +623,120 @@ public class RoutineInspectionService {
         return out;
     }
 
-    /** 发现异常的巡检项一键转物业报修工单，实现闭环整改 */
+    /** 获取巡检异常项转报修工单的预填草稿（供前端跳转至「物业报修 -> 新增工单」完善信息） */
+    public Map<String, Object> buildWorkOrderDraft(Long itemId) {
+        PmRoutineTaskItem item = taskItemMapper.selectById(itemId);
+        if (item == null) throw new BizException("检查项不存在");
+        if (!"ABNORMAL".equalsIgnoreCase(item.getResult())) {
+            throw new BizException("仅标记为「发现异常」的检查项可转报修工单");
+        }
+        if (item.getWorkOrderId() != null) {
+            WorkOrder existed = workOrderMapper.selectById(item.getWorkOrderId());
+            if (existed != null) {
+                Map<String, Object> hit = new LinkedHashMap<>();
+                hit.put("existed", true);
+                hit.put("workOrderId", existed.getId());
+                hit.put("workOrderCode", existed.getCode());
+                return hit;
+            }
+        }
+        PmRoutineTask task = taskMapper.selectById(item.getTaskId());
+        String mod = task != null ? task.getModuleType() : "EQUIPMENT";
+        String modLabel = moduleLabel(mod);
+        String location = StringUtils.hasText(item.getAreaPoint()) ? item.getAreaPoint() : (task != null ? nvl(task.getArea()) : "");
+        String remark = "巡检任务：" + (task != null ? task.getTemplateName() + "（" + task.getTaskDate() + " " + task.getSlotLabel() + "）" : "")
+                + "；巡检人：" + nvl(item.getCapturedBy(), task != null ? nvl(task.getInspectorName()) : "")
+                + "；异常分类：" + nvl(item.getIssueCategory())
+                + "；问题描述：" + nvl(item.getIssueDesc());
+
+        List<Map<String, Object>> photos = new ArrayList<>();
+        List<Long> photoIds = parseFileIds(item.getPhotoFileIds());
+        if (!photoIds.isEmpty() && sysFileMapper != null) {
+            List<SysFile> files = sysFileMapper.selectBatchIds(photoIds);
+            Map<Long, SysFile> byId = files == null ? Map.of() : files.stream()
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toMap(SysFile::getId, f -> f, (a, b) -> a));
+            for (Long pid : photoIds) {
+                SysFile sf = byId.get(pid);
+                if (sf != null) {
+                    Map<String, Object> pm = new LinkedHashMap<>();
+                    pm.put("id", sf.getId());
+                    pm.put("originalName", nvl(sf.getOriginalName(), "现场水印照_" + sf.getId() + ".jpg"));
+                    pm.put("ext", nvl(sf.getExt(), "jpg"));
+                    pm.put("contentType", nvl(sf.getContentType(), "image/jpeg"));
+                    pm.put("fileSize", sf.getFileSize());
+                    photos.add(pm);
+                }
+            }
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("existed", false);
+        out.put("routineItemId", item.getId());
+        out.put("taskId", item.getTaskId());
+        out.put("moduleType", mod);
+        out.put("moduleLabel", modLabel);
+        out.put("title", modLabel + "异常：" + item.getItemName());
+        out.put("orderType", "巡检");
+        out.put("category", moduleCategory(mod));
+        out.put("location", location);
+        out.put("urgency", 2);
+        out.put("slaResolveMin", 7 * 24 * 60);
+        out.put("source", modLabel);
+        out.put("remark", remark);
+        out.put("photos", photos);
+        return out;
+    }
+
+    /** 将用户在「物业报修 -> 新增工单」完善并保存的工单回绑到巡检异常项，并复制现场水印照片到工单附件 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> bindWorkOrderToItem(Long itemId, Long workOrderId, List<Long> copyPhotoIds) {
+        if (workOrderId == null) throw new BizException("缺少工单ID");
+        PmRoutineTaskItem item = taskItemMapper.selectById(itemId);
+        if (item == null) throw new BizException("检查项不存在");
+        WorkOrder wo = workOrderMapper.selectById(workOrderId);
+        if (wo == null) throw new BizException("报修工单不存在");
+
+        item.setWorkOrderId(wo.getId());
+        item.setWorkOrderCode(wo.getCode());
+        taskItemMapper.updateById(item);
+
+        List<Long> targetPhotoIds = copyPhotoIds != null ? copyPhotoIds : parseFileIds(item.getPhotoFileIds());
+        copyRoutinePhotosToWorkOrder(targetPhotoIds, wo.getId());
+        return Map.of("workOrderId", wo.getId(), "workOrderCode", wo.getCode());
+    }
+
+    /** 发现异常的巡检项一键转物业报修工单（兼容保留，已补齐 projectId、整改时限与现场照片复制） */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createWorkOrderFromItem(Long itemId) {
+        return createWorkOrderFromItem(itemId, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createWorkOrderFromItem(Long itemId, Long projectId) {
         PmRoutineTaskItem item = taskItemMapper.selectById(itemId);
         if (item == null) throw new BizException("检查项不存在");
         if (!"ABNORMAL".equalsIgnoreCase(item.getResult())) {
             throw new BizException("仅标记为「发现异常」的检查项可转报修工单");
         }
         if (item.getWorkOrderId() != null && StringUtils.hasText(item.getWorkOrderCode())) {
-            return Map.of("workOrderId", item.getWorkOrderId(), "workOrderCode", item.getWorkOrderCode(), "existed", true);
+            WorkOrder existed = workOrderMapper.selectById(item.getWorkOrderId());
+            if (existed != null) {
+                return Map.of("workOrderId", existed.getId(), "workOrderCode", existed.getCode(), "existed", true);
+            }
         }
         PmRoutineTask task = taskMapper.selectById(item.getTaskId());
         String modLabel = moduleLabel(task != null ? task.getModuleType() : "EQUIPMENT");
 
         WorkOrder wo = new WorkOrder();
         wo.setCode("GD" + System.currentTimeMillis());
+        wo.setProjectId(projectId != null ? projectId : 1L);
         wo.setOrderType("巡检");
         wo.setTitle(modLabel + "异常：" + item.getItemName());
         wo.setLocation(StringUtils.hasText(item.getAreaPoint()) ? item.getAreaPoint() : (task != null ? task.getArea() : ""));
         wo.setCategory(moduleCategory(task != null ? task.getModuleType() : "EQUIPMENT"));
         wo.setUrgency(2);
+        wo.setSlaResolveMin(7 * 24 * 60);
         wo.setStatus(1);
         wo.setSource(modLabel);
         wo.setContact(nvl(item.getCapturedBy(), task != null ? task.getInspectorName() : ""));
@@ -658,7 +751,41 @@ public class RoutineInspectionService {
         item.setWorkOrderId(wo.getId());
         item.setWorkOrderCode(wo.getCode());
         taskItemMapper.updateById(item);
+        copyRoutinePhotosToWorkOrder(parseFileIds(item.getPhotoFileIds()), wo.getId());
         return Map.of("workOrderId", wo.getId(), "workOrderCode", wo.getCode(), "existed", false);
+    }
+
+    private List<Long> parseFileIds(String csv) {
+        if (!StringUtils.hasText(csv)) return List.of();
+        List<Long> ids = new ArrayList<>();
+        for (String part : csv.split(",")) {
+            try {
+                long v = Long.parseLong(part.trim());
+                if (v > 0) ids.add(v);
+            } catch (NumberFormatException ignored) {}
+        }
+        return ids;
+    }
+
+    private void copyRoutinePhotosToWorkOrder(List<Long> photoIds, Long workOrderId) {
+        if (photoIds == null || photoIds.isEmpty() || workOrderId == null || sysFileMapper == null) return;
+        List<SysFile> originals = sysFileMapper.selectBatchIds(photoIds);
+        if (originals == null || originals.isEmpty()) return;
+        for (SysFile src : originals) {
+            if (src == null || !StringUtils.hasText(src.getStorePath())) continue;
+            SysFile copy = new SysFile();
+            copy.setBizType("work_order");
+            copy.setBizId(workOrderId);
+            copy.setOriginalName(src.getOriginalName());
+            copy.setStorePath(src.getStorePath());
+            copy.setFileSize(src.getFileSize());
+            copy.setContentType(src.getContentType());
+            copy.setExt(src.getExt());
+            copy.setUrl("");
+            sysFileMapper.insert(copy);
+            copy.setUrl("/api/file/download/" + copy.getId());
+            sysFileMapper.updateById(copy);
+        }
     }
 
     // ------------------------------------------------------------------ 可视化统计分析（日/月/年 + 巡检人 + 问题分析）

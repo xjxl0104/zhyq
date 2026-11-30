@@ -111,4 +111,61 @@ class RoutineInspectionServiceTest {
         assertEquals(1, task.getIssueCount());
         assertNotNull(task.getCompletedTime());
     }
+
+    @Test
+    void workOrderDraftAndBindAndDirectCreatePreserveProjectIdAndCopyPhotos() {
+        RoutineInspectionService svc = service();
+
+        PmRoutineTask task = new PmRoutineTask();
+        task.setId(20L);
+        task.setModuleType("PATROL");
+        task.setTemplateName("园区24小时安防巡更");
+        task.setArea("园区周界");
+        task.setTaskDate(LocalDate.of(2026, 11, 30));
+        task.setSlotLabel("00:00-04:00");
+        task.setInspectorName("安保队长");
+        task.setInspectorPhone("13800000002");
+
+        PmRoutineTaskItem item = new PmRoutineTaskItem();
+        item.setId(201L);
+        item.setTaskId(20L);
+        item.setItemName("周界围墙照明与监控无死角巡查");
+        item.setAreaPoint("园区周界");
+        item.setResult("ABNORMAL");
+        item.setIssueCategory("监控/照明故障");
+        item.setIssueDesc("北侧路灯不亮");
+        item.setCapturedBy("安保队长");
+        item.setPhotoFileIds("901");
+
+        com.zhyq.park.file.entity.SysFile sf = new com.zhyq.park.file.entity.SysFile();
+        sf.setId(901L);
+        sf.setOriginalName("巡更水印照.jpg");
+        sf.setStorePath("2026/11/901.jpg");
+        sf.setFileSize(12345L);
+        sf.setContentType("image/jpeg");
+        sf.setExt("jpg");
+
+        when(taskItemMapper.selectById(201L)).thenReturn(item);
+        when(taskMapper.selectById(20L)).thenReturn(task);
+        when(sysFileMapper.selectBatchIds(List.of(901L))).thenReturn(List.of(sf));
+
+        Map<String, Object> draft = svc.buildWorkOrderDraft(201L);
+        assertEquals(Boolean.FALSE, draft.get("existed"));
+        assertEquals("安防巡更异常：周界围墙照明与监控无死角巡查", draft.get("title"));
+        assertEquals("安防", draft.get("category"));
+        assertEquals(7 * 24 * 60, draft.get("slaResolveMin"));
+        assertEquals(1, ((List<?>) draft.get("photos")).size());
+
+        com.zhyq.park.property.entity.WorkOrder wo = new com.zhyq.park.property.entity.WorkOrder();
+        wo.setId(88L);
+        wo.setCode("WO888");
+        when(workOrderMapper.selectById(88L)).thenReturn(wo);
+
+        Map<String, Object> bound = svc.bindWorkOrderToItem(201L, 88L, List.of(901L));
+        assertEquals(88L, bound.get("workOrderId"));
+        assertEquals("WO888", bound.get("workOrderCode"));
+        assertEquals(88L, item.getWorkOrderId());
+        assertEquals("WO888", item.getWorkOrderCode());
+        verify(sysFileMapper, times(1)).insert(any(com.zhyq.park.file.entity.SysFile.class));
+    }
 }

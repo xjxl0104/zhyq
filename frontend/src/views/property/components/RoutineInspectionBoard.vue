@@ -309,9 +309,17 @@
                 <el-icon><Camera /></el-icon>{{ item.checked === 1 ? '补拍 / 重拍水印照' : '立即现场拍照打卡' }}
               </el-button>
               <template v-if="item.checked === 1 && item.result === 'ABNORMAL'">
-                <el-tag v-if="item.workOrderCode" type="success" size="small">已转报修工单：{{ item.workOrderCode }}</el-tag>
+                <el-button
+                  v-if="item.workOrderCode"
+                  type="success"
+                  size="small"
+                  plain
+                  @click="viewWorkOrder(item)"
+                >
+                  已转报修工单：{{ item.workOrderCode }}（查看工单）
+                </el-button>
                 <el-button v-else type="warning" size="small" plain @click="convertItemToOrder(item)">
-                  一键转物业报修工单
+                  转物业报修工单（完善信息）
                 </el-button>
               </template>
             </div>
@@ -544,6 +552,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Camera, Plus } from '@element-plus/icons-vue'
 import { routineInspectionApi } from '@/api/property'
@@ -552,6 +561,7 @@ import { useResponsive } from '@/composables/useResponsive'
 import LiveWatermarkCamera from './LiveWatermarkCamera.vue'
 import RoutineAnalyticsPanel from './RoutineAnalyticsPanel.vue'
 
+const router = useRouter()
 const { isMobile } = useResponsive()
 
 const props = defineProps({
@@ -769,10 +779,20 @@ async function submitCapture() {
   }
 }
 
-async function convertItemToOrder(item) {
-  const res = await routineInspectionApi.toWorkOrder(item.id)
-  ElMessage.success(`已一键生成物业报修工单：${res.workOrderCode}`)
-  currentTask.value = await routineInspectionApi.getTask(currentTask.value.task.id)
+function convertItemToOrder(item) {
+  drawerVisible.value = false
+  router.push({
+    path: '/property/workorder',
+    query: { createFromRoutineItem: String(item.id) }
+  })
+}
+
+function viewWorkOrder(item) {
+  drawerVisible.value = false
+  router.push({
+    path: '/property/workorder',
+    query: item.workOrderId ? { highlightId: String(item.workOrderId) } : {}
+  })
 }
 
 // ---- 模板编辑 ----
