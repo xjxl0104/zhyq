@@ -68,7 +68,7 @@
               <el-tag v-else type="danger" effect="plain" size="small">未完成</el-tag>
             </div>
             <div class="t-name">{{ row.task.templateName }}</div>
-            <div class="t-area">{{ row.task.area || '-' }} · {{ row.task.inspectorName || '未指派' }}</div>
+            <div class="t-area">{{ row.task.area || '-' }} · {{ row.task.inspectorName || '待选巡检人' }}</div>
             <div class="mt-prog">
               <el-progress
                 :percentage="progressPct(row.task)"
@@ -104,9 +104,13 @@
               <div class="t-area">{{ row.task.area || '-' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="巡检人" width="165">
+          <el-table-column label="巡检人" width="175">
             <template #default="{ row }">
-              <div><strong>{{ row.task.inspectorName || '未指派' }}</strong> <span class="muted">{{ row.task.inspectorPosition }}</span></div>
+              <div v-if="row.task.inspectorName">
+                <strong>{{ row.task.inspectorName }}</strong>
+                <span class="muted"> {{ row.task.inspectorPosition }}</span>
+              </div>
+              <span v-else class="muted">待选巡检人（点进去选）</span>
               <div class="muted">{{ row.task.inspectorPhone }}</div>
             </template>
           </el-table-column>
@@ -162,19 +166,13 @@
       <div class="table-card" v-loading="templatesLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openTemplateDialog(null)"><el-icon><Plus /></el-icon>新增巡检模板</el-button>
-          <span class="tip">每个模板可预设固定检查项（随时可改）、指定巡检人、配置 24 小时周期内的巡检频率；启用后每天自动生成巡检任务。</span>
+          <span class="tip">每个模板可预设固定检查项（随时可改）、配置 24 小时周期内的巡检频率；启用后每天自动生成巡检班次，点进班次时再选择现场巡检人（支持多人）。</span>
         </div>
         <el-table :data="templateList" border stripe>
-          <el-table-column label="模板名称 / 默认区域" min-width="210">
+          <el-table-column label="模板名称 / 默认区域" min-width="220">
             <template #default="{ row }">
               <div class="t-name">{{ row.template.name }}</div>
               <div class="t-area">{{ row.template.area || '-' }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="巡检人" width="170">
-            <template #default="{ row }">
-              <div><strong>{{ row.template.inspectorName || '未指派' }}</strong> <span class="muted">{{ row.template.inspectorPosition }}</span></div>
-              <div class="muted">{{ row.template.inspectorPhone }}</div>
             </template>
           </el-table-column>
           <el-table-column label="24小时巡检频率" min-width="210">
@@ -196,7 +194,7 @@
           <el-table-column label="操作" width="145" fixed="right" align="center">
             <template #default="{ row }">
               <el-button link type="primary" @click="openTemplateDialog(row)">编辑模板</el-button>
-              <el-popconfirm title="确认删除该巡检模板？" @confirm="removeTemplate(row.template.id)">
+              <el-popconfirm title="确认删除该巡检模板？（将同步删除当天的巡检任务）" @confirm="removeTemplate(row.template.id)">
                 <template #reference><el-button link type="danger">删除</el-button></template>
               </el-popconfirm>
             </template>
@@ -210,7 +208,7 @@
       <div class="table-card" v-loading="inspectorsLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openInspectorDialog(null)"><el-icon><Plus /></el-icon>新建巡检人</el-button>
-          <span class="tip">巡检人库在设备巡检、安防巡更、保洁检查、绿化检查四个模块间共用，配置后可在模板中直接选用并自动带入拍照水印。</span>
+          <span class="tip">巡检人库在设备巡检、安防巡更、保洁检查、绿化检查四个模块间共用，配置后可在每日巡检班次中多选巡检人并自动带入拍照水印。</span>
         </div>
         <el-table :data="allInspectors" border stripe>
           <el-table-column prop="name" label="姓名" width="130" />
@@ -244,7 +242,10 @@
           <div>
             <div class="dh-title">{{ currentTask.task.templateName }} · {{ currentTask.task.slotLabel }}</div>
             <div class="dh-meta">
-              巡检人：<strong>{{ currentTask.task.inspectorName || '未指派' }}</strong>（{{ currentTask.task.inspectorPosition || '-' }} / {{ currentTask.task.inspectorPhone || '-' }}）
+              巡检人：<strong>{{ currentTask.task.inspectorName || '待选择（请在下方选定）' }}</strong>
+              <span v-if="currentTask.task.inspectorPosition || currentTask.task.inspectorPhone">
+                （{{ currentTask.task.inspectorPosition || '-' }} / {{ currentTask.task.inspectorPhone || '-' }}）
+              </span>
               · 区域：{{ currentTask.task.area || '-' }}
             </div>
             <div class="dh-meta">截止时间：{{ currentTask.task.deadlineTime }} · 进度：{{ currentTask.task.completedItems }} / {{ currentTask.task.totalItems }} 项</div>
@@ -253,6 +254,34 @@
             {{ currentTask.task.status === 'COMPLETED' ? '已自动完成' : (currentTask.task.status === 'OVERDUE' ? '已逾期未完成' : '未完成（需全项拍照）') }}
           </el-tag>
         </div>
+
+        <div class="shift-inspector-bar">
+          <span class="sib-label">本班次巡检人（可多选）：</span>
+          <el-select
+            v-model="selectedTaskInspectorIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="请选择本班次巡检人（支持多人）"
+            size="small"
+            style="flex: 1; min-width: 200px"
+            :loading="assigningInspectors"
+            @change="onTaskInspectorsChange"
+          >
+            <el-option v-for="i in inspectors" :key="i.id" :label="`${i.name}（${i.position || '巡检员'} · ${i.phone || '无电话'}）`" :value="i.id" />
+          </el-select>
+          <el-button size="small" type="primary" plain @click="openInspectorDialog(null, true)">+ 新建巡检人</el-button>
+        </div>
+
+        <el-alert
+          v-if="!selectedTaskInspectorIds.length && currentTask.task.status !== 'COMPLETED'"
+          type="warning"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 10px"
+          title="请先在上方选择本班次的现场巡检人（支持多选），选定后再逐项拍照打卡。"
+        />
 
         <el-alert
           v-if="currentTask.task.status !== 'COMPLETED'"
@@ -417,22 +446,13 @@
               <el-input v-model="tplDlg.form.area" placeholder="如：配电房 / 1-8层公共区" />
             </el-form-item>
           </el-col>
-          <el-col :span="16">
-            <el-form-item label="指定巡检人" required>
-              <div class="ins-pick-row">
-                <el-select v-model="tplDlg.form.inspectorId" filterable clearable placeholder="请选择巡检人" style="flex: 1">
-                  <el-option v-for="i in allInspectors" :key="i.id" :label="`${i.name} · ${i.position || '巡检员'} · ${i.phone || '无电话'}`" :value="i.id" />
-                </el-select>
-                <el-button type="primary" plain @click="openInspectorDialog(null, true)">+ 新建巡检人</el-button>
-              </div>
-            </el-form-item>
-          </el-col>
-          <el-col :span="8">
+          <el-col :span="24">
             <el-form-item label="状态">
               <el-radio-group v-model="tplDlg.form.status">
                 <el-radio :value="1">启用</el-radio>
                 <el-radio :value="0">停用</el-radio>
               </el-radio-group>
+              <span class="muted" style="margin-left: 14px">巡检人无需在模板指定，点进每日巡检班次时可现场多选。</span>
             </el-form-item>
           </el-col>
 
@@ -717,12 +737,36 @@ async function loadTemplates() {
 // ---- 任务打卡抽屉 ----
 const drawerVisible = ref(false)
 const currentTask = ref(null)
+const selectedTaskInspectorIds = ref([])
+const assigningInspectors = ref(false)
 const drawerTitle = computed(() => currentTask.value ? `${moduleMeta.value.title} · 现场拍照打卡` : '现场拍照打卡')
+
+function parseTaskInspectorIds(task) {
+  if (!task) return []
+  if (task.inspectorIds) {
+    return String(task.inspectorIds).split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0)
+  }
+  return task.inspectorId ? [Number(task.inspectorId)] : []
+}
 
 async function openTaskDrawer(row) {
   currentTask.value = await routineInspectionApi.getTask(row.task.id)
+  selectedTaskInspectorIds.value = parseTaskInspectorIds(currentTask.value.task)
   ;(currentTask.value.items || []).forEach((it) => parsePhotos(it))
   drawerVisible.value = true
+}
+
+async function onTaskInspectorsChange(ids) {
+  if (!currentTask.value?.task?.id) return
+  assigningInspectors.value = true
+  try {
+    const updated = await routineInspectionApi.assignTaskInspectors(currentTask.value.task.id, ids || [])
+    currentTask.value = updated
+    selectedTaskInspectorIds.value = parseTaskInspectorIds(updated.task)
+    await loadTasks()
+  } finally {
+    assigningInspectors.value = false
+  }
 }
 
 const captureDlg = reactive({
@@ -737,6 +781,9 @@ const captureDlg = reactive({
 })
 
 function openCaptureDialog(item) {
+  if (!selectedTaskInspectorIds.value.length && !currentTask.value?.task?.inspectorName) {
+    return ElMessage.warning('请先在上方选择本班次巡检人')
+  }
   captureDlg.item = item
   captureDlg.result = item.result === 'ABNORMAL' ? 'ABNORMAL' : 'NORMAL'
   captureDlg.issueCategory = item.issueCategory || issueCategories.value[0]
@@ -815,7 +862,6 @@ function openTemplateDialog(row) {
       moduleType: props.moduleType,
       name: '',
       area: '',
-      inspectorId: inspectors.value[0]?.id || null,
       freqType: 'DAILY_SLOTS',
       intervalHours: 4,
       startTime: '08:00',
@@ -857,8 +903,8 @@ async function saveTemplate() {
 
 async function removeTemplate(id) {
   await routineInspectionApi.deleteTemplate(id)
-  ElMessage.success('已删除模板')
-  await loadTemplates()
+  ElMessage.success('已删除模板及当日关联巡检任务')
+  await Promise.all([loadTemplates(), loadTasks()])
 }
 
 // ---- 巡检人管理 ----
@@ -893,8 +939,11 @@ async function saveInspector() {
     ElMessage.success('巡检人已保存')
     insDlg.visible = false
     await loadInspectors()
-    if (insDlg.bindAfterSave && saved?.id) {
-      tplDlg.form.inspectorId = saved.id
+    if (insDlg.bindAfterSave && saved?.id && drawerVisible.value && currentTask.value?.task?.id) {
+      if (!selectedTaskInspectorIds.value.includes(saved.id)) {
+        selectedTaskInspectorIds.value = [...selectedTaskInspectorIds.value, saved.id]
+      }
+      await onTaskInspectorsChange(selectedTaskInspectorIds.value)
     }
   } finally {
     insDlg.saving = false
@@ -1008,6 +1057,12 @@ onBeforeUnmount(() => {
 .cap-uploaded-list { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--el-border-color); }
 .cap-uploaded-list .sub { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 6px; }
 .ins-pick-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.shift-inspector-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 12px; margin-bottom: 10px; border-radius: 8px;
+  background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color);
+}
+.sib-label { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); white-space: nowrap; }
 .items-editor-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 8px; font-size: 13px; }
 .big-preview { display: flex; justify-content: center; background: #0f172a; border-radius: 8px; padding: 8px; }
 .big-preview img { max-width: 100%; max-height: 75vh; object-fit: contain; }

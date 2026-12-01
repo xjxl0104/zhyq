@@ -104,3 +104,14 @@ export const periodicTaskApi = {
   remove: (id) => request.delete(`/oa/periodic-task/${id}`),
   upsertLog: (data) => request.put('/oa/periodic-task/log', data)
 }
+
+// 园区运营 - 员工管理（员工信息 + 排班表）
+export const parkStaffApi = {
+  list: (params) => request.get('/oa/staff/list', { params }),
+  save: (data) => request.post('/oa/staff', data),
+  remove: (id) => request.delete(`/oa/staff/${id}`),
+  roster: (params) => request.get('/oa/staff/roster', { params }),
+  saveShift: (data) => request.post('/oa/staff/roster/shift', data),
+  batchShifts: (data) => request.post('/oa/staff/roster/batch', data),
+  copyPrevWeek: (data) => request.post('/oa/staff/roster/copy-prev-week', data || {})
+}

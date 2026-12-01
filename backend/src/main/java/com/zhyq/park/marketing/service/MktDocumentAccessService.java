@@ -101,6 +101,10 @@ public class MktDocumentAccessService {
                             "property:patrol:query", "property:patrol:add", "property:patrol:edit",
                             "property:check:query", "property:check:add", "property:check:edit",
                             "property:workorder:query", "property:workorder:edit");
+        } else if ("oa_staff_idcard".equals(type)) {
+            permissions = write
+                    ? List.of("MENU:/oa/staff", "oa:staff:add", "oa:staff:edit")
+                    : List.of("MENU:/oa/staff", "oa:staff:query", "oa:staff:add", "oa:staff:edit");
         } else if (type != null && type.startsWith("mkt_")) {
             List<String> marketing = switch (type) {
                 case "mkt_warehouse" -> write ? List.of("warehouse:edit", "onboarding:audit", "contract:edit", "contract:audit") : List.of("warehouse:query", "onboarding:query", "contract:query");

@@ -95,6 +95,15 @@ public class RoutineInspectionController {
         return Result.ok(service.getTaskDetail(taskId));
     }
 
+    public record AssignInspectorsReq(List<Long> inspectorIds) {}
+
+    @Operation(summary = "为巡检班次选择巡检人（支持多人）")
+    @PutMapping("/tasks/{taskId}/inspectors")
+    public Result<Map<String, Object>> assignTaskInspectors(@PathVariable Long taskId,
+                                                            @RequestBody(required = false) AssignInspectorsReq req) {
+        return Result.ok(service.assignTaskInspectors(taskId, req == null ? List.of() : req.inspectorIds()));
+    }
+
     @Operation(summary = "检查项即时拍照打卡(必须上传带水印即时照片，全项拍完后任务自动完成)")
     @PostMapping("/tasks/{taskId}/items/{itemId}/capture")
     public Result<Map<String, Object>> captureItem(@PathVariable Long taskId,

@@ -27,6 +27,7 @@ public class PmRoutineTask extends BaseEntity {
     private LocalDateTime scheduledStart;
     private LocalDateTime deadlineTime;
     private Long inspectorId;
+    private String inspectorIds;
     private String inspectorName;
     private String inspectorPhone;
     private String inspectorPosition;

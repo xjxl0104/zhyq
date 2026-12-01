@@ -119,6 +119,7 @@ export const menuTree = [
         ]
       },
       { title: '物资管理', icon: 'Box', path: '/property/asset' },
+      { title: '员工管理', icon: 'UserFilled', path: '/oa/staff' },
       {
         title: '缴费管理', icon: 'Tickets', children: [
           { title: '合同基础台账', path: '/energy/contracts' },

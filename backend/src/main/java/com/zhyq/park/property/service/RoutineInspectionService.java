@@ -201,21 +201,11 @@ public class RoutineInspectionService {
         tpl.setName(req.name().trim());
         tpl.setArea(nvl(req.area()));
 
-        // 绑定巡检人快照
-        if (req.inspectorId() != null) {
-            PmInspector ins = inspectorMapper.selectById(req.inspectorId());
-            if (ins != null) {
-                tpl.setInspectorId(ins.getId());
-                tpl.setInspectorName(ins.getName());
-                tpl.setInspectorPhone(nvl(ins.getPhone()));
-                tpl.setInspectorPosition(nvl(ins.getPosition()));
-            }
-        } else {
-            tpl.setInspectorId(null);
-            tpl.setInspectorName(nvl(req.inspectorName()));
-            tpl.setInspectorPhone(nvl(req.inspectorPhone()));
-            tpl.setInspectorPosition(nvl(req.inspectorPosition()));
-        }
+        // 模板不再绑定固定巡检人，改由各巡检班次执行时现场选择（支持多人）
+        tpl.setInspectorId(null);
+        tpl.setInspectorName("");
+        tpl.setInspectorPhone("");
+        tpl.setInspectorPosition("");
 
         String freq = "INTERVAL_HOURS".equalsIgnoreCase(req.freqType()) ? "INTERVAL_HOURS" : "DAILY_SLOTS";
         tpl.setFreqType(freq);
@@ -270,9 +260,23 @@ public class RoutineInspectionService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteTemplate(Long id) {
+        if (id == null) return;
         templateMapper.deleteById(id);
         templateItemMapper.delete(new LambdaQueryWrapper<PmRoutineTemplateItem>()
                 .eq(PmRoutineTemplateItem::getTemplateId, id));
+        // 模板删除后，同步删除当天生成的巡检任务及其检查项（保留历史日期的巡检记录）
+        List<PmRoutineTask> todayTasks = taskMapper.selectList(new LambdaQueryWrapper<PmRoutineTask>()
+                .eq(PmRoutineTask::getTemplateId, id)
+                .eq(PmRoutineTask::getTaskDate, LocalDate.now()));
+        if (todayTasks != null && !todayTasks.isEmpty()) {
+            List<Long> taskIds = todayTasks.stream().map(PmRoutineTask::getId).filter(Objects::nonNull).toList();
+            if (!taskIds.isEmpty()) {
+                taskItemMapper.delete(new LambdaQueryWrapper<PmRoutineTaskItem>()
+                        .in(PmRoutineTaskItem::getTaskId, taskIds));
+                taskMapper.delete(new LambdaQueryWrapper<PmRoutineTask>()
+                        .in(PmRoutineTask::getId, taskIds));
+            }
+        }
     }
 
     // ------------------------------------------------------------------ 24小时任务生成与调度
@@ -332,10 +336,6 @@ public class RoutineInspectionService {
         for (PmRoutineTask t : untouched) {
             t.setTemplateName(tpl.getName());
             t.setArea(tpl.getArea());
-            t.setInspectorId(tpl.getInspectorId());
-            t.setInspectorName(tpl.getInspectorName());
-            t.setInspectorPhone(tpl.getInspectorPhone());
-            t.setInspectorPosition(tpl.getInspectorPosition());
             t.setTotalItems(items.size());
             taskMapper.updateById(t);
 
@@ -379,10 +379,11 @@ public class RoutineInspectionService {
             task.setSlotLabel(slot.label());
             task.setScheduledStart(slot.start());
             task.setDeadlineTime(slot.deadline());
-            task.setInspectorId(tpl.getInspectorId());
-            task.setInspectorName(tpl.getInspectorName());
-            task.setInspectorPhone(tpl.getInspectorPhone());
-            task.setInspectorPosition(tpl.getInspectorPosition());
+            task.setInspectorId(null);
+            task.setInspectorIds("");
+            task.setInspectorName("");
+            task.setInspectorPhone("");
+            task.setInspectorPosition("");
             task.setTotalItems(items.size());
             task.setCompletedItems(0);
             task.setIssueCount(0);
@@ -494,7 +495,6 @@ public class RoutineInspectionService {
         LambdaQueryWrapper<PmRoutineTask> qw = new LambdaQueryWrapper<PmRoutineTask>()
                 .eq(PmRoutineTask::getModuleType, mod)
                 .eq(PmRoutineTask::getTaskDate, target)
-                .eq(inspectorId != null, PmRoutineTask::getInspectorId, inspectorId)
                 .orderByAsc(PmRoutineTask::getScheduledStart)
                 .orderByAsc(PmRoutineTask::getId);
         if (StringUtils.hasText(status)) {
@@ -505,6 +505,9 @@ public class RoutineInspectionService {
             }
         }
         List<PmRoutineTask> tasks = taskMapper.selectList(qw);
+        if (inspectorId != null) {
+            tasks = tasks.stream().filter(t -> matchesInspector(t, inspectorId)).toList();
+        }
         if (tasks.isEmpty()) return List.of();
         List<Long> taskIds = tasks.stream().map(PmRoutineTask::getId).toList();
         Map<Long, List<PmRoutineTaskItem>> itemMap = taskItemMapper.selectList(
@@ -534,6 +537,45 @@ public class RoutineInspectionService {
         m.put("task", task);
         m.put("items", items);
         return m;
+    }
+
+    /** 为指定巡检班次选择一名或多名巡检人（班次执行前/执行时现场选定） */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> assignTaskInspectors(Long taskId, List<Long> inspectorIds) {
+        PmRoutineTask task = taskMapper.selectById(taskId);
+        if (task == null) throw new BizException("巡检任务不存在");
+        List<Long> cleanIds = inspectorIds == null ? List.of()
+                : inspectorIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (cleanIds.isEmpty()) {
+            task.setInspectorId(null);
+            task.setInspectorIds("");
+            task.setInspectorName("");
+            task.setInspectorPhone("");
+            task.setInspectorPosition("");
+        } else {
+            List<PmInspector> picked = inspectorMapper.selectBatchIds(cleanIds);
+            Map<Long, PmInspector> byId = (picked == null ? List.<PmInspector>of() : picked).stream()
+                    .collect(Collectors.toMap(PmInspector::getId, i -> i, (a, b) -> a));
+            List<PmInspector> ordered = cleanIds.stream().map(byId::get).filter(Objects::nonNull).toList();
+            if (ordered.isEmpty()) throw new BizException("所选巡检人不存在");
+            task.setInspectorId(ordered.get(0).getId());
+            task.setInspectorIds(ordered.stream().map(i -> String.valueOf(i.getId())).collect(Collectors.joining(",")));
+            task.setInspectorName(ordered.stream().map(PmInspector::getName).filter(StringUtils::hasText).collect(Collectors.joining("、")));
+            task.setInspectorPhone(ordered.stream().map(PmInspector::getPhone).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
+            task.setInspectorPosition(ordered.stream().map(PmInspector::getPosition).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
+        }
+        taskMapper.updateById(task);
+        return getTaskDetail(taskId);
+    }
+
+    private static boolean matchesInspector(PmRoutineTask task, Long inspectorId) {
+        if (task == null || inspectorId == null) return false;
+        if (Objects.equals(task.getInspectorId(), inspectorId)) return true;
+        if (!StringUtils.hasText(task.getInspectorIds())) return false;
+        String target = String.valueOf(inspectorId);
+        return Arrays.stream(task.getInspectorIds().split(","))
+                .map(String::trim)
+                .anyMatch(target::equals);
     }
 
     /**
@@ -857,11 +899,19 @@ public class RoutineInspectionService {
         // 1) 趋势数据（按日时段 / 按月每日 / 按年每月）
         List<Map<String, Object>> trend = buildTrend(tasks, gran, start, end);
 
-        // 2) 巡检人执行情况汇总
+        // 2) 巡检人执行情况汇总（支持多人联合巡检拆分统计）
         Map<String, List<PmRoutineTask>> byIns = new LinkedHashMap<>();
         for (PmRoutineTask t : tasks) {
-            String key = StringUtils.hasText(t.getInspectorName()) ? t.getInspectorName() : "未指派";
-            byIns.computeIfAbsent(key, k -> new ArrayList<>()).add(t);
+            if (!StringUtils.hasText(t.getInspectorName())) {
+                byIns.computeIfAbsent("待选巡检人", k -> new ArrayList<>()).add(t);
+            } else {
+                for (String name : t.getInspectorName().split("[、,，]+")) {
+                    String trimmed = name.trim();
+                    if (!trimmed.isEmpty()) {
+                        byIns.computeIfAbsent(trimmed, k -> new ArrayList<>()).add(t);
+                    }
+                }
+            }
         }
         List<Map<String, Object>> inspectorStats = new ArrayList<>();
         for (Map.Entry<String, List<PmRoutineTask>> e : byIns.entrySet()) {

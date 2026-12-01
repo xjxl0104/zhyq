@@ -168,4 +168,47 @@ class RoutineInspectionServiceTest {
         assertEquals("WO888", item.getWorkOrderCode());
         verify(sysFileMapper, times(1)).insert(any(com.zhyq.park.file.entity.SysFile.class));
     }
+
+    @Test
+    void deleteTemplateAlsoDeletesTodayTasksAndItems() {
+        RoutineInspectionService svc = service();
+
+        PmRoutineTask todayTask = new PmRoutineTask();
+        todayTask.setId(301L);
+        todayTask.setTemplateId(30L);
+        todayTask.setTaskDate(LocalDate.now());
+        when(taskMapper.selectList(any())).thenReturn(List.of(todayTask));
+
+        svc.deleteTemplate(30L);
+
+        verify(templateMapper).deleteById(30L);
+        verify(templateItemMapper).delete(any());
+        verify(taskItemMapper).delete(any());
+        verify(taskMapper).delete(any());
+    }
+
+    @Test
+    void assignTaskInspectorsSupportsMultipleInspectorsAndUpdatesSnapshot() {
+        RoutineInspectionService svc = service();
+
+        PmRoutineTask task = new PmRoutineTask();
+        task.setId(401L);
+        when(taskMapper.selectById(401L)).thenReturn(task);
+        when(taskItemMapper.selectList(any())).thenReturn(List.of());
+
+        com.zhyq.park.property.entity.PmInspector a = new com.zhyq.park.property.entity.PmInspector();
+        a.setId(1L); a.setName("张三"); a.setPhone("13800000001"); a.setPosition("保安队长");
+        com.zhyq.park.property.entity.PmInspector b = new com.zhyq.park.property.entity.PmInspector();
+        b.setId(2L); b.setName("李四"); b.setPhone("13800000002"); b.setPosition("巡逻员");
+        when(inspectorMapper.selectBatchIds(List.of(1L, 2L))).thenReturn(List.of(a, b));
+
+        Map<String, Object> detail = svc.assignTaskInspectors(401L, List.of(1L, 2L));
+        PmRoutineTask updated = (PmRoutineTask) detail.get("task");
+        assertEquals(1L, updated.getInspectorId());
+        assertEquals("1,2", updated.getInspectorIds());
+        assertEquals("张三、李四", updated.getInspectorName());
+        assertEquals("13800000001、13800000002", updated.getInspectorPhone());
+        assertEquals("保安队长、巡逻员", updated.getInspectorPosition());
+        verify(taskMapper).updateById(task);
+    }
 }

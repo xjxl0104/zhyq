@@ -121,6 +121,7 @@ const routes = [
 
       // 办公管理
       { path: 'oa/task', meta: { title: '任务管理' }, component: () => import('@/views/oa/Task.vue') },
+      { path: 'oa/staff', meta: { title: '员工管理' }, component: () => import('@/views/oa/StaffManage.vue') },
       { path: 'oa/approval', meta: { title: '审批中心' }, component: () => import('@/views/oa/Approval.vue') },
       { path: 'oa/seal', meta: { title: '印章管理' }, component: () => import('@/views/oa/Seal.vue') },
       { path: 'oa/document', meta: { title: '公文管理' }, component: () => import('@/views/oa/Document.vue') },

@@ -127,6 +127,7 @@ export const routineInspectionApi = {
   // 每日/24小时任务与即时拍照打卡
   tasks: (params) => request.get('/property/routine/tasks', { params }),
   getTask: (taskId) => request.get(`/property/routine/tasks/${taskId}`),
+  assignTaskInspectors: (taskId, inspectorIds) => request.put(`/property/routine/tasks/${taskId}/inspectors`, { inspectorIds }),
   captureItem: (taskId, itemId, data) => request.post(`/property/routine/tasks/${taskId}/items/${itemId}/capture`, data),
   workOrderDraft: (itemId) => request.get(`/property/routine/items/${itemId}/workorder-draft`),
   bindWorkOrder: (itemId, data) => request.post(`/property/routine/items/${itemId}/bind-workorder`, data),
