@@ -63,6 +63,27 @@ class RoutineInspectionServiceTest {
         assertEquals(3, three.size());
         assertEquals("09:00 班次", three.get(0).label());
         assertEquals("21:00 班次", three.get(2).label());
+
+        // 每月一次：固定1号执行（不受星期限制），遇小月自动按当月最后一天
+        PmRoutineTemplate monthlyTpl = new PmRoutineTemplate();
+        monthlyTpl.setFreqType("MONTHLY");
+        monthlyTpl.setMonthDay(15);
+        monthlyTpl.setStartTime("09:30");
+        monthlyTpl.setWeekdays("1,2,3,4,5"); // 2026-11-15 是周日，MONTHLY 不应被工作日筛选拦截
+        List<RoutineInspectionService.SlotDef> mHit = RoutineInspectionService.computeDaySlots(monthlyTpl, LocalDate.of(2026, 11, 15));
+        assertEquals(1, mHit.size());
+        assertEquals("每月15日班次", mHit.get(0).label());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 9, 30), mHit.get(0).start());
+        assertTrue(RoutineInspectionService.computeDaySlots(monthlyTpl, LocalDate.of(2026, 11, 16)).isEmpty());
+
+        PmRoutineTemplate monthEndTpl = new PmRoutineTemplate();
+        monthEndTpl.setFreqType("MONTHLY");
+        monthEndTpl.setMonthDay(31);
+        monthEndTpl.setStartTime("09:00");
+        List<RoutineInspectionService.SlotDef> febHit = RoutineInspectionService.computeDaySlots(monthEndTpl, LocalDate.of(2026, 2, 28));
+        assertEquals(1, febHit.size());
+        assertEquals("每月28日(月末)班次", febHit.get(0).label());
+        assertTrue(RoutineInspectionService.computeDaySlots(monthEndTpl, LocalDate.of(2026, 2, 27)).isEmpty());
     }
 
     @Test

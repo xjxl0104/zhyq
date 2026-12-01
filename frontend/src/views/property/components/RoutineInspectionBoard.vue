@@ -175,10 +175,12 @@
               <div class="t-area">{{ row.template.area || '-' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="24小时巡检频率" min-width="210">
+          <el-table-column label="巡检频率" min-width="210">
             <template #default="{ row }">
-              <el-tag size="small" type="primary" effect="plain">{{ freqSummary(row.template) }}</el-tag>
-              <div class="muted" style="margin-top: 3px">{{ weekdaysText(row.template.weekdays) }}</div>
+              <el-tag size="small" :type="row.template.freqType === 'MONTHLY' ? 'warning' : 'primary'" effect="plain">{{ freqSummary(row.template) }}</el-tag>
+              <div class="muted" style="margin-top: 3px">
+                {{ row.template.freqType === 'MONTHLY' ? '每月一次（遇小月自动按月末日）' : weekdaysText(row.template.weekdays) }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="预设检查项" width="100" align="center">
@@ -456,12 +458,13 @@
             </el-form-item>
           </el-col>
 
-          <!-- 24小时周期巡检频率配置 -->
+          <!-- 巡检频率配置 -->
           <el-col :span="24">
-            <el-form-item label="24小时频率模式">
+            <el-form-item label="巡检频率模式">
               <el-radio-group v-model="tplDlg.form.freqType">
                 <el-radio value="DAILY_SLOTS">每日固定时段（如 09:00, 15:00, 21:00）</el-radio>
                 <el-radio value="INTERVAL_HOURS">24小时内每隔 N 小时巡检一次</el-radio>
+                <el-radio value="MONTHLY">每月一次（按每月固定日期）</el-radio>
               </el-radio-group>
             </el-form-item>
           </el-col>
@@ -470,6 +473,20 @@
             <el-col :span="24">
               <el-form-item label="每日打卡时段">
                 <el-input v-model="tplDlg.form.timeSlots" placeholder="英文逗号分隔，例如 09:00,15:00,21:00（每个时段自动生成一次任务）" />
+              </el-form-item>
+            </el-col>
+          </template>
+          <template v-else-if="tplDlg.form.freqType === 'MONTHLY'">
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="每月执行日期" required>
+                <el-select v-model="tplDlg.form.monthDay" style="width: 100%">
+                  <el-option v-for="d in 31" :key="d" :label="d === 31 ? '每月 31 日（小月自动按月末）' : `每月 ${d} 日`" :value="d" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="开始时间">
+                <el-input v-model="tplDlg.form.startTime" placeholder="09:00（当日 23:59 截止）" />
               </el-form-item>
             </el-col>
           </template>
@@ -493,7 +510,7 @@
             </el-col>
           </template>
 
-          <el-col :span="24">
+          <el-col v-if="tplDlg.form.freqType !== 'MONTHLY'" :span="24">
             <el-form-item label="执行星期">
               <el-checkbox-group v-model="tplDlg.weekdayArr">
                 <el-checkbox v-for="w in weekdayOptions" :key="w.val" :value="w.val">{{ w.label }}</el-checkbox>
@@ -603,7 +620,8 @@ const weekdayOptions = [
   { val: '4', label: '周四' }, { val: '5', label: '周五' }, { val: '6', label: '周六' }, { val: '7', label: '周日' }
 ]
 
-const todayStr = new Date().toISOString().slice(0, 10)
+const _now = new Date()
+const todayStr = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}-${String(_now.getDate()).padStart(2, '0')}`
 const activeTab = ref('tasks')
 const taskDate = ref(todayStr)
 const filterStatus = ref('')
@@ -645,6 +663,9 @@ function taskRowClass({ row }) {
 }
 
 function freqSummary(tpl) {
+  if (tpl.freqType === 'MONTHLY') {
+    return `每月 ${tpl.monthDay || 1} 日（${tpl.startTime || '09:00'} 开始）`
+  }
   if (tpl.freqType === 'INTERVAL_HOURS') {
     return `每 ${tpl.intervalHours || 4} 小时（${tpl.startTime || '00:00'}~${tpl.endTime || '24:00'}）`
   }
@@ -853,7 +874,7 @@ const tplDlg = reactive({
 
 function openTemplateDialog(row) {
   if (row) {
-    tplDlg.form = { ...row.template }
+    tplDlg.form = { monthDay: 1, ...row.template }
     tplDlg.weekdayArr = (row.template.weekdays || '1,2,3,4,5,6,7').split(',').map((s) => s.trim()).filter(Boolean)
     tplDlg.items = (row.items || []).map((i) => ({ ...i }))
   } else {
@@ -864,9 +885,10 @@ function openTemplateDialog(row) {
       area: '',
       freqType: 'DAILY_SLOTS',
       intervalHours: 4,
-      startTime: '08:00',
+      startTime: '09:00',
       endTime: '20:00',
       timeSlots: '09:00,15:00',
+      monthDay: 1,
       status: 1,
       sortOrder: 10,
       remark: ''

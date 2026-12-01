@@ -76,6 +76,7 @@ public class RoutineInspectionService {
             String endTime,
             String timeSlots,
             String weekdays,
+            Integer monthDay,
             Integer status,
             Integer sortOrder,
             String remark,
@@ -207,14 +208,17 @@ public class RoutineInspectionService {
         tpl.setInspectorPhone("");
         tpl.setInspectorPosition("");
 
-        String freq = "INTERVAL_HOURS".equalsIgnoreCase(req.freqType()) ? "INTERVAL_HOURS" : "DAILY_SLOTS";
+        String freq = "INTERVAL_HOURS".equalsIgnoreCase(req.freqType()) ? "INTERVAL_HOURS"
+                : ("MONTHLY".equalsIgnoreCase(req.freqType()) ? "MONTHLY" : "DAILY_SLOTS");
         tpl.setFreqType(freq);
         int interval = req.intervalHours() == null ? 24 : Math.max(1, Math.min(24, req.intervalHours()));
         tpl.setIntervalHours(interval);
-        tpl.setStartTime(validHm(req.startTime(), "08:00"));
+        tpl.setStartTime(validHm(req.startTime(), "MONTHLY".equals(freq) ? "09:00" : "08:00"));
         tpl.setEndTime(validEndHm(req.endTime(), "20:00"));
         tpl.setTimeSlots(StringUtils.hasText(req.timeSlots()) ? req.timeSlots().trim() : "09:00");
         tpl.setWeekdays(StringUtils.hasText(req.weekdays()) ? req.weekdays().trim() : "1,2,3,4,5,6,7");
+        int monthDay = req.monthDay() == null ? 1 : Math.max(1, Math.min(31, req.monthDay()));
+        tpl.setMonthDay(monthDay);
         tpl.setStatus(req.status() == null ? 1 : req.status());
         tpl.setSortOrder(req.sortOrder() == null ? 10 : req.sortOrder());
         tpl.setRemark(nvl(req.remark()));
@@ -326,14 +330,21 @@ public class RoutineInspectionService {
         refreshOverdueStatus(now);
     }
 
-    /** 修改模板后，把今日尚未开始打卡的任务同步到最新巡检人、区域与预设检查项（已开始或已完成的保留历史快照） */
+    /** 修改模板后，把今日尚未开始打卡的任务同步到最新区域与预设检查项；若频率调整导致今日不再包含该班次则同步清理未开始班次 */
     private void syncTodayPendingTasks(PmRoutineTemplate tpl, List<PmRoutineTemplateItem> items, LocalDate today) {
+        Set<String> validLabels = computeDaySlots(tpl, today).stream().map(SlotDef::label).collect(Collectors.toSet());
         List<PmRoutineTask> untouched = taskMapper.selectList(new LambdaQueryWrapper<PmRoutineTask>()
                 .eq(PmRoutineTask::getTemplateId, tpl.getId())
                 .eq(PmRoutineTask::getTaskDate, today)
                 .in(PmRoutineTask::getStatus, PmRoutineTask.ST_PENDING, PmRoutineTask.ST_OVERDUE)
                 .eq(PmRoutineTask::getCompletedItems, 0));
         for (PmRoutineTask t : untouched) {
+            if (!validLabels.contains(t.getSlotLabel())) {
+                taskItemMapper.delete(new LambdaQueryWrapper<PmRoutineTaskItem>()
+                        .eq(PmRoutineTaskItem::getTaskId, t.getId()));
+                taskMapper.deleteById(t.getId());
+                continue;
+            }
             t.setTemplateName(tpl.getName());
             t.setArea(tpl.getArea());
             t.setTotalItems(items.size());
@@ -408,9 +419,28 @@ public class RoutineInspectionService {
         }
     }
 
-    /** 按模板频率（24小时周期内固定时段或每隔N小时）计算指定日期的全部班次窗口 */
+    /** 按模板频率（每日固定时段 / 24小时每隔N小时 / 每月一次）计算指定日期的全部班次窗口 */
     public static List<SlotDef> computeDaySlots(PmRoutineTemplate tpl, LocalDate date) {
         if (tpl == null || date == null) return List.of();
+        LocalDateTime dayEnd = date.atTime(23, 59, 59);
+        List<SlotDef> out = new ArrayList<>();
+
+        // MONTHLY：每月一次（按每月固定日期执行，遇小月自动按当月最后一天，不受执行星期限制）
+        if ("MONTHLY".equalsIgnoreCase(tpl.getFreqType())) {
+            int targetDay = tpl.getMonthDay() == null ? 1 : Math.max(1, Math.min(31, tpl.getMonthDay()));
+            int effectiveDay = Math.min(targetDay, date.lengthOfMonth());
+            if (date.getDayOfMonth() != effectiveDay) {
+                return List.of();
+            }
+            int startMin = parseMinutes(tpl.getStartTime(), 9 * 60);
+            LocalDateTime st = date.atStartOfDay().plusMinutes(startMin);
+            String label = effectiveDay == targetDay
+                    ? String.format("每月%d日班次", targetDay)
+                    : String.format("每月%d日(月末)班次", effectiveDay);
+            out.add(new SlotDef(label, st, dayEnd));
+            return out;
+        }
+
         int dow = date.getDayOfWeek().getValue(); // 1=Mon .. 7=Sun
         if (StringUtils.hasText(tpl.getWeekdays())) {
             Set<String> allowed = Arrays.stream(tpl.getWeekdays().split(","))
@@ -419,8 +449,6 @@ public class RoutineInspectionService {
                 return List.of();
             }
         }
-        LocalDateTime dayEnd = date.atTime(23, 59, 59);
-        List<SlotDef> out = new ArrayList<>();
 
         if ("INTERVAL_HOURS".equalsIgnoreCase(tpl.getFreqType())) {
             int stepHours = tpl.getIntervalHours() == null ? 24 : Math.max(1, Math.min(24, tpl.getIntervalHours()));
