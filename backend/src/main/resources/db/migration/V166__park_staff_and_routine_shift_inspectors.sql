@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS oa_park_staff (
     deleted               TINYINT      DEFAULT 0,
     KEY idx_oa_staff_unit_status (unit_name, work_status, deleted),
     KEY idx_oa_staff_phone (phone, deleted)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='园区运营员工信息';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='园区运营员工信息';
 
 -- 2. 员工排班表
 CREATE TABLE IF NOT EXISTS oa_staff_shift (
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS oa_staff_shift (
     deleted     TINYINT      DEFAULT 0,
     KEY idx_oa_shift_staff_date (staff_id, shift_date, deleted),
     KEY idx_oa_shift_date (shift_date, deleted)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='园区员工排班表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='园区员工排班表';
 
 -- 3. 菜单与权限点：园区运营 -> 员工管理 (/oa/staff)
 SET @ops_parent := COALESCE(
@@ -63,21 +63,35 @@ SET @ops_parent := COALESCE(
 
 INSERT INTO sys_menu (parent_id, name, type, path, component, icon, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
 SELECT @ops_parent, '员工管理', 2, '/oa/staff', 'oa/StaffManage', 'UserFilled', 6, 1, 1, 1, 'system', NOW(), 1, 0
+FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE path = '/oa/staff' AND deleted = 0);
 
-SET @staff_menu_id := (SELECT id FROM sys_menu WHERE path = '/oa/staff' AND deleted = 0 ORDER BY id LIMIT 1);
+SET @staff_menu_id := COALESCE(
+    (SELECT id FROM (SELECT id FROM sys_menu WHERE path = '/oa/staff' AND deleted = 0 ORDER BY id LIMIT 1) t),
+    0
+);
 
 INSERT INTO sys_menu (parent_id, name, type, perm, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
-SELECT COALESCE(@staff_menu_id, 0), p.label, 3, p.perm, p.sort_no, 0, 1, 1, 'system', NOW(), 1, 0
-FROM (
-    SELECT 'oa:staff:query' perm, '员工与排班-查询' label, 1 sort_no
-    UNION ALL SELECT 'oa:staff:add', '员工与排班-新增', 2
-    UNION ALL SELECT 'oa:staff:edit', '员工与排班-编辑', 3
-    UNION ALL SELECT 'oa:staff:delete', '员工与排班-删除', 4
-) p
-WHERE NOT EXISTS (SELECT 1 FROM sys_menu m WHERE m.perm = p.perm AND m.deleted = 0);
+SELECT @staff_menu_id, '员工与排班-查询', 3, 'oa:staff:query', 1, 0, 1, 1, 'system', NOW(), 1, 0
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE perm = 'oa:staff:query' AND deleted = 0);
 
-INSERT INTO sys_role_menu (role_id, menu_id)
+INSERT INTO sys_menu (parent_id, name, type, perm, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
+SELECT @staff_menu_id, '员工与排班-新增', 3, 'oa:staff:add', 2, 0, 1, 1, 'system', NOW(), 1, 0
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE perm = 'oa:staff:add' AND deleted = 0);
+
+INSERT INTO sys_menu (parent_id, name, type, perm, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
+SELECT @staff_menu_id, '员工与排班-编辑', 3, 'oa:staff:edit', 3, 0, 1, 1, 'system', NOW(), 1, 0
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE perm = 'oa:staff:edit' AND deleted = 0);
+
+INSERT INTO sys_menu (parent_id, name, type, perm, sort, visible, status, tenant_id, create_by, create_time, version, deleted)
+SELECT @staff_menu_id, '员工与排班-删除', 3, 'oa:staff:delete', 4, 0, 1, 1, 'system', NOW(), 1, 0
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE perm = 'oa:staff:delete' AND deleted = 0);
+
+INSERT IGNORE INTO sys_role_menu (role_id, menu_id)
 SELECT r.id, m.id
 FROM sys_role r
 JOIN sys_menu m ON m.deleted = 0 AND (m.path = '/oa/staff' OR m.perm LIKE 'oa:staff:%')
@@ -93,11 +107,12 @@ WHERE r.deleted = 0
   AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
 
 -- 4. 巡检任务支持多巡检人（班次点进去选择多人，兼容 MySQL 8.0 幂等加列）
-SELECT COUNT(*) INTO @col_ins_ids
-FROM information_schema.columns
-WHERE table_schema = DATABASE()
-  AND table_name = 'pm_routine_task'
-  AND column_name = 'inspector_ids';
+SET @col_ins_ids := (
+    SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'pm_routine_task'
+      AND COLUMN_NAME = 'inspector_ids'
+);
 
 SET @sql_ins_ids := IF(@col_ins_ids = 0,
     'ALTER TABLE pm_routine_task ADD COLUMN inspector_ids VARCHAR(255) DEFAULT '''' COMMENT ''多个巡检人ID逗号分隔'' AFTER inspector_id',

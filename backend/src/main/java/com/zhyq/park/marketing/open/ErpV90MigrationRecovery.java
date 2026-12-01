@@ -45,12 +45,13 @@ public class ErpV90MigrationRecovery {
 
     private static void clearFailedV166IfPresent(Flyway flyway) {
         try (Connection connection = flyway.getConfiguration().getDataSource().getConnection()) {
-            if (!historyExists(connection) || !failedVersion(connection, "166", SCRIPT_V166)) return;
+            if (!historyExists(connection)) return;
             try (Statement statement = connection.createStatement()) {
                 int removed = statement.executeUpdate(
-                        "DELETE FROM flyway_schema_history WHERE version='166' AND script='" + SCRIPT_V166 + "' AND success=0");
+                        "DELETE FROM flyway_schema_history WHERE version='166' AND success=0");
                 if (removed > 0) {
-                    log.warn("Cleared failed V166 migration history row so fixed idempotent V166 can re-run");
+                    if (!connection.getAutoCommit()) connection.commit();
+                    log.warn("Cleared {} failed V166 migration history row(s) so fixed idempotent V166 can re-run", removed);
                 }
             }
         } catch (SQLException error) {
