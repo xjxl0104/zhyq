@@ -81,7 +81,8 @@ public class YunshanVolumeSyncService {
             MktYunshanVolumeMap mapping = requireMapping(mapId);
             try {
                 requireActiveSubjects(mapping);
-                requireMatchingIdentity(mapMapper.selectCustomerName(mapping.getCustomerId(), TENANT, false), mapping.getParentOwnerName());
+                requireAllowedIdentity(mapMapper.selectCustomerName(mapping.getCustomerId(), TENANT, false),
+                        mapping.getParentOwnerName(), mapping.getManualBindConfirmed());
                 Snapshot remote = fetch(mapping, start, end);
                 return transaction.execute(status -> save(mapping, start, end, triggerType, remote));
             } catch (RuntimeException failure) {
@@ -116,7 +117,8 @@ public class YunshanVolumeSyncService {
         lock.lock();
         try {
             MktYunshanVolumeMap mapping = requireMapping(mapId);
-            requireMatchingIdentity(mapMapper.selectCustomerName(mapping.getCustomerId(), TENANT, false), mapping.getParentOwnerName());
+            requireAllowedIdentity(mapMapper.selectCustomerName(mapping.getCustomerId(), TENANT, false),
+                    mapping.getParentOwnerName(), mapping.getManualBindConfirmed());
             requireScope(mapping);
             YunshanClient client = connections.forMapping(mapping);
             YunshanClient.Summary summary = client.summary(mapping.getParentOwnerNo(), mapping.getParentWarehouseNo(), start, end);
@@ -237,7 +239,7 @@ public class YunshanVolumeSyncService {
             throw new BizException("映射在拉取期间发生变化，请重新拉取");
         }
         requireActiveSubjects(mapping);
-        requireMatchingIdentity(customerName, mapping.getParentOwnerName());
+        requireAllowedIdentity(customerName, mapping.getParentOwnerName(), mapping.getManualBindConfirmed());
         List<MktYunshanDailyVolume> local = localRows(mapping.getId(), start, end, true);
         Map<LocalDate, MktYunshanDailyVolume> existing = new HashMap<>();
         for (MktYunshanDailyVolume row : local) existing.put(row.getStatDate(), row);
@@ -312,8 +314,22 @@ public class YunshanVolumeSyncService {
                 && customerName.trim().equals(ownerName.trim());
     }
 
+    /** 允许同步的身份判定：严格同名，或经管理员显式确认的跨名称手动绑定。 */
+    public static boolean isIdentityAllowed(String customerName, String ownerName, Integer manualBindConfirmed) {
+        if (namesMatch(customerName, ownerName)) return true;
+        return Integer.valueOf(1).equals(manualBindConfirmed)
+                && customerName != null && !customerName.trim().isEmpty()
+                && ownerName != null && !ownerName.trim().isEmpty();
+    }
+
     public static void requireMatchingIdentity(String customerName, String ownerName) {
         if (!namesMatch(customerName, ownerName)) {
+            throw new BizException("客户名称与接口货主名称不一致，不能关联或同步；请核对各自身份，不能将独立客户合并");
+        }
+    }
+
+    public static void requireAllowedIdentity(String customerName, String ownerName, Integer manualBindConfirmed) {
+        if (!isIdentityAllowed(customerName, ownerName, manualBindConfirmed)) {
             throw new BizException("客户名称与接口货主名称不一致，不能关联或同步；请核对各自身份，不能将独立客户合并");
         }
     }

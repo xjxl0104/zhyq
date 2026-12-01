@@ -130,6 +130,26 @@ class MktYunshanControllerTest {
         verifyNoInteractions(maps, warehouses, audit);
     }
 
+    @Test void explicitManualBindAllowsCrossNameOwnerAndRecordsAudit() {
+        when(client.owners(null, "003", 1)).thenReturn(new YunshanClient.EntityPage(
+                List.of(new YunshanClient.Entity("001", "商盟文化")), 1, 1));
+        when(client.warehouses(null, "001", 1)).thenReturn(new YunshanClient.EntityPage(
+                List.of(new YunshanClient.Entity("003", "华南一区-新华一部")), 1, 1));
+        Customer customer = new Customer(); customer.setId(2L); customer.setName("广州商盟文化科技有限公司");
+        when(customers.selectForUpdate(2L)).thenReturn(customer);
+        MktWarehouse w = new MktWarehouse(); w.setId(7L); w.setTenantId(1L); w.setJoinStatus(5);
+        when(warehouses.selectForUpdate(7L)).thenReturn(w);
+        when(maps.insert(any(MktYunshanVolumeMap.class))).thenAnswer(i -> { i.<MktYunshanVolumeMap>getArgument(0).setId(18L); return 1; });
+
+        var id = controller.createMapping(7L, new MktYunshanController.MapInput(
+                2L, "001", "003", true, 99L, new YunshanConnections.Input("SHARED", null, null, null), true, "云山ERP登记为简称")).getData();
+        assertThat(id).isEqualTo("18");
+        verify(maps).insert(argThat((MktYunshanVolumeMap m) -> Integer.valueOf(1).equals(m.getManualBindConfirmed())
+                && "云山ERP登记为简称".equals(m.getManualBindReason())
+                && "商盟文化".equals(m.getParentOwnerName())));
+        verify(audit).log(eq("yunshan.mapping.create"), eq("yunshan_map"), eq(18L), contains("跨名称手动绑定"), isNull(), any());
+    }
+
     @Test void explicitConfirmationIsRequiredBeforeCallingTheDirectory() {
         assertThatThrownBy(() -> controller.createMapping(7L, new MktYunshanController.MapInput(2L, "001", "003", null, 99L, new YunshanConnections.Input("SHARED", null, null, null))))
                 .hasMessageContaining("确认");

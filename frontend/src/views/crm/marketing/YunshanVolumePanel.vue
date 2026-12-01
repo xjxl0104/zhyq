@@ -15,7 +15,7 @@
     <el-alert v-if="focus && maps.length && !visibleMaps.length" type="info" :closable="false" title="所选客户在该作业仓库尚未配置发货量同步，可点击上方客户列表中的“配置同步”为其配置。" />
     <el-table v-loading="loading.maps" :data="visibleMaps" size="small" border empty-text="暂无云仓发货量同步配置，不影响客户与作业仓库建档。">
       <el-table-column prop="customerName" label="客户（货主）" min-width="130"><template #default="{ row }">{{ row.customerName || row.customerId }}</template></el-table-column>
-      <el-table-column label="接口返回的货主" min-width="170"><template #default="{ row }"><div>{{ row.parentOwnerName || '未命名客户' }}</div><div class="entity-no">{{ row.parentOwnerNo }}</div><el-tag v-if="row.identityMismatch" type="danger">客户身份不一致，已阻止同步</el-tag></template></el-table-column>
+      <el-table-column label="接口返回的货主" min-width="170"><template #default="{ row }"><div>{{ row.parentOwnerName || '未命名客户' }} <el-tag v-if="row.manualBindConfirmed" size="small" type="warning" effect="plain" :title="row.manualBindReason || '管理员已确认跨名称手动绑定'">手动绑定</el-tag></div><div class="entity-no">{{ row.parentOwnerNo }}</div><el-tag v-if="row.identityMismatch" type="danger">客户身份不一致，已阻止同步</el-tag></template></el-table-column>
       <el-table-column label="作业仓库" min-width="170"><template #default="{ row }"><div>{{ row.operationWarehouseName || '历史配置（未关联本地仓库）' }}</div><div class="entity-no">接口仓库：{{ row.parentWarehouseName }} · {{ row.parentWarehouseNo }}</div></template></el-table-column>
       <el-table-column label="发货量接口" min-width="140"><template #default="{ row }">云仓接口<div class="entity-no">{{ row.connectionBaseUrl || config?.baseUrl }}</div></template></el-table-column>
       <el-table-column label="每日拉取" width="90"><template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag></template></el-table-column>
@@ -168,13 +168,29 @@
         <template v-if="mapDialog.customerId && directoryState.ownersLoaded">
           <el-alert :type="selectedOwner ? 'info' : 'warning'" :closable="false" :title="customerLinkNotice" />
           <el-form-item v-if="matchingOwners.length > 1" label="同名候选（须核实身份）"><el-select v-model="mapDialog.parentOwnerNo" filterable :disabled="loading.save" placeholder="核对接口编号后选择" class="full-width" @change="selectInterfaceCustomer"><el-option v-for="item in matchingOwners" :key="item.no" :label="`${item.name} · ${item.no}`" :value="String(item.no)" /></el-select></el-form-item>
+          <div v-if="!matchingOwners.length && owners.length" class="manual-bind-actions">
+            <el-button size="small" type="primary" plain :disabled="loading.save" @click="openDirectoryModal">查看授权目录（{{ owners.length }}）</el-button>
+            <el-button v-if="!mapDialog.manualBindMode" size="small" type="warning" plain :disabled="loading.save" @click="enableManualBind">手动绑定目录里的单位</el-button>
+            <el-button v-else size="small" link type="info" :disabled="loading.save" @click="cancelManualBind">取消手动绑定</el-button>
+          </div>
+          <template v-if="!matchingOwners.length && mapDialog.manualBindMode && owners.length">
+            <el-form-item label="手动选择授权目录中的货主" required>
+              <el-select v-model="mapDialog.parentOwnerNo" filterable :disabled="loading.save" placeholder="从接口授权目录中选择对应单位" class="full-width" @change="selectManualOwner">
+                <el-option v-for="item in owners" :key="item.no" :label="`${item.name} · ${item.no}`" :value="String(item.no)" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="手动绑定说明（选填）">
+              <el-input v-model="mapDialog.manualBindReason" maxlength="200" :disabled="loading.save" placeholder="如：云山ERP内登记为品牌简称/店铺名/关联公司" />
+            </el-form-item>
+          </template>
         </template>
         <el-form-item label="接口中的作业仓库" required>
           <span v-if="directoryState.warehousesLoaded && entityWarehouses.length === 1">{{ entityWarehouses[0].name }}（已自动选择）</span>
           <el-select v-else v-model="mapDialog.parentWarehouseNo" filterable :loading="loading.warehouses" :disabled="!mapDialog.parentOwnerNo || loading.warehouses || loading.save" placeholder="选择客户后显示可用仓库" class="full-width" @change="mapDialog.identityConfirmed = false"><el-option v-for="item in entityWarehouses" :key="item.no" :label="`${item.name} · ${item.no}`" :value="String(item.no)" /></el-select>
         </el-form-item>
         <p v-if="directoryState.warehousesLoaded" class="hint" role="status">该客户可用 {{ entityWarehouses.length }} 个作业仓库{{ entityWarehouses.length === 0 ? '，待接口授权：请核对该客户的仓库查询权限。' : entityWarehouses.length === 1 ? '；如需其他仓库，请核对接口授权。' : '，请选择实际承接业务的仓库。' }}</p>
-        <el-checkbox v-if="selectedOwner" v-model="mapDialog.identityConfirmed" :disabled="loading.save">我已核实接口货主属于所选客户，接口仓库对应上述已建档作业仓库</el-checkbox>
+        <el-checkbox v-if="effectiveOwner" v-model="mapDialog.identityConfirmed" :disabled="loading.save">我已核实接口货主属于所选客户，接口仓库对应上述已建档作业仓库</el-checkbox>
+        <el-checkbox v-if="manualSelectedOwner" v-model="mapDialog.manualBindConfirmed" :disabled="loading.save" class="manual-bind-check">我已确认「{{ manualSelectedOwner.name }}（{{ manualSelectedOwner.no }}）」与当前客户「{{ selectedCustomer?.name }}」为同一实际业务主体，同意跨名称手动绑定</el-checkbox>
       </el-form>
       <el-alert v-if="errors.directory" type="error" :closable="false" :title="errors.directory" />
       <el-alert v-if="errors.save" type="error" :closable="false" :title="errors.save" />
@@ -182,9 +198,38 @@
       <el-checkbox v-model="mapDialog.syncAfterSave" :disabled="loading.save">保存后立即获取近 7 天发货数据（截至昨天）</el-checkbox>
       <div class="directory-tools">
         <span v-if="directoryState.ownersLoaded" class="hint" role="status">当前接口开放 {{ owners.length }} 个客户的查询权限</span>
+        <el-button v-if="directoryState.ownersLoaded && owners.length" link type="primary" :disabled="loading.save" @click="openDirectoryModal">查看授权目录</el-button>
         <el-button link type="primary" :loading="loading.owners" :disabled="loading.warehouses || loading.save" @click="reloadDirectory">重新读取授权目录</el-button>
       </div>
       <template #footer><el-button :disabled="loading.save" @click="mapDialog.visible = false">取消</el-button><el-button type="primary" :loading="loading.save" :disabled="!canSaveMap" @click="saveMap">{{ mapDialog.syncAfterSave ? '保存并同步' : '保存配置' }}</el-button></template>
+    </el-dialog>
+
+    <!-- 接口授权货主具体目录弹窗 -->
+    <el-dialog v-model="directoryModal.visible" :title="`接口授权货主目录（共 ${owners.length} 个单位）`" width="min(720px, calc(100vw - 24px))" append-to-body>
+      <div class="dir-modal-head">
+        <el-input v-model="directoryModal.keyword" clearable placeholder="输入货主名称或编号筛选" />
+        <el-button :loading="loading.owners" @click="reloadDirectory">刷新目录</el-button>
+      </div>
+      <el-table :data="filteredDirectoryOwners" size="small" border max-height="400" empty-text="没有匹配的授权单位">
+        <el-table-column type="index" label="#" width="48" align="center" />
+        <el-table-column prop="name" label="接口货主名称" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="no" label="货主编号" min-width="150" show-overflow-tooltip />
+        <el-table-column label="状态" width="135" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="selectedCustomer?.name?.trim() === row.name?.trim()" size="small" type="success">与当前客户同名</el-tag>
+            <el-tag v-else-if="boundOwnerLabel(row.no)" size="small" type="info" effect="plain" :title="boundOwnerLabel(row.no)">已绑定其他客户</el-tag>
+            <el-tag v-else size="small" type="warning" effect="plain">名称不同</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="pickOwnerFromDirectory(row)">选为绑定货主</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="directoryModal.visible = false">关闭</el-button>
+      </template>
     </el-dialog>
   </section>
 </template>
@@ -204,7 +249,8 @@ const config = ref(null), maps = ref([]), mapId = ref(''), volume = ref(null), r
 const logs = ref([]), logTotal = ref(0), logPage = ref(1), volumePage = ref(1), statusBusy = ref('')
 const loading = reactive({ maps: false, volume: false, logs: false, sync: false, reconcile: false, owners: false, warehouses: false, customers: false, sites: false, save: false })
 const errors = reactive({ maps: '', volume: '', logs: '', sync: '', reconcile: '', directory: '', save: '' })
-const mapDialog = reactive({ visible: false, customerId: '', parentOwnerNo: '', parentWarehouseNo: '', identityConfirmed: false, operationWarehouseId: '', syncAfterSave: true })
+const mapDialog = reactive({ visible: false, customerId: '', parentOwnerNo: '', parentWarehouseNo: '', identityConfirmed: false, manualBindMode: false, manualBindConfirmed: false, manualBindReason: '', operationWarehouseId: '', syncAfterSave: true })
+const directoryModal = reactive({ visible: false, keyword: '' })
 const connection = reactive({ mode: 'SHARED', baseUrl: '', appId: '', publicKey: '' })
 const localSites = ref([])
 const connectionReady = computed(() => connection.mode === 'SHARED' ? config.value?.configured : connection.baseUrl.trim() && connection.appId.trim() && connection.publicKey.trim())
@@ -218,13 +264,30 @@ const matchingOwners = computed(() => {
   return name ? owners.value.filter(item => item.name?.trim() === name) : []
 })
 const selectedOwner = computed(() => matchingOwners.value.find(item => String(item.no) === mapDialog.parentOwnerNo))
+const manualSelectedOwner = computed(() => (!selectedOwner.value && mapDialog.manualBindMode)
+  ? owners.value.find(item => String(item.no) === mapDialog.parentOwnerNo)
+  : null)
+const effectiveOwner = computed(() => selectedOwner.value || manualSelectedOwner.value)
+const filteredDirectoryOwners = computed(() => {
+  const kw = directoryModal.keyword.trim().toLowerCase()
+  if (!kw) return owners.value
+  return owners.value.filter(item =>
+    String(item.name || '').toLowerCase().includes(kw) || String(item.no || '').toLowerCase().includes(kw))
+})
+function boundOwnerLabel(ownerNo) {
+  const hit = maps.value.find(m => String(m.parentOwnerNo) === String(ownerNo))
+  return hit ? `已绑定：${hit.customerName || hit.customerId}` : ''
+}
 const customerLinkNotice = computed(() => {
   if (selectedOwner.value) {
     return `同名候选：${selectedOwner.value.name}（${selectedOwner.value.no}）。同名不代表同一主体，请核实编号和实际业务归属后确认。`
   }
+  if (manualSelectedOwner.value) {
+    return `已手动选择目录单位：${manualSelectedOwner.value.name}（${manualSelectedOwner.value.no}）。与本地客户名称不同，请核实双方确为同一业务主体后勾选下方双确认。`
+  }
   return ownerMatchKind.value === 'ambiguous'
     ? '找到多个同名候选，请核对该客户的接口编号后选择，不能仅凭名称确定身份。'
-    : '当前接口没有该客户的同名记录，不能选择其他客户代替。请先完成客户与作业仓库建档，再由接口提供方核对客户名称、编号和授权。'
+    : '当前接口没有该客户的同名记录，不能选择其他客户代替。您可以点下方「查看授权目录」核对接口内的实际单位名称，若确为同一主体（如简称/店铺名）可手动绑定。'
 })
 const versions = { monthly: 0, maps: 0, volume: 0, logs: 0, reconcile: 0, directory: 0, customers: 0, sites: 0 }
 let disposed = false
@@ -238,7 +301,7 @@ const visibleMaps = computed(() => {
     && (!focus.operationWarehouseId || item.operationWarehouseId == null || String(item.operationWarehouseId) === String(focus.operationWarehouseId)))
 })
 const selectedMap = computed(() => maps.value.find(item => String(item.id) === mapId.value))
-const canSaveMap = computed(() => canConfig.value && connectionReady.value && !loading.sites && localSites.value.some(item => String(item.id) === mapDialog.operationWarehouseId) && mapDialog.customerId && selectedOwner.value && mapDialog.identityConfirmed && entityWarehouses.value.some(item => String(item.no) === mapDialog.parentWarehouseNo) && !loading.warehouses && !loading.owners)
+const canSaveMap = computed(() => canConfig.value && connectionReady.value && !loading.sites && localSites.value.some(item => String(item.id) === mapDialog.operationWarehouseId) && mapDialog.customerId && effectiveOwner.value && mapDialog.identityConfirmed && (!manualSelectedOwner.value || mapDialog.manualBindConfirmed) && entityWarehouses.value.some(item => String(item.no) === mapDialog.parentWarehouseNo) && !loading.warehouses && !loading.owners)
 const syncMessage = computed(() => !syncResult.value ? '' : `补拉完成：${syncResult.value.daysFetched} 天，修正 ${syncResult.value.daysChanged} 天，缺失 ${syncResult.value.daysMissing} 天（保留原快照）。`)
 const mapLabel = item => `${item.customerName || item.customerId} · ${item.parentOwnerName || item.parentOwnerNo} / ${item.parentWarehouseName || item.parentWarehouseNo}`
 const formatCount = (value, empty = '—') => value == null || value === '' ? empty : String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -398,7 +461,8 @@ async function allEntities(method, params, version) {
 async function openMap(preset = props.focus) {
   if (!canConfig.value) return
   closeMap()
-  Object.assign(mapDialog, { visible: true, customerId: '', operationWarehouseId: '', parentOwnerNo: '', parentWarehouseNo: '', identityConfirmed: false, syncAfterSave: true }); owners.value = []; entityWarehouses.value = []; errors.directory = ''; errors.save = ''
+  Object.assign(mapDialog, { visible: true, customerId: '', operationWarehouseId: '', parentOwnerNo: '', parentWarehouseNo: '', identityConfirmed: false, manualBindMode: false, manualBindConfirmed: false, manualBindReason: '', syncAfterSave: true }); owners.value = []; entityWarehouses.value = []; errors.directory = ''; errors.save = ''
+  directoryModal.visible = false; directoryModal.keyword = ''
   selectedCustomer.value = null; ownerMatchKind.value = ''; localSites.value = []
   Object.assign(connection, { mode: 'SHARED', baseUrl: config.value?.baseUrl || '', appId: '', publicKey: '' })
   customerPage.value = 1; customerKeyword.value = ''; customers.value = []; customerTotal.value = 0; await loadCustomers()
@@ -415,14 +479,14 @@ async function presetCustomer(focus) {
 async function reloadDirectory() {
   if (!canConfig.value || !connectionReady.value || !mapDialog.customerId || !mapDialog.visible || loading.save) return
   const version = ++versions.directory; loading.owners = true; loading.warehouses = false
-  owners.value = []; entityWarehouses.value = []; mapDialog.parentOwnerNo = ''; mapDialog.parentWarehouseNo = ''; mapDialog.identityConfirmed = false; errors.directory = ''
+  owners.value = []; entityWarehouses.value = []; mapDialog.parentOwnerNo = ''; mapDialog.parentWarehouseNo = ''; mapDialog.identityConfirmed = false; mapDialog.manualBindMode = false; mapDialog.manualBindConfirmed = false; mapDialog.manualBindReason = ''; errors.directory = ''
   directoryState.ownersLoaded = false; directoryState.warehousesLoaded = false
   try { const rows = await allEntities(fetchDirectory, {}, version); if (rows) { owners.value = rows; directoryState.ownersLoaded = true } }
   catch (error) { if (version === versions.directory && !disposed) errors.directory = error.message || '授权货主加载失败，请关闭后重试。' }
   finally { if (version === versions.directory) loading.owners = false }
   if (version === versions.directory && directoryState.ownersLoaded && mapDialog.customerId) await matchOwner()
 }
-function closeMap() { versions.directory++; versions.customers++; versions.sites++; connection.appId = ''; connection.publicKey = ''; localSites.value = []; loading.sites = false; loading.owners = false; loading.warehouses = false; loading.customers = false; directoryState.ownersLoaded = false; directoryState.warehousesLoaded = false }
+function closeMap() { versions.directory++; versions.customers++; versions.sites++; directoryModal.visible = false; directoryModal.keyword = ''; connection.appId = ''; connection.publicKey = ''; localSites.value = []; loading.sites = false; loading.owners = false; loading.warehouses = false; loading.customers = false; directoryState.ownersLoaded = false; directoryState.warehousesLoaded = false }
 function fetchDirectory(params) {
   return mktYunshanApi.directory(String(props.warehouseId), { customerId: mapDialog.customerId, connection: { ...connection }, ...params })
 }
@@ -447,7 +511,7 @@ function invalidateConnection() {
   versions.directory++; owners.value = []; entityWarehouses.value = []
   loading.owners = false; loading.warehouses = false
   directoryState.ownersLoaded = false; directoryState.warehousesLoaded = false
-  mapDialog.parentOwnerNo = ''; mapDialog.parentWarehouseNo = ''; mapDialog.identityConfirmed = false
+  mapDialog.parentOwnerNo = ''; mapDialog.parentWarehouseNo = ''; mapDialog.identityConfirmed = false; mapDialog.manualBindMode = false; mapDialog.manualBindConfirmed = false; mapDialog.manualBindReason = ''
   errors.directory = ''; errors.save = ''
 }
 watch(connection, invalidateConnection, { flush: 'sync' })
@@ -455,15 +519,46 @@ async function matchOwner() {
   const id = mapDialog.customerId
   selectedCustomer.value = customers.value.find(item => String(item.id) === id)
     || (String(selectedCustomer.value?.id) === id ? selectedCustomer.value : null)
-  mapDialog.parentOwnerNo = ''; mapDialog.identityConfirmed = false; ownerMatchKind.value = ''; errors.save = ''
+  mapDialog.parentOwnerNo = ''; mapDialog.identityConfirmed = false; mapDialog.manualBindMode = false; mapDialog.manualBindConfirmed = false; mapDialog.manualBindReason = ''; ownerMatchKind.value = ''; errors.save = ''
   // 旧关联可能就是错绑，不能作为身份凭据；严格同名也只给候选，必须单独确认。
   if (matchingOwners.value.length === 1) { mapDialog.parentOwnerNo = String(matchingOwners.value[0].no); ownerMatchKind.value = 'name' }
   else if (matchingOwners.value.length > 1) ownerMatchKind.value = 'ambiguous'
   await changeOwner()
 }
+function openDirectoryModal() {
+  directoryModal.keyword = ''
+  directoryModal.visible = true
+}
+function enableManualBind() {
+  mapDialog.manualBindMode = true
+  mapDialog.manualBindConfirmed = false
+  mapDialog.identityConfirmed = false
+}
+async function cancelManualBind() {
+  mapDialog.manualBindMode = false
+  mapDialog.manualBindConfirmed = false
+  mapDialog.manualBindReason = ''
+  mapDialog.parentOwnerNo = ''
+  await changeOwner()
+}
+async function selectManualOwner() {
+  mapDialog.manualBindConfirmed = false
+  ownerMatchKind.value = 'manual-cross'
+  await changeOwner()
+}
+async function pickOwnerFromDirectory(row) {
+  directoryModal.visible = false
+  const exact = selectedCustomer.value?.name?.trim() && selectedCustomer.value.name.trim() === row?.name?.trim()
+  mapDialog.manualBindMode = !exact
+  mapDialog.manualBindConfirmed = false
+  mapDialog.parentOwnerNo = String(row.no)
+  ownerMatchKind.value = exact ? 'manual' : 'manual-cross'
+  await changeOwner()
+}
 async function selectInterfaceCustomer() { ownerMatchKind.value = 'manual'; await changeOwner() }
 async function changeOwner() {
   mapDialog.identityConfirmed = false
+  mapDialog.manualBindConfirmed = false
   mapDialog.parentWarehouseNo = ''; entityWarehouses.value = []; errors.directory = ''; const version = ++versions.directory
   directoryState.warehousesLoaded = false; loading.warehouses = false
   if (!mapDialog.parentOwnerNo) return
@@ -490,7 +585,19 @@ async function saveMap() {
   if (!canSaveMap.value || loading.save) return
   const warehouse = props.warehouseId; loading.save = true; errors.save = ''
   try {
-    const createdId = await mktYunshanApi.createMap(String(warehouse), { operationWarehouseId: mapDialog.operationWarehouseId, connection: { ...connection }, customerId: mapDialog.customerId, parentOwnerNo: mapDialog.parentOwnerNo, parentWarehouseNo: mapDialog.parentWarehouseNo, identityConfirmed: true })
+    const payload = {
+      operationWarehouseId: mapDialog.operationWarehouseId,
+      connection: { ...connection },
+      customerId: mapDialog.customerId,
+      parentOwnerNo: mapDialog.parentOwnerNo,
+      parentWarehouseNo: mapDialog.parentWarehouseNo,
+      identityConfirmed: true
+    }
+    if (manualSelectedOwner.value) {
+      payload.manualBindConfirmed = true
+      if (mapDialog.manualBindReason.trim()) payload.manualBindReason = mapDialog.manualBindReason.trim()
+    }
+    const createdId = await mktYunshanApi.createMap(String(warehouse), payload)
     if (!disposed && warehouse === props.warehouseId) {
       const syncNow = mapDialog.syncAfterSave
       ElMessage.success('发货量接口配置已保存'); mapDialog.visible = false; closeMap(); await refresh(); emit('changed')
@@ -545,6 +652,10 @@ defineExpose({ openMap, refresh, ready: computed(() => !!config.value?.configure
 .logs-heading { margin: 28px 0 12px; }
 .full-width { width: 100%; }
 .directory-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.manual-bind-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.manual-bind-check { display: flex; align-items: flex-start; margin-top: 6px; white-space: normal; height: auto; }
+.manual-bind-check :deep(.el-checkbox__label) { white-space: normal; line-height: 1.5; color: var(--el-color-warning-dark-2); }
+.dir-modal-head { display: flex; gap: 8px; margin-bottom: 12px; }
 @media (max-width: 640px) {
   .toolbar .title { flex-basis: 100%; }
   .query-form :deep(.el-form-item) { width: 100%; }

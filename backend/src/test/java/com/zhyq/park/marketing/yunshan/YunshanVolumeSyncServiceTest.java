@@ -311,6 +311,8 @@ class YunshanVolumeSyncServiceTest {
         assertThat(YunshanVolumeSyncService.namesMatch("客户 甲", "客户甲")).isFalse();
         assertThat(YunshanVolumeSyncService.namesMatch(" ", " ")).isFalse();
         assertThat(YunshanVolumeSyncService.namesMatch(null, null)).isFalse();
+        assertThat(YunshanVolumeSyncService.isIdentityAllowed("广州商盟文化科技有限公司", "商盟文化", 0)).isFalse();
+        assertThat(YunshanVolumeSyncService.isIdentityAllowed("广州商盟文化科技有限公司", "商盟文化", 1)).isTrue();
     }
 
     @Test void rangeValidationUsesShanghaiTodayAndIncludesBothEndpoints() {

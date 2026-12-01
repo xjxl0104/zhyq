@@ -60,7 +60,14 @@ public class MktYunshanController {
                            @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String parentWarehouseNo,
                            @NotNull @AssertTrue(message = "请核对并确认接口货主确为该客户") Boolean identityConfirmed,
                            @NotNull @Positive Long operationWarehouseId,
-                           @NotNull @Valid YunshanConnections.Input connection) {}
+                           @NotNull @Valid YunshanConnections.Input connection,
+                           Boolean manualBindConfirmed,
+                           @Size(max = 255) String manualBindReason) {
+        public MapInput(Long customerId, String parentOwnerNo, String parentWarehouseNo,
+                        Boolean identityConfirmed, Long operationWarehouseId, YunshanConnections.Input connection) {
+            this(customerId, parentOwnerNo, parentWarehouseNo, identityConfirmed, operationWarehouseId, connection, null, null);
+        }
+    }
     public record DirectoryInput(@NotNull @Positive Long customerId, @NotNull @Valid YunshanConnections.Input connection,
                                  String parentOwnerNo, @Min(1) int current) {}
     public record SiteOption(@JsonSerialize(using = ToStringSerializer.class) Long id, String name, String address) {}
@@ -187,7 +194,13 @@ public class MktYunshanController {
         // 与客户/云仓删除流程共用行锁，避免刚创建的映射指向已删除主体。
         Customer customer = customers.selectForUpdate(input.customerId());
         if (customer == null) throw new BizException("客户不存在或已删除");
-        YunshanVolumeSyncService.requireMatchingIdentity(customer.getName(), owner.name());
+        boolean exactNameMatch = YunshanVolumeSyncService.namesMatch(customer.getName(), owner.name());
+        boolean manualBind = !exactNameMatch && Boolean.TRUE.equals(input.manualBindConfirmed());
+        if (!exactNameMatch && !manualBind) {
+            YunshanVolumeSyncService.requireMatchingIdentity(customer.getName(), owner.name());
+        }
+        String bindReason = manualBind && StringUtils.hasText(input.manualBindReason())
+                ? input.manualBindReason().trim() : null;
         MktWarehouse warehouse = warehouses.selectForUpdate(warehouseId);
         requireUsableWarehouse(warehouse);
         MktYunshanVolumeMap mapping = new MktYunshanVolumeMap();
@@ -196,15 +209,26 @@ public class MktYunshanController {
         mapping.setOperationWarehouseId(site.getId()); mapping.setOperationWarehouseName(site.getName());
         mapping.setParentOwnerNo(owner.no()); mapping.setParentOwnerName(owner.name());
         mapping.setParentWarehouseNo(remoteWarehouse.no()); mapping.setParentWarehouseName(remoteWarehouse.name());
+        mapping.setManualBindConfirmed(manualBind ? 1 : 0);
+        mapping.setManualBindReason(bindReason);
         mapping.setStatus(1); mapping.setProjectId(warehouse.getProjectId()); mapping.setTenantId(warehouse.getTenantId());
         try {
             if (maps.insert(mapping) != 1) throw new BizException("保存映射失败，请重试");
         } catch (DuplicateKeyException e) {
             throw new BizException("该接口货主与作业仓库组合已绑定，请查看原映射（停用的映射可重新启用）");
         }
-        audit.log("yunshan.mapping.create", "yunshan_map", mapping.getId(), "新增发货量映射", null,
-                Map.of("customerId", customer.getId(), "warehouseId", warehouseId,
-                        "parentOwnerNo", owner.no(), "parentWarehouseNo", remoteWarehouse.no(), "identityConfirmed", true));
+        Map<String, Object> auditDetail = new LinkedHashMap<>();
+        auditDetail.put("customerId", customer.getId());
+        auditDetail.put("customerName", customer.getName());
+        auditDetail.put("warehouseId", warehouseId);
+        auditDetail.put("parentOwnerNo", owner.no());
+        auditDetail.put("parentOwnerName", owner.name());
+        auditDetail.put("parentWarehouseNo", remoteWarehouse.no());
+        auditDetail.put("identityConfirmed", true);
+        auditDetail.put("manualBindConfirmed", manualBind);
+        if (bindReason != null) auditDetail.put("manualBindReason", bindReason);
+        audit.log("yunshan.mapping.create", "yunshan_map", mapping.getId(),
+                manualBind ? "新增发货量映射（跨名称手动绑定）" : "新增发货量映射", null, auditDetail);
         return Result.ok(String.valueOf(mapping.getId()));
     }
 
@@ -216,7 +240,7 @@ public class MktYunshanController {
         if (input.status() == 1) {
             Customer customer = customers.selectForUpdate(mapping.getCustomerId());
             if (customer == null) throw new BizException("客户不存在或已删除");
-            YunshanVolumeSyncService.requireMatchingIdentity(customer.getName(), mapping.getParentOwnerName());
+            YunshanVolumeSyncService.requireAllowedIdentity(customer.getName(), mapping.getParentOwnerName(), mapping.getManualBindConfirmed());
             requireUsableWarehouse(warehouses.selectForUpdate(mapping.getWarehouseId()));
             customerScope.requireSigned(mapping.getWarehouseId(), mapping.getCustomerId());
             if (mapping.getOperationWarehouseId() != null)
@@ -363,7 +387,9 @@ public class MktYunshanController {
         out.put("operationWarehouseId", m.getOperationWarehouseId()); out.put("operationWarehouseName", m.getOperationWarehouseName());
         out.put("connectionMode", m.getConnectionBaseUrl() == null ? "SHARED" : "CUSTOM");
         out.put("connectionBaseUrl", m.getConnectionBaseUrl());
-        out.put("identityMismatch", !YunshanVolumeSyncService.namesMatch(name, m.getParentOwnerName()));
+        out.put("identityMismatch", !YunshanVolumeSyncService.isIdentityAllowed(name, m.getParentOwnerName(), m.getManualBindConfirmed()));
+        out.put("manualBindConfirmed", Integer.valueOf(1).equals(m.getManualBindConfirmed()));
+        out.put("manualBindReason", m.getManualBindReason());
         out.put("status", m.getStatus()); out.put("lastSyncAt", m.getLastSyncAt()); out.put("lastSyncOk", m.getLastSyncOk());
         return out;
     }

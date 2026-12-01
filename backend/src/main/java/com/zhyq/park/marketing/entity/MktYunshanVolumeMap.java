@@ -25,6 +25,9 @@ public class MktYunshanVolumeMap extends BaseEntity {
     private String parentOwnerName;
     private String parentWarehouseNo;
     private String parentWarehouseName;
+    /** 1 = 管理员已显式确认跨名称手动绑定；0/null = 仅允许严格同名 */
+    private Integer manualBindConfirmed;
+    private String manualBindReason;
     private Integer status;
     private LocalDateTime lastSyncAt;
     private Integer lastSyncOk;

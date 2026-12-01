@@ -141,6 +141,40 @@ describe('发货量同步与云山云仓接口授权边界', () => {
     expect(wrapper.vm.canSaveMap).toBeFalsy()
     await wrapper.vm.saveMap(); expect(mktYunshanApi.createMap).not.toHaveBeenCalled()
   })
+  it('可查看全部授权目录并在名称不一致时显式双确认手动绑定', async () => {
+    permissions.add('crm:marketing:erp:config')
+    mktYunshanApi.customers.mockResolvedValue({ records: [{ id: '42', name: '广州商盟文化科技有限公司' }], total: 1 })
+    mktYunshanApi.owners.mockResolvedValue({
+      records: [{ no: 'OWN-SM', name: '商盟文化' }, { no: 'OWN-OTHER', name: '其他货主' }],
+      pages: 1, total: 2
+    })
+    mktYunshanApi.warehouses.mockResolvedValue({ records: [{ no: 'WH-01', name: '华南一区-新华一部' }], pages: 1, total: 1 })
+    const wrapper = mount(); await flushPromises(); await wrapper.vm.openMap(); await flushPromises()
+    wrapper.vm.mapDialog.customerId = '42'; await wrapper.vm.matchCustomer(); await flushPromises()
+    wrapper.vm.openDirectoryModal()
+    expect(wrapper.vm.directoryModal.visible).toBe(true)
+    expect(wrapper.vm.filteredDirectoryOwners).toHaveLength(2)
+
+    await wrapper.vm.pickOwnerFromDirectory({ no: 'OWN-SM', name: '商盟文化' })
+    await flushPromises()
+    expect(wrapper.vm.directoryModal.visible).toBe(false)
+    expect(wrapper.vm.mapDialog.manualBindMode).toBe(true)
+    expect(wrapper.vm.mapDialog.parentWarehouseNo).toBe('WH-01')
+    wrapper.vm.mapDialog.identityConfirmed = true
+    expect(wrapper.vm.canSaveMap).toBeFalsy()
+    wrapper.vm.mapDialog.manualBindConfirmed = true
+    wrapper.vm.mapDialog.manualBindReason = 'ERP为简称'
+    expect(wrapper.vm.canSaveMap).toBeTruthy()
+    await wrapper.vm.saveMap()
+    expect(mktYunshanApi.createMap).toHaveBeenCalledWith('9007199254740997', expect.objectContaining({
+      customerId: '42',
+      parentOwnerNo: 'OWN-SM',
+      parentWarehouseNo: 'WH-01',
+      identityConfirmed: true,
+      manualBindConfirmed: true,
+      manualBindReason: 'ERP为简称'
+    }))
+  })
   it('历史错绑不能作为客户身份依据，也不能优先沿用不匹配的旧编号', async () => {
     permissions.add('crm:marketing:erp:config')
     mktYunshanApi.maps.mockResolvedValue([{ ...map, customerName: '超级棒棒猪', parentOwnerName: '广东泽浩棒棒猪科技股份有限公司', identityMismatch: true }])
