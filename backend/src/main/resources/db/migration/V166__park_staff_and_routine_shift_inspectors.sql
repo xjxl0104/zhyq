@@ -92,9 +92,21 @@ WHERE r.deleted = 0
   )
   AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
 
--- 4. 巡检任务支持多巡检人（班次点进去选择多人）
+-- 4. 巡检任务支持多巡检人（班次点进去选择多人，兼容 MySQL 8.0 幂等加列）
+SELECT COUNT(*) INTO @col_ins_ids
+FROM information_schema.columns
+WHERE table_schema = DATABASE()
+  AND table_name = 'pm_routine_task'
+  AND column_name = 'inspector_ids';
+
+SET @sql_ins_ids := IF(@col_ins_ids = 0,
+    'ALTER TABLE pm_routine_task ADD COLUMN inspector_ids VARCHAR(255) DEFAULT '''' COMMENT ''多个巡检人ID逗号分隔'' AFTER inspector_id',
+    'SELECT 1');
+PREPARE stmt_ins_ids FROM @sql_ins_ids;
+EXECUTE stmt_ins_ids;
+DEALLOCATE PREPARE stmt_ins_ids;
+
 ALTER TABLE pm_routine_task
-    ADD COLUMN IF NOT EXISTS inspector_ids VARCHAR(255) DEFAULT '' COMMENT '多个巡检人ID逗号分隔' AFTER inspector_id,
     MODIFY COLUMN inspector_name VARCHAR(255) DEFAULT '',
     MODIFY COLUMN inspector_phone VARCHAR(128) DEFAULT '',
     MODIFY COLUMN inspector_position VARCHAR(128) DEFAULT '';

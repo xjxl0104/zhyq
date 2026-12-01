@@ -21,12 +21,14 @@ import java.sql.Statement;
 public class ErpV90MigrationRecovery {
     private static final String SCRIPT = "V90__erp_order_state.sql";
     private static final String SCRIPT_V144 = "V144__menu_reorder_and_contract_ledger_sync.sql";
+    private static final String SCRIPT_V166 = "V166__park_staff_and_routine_shift_inspectors.sql";
 
     @Bean
     FlywayMigrationStrategy erpV90MigrationStrategy() {
         return flyway -> {
             // MySQL DDL is committed before a later cross-table collation JOIN fails. Flyway then
             // refuses every startup until the remaining DML is completed and marked successful.
+            clearFailedV166IfPresent(flyway);
             boolean recovered = recoverIfFailed(flyway) | recoverV144IfFailed(flyway);
             if (recovered) {
                 flyway.migrate();
@@ -39,6 +41,21 @@ public class ErpV90MigrationRecovery {
                 flyway.migrate();
             }
         };
+    }
+
+    private static void clearFailedV166IfPresent(Flyway flyway) {
+        try (Connection connection = flyway.getConfiguration().getDataSource().getConnection()) {
+            if (!historyExists(connection) || !failedVersion(connection, "166", SCRIPT_V166)) return;
+            try (Statement statement = connection.createStatement()) {
+                int removed = statement.executeUpdate(
+                        "DELETE FROM flyway_schema_history WHERE version='166' AND script='" + SCRIPT_V166 + "' AND success=0");
+                if (removed > 0) {
+                    log.warn("Cleared failed V166 migration history row so fixed idempotent V166 can re-run");
+                }
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("V166 recovery could not check migration metadata", error);
+        }
     }
 
     private static boolean recoverV144IfFailed(Flyway flyway) {
