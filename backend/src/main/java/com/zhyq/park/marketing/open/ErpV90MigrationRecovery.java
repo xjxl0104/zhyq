@@ -48,14 +48,14 @@ public class ErpV90MigrationRecovery {
             if (!historyExists(connection)) return;
             try (Statement statement = connection.createStatement()) {
                 int removed = statement.executeUpdate(
-                        "DELETE FROM flyway_schema_history WHERE version='166' AND success=0");
+                        "DELETE FROM flyway_schema_history WHERE version IN ('166', '167') AND success=0");
                 if (removed > 0) {
                     if (!connection.getAutoCommit()) connection.commit();
-                    log.warn("Cleared {} failed V166 migration history row(s) so fixed idempotent V166 can re-run", removed);
+                    log.warn("Cleared {} failed V166/V167 migration history row(s) so idempotent migration can re-run", removed);
                 }
             }
         } catch (SQLException error) {
-            throw new IllegalStateException("V166 recovery could not check migration metadata", error);
+            throw new IllegalStateException("V166/V167 recovery could not check migration metadata", error);
         }
     }
 
