@@ -167,7 +167,7 @@
 
       <template v-else-if="activeRole === 'WH_P0'">
         <view class="sec-title">云仓端 75% 折价审批与背靠背理赔确认</view>
-        <view class="sec-note">当成交价低于标准价卡(P_deal &lt; P_std)时须云仓负责人批准承担让利；池一业务费刚性不变</view>
+        <view class="sec-note">当成交价低于标准价卡(P_deal 小于 P_std)时须云仓负责人批准承担让利；池一业务费刚性不变</view>
         <button class="primary-btn" @click="governFeedback = '已批准 75% 节点低价让利并确认渠道来源（封死驻仓飞单），流转至 85% 平台主签！'">
           批准低价让利并确认渠道来源
         </button>
