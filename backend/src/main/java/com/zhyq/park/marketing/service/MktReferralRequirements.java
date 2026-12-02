@@ -9,7 +9,7 @@ import java.util.*;
 /** Shared validation for authenticated, admin and public customer intake. */
 public final class MktReferralRequirements {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Set<String> PLATFORMS = Set.of("天猫", "京东", "拼多多", "有赞", "抖音", "视频号", "其他");
+    private static final Set<String> PLATFORMS = Set.of("天猫", "京东", "拼多多", "有赞", "抖音", "视频号", "以上都有", "其他");
     private static final Set<String> PRODUCT_CATEGORIES = Set.of("食品饮料", "美妆护肤", "日化清洁", "服装鞋帽", "家居家纺", "母婴用品", "宠物用品", "数码家电", "文体办公", "箱包配饰", "五金汽配", "其他");
     private static final Set<String> COURIERS = Set.of("圆通", "中通", "顺丰", "申通", "韵达", "极兔", "京东", "邮政", "其他", "无");
     private static final Set<String> WAREHOUSE_MODES = Set.of("自建仓", "外包云仓", "两者都有");

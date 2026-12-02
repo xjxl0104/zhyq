@@ -1,6 +1,6 @@
 <template>
   <view v-if="intake?.submittedAt || intake?.requirements" class="card">
-    <view class="title">二次收集 · 详细报价需求</view>
+    <view class="title">详细报价需求</view>
     <view v-if="intake.submittedAt" class="submitted">客户提交于 {{ String(intake.submittedAt).replace('T',' ') }}</view>
     <view v-if="stage" class="assessment">{{ stage }}</view>
     <view v-for="row in rows" :key="row.label" class="demand-row">

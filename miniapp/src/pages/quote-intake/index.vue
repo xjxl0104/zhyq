@@ -19,22 +19,6 @@
         <input v-if="f.type === 'decimal'" class="input" type="digit" :value="form[f.key]" @input="form[f.key] = $event.detail.value" placeholder="输入卡板位数量" />
         <input v-if="f.other && form[f.key].includes('其他')" class="input" :value="form[f.other]" @input="form[f.other] = $event.detail.value" maxlength="100" :placeholder="'请补充其他' + f.label" />
         <input v-if="f.key === 'weightRanges' && form.weightRanges.includes('>3')" class="input" v-model="form.heavyWeightKg" type="digit" placeholder="超过 3 kg 时通常几 kg（选填）" />
-        <view v-if="f.type === 'services'">
-          <view v-for="g in SERVICE_GROUPS" :key="g.key" class="service-group">
-            <view class="subtitle">{{ g.label }}</view>
-            <checkbox-group class="choices" @change="changeService(g, $event.detail.value)">
-              <label v-for="v in g.values" :key="v"><checkbox :value="v" :checked="form.services.includes(v)" color="#3857f5" />{{ v }}</label>
-            </checkbox-group>
-            <input v-if="activeGroups.includes(g.key)" class="input" :value="form.serviceQuantities[g.key]" @input="form.serviceQuantities[g.key] = $event.detail.value" maxlength="200" :placeholder="'预计月用量（' + g.unit + '，选填）'" />
-          </view>
-        </view>
-      </view>
-      <view class="card"><view class="title">报价补充信息 <text class="muted">选填</text></view>
-        <view v-for="f in SUPPLEMENT" :key="f.key" class="service-group"><view>{{ f.label }}{{ f.unit ? '（' + f.unit + '）' : '' }}</view>
-          <input v-if="f.type === 'number'" class="input" type="number" :value="form[f.key]" @input="form[f.key] = $event.detail.value" />
-          <input v-else-if="f.type === 'digit'" class="input" type="digit" :value="form[f.key]" @input="form[f.key] = $event.detail.value" />
-          <input v-else class="input" type="text" :value="form[f.key]" @input="form[f.key] = $event.detail.value" maxlength="500" />
-        </view>
       </view>
       <view class="card">
         <checkbox-group @change="agreed = $event.detail.value.length > 0"><label><checkbox value="yes" :checked="agreed" color="#3857f5" />同意将已填写的需求提交园区，用于云仓报价与跟进。</label></checkbox-group>
@@ -48,14 +32,13 @@ import { appShareMixin } from '@/utils/share'
 export default { mixins: [appShareMixin] }
 </script>
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { publicQuoteRequest } from '@/utils/request'
 import { parseReferralToken, newSubmissionId, exclusiveNone } from '@/utils/referral-intake.mjs'
-import { QUOTE_FIELDS, SERVICE_GROUPS, SUPPLEMENT, newQuoteForm, quotePayload } from '@/utils/quote-intake.mjs'
+import { QUOTE_FIELDS, newQuoteForm, quotePayload } from '@/utils/quote-intake.mjs'
 const form = reactive(newQuoteForm()), state = ref('loading'), error = ref(''), agreed = ref(false)
 const tokenValue = ref(''), pending = ref(null), sending = ref(false)
-const activeGroups = computed(() => SERVICE_GROUPS.filter(g => g.values.some(v => form.services.includes(v))).map(g => g.key))
 onLoad(async query => { tokenValue.value = parseReferralToken(query); await load() })
 async function load() {
   state.value = 'loading'; error.value = ''
@@ -66,7 +49,6 @@ async function load() {
   } catch (e) { state.value = 'error'; error.value = e.message || '读取失败，请重试' }
 }
 function changeMulti(key, selected) { form[key] = key === 'couriers' ? exclusiveNone(form[key], selected) : selected }
-function changeService(g, selected) { form.services = [...form.services.filter(v => !g.values.includes(v)), ...selected] }
 async function send() {
   if (sending.value || state.value !== 'ready') return
   error.value = ''

@@ -407,11 +407,11 @@ public final class QuoteCalculator {
                 if (box != null && ancillary != null) rates.add(box.add(ancillary));
             }
             if (rates.isEmpty()) { missing.add("缺少仓供标准包材单价（或纸箱规格与辅料价）"); return null; }
-            if (who.contains("客户提供")) { missing.add("双方供材，需核定各自供应的纸箱及辅料"); return null; }
-            missing.add("仓供包材按已报价规格区间估算，实际规格待确认");
+            if (who.contains("客户提供") && !who.contains("两者皆可")) { missing.add("双方供材，需核定各自供应的纸箱及辅料"); return null; }
+            missing.add(who.contains("两者皆可") ? "包材双方皆可，按仓供标准包材区间估算，实际供应方待确认" : "仓供包材按已报价规格区间估算，实际规格待确认");
             return Amount.bounds(rates);
         }
-        if (who.contains("客户提供") && unit.signum() != 0) { missing.add("双方供材，需确认仓供部分的实际成本"); return null; }
+        if (who.contains("客户提供") && !who.contains("两者皆可") && unit.signum() != 0) { missing.add("双方供材，需确认仓供部分的实际成本"); return null; }
         return Amount.exact(unit);
     }
 

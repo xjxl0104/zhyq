@@ -52,10 +52,10 @@ test('结算支取窗口缺失或异常时保守提示；只有后端明确无�
   }
   assert.match(withdrawalScheduleText({ rules: { applicationTime: '随时可提交申请' } }), /随时可提交申请/)
 })
-test('首页快捷入口改为结算结算支取并注册结算页面', () => {
+test('首页快捷入口改为结算支取并注册结算页面', () => {
   const home = readFileSync(new URL('../src/pages/home/index.vue', import.meta.url), 'utf8')
   const pages = readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8')
-  assert.match(home, /结算结算支取/)
+  assert.match(home, /结算支取/)
   assert.doesNotMatch(home, />申请结算支取</)
   assert.match(home, /pages\/settlement\/index/)
   assert.match(pages, /pages\/settlement\/index/)

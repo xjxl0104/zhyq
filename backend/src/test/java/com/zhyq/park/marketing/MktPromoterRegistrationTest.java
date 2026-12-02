@@ -46,7 +46,7 @@ class MktPromoterRegistrationTest {
     }
 
     @Test void validInviteBindsParentAndNewUserCannotChooseP4() {
-        MktPromoter parent = profile(); parent.setId(8L); parent.setStatus(1); parent.setPath("/2/8/");
+        MktPromoter parent = profile(); parent.setId(8L); parent.setStatus(1); parent.setPositionCode("P4"); parent.setPath("/2/8/");
         when(promoters.selectOne(any())).thenAnswer(call -> {
             LambdaQueryWrapper<MktPromoter> query = call.getArgument(0);
             query.getSqlSegment();
@@ -87,7 +87,7 @@ class MktPromoterRegistrationTest {
         a.setInviteCode("ABCD2345"); a.setPath("/5/"); return a;
     }
 
-    @Test void loginMemberNeedsPhoneAndHangsUnderActorOneLevelLower() {
+    @Test void loginMemberNeedsPhoneAndStartsAtP1() {
         when(promoters.selectForUpdate(5L)).thenReturn(actor("P4"));
         when(promoters.selectOne(any())).thenReturn(actor("P4"));
         when(promoters.insert(any(MktPromoter.class))).thenAnswer(call -> {
@@ -97,7 +97,7 @@ class MktPromoterRegistrationTest {
         assertThat(saved.getName()).isEqualTo("张三");
         assertThat(saved.getPhone()).isEqualTo("13900139000");
         assertThat(saved.getParentId()).isEqualTo(5L);
-        assertThat(saved.getPositionCode()).isEqualTo("P3");
+        assertThat(saved.getPositionCode()).isEqualTo("P1");
         assertThat(saved.getPath()).isEqualTo("/5/20/");
         assertThat(saved.getSource()).isEqualTo("team");
     }
@@ -110,7 +110,7 @@ class MktPromoterRegistrationTest {
         });
         MktPromoter saved = service.addTeamMember(5L, "李四", "");
         assertThat(saved.getPhone()).startsWith("p:");
-        assertThat(saved.getPositionCode()).isEqualTo("P2");
+        assertThat(saved.getPositionCode()).isEqualTo("P1");
         assertThat(saved.getOpenid()).isNull();
     }
 
@@ -133,8 +133,8 @@ class MktPromoterRegistrationTest {
         assertThatThrownBy(() -> service.addTeamMember(5L, "乙", null, "P4")).isInstanceOf(BizException.class).hasMessageContaining("P1、P2 或 P3");
         when(promoters.selectForUpdate(5L)).thenReturn(actor("P3"));
         when(promoters.selectOne(any())).thenReturn(actor("P3"));
-        assertThat(service.addTeamMember(5L, "丙", null, "P2").getPositionCode()).isEqualTo("P2");
-        assertThatThrownBy(() -> service.addTeamMember(5L, "丁", null, "P1")).isInstanceOf(BizException.class).hasMessageContaining("只有 P4");
+        assertThat(service.addTeamMember(5L, "丙", null, "P1").getPositionCode()).isEqualTo("P1");
+        assertThatThrownBy(() -> service.addTeamMember(5L, "丁", null, "P2")).isInstanceOf(BizException.class).hasMessageContaining("只有 P4");
     }
 
     private MktPromoter member(Long id, Long parentId, String phone, String path) {

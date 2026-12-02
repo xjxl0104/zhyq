@@ -1,4 +1,4 @@
-export const SALES_PLATFORMS = ['天猫', '京东', '拼多多', '有赞', '抖音', '视频号', '其他']
+export const SALES_PLATFORMS = ['天猫', '京东', '拼多多', '有赞', '抖音', '视频号', '以上都有', '其他']
 export const PRODUCT_CATEGORIES = ['食品饮料', '美妆护肤', '日化清洁', '服装鞋帽', '家居家纺', '母婴用品', '宠物用品', '数码家电', '文体办公', '箱包配饰', '五金汽配', '其他']
 export const ITEMS_PER_PARCEL_RANGES = ['1', '2', '3', '4', '5', '>=6']
 const LEGACY_ITEMS_PER_PARCEL_RANGES = ['0-2', '2-5', '5-10', '10-20', '>=20']

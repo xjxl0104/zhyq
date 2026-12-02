@@ -21,25 +21,17 @@
       <view class="stat pressable" @click="go('/pages/team/index')"><view class="caption">团队人数</view><view class="v">{{ bench.teamCount }}</view></view>
       <view class="stat pressable" @click="switchTab('/pages/customers/index')"><view class="caption">客户数</view><view class="v">{{ bench.customerCount }}</view></view>
       <view class="stat"><view class="caption">已赚（元）</view><view class="v">{{ fmt(bench.earned) }}</view></view>
-      <view class="stat"><view class="caption">待结算绩效（元）</view><view class="v">{{ fmt(bench.pending) }}</view></view>
-    </view>
-
-    <template v-if="sources.length">
-      <view class="section-head"><text class="section-title">收入构成</text><text class="section-link" @click="switchTab('/pages/income/index')">收益明细</text></view>
-      <view class="card activity-card">
-        <view class="row" v-for="source in sources" :key="source.label">
-          <text>{{ source.label }}</text>
-          <text class="money" :class="{ negative: source.amount < 0 }">{{ fmt(source.amount) }}</text>
-        </view>
+      <view class="stat pressable" @click="go(shipmentEntry.url)">
+        <view class="caption">{{ shipmentEntry.title }} · 今日</view>
+        <view class="v">{{ formatVolume(bench.todayShipmentVolume) }}</view>
       </view>
-    </template>
+    </view>
 
     <view class="section-head"><text class="section-title">快捷入口</text><text class="section-link">运营服务</text></view>
     <view class="grid quick-grid">
       <view class="quick-card pressable" @click="go('/pages/v3-workbench/index')">
         <view class="quick-icon">仓</view><view><view class="quick-title">全国云仓调度台</view><view class="quick-desc">防切单带看码 / LBS打卡</view></view>
       </view>
-      <view class="quick-card pressable" @click="go(shipmentEntry.url)"><view class="quick-icon">量</view><view><view class="quick-title">{{ shipmentEntry.title }}</view><view class="quick-desc">{{ shipmentEntry.description }}</view></view></view>
       <view class="quick-card pressable" @click="go('/pages/referral/index')">
         <view class="quick-icon">荐</view><view><view class="quick-title">推荐客户</view><view class="quick-desc">园区入驻 / 云仓服务</view></view>
       </view>
@@ -50,7 +42,7 @@
         <view class="quick-icon">团</view><view><view class="quick-title">我的团队</view><view class="quick-desc">查看直属成员</view></view>
       </view>
       <view class="quick-card pressable" @click="go('/pages/settlement/index')">
-        <view class="quick-icon">结</view><view><view class="quick-title">结算结算支取</view><view class="quick-desc">可提 {{ fmt(home?.withdrawable) }} · 自动结算</view></view>
+        <view class="quick-icon">结</view><view><view class="quick-title">结算支取</view><view class="quick-desc">可提 {{ fmt(home?.withdrawable) }} · 自动结算</view></view>
       </view>
       <view v-if="Number(me.status) === 1" class="quick-card pressable" @click="go('/pages/allocation/index')">
         <view class="quick-icon">佣</view><view><view class="quick-title">客户分佣</view><view class="quick-desc">{{ me.positionCode === 'P4' ? '合同客户 / 分佣管理' : '合同客户 / 我的每单金额' }}</view></view>
@@ -81,7 +73,7 @@ import { onShow, onHide } from '@dcloudio/uni-app'
 import { meApi } from '@/api'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
 import { token } from '@/utils/request'
-import { shipmentNavigation } from '@/utils/shipments.mjs'
+import { shipmentNavigation, formatVolume } from '@/utils/shipments.mjs'
 import AdminOverview from '@/components/AdminOverview.vue'
 import { ADMIN_VIEWS } from '@/utils/admin-overview.mjs'
 
@@ -99,14 +91,10 @@ function chooseView() {
 }
 const shipmentEntry = computed(() => shipmentNavigation(me.value))
 const error = ref(''), loading = ref(false)
-const SOURCE = { 1: '园区入驻', 2: '出库单', 3: '平台费', 4: '签约奖' }
 const REFRESH_MS = 10000
 const bench = ref(null)
 // 首页金额显示到分；3 位小数的精确值保留在收益明细里。
 const fmt = (v) => v == null ? '—' : Number(v).toFixed(2)
-const sources = computed(() => (bench.value?.bySource || [])
-  .map(row => ({ label: SOURCE[row.sourceType] || '其他', amount: Number(row.amount) }))
-  .filter(row => row.amount !== 0))
 const go = (url) => uni.navigateTo({ url })
 let requestNo = 0, validatedToken = ''
 

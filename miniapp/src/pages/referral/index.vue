@@ -2,7 +2,7 @@
   <view class="page-wrap">
     <view class="card">
       <view class="title">客户报备码</view>
-      <view class="muted qr-note">发给客户，客户扫码即可自行报备，推荐归属自动记在您名下。</view>
+      <view class="muted qr-note">发给客户，客户扫码一次填写完资料与云仓需求即可，无需二次填写，推荐归属自动记在您名下。</view>
       <view v-if="linkError" class="error">{{ linkError }}</view>
       <button v-if="!link.token" class="btn ghost" :loading="linkLoading" :disabled="linkLoading" @click="loadLink">重新读取专属二维码</button>
       <button v-if="link.token" class="btn ghost" :loading="codeLoading" :disabled="codeLoading" @click="makeCode">{{ codeImage ? '重新生成二维码' : '生成我的专属二维码' }}</button>

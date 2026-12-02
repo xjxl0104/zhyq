@@ -147,6 +147,40 @@ public class QuoteIntakeService {
         return calibration;
     }
 
+    /** 客户一次填报时同步落库详细报价需求并触发报价评估（不再分二次扫码填写）。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void submitDirectFromReferral(long customerId, long tenantId, Long projectId, long promoterId,
+                                         String submissionId, Map<String, Object> quoteRequirementsRaw) {
+        if (quoteRequirementsRaw == null || quoteRequirementsRaw.isEmpty()) return;
+        Map<String, Object> normalized = QuoteRequirements.normalize(quoteRequirementsRaw);
+        String demand = serialize(normalized);
+        String hash = digest(demand);
+        Long effectiveProject = projectId;
+        if (effectiveProject == null) {
+            Long resolved = soleProject(tenantId);
+            if (resolved != null && scopeCustomer(customerId, tenantId, resolved)) {
+                effectiveProject = resolved;
+            }
+        }
+        String reqId = (submissionId != null && submissionId.matches("[A-Za-z0-9_-]{16,64}"))
+                ? submissionId
+                : "ref-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        var existing = jdbc.queryForList("SELECT token FROM crm_quote_intake WHERE customer_id=?", customerId);
+        if (existing.isEmpty()) {
+            jdbc.update("""
+                    INSERT INTO crm_quote_intake(customer_id,tenant_id,project_id,promoter_id,token,submitted_at,submission_id,request_hash,requirements_json)
+                    VALUES (?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?)
+                    """, customerId, tenantId, effectiveProject, promoterId, newToken(), reqId, hash, demand);
+        } else {
+            jdbc.update("""
+                    UPDATE crm_quote_intake
+                       SET tenant_id=?, project_id=?, promoter_id=?, requirements_json=?, submission_id=?, request_hash=?, submitted_at=CURRENT_TIMESTAMP
+                     WHERE customer_id=?
+                    """, tenantId, effectiveProject, promoterId, demand, reqId, hash, customerId);
+        }
+        events.publishEvent(new QuoteDemandSubmitted(customerId, tenantId, effectiveProject));
+    }
+
     public Map<String, Object> publicStatus(String token) {
         var row = publicRow(token, false);
         return Map.of("stage", "intent", "submitted", row.get("submitted_at") != null);

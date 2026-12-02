@@ -18,9 +18,12 @@ function page(api) {
   return {open,run:js => vm.runInContext(js,context)}
 }
 
-test('quote form offers 12 groups, exact courier weight bands and distinct 27 services',() => {
-  assert.equal(quote.QUOTE_FIELDS.length,12)
-  assert.equal(new Set(quote.SERVICE_GROUPS.flatMap(g=>g.values)).size,27)
+test('quote form offers 10 simplified groups, exact courier weight bands, all-platforms and both-material options',() => {
+  assert.equal(quote.QUOTE_FIELDS.length,10)
+  assert.equal(quote.QUOTE_FIELDS.some(f=>['palletCount','services'].includes(f.key)),false)
+  assert.equal(quote.SUPPLEMENT.length,0)
+  assert.ok(quote.QUOTE_FIELDS.find(f=>f.key==='salesPlatforms').options.some(o=>o.value==='以上都有'))
+  assert.ok(quote.QUOTE_FIELDS.find(f=>f.key==='materialProviders').options.some(o=>o.value==='两者皆可'))
   assert.deepEqual(quote.QUOTE_FIELDS.find(f=>f.key==='weightRanges').options.map(o=>o.value),
     ['0-0.3','0.3-0.5','0.5-1','1-1.5','1.5-2','2-2.5','2.5-3','>3'])
   assert.equal(quote.QUOTE_FIELDS.find(f=>f.key==='peakOrders').options.at(-1).value,'>=50000')
@@ -28,7 +31,7 @@ test('quote form offers 12 groups, exact courier weight bands and distinct 27 se
 })
 test('optional ranges render real options, can be selected and cleared, and never submit an empty sentinel',() => {
   const form = quote.newQuoteForm()
-  form.palletCount = '0'
+  form.salesPlatforms = ['以上都有']
   const nodes = []
   function visit(node) { nodes.push(node); for (const child of node.children || []) visit(child) }
   visit(parse(source).descriptor.template.ast)
@@ -43,18 +46,18 @@ test('optional ranges render real options, can be selected and cleared, and neve
     vm.runInNewContext(clear,context)
     assert.equal(f.key in quote.quotePayload(form),false)
   }
-  assert.equal(quote.quotePayload(form).palletCount,0)
+  assert.deepEqual(quote.quotePayload(form).salesPlatforms,['以上都有'])
 })
-test('conditional values are removed when unchecked and zero percent stays visible',() => {
+test('conditional values are removed when unchecked and legacy rows still display cleanly',() => {
   const f=quote.newQuoteForm()
-  Object.assign(f,{salesPlatforms:['其他'],salesPlatformOther:'独立站',services:['收货清点上架'],serviceQuantities:{inbound:'500箱',packing:'500套'},
-    heavyWeightKg:4,weightRanges:['2.5-3'],itemsPerParcel:'4',batchPercent:'0',erpOther:'过期的值'})
+  Object.assign(f,{salesPlatforms:['其他'],salesPlatformOther:'独立站',materialProviders:['两者皆可'],
+    heavyWeightKg:4,weightRanges:['2.5-3'],erpOther:'过期的值'})
   const body=quote.quotePayload(f), rows=quote.quoteRows(body)
-  assert.deepEqual(body.serviceQuantities,{inbound:'500箱'})
   assert.equal('heavyWeightKg' in body,false)
   assert.equal('erpOther' in body,false)
   assert.ok(rows.some(r=>r.value==='其他（独立站）'))
-  assert.ok(rows.some(r=>r.value==='0%'))
+  assert.ok(rows.some(r=>r.value==='两者皆可'))
+  assert.ok(quote.quoteRows({ batchPercent: 0 }).some(r=>r.value==='0%'))
   f.weightRanges=['>3']; f.heavyWeightKg='3'
   assert.throws(()=>quote.quotePayload(f),/常见重量/)
   assert.throws(()=>quote.quotePayload(quote.newQuoteForm()),/至少填写一项/)
@@ -68,7 +71,7 @@ test('public QR requires consent and retries the same immutable submission after
     return {submitted:true}
   })
   await client.open({scene:encodeURIComponent(token)})
-  client.run("form.weightRanges=['0-0.3']; changeService(SERVICE_GROUPS[0],['收货清点上架']); changeService(SERVICE_GROUPS[2],['退件回仓上架'])")
+  client.run("form.weightRanges=['0-0.3']; form.materialProviders=['两者皆可']")
   await client.run('send()')
   assert.equal(calls.length,0)
   client.run('agreed.value=true')
@@ -79,7 +82,7 @@ test('public QR requires consent and retries the same immutable submission after
   assert.equal(calls[0],calls[1])
   const result=JSON.parse(calls[1])
   assert.deepEqual(result.requirements.weightRanges,['0-0.3'])
-  assert.deepEqual(result.requirements.services,['收货清点上架','退件回仓上架'])
+  assert.deepEqual(result.requirements.materialProviders,['两者皆可'])
   assert.equal(result.agreed,true)
   assert.equal(client.run('state.value'),'done')
 })
@@ -107,19 +110,17 @@ test('merchant card distinguishes missing from free, selects one heavy rule and 
   assert.throws(()=>prepareRateCard({...base,fields:{material:-1}}),/非负/)
 })
 
-test('partner detail renders all second-stage groups, other values, heavy weight and actual quantities',()=>{
+test('partner detail renders all demand groups, other values, and heavy weight',()=>{
   const form=quote.newQuoteForm()
   for (const field of quote.QUOTE_FIELDS) {
     if(field.type==='multi') form[field.key]=[field.other ? '其他' : field.options.at(-1).value]
     if(field.other) form[field.other]='自定义'+field.label
     if(field.type==='single') form[field.key]=field.options[0].value
-    if(field.type==='decimal') form[field.key]='14'
   }
-  Object.assign(form,{services:quote.SERVICE_GROUPS.map(g=>g.values[0]),serviceQuantities:{inbound:'100箱',packing:'200套',returns:'5单'},
-    heavyWeightKg:'4.5',itemsPerParcel:'2',batchPercent:'0',weightMix:'一半重件',packingNote:'防潮'})
+  Object.assign(form,{heavyWeightKg:'4.5'})
   const rows=quote.quoteRows(quote.quotePayload(form))
   assert.ok(quote.QUOTE_FIELDS.every(f=>rows.some(r=>r.label===f.label)))
-  for(const value of ['100箱','200套','5单','4.5 kg','0%','一半重件','防潮']) assert.ok(rows.some(r=>r.value===value),value)
+  assert.ok(rows.some(r=>r.value==='4.5 kg'))
   const detail=readFileSync(new URL('../src/pages/customer-detail/index.vue',import.meta.url),'utf8')
   const component=readFileSync(new URL('../src/components/CustomerQuoteDemand.vue',import.meta.url),'utf8')
   assert.match(detail,/<CustomerQuoteDemand[^>]*:intake="c.quoteIntake"/)

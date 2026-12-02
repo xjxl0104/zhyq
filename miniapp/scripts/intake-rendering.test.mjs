@@ -9,6 +9,7 @@ import { parse, compileScript } from 'vue/compiler-sfc'
 import * as Vue from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import * as intake from '../src/utils/referral-intake.mjs'
+import * as quoteIntake from '../src/utils/quote-intake.mjs'
 import { componentReferences, verifyWechatComponents, vueFiles } from './wechat-components.mjs'
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
@@ -27,16 +28,16 @@ async function renderComponent(source, props) {
     .replace(/^import \{([^}]+)\} from ['"]vue['"];?$/gm, (_line, names) => `const { ${names.replaceAll(' as ', ': ')} } = Vue`)
     .replace(/^import .*$/gm, '')
     .replace('export default', 'globalThis.Component =')
-  const context = vm.createContext({ Vue, ...intake })
+  const context = vm.createContext({ Vue, ...intake, ...quoteIntake })
   vm.runInContext(code, context)
   return renderToString(Vue.createSSRApp(context.Component, props))
 }
-test('partner and public reports both collect basic customer information and current operations', async () => {
+test('partner and public reports both collect basic customer information, current operations, and single-pass cloud demand', async () => {
   const basic = await renderComponent(formSource, { form: intake.newReferralForm() })
   assert.equal((basic.match(/<input\b/g) || []).length, 4)
-  for (const label of ['公司名称', '品牌名称', '对接人', '联系手机', '现有仓配现状', '目前仓配方式', '目前合作的快递公司', '目前最头疼的问题']) assert.ok(basic.includes(label), label)
+  for (const label of ['公司名称', '品牌名称', '对接人', '联系手机', '现有仓配现状', '目前仓配方式', '目前合作的快递公司', '目前最头疼的问题', '销售平台', '以上都有', '纸箱耗材提供', '两者皆可']) assert.ok(basic.includes(label), label)
   for (const source of [pageSource, read('pages/referral/index.vue')]) assert.match(source, /<ReferralForm\b/)
-  for (const label of ['补充详细需求', '业务规模', '销售品类', 'SKU 数量', '<picker']) assert.equal(basic.includes(label), false)
+  for (const label of ['仓储面积', '增值服务', '报价补充信息', '<picker']) assert.equal(basic.includes(label), false)
 })
 test('customer requirement card renders submitted JSON fields and clearly labels missing details', async () => {
   const source = read('components/CustomerRequirements.vue')
@@ -89,7 +90,7 @@ test('anonymous QR scene loads form, submit records consent, and optional phone 
   const form = vm.runInContext('form', page)
   form.name = '示例客户'
   const props = { form, warehouses: [], loading: false, disabled: false }
-  const component = vm.createContext({ ...intake, ref, computed, defineProps: () => props,
+  const component = vm.createContext({ ...intake, ...quoteIntake, ref, reactive: value => value, computed, defineProps: () => props,
     defineEmits: () => (_event, body) => { page.body = body; pending.push(vm.runInContext('submit(body)', page)) },
     uni: { showToast() {} }
   })
@@ -109,7 +110,7 @@ test('anonymous QR scene loads form, submit records consent, and optional phone 
 
 test('warehouse mode is an inline choice that can be selected and cleared', () => {
   const form = intake.newReferralForm()
-  const context = vm.createContext({ ...intake, ref, form, defineProps: () => ({ form }), defineEmits: () => () => {} })
+  const context = vm.createContext({ ...intake, ...quoteIntake, ref, reactive: value => value, form, defineProps: () => ({ form }), defineEmits: () => () => {} })
   vm.runInContext(script(formSource), context)
   const groups = [], pickers = [], clearButtons = []
   const visit = node => {

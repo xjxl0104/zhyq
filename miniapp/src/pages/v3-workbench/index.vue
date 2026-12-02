@@ -195,6 +195,11 @@
   </view>
 </template>
 
+<script>
+import { appShareMixin } from '@/utils/share'
+export default { mixins: [appShareMixin] }
+</script>
+
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import { token } from '@/utils/request'

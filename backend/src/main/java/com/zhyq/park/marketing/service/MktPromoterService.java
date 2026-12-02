@@ -225,14 +225,9 @@ public class MktPromoterService {
         return normalized;
     }
 
-    /** 邀请定级:上级 P4 → P3、P3 → P2、P2 → P1;P1 或无岗位邀请的仍是 P1(最底层,不再下降)。 */
+    /** 初始称号规则: 未来新注册的伙伴初始均为 P1，不论使用谁的邀请码注册。 */
     static String positionUnder(MktPromoter parent) {
-        if (parent == null) return "P1";
-        return switch (parent.getPositionCode() == null ? "" : parent.getPositionCode()) {
-            case "P4" -> "P3";
-            case "P3" -> "P2";
-            default -> "P1";
-        };
+        return "P1";
     }
 
     /** 改上级:不能是自己、新上级不能在自己子树里(成环);整棵子树 path 前缀替换,一个事务。 */

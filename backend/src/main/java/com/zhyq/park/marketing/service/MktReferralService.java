@@ -54,6 +54,11 @@ public class MktReferralService {
     @lombok.Setter
     private com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService v3PersistenceService;
 
+    /** 一次填报同步写入报价需求并触发评估（可选注入保持存量构造器单测兼容）。 */
+    @Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.quote.QuoteIntakeService quoteIntakeService;
+
     void setSeaMetas(MktPublicSeaMetaMapper seaMetas) {
         this.seaMetas = seaMetas;
     }
@@ -179,6 +184,7 @@ public class MktReferralService {
                     .set(body.get("requirements") != null, Customer::getFulfillmentRequirements, requirements)
                     .set(wid != null, Customer::getIntendedWarehouseId, wid);
             customers.update(null, reclaimUpdate);
+            saveInlineQuoteRequirements(existing.getId(), tenantId, existing.getProjectId() != null ? existing.getProjectId() : effectiveProject, promoterId, body);
             audit.log("referral.reclaim", "customer", existing.getId(), "公海客户重报接管，伙伴 " + promoterId);
             Map<String, Object> reclaimed = new HashMap<>();
             reclaimed.put("customerId", existing.getId());
@@ -208,6 +214,7 @@ public class MktReferralService {
         catch (DuplicateKeyException e) { throw new BizException(409, "该客户已在系统中(已被推荐)"); }
         progress.created(c.getId());
         var lock = locks.prelock(c.getId(), promoterId);
+        saveInlineQuoteRequirements(c.getId(), tenantId, effectiveProject, promoterId, body);
         audit.log("referral.create", "customer", c.getId(), "客户推荐，伙伴 " + promoterId);
         Map<String,Object> result = new HashMap<>();
         result.put("customerId", c.getId()); result.put("lockStatus", lock.getStatus());
@@ -234,6 +241,16 @@ public class MktReferralService {
             }
         }
         return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void saveInlineQuoteRequirements(Long customerId, Long tenantId, Long projectId, Long promoterId, Map<String, Object> body) {
+        if (quoteIntakeService == null || customerId == null || body == null) return;
+        Object rawQuote = body.get("quoteRequirements");
+        if (rawQuote instanceof Map<?, ?> map && !map.isEmpty()) {
+            String subId = body.get("submissionId") instanceof String s ? s : null;
+            quoteIntakeService.submitDirectFromReferral(customerId, tenantId, projectId, promoterId, subId, (Map<String, Object>) map);
+        }
     }
 
     private static String text(Map<String,Object> body, String key, int max, String label) {

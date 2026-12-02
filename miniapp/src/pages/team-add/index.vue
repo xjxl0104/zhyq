@@ -2,7 +2,7 @@
   <view class="page-wrap team-add-page">
     <view class="card">
       <view class="title">新增团队成员</view>
-      <view class="note">新成员会挂在您名下。{{ !profileReady ? (profileLoading ? '正在核对账号和称号权限。' : '请先读取账号信息后再添加。') : isP4 ? '您可以指定 P1–P3 称号，P4 由后台授予。' : '称号比您低一级。' }}</view>
+      <view class="note">新成员会挂在您名下。{{ !profileReady ? (profileLoading ? '正在核对账号和称号权限。' : '请先读取账号信息后再添加。') : isP4 ? '您可以指定 P1–P3 称号，默认初始为 P1；P4 由后台授予。' : '初始称号为 P1。' }}</view>
 
       <view class="field-label">姓名</view>
       <input class="input" v-model="name" maxlength="20" :disabled="formDisabled" placeholder="成员姓名" aria-label="成员姓名" />

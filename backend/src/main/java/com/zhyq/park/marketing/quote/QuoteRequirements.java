@@ -25,11 +25,11 @@ public final class QuoteRequirements {
             "常规普货", "玻璃易碎", "液体膏体乳液", "带泵头喷头", "粉末", "内置电池", "需效期批次管理", "高货值(>500元)");
 
     private static final Map<String, List<String>> COLLECTIONS = Map.of(
-            "salesPlatforms", List.of("天猫", "京东", "拼多多", "有赞", "抖音", "视频号", "其他"),
+            "salesPlatforms", List.of("天猫", "京东", "拼多多", "有赞", "抖音", "视频号", "以上都有", "其他"),
             "productCategories", List.of("食品饮料", "美妆护肤", "日化清洁", "服装鞋帽", "家居家纺", "母婴用品", "宠物用品", "数码家电", "文体办公", "箱包配饰", "五金汽配", "其他"),
             "couriers", List.of("圆通", "中通", "顺丰", "申通", "韵达", "极兔", "京东", "邮政", "其他", "无"),
             "weightRanges", WEIGHT_BANDS,
-            "materialProviders", List.of("客户提供", "云仓提供"),
+            "materialProviders", List.of("客户提供", "云仓提供", "两者皆可"),
             "erpSystems", List.of("旺店通", "聚水潭", "管家婆", "管易云", "万里牛", "其他"),
             "specialAttrs", SPECIAL_ATTRS,
             "services", SERVICES);

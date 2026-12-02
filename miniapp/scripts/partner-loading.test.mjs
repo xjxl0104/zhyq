@@ -61,19 +61,20 @@ test('首页较早的刷新不得覆盖较新的余额，退出页面后忽略�
   assert.equal(vm.runInContext('error.value', context), '')
 })
 
-test('首页工作台按来源拆分收入，定时刷新失败时保留已显示的数字，离开页面即停止', async () => {
+test('首页工作台展示今日发货量且不体现收入构成，定时刷新失败时保留已显示的数字，离开页面即停止', async () => {
   let fail = false
   const { context, events } = harness('home', {
     home: async () => { if (fail) throw new Error('网络超时'); return { total: '30.000', recent: [] } },
-    me: async () => ({ positionCode: 'P1', status: 1 }),
-    workbench: async () => ({ teamCount: 12, customerCount: 28, earned: '30.000', pending: '5.500',
-      bySource: [{ sourceType: 2, amount: '25.000' }, { sourceType: null, amount: '5.000' }, { sourceType: 4, amount: '0.000' }] })
+    me: async () => ({ positionCode: 'P4', status: 1 }),
+    workbench: async () => ({ teamCount: 12, customerCount: 28, earned: '30.000', pending: '5.500', todayShipmentVolume: '128' })
   })
   await events.show()
   assert.equal(vm.runInContext('bench.value.teamCount', context), 12)
-  assert.equal(vm.runInContext('fmt(bench.value.pending)', context), '5.50')
-  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(sources.value)', context)),
-    [{ label: '出库单', amount: 25 }, { label: '其他', amount: 5 }])
+  assert.equal(vm.runInContext('bench.value.todayShipmentVolume', context), '128')
+  const homeTpl = readFileSync(new URL('../src/pages/home/index.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(homeTpl, /收入构成/)
+  assert.doesNotMatch(homeTpl, /待结算/)
+  assert.match(homeTpl, /todayShipmentVolume/)
   fail = true
   await events.tick()
   assert.equal(vm.runInContext('home.value.total', context), '30.000')

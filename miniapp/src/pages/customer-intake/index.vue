@@ -7,8 +7,8 @@
     </view>
     <template v-else>
       <view class="card">
-        <view class="title">客户报备</view>
-        <view v-if="info.partnerName" class="muted message">{{ info.partnerName }} 邀请您填写客户资料，无需注册账号。</view>
+        <view class="title">客户意向与报备填写</view>
+        <view v-if="info.partnerName" class="muted message">{{ info.partnerName }} 邀请您填写客户资料及云仓需求，一次填写完成即可，无需注册账号。</view>
         <view v-if="initialLoading" class="muted message">正在读取填写入口…</view>
         <view v-if="error" class="error">{{ error }}</view>
         <button v-if="error && referralToken" class="btn ghost" :loading="initialLoading" :disabled="initialLoading" @click="load">重新加载</button>
