@@ -39,6 +39,8 @@ public class FeeNoticePaymentService {
     private final FeeNoticeItemMapper items;
     private final SysFileMapper files;
     private final FileStorageService storage;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DingTalkInvoiceNotifyService dingTalkNotify;
 
     /** Call inside the enclosing write transaction; generation, deletion and uploads use the same lock. */
     public void lockPeriod(Long periodId) {
@@ -101,25 +103,30 @@ public class FeeNoticePaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile upload(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, BIZ_TYPE, null);
+        return uploadForType(file, noticeId, BIZ_TYPE, null, true);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile upload(MultipartFile file, Long noticeId, String displayName) {
-        return uploadForType(file, noticeId, BIZ_TYPE, displayName);
+        return uploadForType(file, noticeId, BIZ_TYPE, displayName, true);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public SysFile upload(MultipartFile file, Long noticeId, String displayName, boolean notifyDingTalk) {
+        return uploadForType(file, noticeId, BIZ_TYPE, displayName, notifyDingTalk);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile uploadInvoice(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, null);
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, null, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile uploadInvoice(MultipartFile file, Long noticeId, String displayName) {
-        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, displayName);
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, displayName, false);
     }
 
-    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType, String displayName) {
+    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType, String displayName, boolean notifyDingTalk) {
         FeeNotice current = lockNotice(noticeId);
         FileStorageService.StoredResult stored = storage.store(file);
         boolean synchronizedTransaction = TransactionSynchronizationManager.isSynchronizationActive();
@@ -127,6 +134,14 @@ public class FeeNoticePaymentService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override public void afterCompletion(int status) {
                     if (status != STATUS_COMMITTED) storage.deletePhysical(stored.storePath());
+                }
+                @Override public void afterCommit() {
+                    if (notifyDingTalk && BIZ_TYPE.equals(bizType) && dingTalkNotify != null) {
+                        dingTalkNotify.notifyAfterReceipt(
+                                "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
+                                current.getTenantName(), current.getUnitName(),
+                                current.getTotalDue(), current.getReceivedAmount());
+                    }
                 }
             });
         }
@@ -141,6 +156,12 @@ public class FeeNoticePaymentService {
         catch (RuntimeException e) {
             if (!synchronizedTransaction) storage.deletePhysical(stored.storePath());
             throw e;
+        }
+        if (!synchronizedTransaction && notifyDingTalk && BIZ_TYPE.equals(bizType) && dingTalkNotify != null) {
+            dingTalkNotify.notifyAfterReceipt(
+                    "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
+                    current.getTenantName(), current.getUnitName(),
+                    current.getTotalDue(), current.getReceivedAmount());
         }
         return result;
     }

@@ -1,6 +1,8 @@
 package com.zhyq.park.energy.controller;
 
 import com.zhyq.park.common.result.Result;
+import com.zhyq.park.energy.entity.EngDingtalkInvoiceConfig;
+import com.zhyq.park.energy.service.DingTalkInvoiceNotifyService;
 import com.zhyq.park.energy.service.NoticeDocumentAiService;
 import com.zhyq.park.energy.service.NoticeDocumentAiService.VerifyResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 @Tag(name = "缴费汇总-AI回执与发票自动识别核准")
 @RestController
@@ -18,6 +21,7 @@ import java.math.BigDecimal;
 public class NoticeDocumentAiController {
 
     private final NoticeDocumentAiService aiService;
+    private final DingTalkInvoiceNotifyService dingTalkService;
 
     @Operation(summary = "上传租户缴费回执或发票并由AI自动识别核准")
     @PostMapping(value = "/verify-upload", consumes = "multipart/form-data")
@@ -58,5 +62,25 @@ public class NoticeDocumentAiController {
             @RequestParam("contractId") Long contractId,
             @RequestParam(value = "receivedAmount", required = false) BigDecimal receivedAmount) {
         return Result.ok(aiService.manualBindDeposit(file, category, contractId, receivedAmount));
+    }
+
+    // ---- 钉钉开票自动通知配置 ----
+
+    @Operation(summary = "查询缴费汇总钉钉开票自动通知配置")
+    @GetMapping("/dingtalk-config")
+    public Result<EngDingtalkInvoiceConfig> getDingTalkConfig() {
+        return Result.ok(dingTalkService.getConfig());
+    }
+
+    @Operation(summary = "保存缴费汇总钉钉开票自动通知配置")
+    @PutMapping("/dingtalk-config")
+    public Result<EngDingtalkInvoiceConfig> saveDingTalkConfig(@RequestBody EngDingtalkInvoiceConfig req) {
+        return Result.ok(dingTalkService.saveConfig(req));
+    }
+
+    @Operation(summary = "发送一条钉钉开票通知测试消息")
+    @PostMapping("/dingtalk-test")
+    public Result<Map<String, Object>> testDingTalkConfig(@RequestBody(required = false) EngDingtalkInvoiceConfig req) {
+        return Result.ok(dingTalkService.sendTest(req));
     }
 }

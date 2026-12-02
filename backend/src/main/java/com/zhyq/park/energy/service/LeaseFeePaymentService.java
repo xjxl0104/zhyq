@@ -40,6 +40,8 @@ public class LeaseFeePaymentService {
     private final LeaseFeeNoticeItemMapper items;
     private final SysFileMapper files;
     private final FileStorageService storage;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DingTalkInvoiceNotifyService dingTalkNotify;
 
     public void lockPeriod(Long periodId) {
         if (periodId == null || periodId <= 0 || jdbc.queryForList(
@@ -103,25 +105,30 @@ public class LeaseFeePaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile upload(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, BIZ_TYPE, null);
+        return uploadForType(file, noticeId, BIZ_TYPE, null, true);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile upload(MultipartFile file, Long noticeId, String displayName) {
-        return uploadForType(file, noticeId, BIZ_TYPE, displayName);
+        return uploadForType(file, noticeId, BIZ_TYPE, displayName, true);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public SysFile upload(MultipartFile file, Long noticeId, String displayName, boolean notifyDingTalk) {
+        return uploadForType(file, noticeId, BIZ_TYPE, displayName, notifyDingTalk);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile uploadInvoice(MultipartFile file, Long noticeId) {
-        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, null);
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, null, false);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public SysFile uploadInvoice(MultipartFile file, Long noticeId, String displayName) {
-        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, displayName);
+        return uploadForType(file, noticeId, INVOICE_BIZ_TYPE, displayName, false);
     }
 
-    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType, String displayName) {
+    private SysFile uploadForType(MultipartFile file, Long noticeId, String bizType, String displayName, boolean notifyDingTalk) {
         LeaseFeeNotice current = lockNotice(noticeId);
         FileStorageService.StoredResult stored = storage.store(file);
         boolean sync = TransactionSynchronizationManager.isSynchronizationActive();
@@ -129,6 +136,14 @@ public class LeaseFeePaymentService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override public void afterCompletion(int status) {
                     if (status != STATUS_COMMITTED) storage.deletePhysical(stored.storePath());
+                }
+                @Override public void afterCommit() {
+                    if (notifyDingTalk && BIZ_TYPE.equals(bizType) && dingTalkNotify != null) {
+                        dingTalkNotify.notifyAfterReceipt(
+                                current.getFeeCategory(), current.getNoticeNo(), current.getPeriod(),
+                                current.getTenantName(), current.getUnitName(),
+                                current.getTotalDue(), current.getReceivedAmount());
+                    }
                 }
             });
         }
@@ -147,6 +162,12 @@ public class LeaseFeePaymentService {
         } catch (RuntimeException e) {
             if (!sync) storage.deletePhysical(stored.storePath());
             throw e;
+        }
+        if (!sync && notifyDingTalk && BIZ_TYPE.equals(bizType) && dingTalkNotify != null) {
+            dingTalkNotify.notifyAfterReceipt(
+                    current.getFeeCategory(), current.getNoticeNo(), current.getPeriod(),
+                    current.getTenantName(), current.getUnitName(),
+                    current.getTotalDue(), current.getReceivedAmount());
         }
         return result;
     }

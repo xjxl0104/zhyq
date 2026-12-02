@@ -1,6 +1,15 @@
 <template>
   <div class="page-container">
     <template v-if="!month && !leaseMonth">
+      <div class="dingtalk-top-bar">
+        <div class="dt-left">
+          <el-tag :type="dingTalkEnabled ? 'success' : 'info'" size="small" effect="plain">
+            {{ dingTalkEnabled ? '钉钉自动开票通知：已启用' : '钉钉自动开票通知：未启用' }}
+          </el-tag>
+          <span class="dt-hint">除租金外，水电及垃圾费、物业管理费通知单导入回执后将自动推送开票通知给钉钉同事</span>
+        </div>
+        <el-button size="small" type="primary" plain @click="dingTalkVisible = true">配置钉钉开票通知</el-button>
+      </div>
       <FeeMonthPicker ref="picker" kind="summary" @select="(m) => (month = m)" />
       <div class="lease-picker-section">
         <LeaseMonthPicker ref="leasePicker" kind="summary" @select="(m) => (leaseMonth = m)" />
@@ -41,6 +50,7 @@
             {{ notices.length ? '重新生成通知单' : '生成通知单' }}
           </el-button>
           <el-button @click="openHeader">通知单抬头</el-button>
+          <el-button :type="dingTalkEnabled ? 'success' : ''" plain @click="dingTalkVisible = true">钉钉开票通知</el-button>
           <el-dropdown trigger="click" @command="onSealCommand">
             <el-button :type="sealPlacement?.enabled === 1 ? 'danger' : ''" plain>
               <span v-if="sealPlacement?.enabled === 1" class="seal-dot" />
@@ -326,14 +336,15 @@
       :initial-seal-id="sealDesigner.initialSealId"
       @saved="(p) => (sealPlacement = p)"
     />
+    <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" @saved="onDingTalkSaved" />
   </div>
 </template>
 
 <script setup>
-import { computed, onActivated, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowLeft, Delete, Download, Plus, Printer } from '@element-plus/icons-vue'
-import { feePeriodApi, leaseFeeApi, noticeHeaderProfileApi } from '@/api/energy'
+import { feePeriodApi, leaseFeeApi, noticeAiApi, noticeHeaderProfileApi } from '@/api/energy'
 import { buildTenantChoices, resolveProfileDateForMonth } from './noticeHeaderHelper'
 import { sealApi } from '@/api/oa'
 import { useFeePeriod, money, num, downloadBlob, BILL_KINDS, applyFilter, filterOptions, floorBandClass, shortName } from './feePeriod'
@@ -348,9 +359,23 @@ import NoticeInvoiceDialog from './components/NoticeInvoiceDialog.vue'
 import NoticeSealDesigner from './components/NoticeSealDesigner.vue'
 import LeaseMonthPicker from './components/LeaseMonthPicker.vue'
 import LeaseFeeSummaryDetail from './components/LeaseFeeSummaryDetail.vue'
+import DingTalkInvoiceConfigDialog from './components/DingTalkInvoiceConfigDialog.vue'
 
 const leaseMonth = ref(null)
 const leasePicker = ref(null)
+const dingTalkVisible = ref(false)
+const dingTalkEnabled = ref(false)
+
+async function loadDingTalkStatus() {
+  try {
+    const cfg = await noticeAiApi.getDingTalkConfig()
+    dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
+  } catch {}
+}
+function onDingTalkSaved(cfg) {
+  dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
+}
+onMounted(() => loadDingTalkStatus())
 
 const notices = ref([])
 const selected = ref([])
@@ -876,4 +901,11 @@ async function revoke() {
 .header-scope-tip { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 .received-ok { color: #059669; font-weight: 700; font-variant-numeric: tabular-nums; }
 .received-diff { color: #dc2626; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: underline dotted; }
+.dingtalk-top-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; margin-bottom: 12px; border-radius: 8px;
+  background: var(--el-fill-color-blank); border: 1px solid var(--el-border-color-lighter);
+}
+.dt-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dt-hint { font-size: 12px; color: var(--el-text-color-secondary); }
 </style>

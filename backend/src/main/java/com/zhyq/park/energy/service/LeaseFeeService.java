@@ -743,6 +743,14 @@ public class LeaseFeeService {
             if (input.getRentDepositPaid() == null) input.setRentDepositPaid(BigDecimal.ZERO);
             if (input.getPropertyDepositStatus() == null) input.setPropertyDepositStatus(0);
             if (input.getPropertyDepositPaid() == null) input.setPropertyDepositPaid(BigDecimal.ZERO);
+            if (input.getInvoiceTitle() == null) input.setInvoiceTitle("");
+            if (input.getInvoiceTaxNo() == null) input.setInvoiceTaxNo("");
+            if (input.getInvoiceType() == null) input.setInvoiceType("");
+            if (input.getInvoiceBankName() == null) input.setInvoiceBankName("");
+            if (input.getInvoiceBankAccount() == null) input.setInvoiceBankAccount("");
+            if (input.getInvoiceAddress() == null) input.setInvoiceAddress("");
+            if (input.getInvoicePhone() == null) input.setInvoicePhone("");
+            if (input.getInvoiceEmail() == null) input.setInvoiceEmail("");
             contractMapper.insert(input);
         } else {
             LeaseContract existed = contractMapper.selectById(input.getId());
@@ -755,6 +763,14 @@ public class LeaseFeeService {
             if (input.getPropertyDepositPaidDate() == null) input.setPropertyDepositPaidDate(existed.getPropertyDepositPaidDate());
             if (input.getDepositRemark() == null) input.setDepositRemark(existed.getDepositRemark());
             if (input.getBizContractId() == null) input.setBizContractId(existed.getBizContractId());
+            if (input.getInvoiceTitle() == null) input.setInvoiceTitle(existed.getInvoiceTitle());
+            if (input.getInvoiceTaxNo() == null) input.setInvoiceTaxNo(existed.getInvoiceTaxNo());
+            if (input.getInvoiceType() == null) input.setInvoiceType(existed.getInvoiceType());
+            if (input.getInvoiceBankName() == null) input.setInvoiceBankName(existed.getInvoiceBankName());
+            if (input.getInvoiceBankAccount() == null) input.setInvoiceBankAccount(existed.getInvoiceBankAccount());
+            if (input.getInvoiceAddress() == null) input.setInvoiceAddress(existed.getInvoiceAddress());
+            if (input.getInvoicePhone() == null) input.setInvoicePhone(existed.getInvoicePhone());
+            if (input.getInvoiceEmail() == null) input.setInvoiceEmail(existed.getInvoiceEmail());
             contractMapper.updateById(input);
             if (input.getBizContractId() != null) {
                 syncLedgerToFormalContract(input);

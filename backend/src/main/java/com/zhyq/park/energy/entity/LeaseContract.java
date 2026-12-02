@@ -56,6 +56,16 @@ public class LeaseContract extends BaseEntity {
     private Integer status;
     private String remark;
 
+    /** 开票信息（合同基础台账维护，缴费回执导入后自动附带在钉钉开票通知中） */
+    private String invoiceTitle;
+    private String invoiceTaxNo;
+    private String invoiceType;
+    private String invoiceBankName;
+    private String invoiceBankAccount;
+    private String invoiceAddress;
+    private String invoicePhone;
+    private String invoiceEmail;
+
     @TableField(exist = false)
     private Integer rentReceiptCount;
     @TableField(exist = false)

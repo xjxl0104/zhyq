@@ -133,7 +133,15 @@ export const routineInspectionApi = {
   bindWorkOrder: (itemId, data) => request.post(`/property/routine/items/${itemId}/bind-workorder`, data),
   toWorkOrder: (itemId) => request.post(`/property/routine/items/${itemId}/to-workorder`, {}),
   // 可视化汇总分析（日/月/年、巡检人、问题分析）
-  analytics: (params) => request.get('/property/routine/analytics', { params })
+  analytics: (params) => request.get('/property/routine/analytics', { params }),
+  // 巡检报告模板与巡检报告管理
+  reportTemplates: (moduleType) => request.get('/property/routine/report-templates', { params: { moduleType } }),
+  saveReportTemplate: (data) => request.post('/property/routine/report-templates', data),
+  deleteReportTemplate: (id) => request.delete(`/property/routine/report-templates/${id}`),
+  reports: (params) => request.get('/property/routine/reports', { params }),
+  getReport: (id) => request.get(`/property/routine/reports/${id}`),
+  generateReport: (data) => request.post('/property/routine/reports/generate', data),
+  deleteReport: (id) => request.delete(`/property/routine/reports/${id}`)
 }
 
 // 投诉反馈

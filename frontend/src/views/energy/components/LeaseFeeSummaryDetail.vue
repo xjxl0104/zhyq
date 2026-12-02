@@ -46,6 +46,7 @@
           {{ notices.length ? '重新生成通知单' : '生成租金与物业费通知单' }}
         </el-button>
         <el-button @click="openHeader">收取单位与通知单抬头</el-button>
+        <el-button plain @click="dingTalkVisible = true">钉钉开票通知</el-button>
         <el-dropdown trigger="click" @command="onSealCommand">
           <el-button :type="anyLeaseSealEnabled ? 'danger' : ''" plain>
             <span v-if="anyLeaseSealEnabled" class="seal-dot" />
@@ -381,6 +382,7 @@
       :initial-seal-id="sealDesigner.initialSealId"
       @saved="onSealSaved"
     />
+    <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" />
   </div>
 </template>
 
@@ -401,9 +403,11 @@ import FeeFilterBar from './FeeFilterBar.vue'
 import LeaseNoticePayment from './LeaseNoticePayment.vue'
 import NoticeInvoiceDialog from './NoticeInvoiceDialog.vue'
 import NoticeSealDesigner from './NoticeSealDesigner.vue'
+import DingTalkInvoiceConfigDialog from './DingTalkInvoiceConfigDialog.vue'
 
 const props = defineProps({ month: { type: String, required: true } })
 defineEmits(['back'])
+const dingTalkVisible = ref(false)
 
 const period = ref(null)
 const notices = ref([])

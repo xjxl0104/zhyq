@@ -88,6 +88,8 @@ public class NoticeDocumentAiService {
     private FileStorageService fileStorageService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RapidOcrEngine rapidOcr;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DingTalkInvoiceNotifyService dingTalkNotify;
 
     @Value("${zhyq.ai.vision-api-url:${ZHYQ_AI_VISION_URL:}}")
     private String visionApiUrl;
@@ -249,6 +251,7 @@ public class NoticeDocumentAiService {
 
         String noticeNo;
         String tenantName;
+        String unitName;
         String category;
         String periodText;
         BigDecimal fallbackAmount;
@@ -257,6 +260,7 @@ public class NoticeDocumentAiService {
             if (n == null) throw new BizException(404, "目标租金/物业费通知单不存在，请刷新后重试");
             noticeNo = n.getNoticeNo();
             tenantName = n.getTenantName();
+            unitName = n.getUnitName();
             category = "RENT".equalsIgnoreCase(n.getFeeCategory()) ? "租金" : "物业管理费";
             periodText = n.getPeriod();
             fallbackAmount = scale2(n.getTotalDue());
@@ -265,6 +269,7 @@ public class NoticeDocumentAiService {
             if (n == null) throw new BizException(404, "目标水电/垃圾费通知单不存在，请刷新后重试");
             noticeNo = n.getNoticeNo();
             tenantName = n.getTenantName();
+            unitName = n.getUnitName();
             category = "水电/垃圾费";
             periodText = n.getPeriod();
             fallbackAmount = scale2(n.getTotalDue());
@@ -275,8 +280,8 @@ public class NoticeDocumentAiService {
             BigDecimal rec = (receivedAmount != null && receivedAmount.signum() >= 0) ? scale2(receivedAmount) : null;
             String stdName = buildStandardFileName(periodText, tenantName, category, "回执", rec != null ? rec : fallbackAmount, fileName);
             saved = MODE_LEASE.equals(normMode)
-                    ? leaseFeePayments.upload(file, noticeId, stdName)
-                    : feeNoticePayments.upload(file, noticeId, stdName);
+                    ? leaseFeePayments.upload(file, noticeId, stdName, false)
+                    : feeNoticePayments.upload(file, noticeId, stdName, false);
             if (MODE_LEASE.equals(normMode)) {
                 if (rec != null) leaseFeePayments.updateStatusAndReceived(noticeId, 1, rec);
                 else leaseFeePayments.updateStatus(noticeId, 1);
@@ -284,13 +289,16 @@ public class NoticeDocumentAiService {
                 if (rec != null) feeNoticePayments.updateStatusAndReceived(noticeId, 1, rec);
                 else feeNoticePayments.updateStatus(noticeId, 1);
             }
+            boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
+                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount, rec != null ? rec : fallbackAmount);
+            String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             return new VerifyResult(
                     "MANUAL_BOUND", stdName, DOC_RECEIPT,
                     noticeId, noticeNo, tenantName, category,
                     saved != null ? saved.getId() : null,
-                    rec != null
+                    (rec != null
                             ? "已人工核对并手动绑定回执（已自动命名），记录实收 ¥" + rec + "，缴费状态已更新为「已缴费」"
-                            : "已人工核对并手动绑定回执（已自动命名），缴费状态已更新为「已缴费」",
+                            : "已人工核对并手动绑定回执（已自动命名），缴费状态已更新为「已缴费」") + dtSuffix,
                     null, List.of()
             );
         } else {
@@ -604,18 +612,24 @@ public class NoticeDocumentAiService {
             BigDecimal recAmt = scale2(ex.amount());
             String stdName = buildStandardFileName(hit.period(), hit.tenantName(), hit.category(), "回执", recAmt, fileName);
             SysFile saved = MODE_LEASE.equals(mode)
-                    ? leaseFeePayments.upload(file, hit.id(), stdName)
-                    : feeNoticePayments.upload(file, hit.id(), stdName);
+                    ? leaseFeePayments.upload(file, hit.id(), stdName, false)
+                    : feeNoticePayments.upload(file, hit.id(), stdName, false);
+            String unitName = "";
             if (MODE_LEASE.equals(mode)) {
-                leaseFeePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
+                LeaseFeeNotice updated = leaseFeePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
+                if (updated != null && updated.getUnitName() != null) unitName = updated.getUnitName();
             } else {
-                feeNoticePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
+                FeeNotice updated = feeNoticePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
+                if (updated != null && updated.getUnitName() != null) unitName = updated.getUnitName();
             }
+            boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
+                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), recAmt);
+            String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             return new VerifyResult(
                     "AUTO_APPROVED", stdName, DOC_RECEIPT,
                     hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
                     saved != null ? saved.getId() : null,
-                    "AI 核对全部一致，已自动上传回执（" + stdName + "）、记录实收 ¥" + recAmt + " 并标记为「已缴费」",
+                    "AI 核对全部一致，已自动上传回执（" + stdName + "）、记录实收 ¥" + recAmt + " 并标记为「已缴费」" + dtSuffix,
                     ex, evaluateReceipt(hit, ex)
             );
         }

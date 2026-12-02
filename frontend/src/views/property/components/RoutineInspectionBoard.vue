@@ -9,6 +9,7 @@
           <el-radio-button value="analytics">可视化汇总与分析</el-radio-button>
           <el-radio-button value="templates">固定模板与频率</el-radio-button>
           <el-radio-button value="inspectors">巡检人管理</el-radio-button>
+          <el-radio-button value="reports">巡检报告管理</el-radio-button>
         </el-radio-group>
       </div>
       <div class="top-right">
@@ -236,6 +237,13 @@
         </el-table>
       </div>
     </template>
+
+    <!-- ==================== Tab 5：巡检报告管理 ==================== -->
+    <RoutineReportPanel
+      v-if="activeTab === 'reports'"
+      :module-type="moduleType"
+      :module-title="moduleMeta.title"
+    />
 
     <!-- ==================== 任务执行抽屉（逐项即时拍照打卡） ==================== -->
     <el-drawer v-model="drawerVisible" :title="drawerTitle" :size="isMobile ? '96%' : '780px'" destroy-on-close>
@@ -597,6 +605,7 @@ import { fileApi } from '@/api/file'
 import { useResponsive } from '@/composables/useResponsive'
 import LiveWatermarkCamera from './LiveWatermarkCamera.vue'
 import RoutineAnalyticsPanel from './RoutineAnalyticsPanel.vue'
+import RoutineReportPanel from './RoutineReportPanel.vue'
 
 const router = useRouter()
 const { isMobile } = useResponsive()

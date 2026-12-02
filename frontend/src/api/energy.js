@@ -89,5 +89,8 @@ export const noticeAiApi = {
     request.post('/energy/notice-ai/deposit/manual-bind', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 120000
-    })
+    }),
+  getDingTalkConfig: () => request.get('/energy/notice-ai/dingtalk-config'),
+  saveDingTalkConfig: (data) => request.put('/energy/notice-ai/dingtalk-config', data),
+  testDingTalkConfig: (data) => request.post('/energy/notice-ai/dingtalk-test', data || {})
 }

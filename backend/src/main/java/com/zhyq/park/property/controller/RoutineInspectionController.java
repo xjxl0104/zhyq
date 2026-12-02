@@ -2,7 +2,9 @@ package com.zhyq.park.property.controller;
 
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.property.entity.PmInspector;
+import com.zhyq.park.property.entity.PmRoutineReportTemplate;
 import com.zhyq.park.property.service.RoutineInspectionService;
+import com.zhyq.park.property.service.RoutineReportService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ public class RoutineInspectionController {
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private final RoutineInspectionService service;
+    private final RoutineReportService reportService;
 
     @Operation(summary = "获取服务器当前时间(用于防篡改拍照水印)")
     @GetMapping("/server-time")
@@ -149,5 +152,53 @@ public class RoutineInspectionController {
             @RequestParam(defaultValue = "MONTH") String granularity,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return Result.ok(service.analytics(moduleType, granularity, date));
+    }
+
+    // ---- 巡检报告管理（报告模板配置 + 按班次单选/多选/全选生成每日多份报告） ----
+
+    @Operation(summary = "巡检报告模板列表")
+    @GetMapping("/report-templates")
+    public Result<List<PmRoutineReportTemplate>> listReportTemplates(@RequestParam String moduleType) {
+        return Result.ok(reportService.listTemplates(moduleType));
+    }
+
+    @Operation(summary = "新增/修改巡检报告模板")
+    @PostMapping("/report-templates")
+    public Result<PmRoutineReportTemplate> saveReportTemplate(@RequestBody PmRoutineReportTemplate req) {
+        return Result.ok(reportService.saveTemplate(req));
+    }
+
+    @Operation(summary = "删除巡检报告模板")
+    @DeleteMapping("/report-templates/{id}")
+    public Result<Void> deleteReportTemplate(@PathVariable Long id) {
+        reportService.deleteTemplate(id);
+        return Result.ok();
+    }
+
+    @Operation(summary = "巡检报告列表(支持按日期查询，每天可有多份报告)")
+    @GetMapping("/reports")
+    public Result<List<Map<String, Object>>> listReports(
+            @RequestParam String moduleType,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate reportDate) {
+        return Result.ok(reportService.listReports(moduleType, reportDate));
+    }
+
+    @Operation(summary = "巡检报告详情(含完整快照数据)")
+    @GetMapping("/reports/{id}")
+    public Result<Map<String, Object>> getReport(@PathVariable Long id) {
+        return Result.ok(reportService.getReport(id));
+    }
+
+    @Operation(summary = "按勾选班次生成巡检报告(支持单选、多选、全选班次)")
+    @PostMapping("/reports/generate")
+    public Result<Map<String, Object>> generateReport(@RequestBody RoutineReportService.GenerateReportReq req) {
+        return Result.ok(reportService.generateReport(req));
+    }
+
+    @Operation(summary = "删除巡检报告")
+    @DeleteMapping("/reports/{id}")
+    public Result<Void> deleteReport(@PathVariable Long id) {
+        reportService.deleteReport(id);
+        return Result.ok();
     }
 }

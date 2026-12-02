@@ -68,6 +68,26 @@
           <template #default="{ row }">每{{ row.escalationMonths || 36 }}月 +{{ Math.round(Number(row.escalationRate || 0) * 100) }}%</template>
         </el-table-column>
         <el-table-column prop="collectionTiming" label="约定收款时点" min-width="140" show-overflow-tooltip />
+        <el-table-column label="开票信息" width="125" align="center">
+          <template #default="{ row }">
+            <el-popover v-if="hasInvoiceInfo(row)" placement="left" width="320" trigger="hover">
+              <template #reference>
+                <el-tag type="success" size="small" effect="plain" style="cursor: pointer">已维护</el-tag>
+              </template>
+              <div class="inv-pop">
+                <div><b>开票抬头：</b>{{ row.invoiceTitle || '-' }}</div>
+                <div><b>纳税人识别号：</b>{{ row.invoiceTaxNo || '-' }}</div>
+                <div><b>发票类型：</b>{{ row.invoiceType || '-' }}</div>
+                <div><b>开户银行：</b>{{ row.invoiceBankName || '-' }}</div>
+                <div><b>银行账号：</b>{{ row.invoiceBankAccount || '-' }}</div>
+                <div><b>注册地址：</b>{{ row.invoiceAddress || '-' }}</div>
+                <div><b>注册电话：</b>{{ row.invoicePhone || '-' }}</div>
+                <div><b>收票邮箱/手机：</b>{{ row.invoiceEmail || '-' }}</div>
+              </div>
+            </el-popover>
+            <el-button v-else link type="info" size="small" @click="openEdit(row)">去补充</el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="68" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">{{ row.status === 1 ? '在用' : '停用' }}</el-tag>
@@ -134,7 +154,59 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="免租/优惠规则JSON">
-              <el-input v-model="form.rulesJson" type="textarea" :rows="4" placeholder='{"periods":[{"from":"2026-06","to":"2026-07","rentFactor":0,"propertyFactor":0,"remark":"免租期"}]}' />
+              <el-input v-model="form.rulesJson" type="textarea" :rows="3" placeholder='{"periods":[{"from":"2026-06","to":"2026-07","rentFactor":0,"propertyFactor":0,"remark":"免租期"}]}' />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">开票信息（非租金缴费回执导入后将自动随钉钉开票通知推送给开票同事）</el-divider>
+        <el-row :gutter="14">
+          <el-col :span="14">
+            <el-form-item label="开票抬头">
+              <div style="display: flex; gap: 6px; width: 100%">
+                <el-input v-model="form.invoiceTitle" placeholder="企业/单位开票名称" />
+                <el-button link type="primary" @click="form.invoiceTitle = form.tenantName || ''">同租户名</el-button>
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="10">
+            <el-form-item label="发票类型" label-width="88px">
+              <el-select v-model="form.invoiceType" placeholder="请选择" clearable allow-create filterable style="width: 100%">
+                <el-option label="增值税专用发票" value="增值税专用发票" />
+                <el-option label="增值税普通发票" value="增值税普通发票" />
+                <el-option label="数电专用发票" value="数电专用发票" />
+                <el-option label="数电普通发票" value="数电普通发票" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="纳税人识别号/税号">
+              <el-input v-model="form.invoiceTaxNo" placeholder="统一社会信用代码/纳税人识别号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="收票邮箱 / 通知手机">
+              <el-input v-model="form.invoiceEmail" placeholder="用于接收电子发票的邮箱或手机号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="开户银行">
+              <el-input v-model="form.invoiceBankName" placeholder="开户银行全称" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="银行账号">
+              <el-input v-model="form.invoiceBankAccount" placeholder="对公银行账号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="14">
+            <el-form-item label="注册地址">
+              <el-input v-model="form.invoiceAddress" placeholder="营业执照注册地址" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="10">
+            <el-form-item label="注册电话" label-width="88px">
+              <el-input v-model="form.invoicePhone" placeholder="公司座机或财务电话" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -207,17 +279,31 @@ async function syncFormal() {
   }
 }
 
+function hasInvoiceInfo(row) {
+  return !!(row?.invoiceTitle || row?.invoiceTaxNo || row?.invoiceBankAccount || row?.invoiceEmail)
+}
+
 function openEdit(row) {
   Object.assign(form, row ? {
     ...row,
     fixedMonthlyRent: row.fixedMonthlyRent == null ? null : Number(row.fixedMonthlyRent),
     rentDeposit: row.rentDeposit == null ? null : Number(row.rentDeposit),
-    propertyDeposit: row.propertyDeposit == null ? null : Number(row.propertyDeposit)
+    propertyDeposit: row.propertyDeposit == null ? null : Number(row.propertyDeposit),
+    invoiceTitle: row.invoiceTitle || '',
+    invoiceTaxNo: row.invoiceTaxNo || '',
+    invoiceType: row.invoiceType || '',
+    invoiceBankName: row.invoiceBankName || '',
+    invoiceBankAccount: row.invoiceBankAccount || '',
+    invoiceAddress: row.invoiceAddress || '',
+    invoicePhone: row.invoicePhone || '',
+    invoiceEmail: row.invoiceEmail || ''
   } : {
     id: null, seqNo: contracts.value.length + 1, tenantName: '', unitName: '', agreementNo: '',
     leaseArea: 0, startDate: '', endDate: '', rentUnitPrice: 0, fixedMonthlyRent: null, propertyUnitPrice: 2,
     escalationRate: 0.1, escalationMonths: 36, rentDeposit: null, propertyDeposit: null, depositTerms: '',
-    collectionTiming: '', rulesJson: '', status: 1
+    collectionTiming: '', rulesJson: '', status: 1,
+    invoiceTitle: '', invoiceTaxNo: '', invoiceType: '', invoiceBankName: '',
+    invoiceBankAccount: '', invoiceAddress: '', invoicePhone: '', invoiceEmail: ''
   })
   editVisible.value = true
 }
@@ -276,4 +362,6 @@ onMounted(load)
 .fixed-rent-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .unit-label { font-size: 12px; color: var(--el-text-color-secondary); }
 .field-hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; margin-top: 4px; }
+.inv-pop { font-size: 12px; line-height: 1.75; color: #334155; word-break: break-all; }
+.inv-pop b { color: #0f172a; }
 </style>
