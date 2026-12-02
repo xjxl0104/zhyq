@@ -16,6 +16,7 @@ public class Task extends BaseEntity {
     private Integer priority;
     private LocalDateTime dueDate;
     private Integer status;
+    private Integer sort;
     private String source;
     private String content;
 }

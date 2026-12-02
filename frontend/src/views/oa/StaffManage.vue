@@ -1,16 +1,17 @@
 <template>
   <div class="page-container staff-page">
-    <!-- 顶部主视图切换：员工信息 / 排班表 -->
+    <!-- 顶部主视图切换：员工信息 / 排班表 / 绩效管理 -->
     <div class="top-bar">
       <div class="top-left">
         <h3 class="mod-title">员工管理</h3>
         <el-radio-group v-model="activeTab" size="default" @change="onTabChange">
           <el-radio-button value="staff">员工信息</el-radio-button>
           <el-radio-button value="roster">排班表</el-radio-button>
+          <el-radio-button value="performance">绩效管理</el-radio-button>
         </el-radio-group>
       </div>
       <div class="top-right">
-        <span class="rule-badge">档案集中管理 · 身份证加密留存与预览 · 周排班矩阵</span>
+        <span class="rule-badge">员工档案 · 月度排班与可视化分析 · 每月25日绩效评估</span>
       </div>
     </div>
 
@@ -153,100 +154,18 @@
       </div>
     </template>
 
-    <!-- ==================== Tab 2：排班表 ==================== -->
-    <template v-else>
-      <div class="filter-bar">
-        <div class="f-left">
-          <el-button-group size="small">
-            <el-button @click="shiftWeek(-7)">上一周</el-button>
-            <el-button @click="resetToThisWeek">本周</el-button>
-            <el-button @click="shiftWeek(7)">下一周</el-button>
-          </el-button-group>
-          <span class="week-range-pill">{{ weekDays[0]?.dateStr }} 至 {{ weekDays[6]?.dateStr }}</span>
-          <el-select v-model="rosterFilter.unitName" placeholder="全部单位" clearable filterable size="small" style="width: 160px" @change="loadRoster">
-            <el-option v-for="u in unitOptions" :key="u" :label="u" :value="u" />
-          </el-select>
-          <el-input
-            v-model="rosterFilter.keyword"
-            placeholder="筛选姓名 / 岗位"
-            clearable
-            size="small"
-            style="width: 160px"
-            @keyup.enter="loadRoster"
-            @clear="loadRoster"
-          />
-        </div>
-        <div class="f-right">
-          <el-button size="small" type="primary" plain @click="openBatchDialog">批量排班</el-button>
-          <el-button size="small" @click="copyPrevWeek">复制上周排班</el-button>
-          <el-button size="small" @click="exportRosterCsv">导出排班表</el-button>
-        </div>
-      </div>
+    <!-- ==================== Tab 2：排班表（月度排班矩阵 + 拖拽上传 + 可视化分析） ==================== -->
+    <StaffRosterPanel
+      v-if="activeTab === 'roster'"
+      :unit-options="unitOptions"
+      @staff-updated="loadStaff"
+    />
 
-      <!-- 班次图例 -->
-      <div class="shift-legend">
-        <span v-for="p in shiftPresets" :key="p.code" class="legend-item">
-          <span class="shift-dot" :class="`sc-${p.code}`"></span>
-          {{ p.name }}<span v-if="p.time" class="muted">({{ p.time }})</span>
-        </span>
-        <span class="muted" style="margin-left: auto">提示：点击任意排班格即可快速设置或调整班次</span>
-      </div>
-
-      <div class="table-card roster-card" v-loading="rosterLoading">
-        <div class="roster-scroll">
-          <table class="roster-table">
-            <thead>
-              <tr>
-                <th class="sticky-col">员工 / 单位 / 岗位</th>
-                <th v-for="d in weekDays" :key="d.dateStr" :class="{ today: d.isToday }">
-                  <div class="th-dow">{{ d.dowLabel }}</div>
-                  <div class="th-date">{{ d.shortDate }}</div>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="st in rosterStaff" :key="st.id">
-                <td class="sticky-col staff-cell">
-                  <div class="sc-name">{{ st.name }} <span class="muted">{{ st.position || '' }}</span></div>
-                  <div class="sc-unit">{{ st.unitName || '未填单位' }}</div>
-                </td>
-                <td
-                  v-for="d in weekDays"
-                  :key="d.dateStr"
-                  class="shift-cell"
-                  :class="{ today: d.isToday }"
-                  @click="openCellShiftDialog(st, d.dateStr)"
-                >
-                  <template v-if="shiftAt(st.id, d.dateStr)">
-                    <div class="shift-pill" :class="`sc-${shiftAt(st.id, d.dateStr).shiftCode}`">
-                      <div class="sp-name">{{ shiftAt(st.id, d.dateStr).shiftName }}</div>
-                      <div v-if="shiftAt(st.id, d.dateStr).startTime" class="sp-time">
-                        {{ shiftAt(st.id, d.dateStr).startTime }}-{{ shiftAt(st.id, d.dateStr).endTime }}
-                      </div>
-                      <div v-if="shiftAt(st.id, d.dateStr).postArea" class="sp-area">
-                        {{ shiftAt(st.id, d.dateStr).postArea }}
-                      </div>
-                    </div>
-                  </template>
-                  <span v-else class="cell-add">+ 排班</span>
-                </td>
-              </tr>
-              <tr v-if="!rosterLoading && !rosterStaff.length">
-                <td :colspan="8" class="empty-td">暂无在职员工，请先在「员工信息」中添加员工</td>
-              </tr>
-            </tbody>
-            <tfoot v-if="rosterStaff.length">
-              <tr>
-                <td class="sticky-col foot-label">每日在岗统计</td>
-                <td v-for="d in weekDays" :key="d.dateStr" class="foot-cell" :class="{ today: d.isToday }">
-                  在岗 <strong>{{ dutyCountOnDate(d.dateStr) }}</strong> 人
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </template>
+    <!-- ==================== Tab 3：绩效管理（按月展示 · 每月25日评估） ==================== -->
+    <StaffPerformancePanel
+      v-if="activeTab === 'performance'"
+      :unit-options="unitOptions"
+    />
 
     <!-- ==================== 新增/编辑员工弹窗（含身份证双面上传与预览） ==================== -->
     <el-dialog
@@ -492,6 +411,8 @@ import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { parkStaffApi } from '@/api/oa'
 import { fileApi } from '@/api/file'
+import StaffRosterPanel from './components/StaffRosterPanel.vue'
+import StaffPerformancePanel from './components/StaffPerformancePanel.vue'
 
 const activeTab = ref('staff')
 const isMobile = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false)

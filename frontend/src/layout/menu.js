@@ -110,6 +110,7 @@ export const menuTree = [
     title: '园区运营', icon: 'Calendar', children: [
       {
         title: '办公管理', icon: 'Calendar', children: [
+          { title: '员工管理', path: '/oa/staff' },
           { title: '供应商档案', path: '/property/responsible-unit' },
           { title: '任务管理', path: '/oa/task' },
           { title: '印章管理', path: '/oa/seal' },
@@ -119,7 +120,6 @@ export const menuTree = [
         ]
       },
       { title: '物资管理', icon: 'Box', path: '/property/asset' },
-      { title: '员工管理', icon: 'UserFilled', path: '/oa/staff' },
       {
         title: '缴费管理', icon: 'Tickets', children: [
           { title: '合同基础台账', path: '/energy/contracts' },

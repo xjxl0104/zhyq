@@ -12,6 +12,7 @@ import com.zhyq.park.oa.mapper.PeriodicTaskMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -87,6 +88,27 @@ public class PeriodicTaskController {
         if (task.getNodeDay() == null || task.getNodeDay() < 1 || task.getNodeDay() > 28) task.setNodeDay(15);
         taskMapper.updateById(task);
         return Result.ok(taskMapper.selectById(task.getId()));
+    }
+
+    public record ReorderReq(List<Long> orderedIds) {}
+
+    @Operation(summary = "拖拽调整周期任务排列顺序")
+    @PutMapping("/reorder")
+    @Transactional(rollbackFor = Exception.class)
+    public Result<Void> reorder(@RequestBody ReorderReq req) {
+        if (req == null || req.orderedIds() == null || req.orderedIds().isEmpty()) {
+            return Result.ok();
+        }
+        int seq = 1;
+        for (Long id : req.orderedIds()) {
+            if (id == null) continue;
+            PeriodicTask patch = new PeriodicTask();
+            patch.setId(id);
+            patch.setSort(seq * 10);
+            taskMapper.updateById(patch);
+            seq++;
+        }
+        return Result.ok();
     }
 
     @Operation(summary = "删除周期任务")

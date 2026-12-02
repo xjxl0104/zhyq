@@ -25,12 +25,15 @@ import java.util.*;
 public class OaStaffService {
 
     public static final Map<String, ShiftPreset> SHIFT_PRESETS = Map.of(
-            "MORNING", new ShiftPreset("MORNING", "早班", "07:00", "15:00"),
+            "MORNING", new ShiftPreset("MORNING", "早班", "07:00", "19:00"),
             "DAY", new ShiftPreset("DAY", "白班", "08:30", "17:30"),
             "EVENING", new ShiftPreset("EVENING", "中班", "15:00", "23:00"),
-            "NIGHT", new ShiftPreset("NIGHT", "夜班", "23:00", "07:00"),
-            "REST", new ShiftPreset("REST", "休息", "", ""),
-            "LEAVE", new ShiftPreset("LEAVE", "请假", "", "")
+            "NIGHT", new ShiftPreset("NIGHT", "晚班", "19:00", "07:00"),
+            "REST", new ShiftPreset("REST", "休", "", ""),
+            "SICK", new ShiftPreset("SICK", "病假", "", ""),
+            "LEAVE", new ShiftPreset("LEAVE", "请假", "", ""),
+            "ONBOARD", new ShiftPreset("ONBOARD", "入职", "", ""),
+            "RESIGNED", new ShiftPreset("RESIGNED", "离职", "", "")
     );
 
     public record ShiftPreset(String code, String name, String startTime, String endTime) {}

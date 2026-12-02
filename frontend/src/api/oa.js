@@ -5,6 +5,7 @@ export const taskApi = {
   page: (params) => request.get('/oa/task/page', { params }),
   add: (data) => request.post('/oa/task', data),
   update: (data) => request.put('/oa/task', data),
+  reorder: (orderedIds) => request.put('/oa/task/reorder', { orderedIds }),
   remove: (id) => request.delete(`/oa/task/${id}`),
   done: (id) => request.post(`/oa/task/${id}/done`)
 }
@@ -101,17 +102,32 @@ export const periodicTaskApi = {
   board: (params) => request.get('/oa/periodic-task/board', { params }),
   add: (data) => request.post('/oa/periodic-task', data),
   update: (data) => request.put('/oa/periodic-task', data),
+  reorder: (orderedIds) => request.put('/oa/periodic-task/reorder', { orderedIds }),
   remove: (id) => request.delete(`/oa/periodic-task/${id}`),
   upsertLog: (data) => request.put('/oa/periodic-task/log', data)
 }
 
-// 园区运营 - 员工管理（员工信息 + 排班表）
+// 办公管理 - 员工管理（员工信息 + 月度排班表/可视化分析 + 月度绩效管理）
 export const parkStaffApi = {
   list: (params) => request.get('/oa/staff/list', { params }),
   save: (data) => request.post('/oa/staff', data),
   remove: (id) => request.delete(`/oa/staff/${id}`),
   roster: (params) => request.get('/oa/staff/roster', { params }),
+  monthlyRoster: (params) => request.get('/oa/staff/roster/monthly', { params }),
+  importRoster: (formData) => request.post('/oa/staff/roster/import', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000
+  }),
+  exportRoster: (params) => request.get('/oa/staff/roster/export', { params, responseType: 'blob' }),
   saveShift: (data) => request.post('/oa/staff/roster/shift', data),
   batchShifts: (data) => request.post('/oa/staff/roster/batch', data),
-  copyPrevWeek: (data) => request.post('/oa/staff/roster/copy-prev-week', data || {})
+  copyPrevWeek: (data) => request.post('/oa/staff/roster/copy-prev-week', data || {}),
+  copyPrevMonth: (data) => request.post('/oa/staff/roster/copy-prev-month', data || {}),
+  // 绩效管理
+  perfTemplates: () => request.get('/oa/staff/performance/templates'),
+  savePerfTemplate: (data) => request.post('/oa/staff/performance/templates', data),
+  deletePerfTemplate: (id) => request.delete(`/oa/staff/performance/templates/${id}`),
+  monthlyPerformance: (params) => request.get('/oa/staff/performance/monthly', { params }),
+  saveEvaluation: (data) => request.post('/oa/staff/performance/evaluate', data),
+  exportPerformance: (params) => request.get('/oa/staff/performance/export', { params, responseType: 'blob' })
 }

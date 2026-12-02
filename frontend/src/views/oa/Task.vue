@@ -66,7 +66,7 @@
           <span class="leg-item"><i class="dot doing">●</i>进行中</span>
           <span class="leg-item"><i class="dot planned">○</i>计划节点</span>
           <span class="leg-item"><i class="dot overdue">!</i>逾期/异常</span>
-          <span class="leg-tip">点击任意节点即可打卡完成或上传检测报告</span>
+          <span class="leg-tip">拖动任务左侧 ⋮⋮ 可自由调整顺序 · 点击任意节点可打卡或上传报告</span>
         </div>
       </div>
 
@@ -96,9 +96,24 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="task in filteredTasks" :key="task.id" class="task-row">
+              <tr
+                v-for="task in filteredTasks"
+                :key="task.id"
+                class="task-row"
+                :class="{
+                  'is-dragging': dragTaskId === task.id,
+                  'is-drag-over': dragOverTaskId === task.id && dragTaskId !== task.id
+                }"
+                draggable="true"
+                @dragstart="onMatrixDragStart($event, task)"
+                @dragover.prevent="onMatrixDragOver(task)"
+                @dragleave="onMatrixDragLeave(task)"
+                @drop.prevent="onMatrixDrop(task)"
+                @dragend="onMatrixDragEnd"
+              >
                 <td class="task-cell sticky-left">
                   <div class="task-meta">
+                    <span class="drag-handle" title="按住上下拖动调整任务顺序">⋮⋮</span>
                     <span class="color-bar" :style="{ background: task.color || '#4F46E5' }"></span>
                     <div class="task-text">
                       <div class="task-name-row">
@@ -277,8 +292,24 @@
         </el-form>
       </div>
       <div class="table-card">
-        <el-table :data="adhocList" v-loading="adhocLoading" border stripe>
-          <el-table-column type="index" label="序号" width="65" />
+        <div class="adhoc-drag-tip">提示：按住左侧「⋮⋮」拖放到目标行即可调整临时任务排列顺序，松手自动保存。</div>
+        <el-table :data="adhocList" v-loading="adhocLoading" border stripe row-key="id">
+          <el-table-column label="拖动" width="58" align="center">
+            <template #default="{ row }">
+              <div
+                class="adhoc-drag-handle"
+                :class="{ 'is-over': adhocOverId === row.id && adhocDragId !== row.id }"
+                draggable="true"
+                title="按住拖动调整顺序"
+                @dragstart="onAdhocDragStart($event, row)"
+                @dragover.prevent="adhocOverId = row.id"
+                @dragleave="onAdhocDragLeave(row)"
+                @drop.prevent="onAdhocDrop(row)"
+                @dragend="onAdhocDragEnd"
+              >⋮⋮</div>
+            </template>
+          </el-table-column>
+          <el-table-column type="index" label="序号" width="60" align="center" />
           <el-table-column prop="title" label="任务标题" min-width="180" />
           <el-table-column prop="owner" label="负责人" min-width="100" />
           <el-table-column label="优先级" width="90">
@@ -762,6 +793,86 @@ async function submitAdhoc() {
 }
 async function removeAdhoc(id) { await taskApi.remove(id); ElMessage.success('删除成功'); loadAdhoc() }
 
+// ---- 拖拽调整排列顺序（年度周期任务 + 临时任务） ----
+const dragTaskId = ref(null)
+const dragOverTaskId = ref(null)
+
+function onMatrixDragStart(e, task) {
+  dragTaskId.value = task.id
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(task.id))
+  }
+}
+function onMatrixDragOver(task) {
+  if (dragTaskId.value && dragTaskId.value !== task.id) {
+    dragOverTaskId.value = task.id
+  }
+}
+function onMatrixDragLeave(task) {
+  if (dragOverTaskId.value === task.id) dragOverTaskId.value = null
+}
+function onMatrixDragEnd() {
+  dragTaskId.value = null
+  dragOverTaskId.value = null
+}
+async function onMatrixDrop(targetTask) {
+  const fromId = dragTaskId.value
+  const toId = targetTask?.id
+  onMatrixDragEnd()
+  if (!fromId || !toId || fromId === toId) return
+  const list = [...tasks.value]
+  const fromIdx = list.findIndex((t) => t.id === fromId)
+  const toIdx = list.findIndex((t) => t.id === toId)
+  if (fromIdx < 0 || toIdx < 0) return
+  const [moved] = list.splice(fromIdx, 1)
+  list.splice(toIdx, 0, moved)
+  tasks.value = list
+  try {
+    await periodicTaskApi.reorder(list.map((t) => t.id))
+    ElMessage.success('任务顺序已保存')
+  } catch {
+    await loadBoard()
+  }
+}
+
+const adhocDragId = ref(null)
+const adhocOverId = ref(null)
+
+function onAdhocDragStart(e, row) {
+  adhocDragId.value = row.id
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(row.id))
+  }
+}
+function onAdhocDragLeave(row) {
+  if (adhocOverId.value === row.id) adhocOverId.value = null
+}
+function onAdhocDragEnd() {
+  adhocDragId.value = null
+  adhocOverId.value = null
+}
+async function onAdhocDrop(targetRow) {
+  const fromId = adhocDragId.value
+  const toId = targetRow?.id
+  onAdhocDragEnd()
+  if (!fromId || !toId || fromId === toId) return
+  const list = [...adhocList.value]
+  const fromIdx = list.findIndex((t) => t.id === fromId)
+  const toIdx = list.findIndex((t) => t.id === toId)
+  if (fromIdx < 0 || toIdx < 0) return
+  const [moved] = list.splice(fromIdx, 1)
+  list.splice(toIdx, 0, moved)
+  adhocList.value = list
+  try {
+    await taskApi.reorder(list.map((t) => t.id))
+    ElMessage.success('临时任务顺序已保存')
+  } catch {
+    await loadAdhoc()
+  }
+}
+
 watch(viewMode, (m) => { if (m === 'adhoc' && !adhocList.value.length) loadAdhoc() })
 onMounted(loadBoard)
 </script>
@@ -897,4 +1008,21 @@ thead .sticky-left { z-index: 8; background: #f8fafc; text-align: left !importan
 .cp-dot.active { border-color: #1e293b; transform: scale(1.12); }
 .tip-box { font-size: 12px; line-height: 1.6; }
 .pager { margin-top: 16px; justify-content: flex-end; }
+.drag-handle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; color: #94a3b8; font-size: 14px; font-weight: 700;
+  cursor: grab; user-select: none; flex-shrink: 0; border-radius: 4px;
+}
+.drag-handle:hover { color: #4f46e5; background: #eef2ff; }
+.drag-handle:active { cursor: grabbing; }
+.task-row.is-dragging { opacity: 0.45; }
+.task-row.is-drag-over td { border-top: 2.5px solid #4f46e5 !important; background: #f5f7ff !important; }
+.adhoc-drag-tip { font-size: 12px; color: #64748b; margin-bottom: 8px; }
+.adhoc-drag-handle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 26px; border-radius: 6px; color: #64748b; font-weight: 700;
+  cursor: grab; user-select: none; border: 1px dashed #cbd5e1;
+}
+.adhoc-drag-handle:hover { color: #4f46e5; border-color: #4f46e5; background: #eef2ff; }
+.adhoc-drag-handle.is-over { background: #4f46e5; color: #fff; border-color: #4f46e5; }
 </style>
