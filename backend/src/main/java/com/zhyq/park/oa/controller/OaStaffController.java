@@ -4,6 +4,7 @@ import com.zhyq.park.common.result.Result;
 import com.zhyq.park.oa.entity.OaParkStaff;
 import com.zhyq.park.oa.entity.OaStaffPerfTemplate;
 import com.zhyq.park.oa.entity.OaStaffShift;
+import com.zhyq.park.oa.entity.OaStaffShiftConfig;
 import com.zhyq.park.oa.service.OaStaffPerformanceService;
 import com.zhyq.park.oa.service.OaStaffRosterService;
 import com.zhyq.park.oa.service.OaStaffService;
@@ -131,6 +132,38 @@ public class OaStaffController {
     @PostMapping("/roster/copy-prev-month")
     public Result<Map<String, Integer>> copyPrevMonth(@RequestBody(required = false) OaStaffRosterService.CopyMonthReq req) {
         return Result.ok(Map.of("count", rosterService.copyPreviousMonth(req)));
+    }
+
+    @Operation(summary = "查询排班班次工作时间配置（早班/晚班/机动班）")
+    @GetMapping("/roster/shift-configs")
+    public Result<List<OaStaffShiftConfig>> listShiftConfigs() {
+        return Result.ok(rosterService.listShiftConfigs());
+    }
+
+    @Operation(summary = "保存排班班次工作时间配置（早班/晚班/机动班）")
+    @PutMapping("/roster/shift-configs")
+    public Result<List<OaStaffShiftConfig>> saveShiftConfigs(@RequestBody List<OaStaffShiftConfig> req) {
+        return Result.ok(rosterService.saveShiftConfigs(req));
+    }
+
+    @Operation(summary = "添加排班人员到指定月份（支持从员工表选取或快速新建员工）")
+    @PostMapping("/roster/members/add")
+    public Result<OaParkStaff> addRosterMember(@RequestBody OaStaffRosterService.AddRosterMemberReq req) {
+        return Result.ok(rosterService.addRosterMember(req));
+    }
+
+    @Operation(summary = "将员工移出指定月份排班表（不影响员工档案与次月默认排班名单）")
+    @PostMapping("/roster/members/remove")
+    public Result<Void> removeRosterMember(@RequestBody OaStaffRosterService.RemoveRosterMemberReq req) {
+        rosterService.removeRosterMember(req);
+        return Result.ok();
+    }
+
+    @Operation(summary = "重置指定月份排班名单为员工信息表默认在职人员")
+    @PostMapping("/roster/members/reset")
+    public Result<Void> resetRosterMembers(@RequestBody OaStaffRosterService.ResetRosterMembersReq req) {
+        rosterService.resetRosterMembers(req == null ? null : req.month());
+        return Result.ok();
     }
 
     // ---- 员工月度绩效管理（每月25日评估） ----

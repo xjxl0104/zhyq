@@ -7,9 +7,12 @@ import com.zhyq.park.file.entity.SysFile;
 import com.zhyq.park.file.mapper.SysFileMapper;
 import com.zhyq.park.oa.entity.OaParkStaff;
 import com.zhyq.park.oa.entity.OaStaffShift;
+import com.zhyq.park.oa.entity.OaStaffShiftConfig;
 import com.zhyq.park.oa.mapper.OaParkStaffMapper;
+import com.zhyq.park.oa.mapper.OaStaffShiftConfigMapper;
 import com.zhyq.park.oa.mapper.OaStaffShiftMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -24,16 +27,17 @@ import java.util.*;
 @RequiredArgsConstructor
 public class OaStaffService {
 
-    public static final Map<String, ShiftPreset> SHIFT_PRESETS = Map.of(
-            "MORNING", new ShiftPreset("MORNING", "早班", "07:00", "19:00"),
-            "DAY", new ShiftPreset("DAY", "白班", "08:30", "17:30"),
-            "EVENING", new ShiftPreset("EVENING", "中班", "15:00", "23:00"),
-            "NIGHT", new ShiftPreset("NIGHT", "晚班", "19:00", "07:00"),
-            "REST", new ShiftPreset("REST", "休", "", ""),
-            "SICK", new ShiftPreset("SICK", "病假", "", ""),
-            "LEAVE", new ShiftPreset("LEAVE", "请假", "", ""),
-            "ONBOARD", new ShiftPreset("ONBOARD", "入职", "", ""),
-            "RESIGNED", new ShiftPreset("RESIGNED", "离职", "", "")
+    public static final Map<String, ShiftPreset> SHIFT_PRESETS = Map.ofEntries(
+            Map.entry("MORNING", new ShiftPreset("MORNING", "早班", "07:00", "19:00")),
+            Map.entry("NIGHT", new ShiftPreset("NIGHT", "晚班", "19:00", "07:00")),
+            Map.entry("FLEX", new ShiftPreset("FLEX", "机动班", "09:00", "18:00")),
+            Map.entry("DAY", new ShiftPreset("DAY", "白班", "08:30", "17:30")),
+            Map.entry("EVENING", new ShiftPreset("EVENING", "中班", "15:00", "23:00")),
+            Map.entry("REST", new ShiftPreset("REST", "休", "", "")),
+            Map.entry("SICK", new ShiftPreset("SICK", "病假", "", "")),
+            Map.entry("LEAVE", new ShiftPreset("LEAVE", "请假", "", "")),
+            Map.entry("ONBOARD", new ShiftPreset("ONBOARD", "入职", "", "")),
+            Map.entry("RESIGNED", new ShiftPreset("RESIGNED", "离职", "", ""))
     );
 
     public record ShiftPreset(String code, String name, String startTime, String endTime) {}
@@ -66,6 +70,8 @@ public class OaStaffService {
     private final OaParkStaffMapper staffMapper;
     private final OaStaffShiftMapper shiftMapper;
     private final SysFileMapper sysFileMapper;
+    @Autowired(required = false)
+    private OaStaffShiftConfigMapper shiftConfigMapper;
 
     public List<OaParkStaff> listStaff(String keyword, String unitName, String position, String workStatus) {
         LambdaQueryWrapper<OaParkStaff> qw = new LambdaQueryWrapper<OaParkStaff>()
@@ -250,10 +256,20 @@ public class OaStaffService {
                                      String shiftName, String startTime, String endTime,
                                      String postArea, String remark) {
         String code = rawCode.trim().toUpperCase(Locale.ROOT);
+        OaStaffShiftConfig customCfg = shiftConfigMapper == null ? null : shiftConfigMapper.selectOne(
+                new LambdaQueryWrapper<OaStaffShiftConfig>()
+                        .eq(OaStaffShiftConfig::getShiftCode, code)
+                        .last("LIMIT 1"));
         ShiftPreset preset = SHIFT_PRESETS.get(code);
-        String resolvedName = StringUtils.hasText(shiftName) ? shiftName.trim() : (preset != null ? preset.name() : code);
-        String resolvedStart = StringUtils.hasText(startTime) ? startTime.trim() : (preset != null ? preset.startTime() : "");
-        String resolvedEnd = StringUtils.hasText(endTime) ? endTime.trim() : (preset != null ? preset.endTime() : "");
+        String resolvedName = StringUtils.hasText(shiftName) ? shiftName.trim()
+                : (customCfg != null && StringUtils.hasText(customCfg.getShiftName()) ? customCfg.getShiftName().trim()
+                : (preset != null ? preset.name() : code));
+        String resolvedStart = StringUtils.hasText(startTime) ? startTime.trim()
+                : (customCfg != null && StringUtils.hasText(customCfg.getStartTime()) ? customCfg.getStartTime().trim()
+                : (preset != null ? preset.startTime() : ""));
+        String resolvedEnd = StringUtils.hasText(endTime) ? endTime.trim()
+                : (customCfg != null && StringUtils.hasText(customCfg.getEndTime()) ? customCfg.getEndTime().trim()
+                : (preset != null ? preset.endTime() : ""));
 
         OaStaffShift existed = shiftMapper.selectOne(new LambdaQueryWrapper<OaStaffShift>()
                 .eq(OaStaffShift::getStaffId, staffId)

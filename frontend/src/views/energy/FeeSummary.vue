@@ -147,8 +147,8 @@
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="缴费状态" width="88" align="center">
-            <template #default="{ row }"><el-tag :type="Number(row.paymentStatus) === 1 ? 'success' : 'info'" size="small">{{ Number(row.paymentStatus) === 1 ? '已缴费' : '未缴费' }}</el-tag></template>
+          <el-table-column label="缴费状态" width="94" align="center">
+            <template #default="{ row }"><el-tag :type="payStatusMeta(row).type" size="small">{{ payStatusMeta(row).label }}</el-tag></template>
           </el-table-column>
           <el-table-column label="开票状态" width="94" align="center">
             <template #default="{ row }">
@@ -447,9 +447,24 @@ const viewNotices = computed(() => applyFilter(notices.value, filter, companyOf,
 const bandClass = computed(() => floorBandClass(notices.value, (n) => n.noticeNo))
 const paymentDialog = reactive({ visible: false, notice: null })
 const invoiceDialog = reactive({ visible: false, notice: null })
+function payStatusMeta(row) {
+  if (!row) return { code: 0, label: '未缴费', type: 'info' }
+  const rec = row.receivedAmount != null ? Number(row.receivedAmount) : null
+  const due = row.totalDue != null ? Number(row.totalDue) : null
+  if (rec != null && rec > 0 && due != null && Math.abs(rec - due) >= 0.01) {
+    return { code: 2, label: '部分缴费', type: 'warning' }
+  }
+  const st = Number(row.paymentStatus)
+  if (st === 2) return { code: 2, label: '部分缴费', type: 'warning' }
+  if (st === 1) return { code: 1, label: '已缴费', type: 'success' }
+  return { code: 0, label: '未缴费', type: 'info' }
+}
 function noticeRowClass(row) {
   if (Number(row.invoiceStatus) === 1) return 'notice-invoice-issued'
-  return Number(row.paymentStatus) === 1 ? 'notice-payment-paid' : bandClass.value(row)
+  const st = payStatusMeta(row).code
+  if (st === 1) return 'notice-payment-paid'
+  if (st === 2) return 'notice-payment-partial'
+  return bandClass.value(row)
 }
 function openPayment(row) {
   paymentDialog.notice = row
@@ -862,6 +877,9 @@ async function revoke() {
 .notice-table :deep(.el-table__body tr.notice-payment-paid > td.el-table__cell) { background-color: var(--el-color-success-light-9) !important; }
 .notice-table :deep(.el-table__body tr.notice-payment-paid.hover-row > td.el-table__cell),
 .notice-table :deep(.el-table__body tr.notice-payment-paid:hover > td.el-table__cell) { background-color: var(--el-color-success-light-8) !important; }
+.notice-table :deep(.el-table__body tr.notice-payment-partial > td.el-table__cell) { background-color: var(--el-color-warning-light-9) !important; }
+.notice-table :deep(.el-table__body tr.notice-payment-partial.hover-row > td.el-table__cell),
+.notice-table :deep(.el-table__body tr.notice-payment-partial:hover > td.el-table__cell) { background-color: var(--el-color-warning-light-8) !important; }
 @keyframes rainbow-flow {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }

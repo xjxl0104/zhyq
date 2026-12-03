@@ -35,6 +35,8 @@
       </div>
       <div class="rp-right">
         <el-button size="small" type="primary" @click="uploadDlg.visible = true">上传排班表</el-button>
+        <el-button size="small" type="success" plain @click="openMemberDialog">+ 增减排班人员</el-button>
+        <el-button size="small" plain @click="openShiftConfigDialog">班次时间设置</el-button>
         <el-button size="small" plain type="primary" @click="openBatchDialog">批量排班</el-button>
         <el-button size="small" @click="copyPrevMonth">复制上月</el-button>
         <el-button size="small" @click="downloadExcel(true)">下载模板</el-button>
@@ -56,7 +58,7 @@
     <!-- KPI 概览卡片 -->
     <div class="kpi-strip">
       <div class="kpi-card"><span>{{ month }} 排班人数</span><strong>{{ analytics.scheduledStaff || 0 }} / {{ analytics.totalStaff || 0 }}</strong></div>
-      <div class="kpi-card blue"><span>早班 / 晚班人次</span><strong>{{ analytics.totalMorningShifts || 0 }} <small>/</small> {{ analytics.totalNightShifts || 0 }}</strong></div>
+      <div class="kpi-card blue"><span>早班 / 晚班 / 机动</span><strong>{{ analytics.totalMorningShifts || 0 }} <small>/</small> {{ analytics.totalNightShifts || 0 }} <small>/</small> {{ analytics.totalFlexShifts || 0 }}</strong></div>
       <div class="kpi-card ok"><span>人均月出勤天数</span><strong>{{ analytics.avgWorkDays || 0 }} <small>天</small></strong></div>
       <div class="kpi-card"><span>人均月休天数</span><strong>{{ analytics.avgRestDays || 0 }} <small>天</small></strong></div>
       <div class="kpi-card" :class="{ warn: (analytics.maxConsecutiveWorkDays || 0) >= 8 }">
@@ -71,7 +73,7 @@
 
     <!-- ==================== 视图一：月度排班矩阵（参考花都椰林排班表格式） ==================== -->
     <template v-if="subView === 'matrix'">
-      <!-- 快捷拖拽上传提示条 -->
+      <!-- 快捷拖拽上传提示条 + 班次工作时间展示 -->
       <div
         class="quick-drop-bar"
         :class="{ 'is-over': dropActive }"
@@ -80,18 +82,21 @@
         @drop.prevent="onQuickDrop"
       >
         <div class="qdb-left">
-          <span class="shift-chip sc-MORNING">早</span>
-          <span class="shift-chip sc-NIGHT">晚</span>
+          <span class="shift-time-pill"><span class="shift-chip sc-MORNING">早</span> 早班 {{ shiftTimeRange('MORNING') }}</span>
+          <span class="shift-time-pill"><span class="shift-chip sc-NIGHT">晚</span> 晚班 {{ shiftTimeRange('NIGHT') }}</span>
+          <span class="shift-time-pill"><span class="shift-chip sc-FLEX">机</span> 机动班 {{ shiftTimeRange('FLEX') }}</span>
           <span class="shift-chip sc-REST">休</span>
           <span class="shift-chip sc-SICK">病</span>
           <span class="shift-chip sc-LEAVE">假</span>
           <span class="shift-chip sc-ONBOARD">入</span>
           <span class="shift-chip sc-RESIGNED">离</span>
-          <span class="shift-chip sc-DAY">白</span>
-          <span class="shift-chip sc-EVENING">中</span>
-          <span class="qdb-hint">点击任意日期格快速切班 · 也可将 Excel / CSV 排班表直接拖到这里自动导入（支持单月或多月表）</span>
+          <span class="qdb-hint">点格切班 · 点姓名旁「移出」可调整本月人员（次月默认取员工信息表在职人员）</span>
         </div>
-        <el-button link type="primary" size="small" @click="uploadDlg.visible = true">选择文件上传</el-button>
+        <div class="qdb-right">
+          <el-button v-if="hasCustomMembers" link type="warning" size="small" @click="resetMembers">恢复默认员工名单</el-button>
+          <el-button link type="primary" size="small" @click="openShiftConfigDialog">设置工作时间</el-button>
+          <el-button link type="primary" size="small" @click="uploadDlg.visible = true">上传文件</el-button>
+        </div>
       </div>
 
       <div class="matrix-card" v-loading="loading">
@@ -111,6 +116,7 @@
                 >{{ d.day }}</th>
                 <th class="sum-th" rowspan="2">早班</th>
                 <th class="sum-th" rowspan="2">晚班</th>
+                <th class="sum-th" rowspan="2">机动</th>
                 <th class="sum-th" rowspan="2">休</th>
                 <th class="sum-th" rowspan="2">假/病</th>
                 <th class="sum-th sum-work" rowspan="2">出勤</th>
@@ -125,7 +131,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, idx) in rows" :key="row.staffId">
+              <tr v-for="(row, idx) in rows" :key="row.staffId" class="staff-row">
                 <td class="st-col col-seq center">{{ idx + 1 }}</td>
                 <td class="st-col col-name">
                   <div class="nm-line">
@@ -133,6 +139,12 @@
                     <el-tooltip v-if="row.maxConsecutiveWorkDays >= 8" :content="`本月最长连续上班 ${row.maxConsecutiveWorkDays} 天`" placement="top">
                       <span class="streak-dot">{{ row.maxConsecutiveWorkDays }}连</span>
                     </el-tooltip>
+                    <button
+                      type="button"
+                      class="rm-member-btn"
+                      title="移出本月排班表（不影响员工信息表及下月默认名单）"
+                      @click.stop="removeMemberFromMonth(row)"
+                    >×</button>
                   </div>
                 </td>
                 <td class="st-col col-pos">{{ row.position || '-' }}</td>
@@ -148,19 +160,20 @@
                     v-if="row.days && row.days[String(d.day)]"
                     class="cell-badge"
                     :class="`sc-${row.days[String(d.day)].shiftCode}`"
-                    :title="`${row.name} ${d.date}：${row.days[String(d.day)].shiftName}`"
+                    :title="cellTooltip(row, d, row.days[String(d.day)])"
                   >{{ row.days[String(d.day)].shortLabel }}</span>
                   <span v-else class="cell-empty">·</span>
                 </td>
                 <td class="sum-td blue-txt">{{ row.morningDays }}</td>
                 <td class="sum-td purple-txt">{{ row.nightDays }}</td>
+                <td class="sum-td teal-txt">{{ row.flexDays || 0 }}</td>
                 <td class="sum-td green-txt">{{ row.restDays }}</td>
                 <td class="sum-td amber-txt">{{ (row.sickDays || 0) + (row.leaveDays || 0) }}</td>
                 <td class="sum-td sum-work"><strong>{{ row.workDays }}</strong></td>
               </tr>
               <tr v-if="!loading && !rows.length">
-                <td :colspan="days.length + 9" class="empty-td">
-                  {{ month }} 暂无排班数据；请点击「上传排班表」导入 Excel/CSV 或在「员工信息」中先录入员工。
+                <td :colspan="days.length + 10" class="empty-td">
+                  {{ month }} 暂无排班数据；请点击「+ 增减排班人员」或「上传排班表」导入 Excel/CSV。
                 </td>
               </tr>
             </tbody>
@@ -168,22 +181,27 @@
               <tr class="foot-row">
                 <td class="st-col foot-label" colspan="4">每日早班人数</td>
                 <td v-for="d in days" :key="'fm-' + d.day" class="foot-td blue-txt">{{ d.morningCount }}</td>
-                <td class="foot-td" colspan="5">{{ analytics.totalMorningShifts }}</td>
+                <td class="foot-td" colspan="6">{{ analytics.totalMorningShifts }}</td>
               </tr>
               <tr class="foot-row">
                 <td class="st-col foot-label" colspan="4">每日晚班人数</td>
                 <td v-for="d in days" :key="'fn-' + d.day" class="foot-td purple-txt" :class="{ zero: analytics.totalNightShifts > 0 && d.workCount > 0 && d.nightCount === 0 }">{{ d.nightCount }}</td>
-                <td class="foot-td" colspan="5">{{ analytics.totalNightShifts }}</td>
+                <td class="foot-td" colspan="6">{{ analytics.totalNightShifts }}</td>
+              </tr>
+              <tr v-if="(analytics.totalFlexShifts || 0) > 0" class="foot-row">
+                <td class="st-col foot-label" colspan="4">每日机动班人数</td>
+                <td v-for="d in days" :key="'ff-' + d.day" class="foot-td teal-txt">{{ d.flexCount || 0 }}</td>
+                <td class="foot-td" colspan="6">{{ analytics.totalFlexShifts }}</td>
               </tr>
               <tr class="foot-row">
                 <td class="st-col foot-label" colspan="4">每日休息人数</td>
                 <td v-for="d in days" :key="'fr-' + d.day" class="foot-td green-txt">{{ d.restCount }}</td>
-                <td class="foot-td" colspan="5">{{ analytics.totalRestShifts }}</td>
+                <td class="foot-td" colspan="6">{{ analytics.totalRestShifts }}</td>
               </tr>
               <tr class="foot-row foot-total">
                 <td class="st-col foot-label" colspan="4">每日在岗合计</td>
                 <td v-for="d in days" :key="'fw-' + d.day" class="foot-td"><strong>{{ d.workCount }}</strong></td>
-                <td class="foot-td" colspan="5"><strong>{{ analytics.totalWorkShifts }}</strong></td>
+                <td class="foot-td" colspan="6"><strong>{{ analytics.totalWorkShifts }}</strong></td>
               </tr>
             </tfoot>
           </table>
@@ -241,7 +259,7 @@
     </template>
 
     <!-- ==================== 弹窗：单格一键切班 ==================== -->
-    <el-dialog v-model="cellDlg.visible" :title="`设置班次 · ${cellDlg.staffName}（${cellDlg.date}）`" width="430px" append-to-body destroy-on-close>
+    <el-dialog v-model="cellDlg.visible" :title="`设置班次 · ${cellDlg.staffName}（${cellDlg.date}）`" width="460px" append-to-body destroy-on-close>
       <div class="quick-shift-grid">
         <button
           v-for="p in shiftPresets"
@@ -253,12 +271,96 @@
         >
           <span class="qs-short">{{ p.short }}</span>
           <span class="qs-name">{{ p.name }}</span>
+          <span v-if="shiftTimeRange(p.code)" class="qs-time">{{ shiftTimeRange(p.code) }}</span>
         </button>
       </div>
       <div class="qs-foot">
         <el-button size="small" type="danger" plain @click="saveSingleCell('CLEAR')">清空当日排班</el-button>
         <el-button size="small" @click="cellDlg.visible = false">关闭</el-button>
       </div>
+    </el-dialog>
+
+    <!-- ==================== 弹窗：增减当月排班人员 ==================== -->
+    <el-dialog v-model="memberDlg.visible" :title="`增减排班人员 · ${month}`" width="560px" append-to-body destroy-on-close>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        title="本处调整仅针对当前月份排班名单；下个月的排班表默认自动同步「员工信息」表中的全部在职员工。"
+      />
+      <el-tabs v-model="memberDlg.mode">
+        <el-tab-pane label="从员工信息表添加" name="existing">
+          <el-form label-width="90px" size="small">
+            <el-form-item label="选择员工">
+              <el-select v-model="memberDlg.staffId" filterable placeholder="搜索并选择未在当月名单中的员工" style="width: 100%">
+                <el-option
+                  v-for="st in candidateStaffList"
+                  :key="st.id"
+                  :label="`${st.name}（${st.position || '-'} · ${st.unitName || '-'} · ${st.workStatus === 'RESIGNED' ? '已离职' : '在职'}）`"
+                  :value="st.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <div v-if="!candidateStaffList.length" class="muted" style="padding: 8px 0">
+            员工信息表中的员工均已在 {{ month }} 排班名单中；可切换到「新建员工并加入」录入新人员。
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="新建员工并加入" name="new">
+          <el-form :model="memberDlg.newStaff" label-width="85px" size="small">
+            <el-row :gutter="10">
+              <el-col :span="12"><el-form-item label="姓名" required><el-input v-model="memberDlg.newStaff.name" placeholder="员工姓名" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="岗位"><el-input v-model="memberDlg.newStaff.position" placeholder="如：保安员 / 保洁员 / 机动员" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="联系方式"><el-input v-model="memberDlg.newStaff.phone" placeholder="手机号" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="所属单位"><el-input v-model="memberDlg.newStaff.unitName" placeholder="如：花都椰林" /></el-form-item></el-col>
+            </el-row>
+          </el-form>
+        </el-tab-pane>
+      </el-tabs>
+      <template #footer>
+        <el-button v-if="hasCustomMembers" type="warning" plain @click="resetMembers">恢复为员工表默认名单</el-button>
+        <el-button @click="memberDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="memberDlg.saving" @click="submitAddMember">确认加入 {{ month }} 排班</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- ==================== 弹窗：早班 / 晚班 / 机动班工作时间设置 ==================== -->
+    <el-dialog v-model="shiftCfgDlg.visible" title="排班班次工作时间设置（早班 / 晚班 / 机动班）" width="600px" append-to-body destroy-on-close>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        title="配置后的工作时间将实时显示在排班表图例、单格切班和排班详情提示中，后续排班将自动套用该时间段。"
+      />
+      <el-table :data="shiftCfgDlg.list" border size="small">
+        <el-table-column label="班次" width="110" align="center">
+          <template #default="{ row }">
+            <span class="shift-chip" :class="`sc-${row.shiftCode}`">{{ row.shortLabel }}</span>
+            <strong style="margin-left: 6px">{{ row.shiftName }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column label="上班时间" width="135" align="center">
+          <template #default="{ row }">
+            <el-time-select v-model="row.startTime" start="00:00" step="00:30" end="23:30" placeholder="上班" size="small" style="width: 112px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="下班时间" width="135" align="center">
+          <template #default="{ row }">
+            <el-time-select v-model="row.endTime" start="00:00" step="00:30" end="23:30" placeholder="下班" size="small" style="width: 112px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="说明">
+          <template #default="{ row }">
+            <el-input v-model="row.remark" size="small" placeholder="如：两班倒白班 / 机动支援" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="shiftCfgDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="shiftCfgDlg.saving" @click="saveShiftConfigs">保存工作时间</el-button>
+      </template>
     </el-dialog>
 
     <!-- ==================== 弹窗：拖拽 / 手动上传排班表 ==================== -->
@@ -342,7 +444,7 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
 import { parkStaffApi } from '@/api/oa'
@@ -362,19 +464,43 @@ const filter = reactive({ unitName: '', keyword: '' })
 const days = ref([])
 const rows = ref([])
 const availableMonths = ref([currentMonthStr])
+const shiftConfigs = ref([])
+const hasCustomMembers = ref(false)
 const analytics = ref({})
 
 const shiftPresets = [
   { code: 'MORNING', short: '早', name: '早班' },
   { code: 'NIGHT', short: '晚', name: '晚班' },
+  { code: 'FLEX', short: '机', name: '机动班' },
   { code: 'REST', short: '休', name: '休息' },
   { code: 'SICK', short: '病', name: '病假' },
   { code: 'LEAVE', short: '假', name: '请假' },
   { code: 'ONBOARD', short: '入', name: '入职' },
   { code: 'RESIGNED', short: '离', name: '离职' },
-  { code: 'DAY', short: '白', name: '白班' },
-  { code: 'EVENING', short: '中', name: '中班' }
+  { code: 'DAY', short: '白', name: '白班' }
 ]
+
+const shiftCfgMap = computed(() => {
+  const m = {}
+  for (const c of shiftConfigs.value || []) {
+    if (c?.shiftCode) m[c.shiftCode] = c
+  }
+  return m
+})
+
+function shiftTimeRange(code) {
+  const cfg = shiftCfgMap.value[code]
+  if (cfg?.startTime && cfg?.endTime) return `${cfg.startTime}-${cfg.endTime}`
+  if (code === 'MORNING') return '07:00-19:00'
+  if (code === 'NIGHT') return '19:00-07:00'
+  if (code === 'FLEX') return '09:00-18:00'
+  return ''
+}
+
+function cellTooltip(row, d, cell) {
+  const range = (cell?.startTime && cell?.endTime) ? `${cell.startTime}-${cell.endTime}` : shiftTimeRange(cell?.shiftCode)
+  return `${row.name} ${d.date}：${cell?.shiftName || ''}${range ? ` (${range})` : ''}`
+}
 
 function shiftMonth(delta) {
   const [y, m] = month.value.split('-').map(Number)
@@ -393,6 +519,8 @@ async function loadMonthly() {
     days.value = res?.days || []
     rows.value = res?.rows || []
     availableMonths.value = res?.availableMonths || [month.value]
+    shiftConfigs.value = res?.shiftConfigs || []
+    hasCustomMembers.value = !!res?.hasCustomMembers
     analytics.value = res?.analytics || {}
     if (subView.value === 'analytics') {
       await nextTick()
@@ -400,6 +528,90 @@ async function loadMonthly() {
     }
   } finally {
     loading.value = false
+  }
+}
+
+// ---- 增减排班人员（次月默认取员工信息表在职人员） ----
+const allStaffCache = ref([])
+const memberDlg = reactive({
+  visible: false,
+  saving: false,
+  mode: 'existing',
+  staffId: null,
+  newStaff: { name: '', position: '', phone: '', unitName: '' }
+})
+const candidateStaffList = computed(() => {
+  const inMonth = new Set(rows.value.map((r) => r.staffId))
+  return (allStaffCache.value || []).filter((st) => !inMonth.has(st.id))
+})
+
+async function openMemberDialog() {
+  memberDlg.mode = 'existing'
+  memberDlg.staffId = null
+  memberDlg.newStaff = { name: '', position: '', phone: '', unitName: props.unitOptions?.[0] || '' }
+  try {
+    allStaffCache.value = (await parkStaffApi.list({})) || []
+  } catch { allStaffCache.value = [] }
+  if (!candidateStaffList.value.length) memberDlg.mode = 'new'
+  memberDlg.visible = true
+}
+
+async function submitAddMember() {
+  memberDlg.saving = true
+  try {
+    if (memberDlg.mode === 'existing') {
+      if (!memberDlg.staffId) return ElMessage.warning('请选择要加入本月排班的员工')
+      await parkStaffApi.addRosterMember({ month: month.value, staffId: memberDlg.staffId })
+    } else {
+      if (!memberDlg.newStaff.name?.trim()) return ElMessage.warning('请填写员工姓名')
+      await parkStaffApi.addRosterMember({ month: month.value, ...memberDlg.newStaff })
+      emit('staff-updated')
+    }
+    ElMessage.success(`已加入 ${month.value} 排班名单`)
+    memberDlg.visible = false
+    await loadMonthly()
+  } finally {
+    memberDlg.saving = false
+  }
+}
+
+async function removeMemberFromMonth(row) {
+  await ElMessageBox.confirm(
+    `确定将「${row.name}」移出 ${month.value} 排班表并清空其本月班次？\n（不会删除员工档案，下个月排班表仍默认包含员工信息表中的在职员工）`,
+    '移出本月排班人员',
+    { type: 'warning', confirmButtonText: '确认移出', cancelButtonText: '取消' }
+  )
+  await parkStaffApi.removeRosterMember({ month: month.value, staffId: row.staffId, clearShifts: true })
+  ElMessage.success(`已将「${row.name}」移出 ${month.value} 排班表`)
+  await loadMonthly()
+}
+
+async function resetMembers() {
+  await ElMessageBox.confirm(`将 ${month.value} 的排班名单恢复为「员工信息」表中的默认在职员工？`, '恢复默认名单', { type: 'info' })
+  await parkStaffApi.resetRosterMembers({ month: month.value })
+  ElMessage.success('已恢复为员工信息表默认名单')
+  memberDlg.visible = false
+  await loadMonthly()
+}
+
+// ---- 班次工作时间设置（早班 / 晚班 / 机动班） ----
+const shiftCfgDlg = reactive({ visible: false, saving: false, list: [] })
+
+async function openShiftConfigDialog() {
+  const list = (await parkStaffApi.shiftConfigs()) || []
+  shiftCfgDlg.list = list.map((c) => ({ ...c }))
+  shiftCfgDlg.visible = true
+}
+
+async function saveShiftConfigs() {
+  shiftCfgDlg.saving = true
+  try {
+    shiftConfigs.value = (await parkStaffApi.saveShiftConfigs(shiftCfgDlg.list)) || []
+    ElMessage.success('早班 / 晚班 / 机动班工作时间已保存')
+    shiftCfgDlg.visible = false
+    await loadMonthly()
+  } finally {
+    shiftCfgDlg.saving = false
   }
 }
 
@@ -551,6 +763,7 @@ function renderCharts() {
       series: [
         { name: '早班', type: 'bar', stack: 'tot', itemStyle: { color: '#3b82f6' }, data: rows.value.map((r) => r.morningDays) },
         { name: '晚班', type: 'bar', stack: 'tot', itemStyle: { color: '#7c3aed' }, data: rows.value.map((r) => r.nightDays) },
+        { name: '机动班', type: 'bar', stack: 'tot', itemStyle: { color: '#0d9488' }, data: rows.value.map((r) => r.flexDays || 0) },
         { name: '白/中班', type: 'bar', stack: 'tot', itemStyle: { color: '#06b6d4' }, data: rows.value.map((r) => r.otherWorkDays) },
         { name: '休息', type: 'bar', stack: 'tot', itemStyle: { color: '#22c55e' }, data: rows.value.map((r) => r.restDays) },
         { name: '请假/病假', type: 'bar', stack: 'tot', itemStyle: { color: '#f59e0b' }, data: rows.value.map((r) => (r.sickDays || 0) + (r.leaveDays || 0)) }
@@ -570,6 +783,7 @@ function renderCharts() {
       series: [
         { name: '早班人数', type: 'bar', stack: 'duty', itemStyle: { color: '#60a5fa' }, data: days.value.map((d) => d.morningCount) },
         { name: '晚班人数', type: 'bar', stack: 'duty', itemStyle: { color: '#8b5cf6' }, data: days.value.map((d) => d.nightCount) },
+        { name: '机动班人数', type: 'bar', stack: 'duty', itemStyle: { color: '#14b8a6' }, data: days.value.map((d) => d.flexCount || 0) },
         { name: '在岗总人数', type: 'line', smooth: true, itemStyle: { color: '#0f172a' }, data: days.value.map((d) => d.workCount) },
         { name: '休息人数', type: 'line', smooth: true, lineStyle: { type: 'dashed' }, itemStyle: { color: '#16a34a' }, data: days.value.map((d) => d.restCount) }
       ]
@@ -590,6 +804,7 @@ function renderCharts() {
         data: [
           { name: '早班', value: analytics.value.totalMorningShifts || 0, itemStyle: { color: '#3b82f6' } },
           { name: '晚班', value: analytics.value.totalNightShifts || 0, itemStyle: { color: '#7c3aed' } },
+          { name: '机动班', value: analytics.value.totalFlexShifts || 0, itemStyle: { color: '#0d9488' } },
           { name: '白/中班', value: analytics.value.totalOtherWorkShifts || 0, itemStyle: { color: '#06b6d4' } },
           { name: '休息', value: analytics.value.totalRestShifts || 0, itemStyle: { color: '#22c55e' } },
           { name: '请假/病假', value: analytics.value.totalLeaveSickShifts || 0, itemStyle: { color: '#f59e0b' } }
@@ -709,13 +924,30 @@ thead .st-col { background: #f1f5f9; z-index: 7; }
 
 .sc-MORNING { background: #dbeafe; color: #1d4ed8; }
 .sc-NIGHT { background: #ede9fe; color: #6d28d9; }
+.sc-FLEX { background: #ccfbf1; color: #0f766e; }
 .sc-REST { background: #dcfce7; color: #15803d; }
 .sc-SICK { background: #fef3c7; color: #b45309; }
 .sc-LEAVE { background: #ffedd5; color: #c2410c; }
-.sc-ONBOARD { background: #ccfbf1; color: #0f766e; }
+.sc-ONBOARD { background: #cffafe; color: #0e7490; }
 .sc-RESIGNED { background: #ffe4e6; color: #be123c; }
 .sc-DAY { background: #e0f2fe; color: #0369a1; }
 .sc-EVENING { background: #fae8ff; color: #a21caf; }
+
+.shift-time-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; color: #334155; background: #fff; border: 1px solid #e2e8f0;
+  padding: 2px 7px 2px 3px; border-radius: 6px;
+}
+.qdb-right { display: flex; align-items: center; gap: 8px; }
+.rm-member-btn {
+  margin-left: auto; border: none; background: transparent; color: #94a3b8;
+  cursor: pointer; font-size: 14px; line-height: 1; padding: 0 3px; opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.staff-row:hover .rm-member-btn { opacity: 1; }
+.rm-member-btn:hover { color: #dc2626; }
+.teal-txt { color: #0f766e; font-weight: 600; }
+.qs-time { font-size: 10px; opacity: 0.85; }
 
 .sum-th { min-width: 44px; background: #f8fafc !important; }
 .sum-td { text-align: center; font-variant-numeric: tabular-nums; background: #fafbfd; }

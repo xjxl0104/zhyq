@@ -61,9 +61,27 @@ public class FeeNoticePaymentService {
         return current;
     }
 
+    public static final int STATUS_UNPAID = 0;
+    public static final int STATUS_PAID = 1;
+    public static final int STATUS_PARTIAL = 2;
+
+    public static int resolvePaymentStatus(BigDecimal totalDue, BigDecimal receivedAmount, Integer fallbackStatus) {
+        if (receivedAmount == null) {
+            return fallbackStatus != null ? fallbackStatus : STATUS_UNPAID;
+        }
+        if (receivedAmount.signum() <= 0) {
+            return STATUS_UNPAID;
+        }
+        if (totalDue != null && receivedAmount.subtract(totalDue).abs().compareTo(new BigDecimal("0.01")) >= 0) {
+            return STATUS_PARTIAL;
+        }
+        return STATUS_PAID;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public FeeNotice updateStatus(Long noticeId, Integer status) {
-        if (status == null || (status != 0 && status != 1)) throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        if (status == null || (status != STATUS_UNPAID && status != STATUS_PAID && status != STATUS_PARTIAL))
+            throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         FeeNotice current = lockNotice(noticeId);
         notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
                 .set(FeeNotice::getPaymentStatus, status));
@@ -75,15 +93,35 @@ public class FeeNoticePaymentService {
 
     @Transactional(rollbackFor = Exception.class)
     public FeeNotice updateStatusAndReceived(Long noticeId, Integer status, BigDecimal receivedAmount) {
-        if (status == null || (status != 0 && status != 1)) throw new BizException(400, "缴费状态只能选择未缴或已缴");
+        if (status == null || (status != STATUS_UNPAID && status != STATUS_PAID && status != STATUS_PARTIAL))
+            throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         if (receivedAmount != null && receivedAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
         FeeNotice current = lockNotice(noticeId);
         BigDecimal normalized = receivedAmount == null ? null : receivedAmount.setScale(2, RoundingMode.HALF_UP);
+        int effectiveStatus = resolvePaymentStatus(current.getTotalDue(), normalized, status);
         notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
-                .set(FeeNotice::getPaymentStatus, status)
+                .set(FeeNotice::getPaymentStatus, effectiveStatus)
                 .set(FeeNotice::getReceivedAmount, normalized));
-        current.setPaymentStatus(status);
+        current.setPaymentStatus(effectiveStatus);
         current.setReceivedAmount(normalized);
+        current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
+                .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
+        return current;
+    }
+
+    /** 分笔回执叠加：将本次回执实收累加到已有实收金额，并按应收与实收是否一致自动判定已缴费/部分缴费 */
+    @Transactional(rollbackFor = Exception.class)
+    public FeeNotice addReceivedAmount(Long noticeId, BigDecimal deltaAmount) {
+        if (deltaAmount == null || deltaAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
+        FeeNotice current = lockNotice(noticeId);
+        BigDecimal prev = current.getReceivedAmount() == null ? BigDecimal.ZERO : current.getReceivedAmount();
+        BigDecimal cumulative = prev.add(deltaAmount).setScale(2, RoundingMode.HALF_UP);
+        int effectiveStatus = resolvePaymentStatus(current.getTotalDue(), cumulative, STATUS_PAID);
+        notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
+                .set(FeeNotice::getPaymentStatus, effectiveStatus)
+                .set(FeeNotice::getReceivedAmount, cumulative));
+        current.setPaymentStatus(effectiveStatus);
+        current.setReceivedAmount(cumulative);
         current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
                 .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
         return current;
@@ -173,7 +211,7 @@ public class FeeNoticePaymentService {
         Map<String, List<Long>> sources = new LinkedHashMap<>();
         for (FeeNotice old : oldNotices) {
             String key = FeeNoticeCalculator.noticeKey(old);
-            if (!newKeys.contains(key) && (Integer.valueOf(1).equals(old.getPaymentStatus())
+            if (!newKeys.contains(key) && (hasPaymentRecord(old.getPaymentStatus())
                     || Integer.valueOf(1).equals(old.getInvoiceStatus())
                     || evidenceIds.contains(old.getId())))
                 throw new BizException(409, "租户“" + old.getTenantName() + "”已有缴费/开票记录或附件，本次生成将移除该租户；请恢复该租户，或先核对并处理标记和附件");
@@ -190,9 +228,13 @@ public class FeeNoticePaymentService {
     }
 
     public void assertCanDelete(List<FeeNotice> targets) {
-        if (targets.stream().anyMatch(n -> Integer.valueOf(1).equals(n.getPaymentStatus())
+        if (targets.stream().anyMatch(n -> hasPaymentRecord(n.getPaymentStatus())
                 || Integer.valueOf(1).equals(n.getInvoiceStatus())) || !paymentFiles(targets).isEmpty())
             throw new BizException(409, "通知单已有缴费/开票标记或附件，请先核对，将标记改为未缴/未开票并处理附件后再删除");
+    }
+
+    private static boolean hasPaymentRecord(Integer paymentStatus) {
+        return Integer.valueOf(STATUS_PAID).equals(paymentStatus) || Integer.valueOf(STATUS_PARTIAL).equals(paymentStatus);
     }
 
     private List<SysFile> paymentFiles(List<FeeNotice> noticeList) {

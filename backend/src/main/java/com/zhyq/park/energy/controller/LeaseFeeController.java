@@ -183,7 +183,7 @@ public class LeaseFeeController {
     @PutMapping("/notice/{id}/payment")
     public Result<LeaseFeeNotice> payment(@PathVariable Long id, @RequestBody PaymentRequest req) {
         if (req == null || !(req.paymentStatus() instanceof Integer status)) {
-            throw new BizException(400, "缴费状态只能选择未缴或已缴");
+            throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         }
         if (Boolean.TRUE.equals(req.updateReceivedAmount()) || req.receivedAmount() != null) {
             return Result.ok(payments.updateStatusAndReceived(id, status, req.receivedAmount()));

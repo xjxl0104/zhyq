@@ -108,10 +108,10 @@
         <el-table-column label="应付租金(元)" width="135" align="right">
           <template #default="{ row }">¥{{ money(row.rentDue) }}</template>
         </el-table-column>
-        <el-table-column label="租金缴费" width="85" align="center">
+        <el-table-column label="租金缴费" width="90" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.rentNotice" :type="Number(row.rentNotice.paymentStatus) === 1 ? 'success' : 'info'" size="small">
-              {{ Number(row.rentNotice.paymentStatus) === 1 ? '已缴' : '未缴' }}
+            <el-tag v-if="row.rentNotice" :type="payStatusMeta(row.rentNotice).type" size="small">
+              {{ payStatusMeta(row.rentNotice).shortLabel }}
             </el-tag>
             <span v-else>-</span>
           </template>
@@ -119,10 +119,10 @@
         <el-table-column label="应付物业管理费(元)" width="150" align="right">
           <template #default="{ row }">¥{{ money(row.propertyDue) }}</template>
         </el-table-column>
-        <el-table-column label="物业费缴费" width="90" align="center">
+        <el-table-column label="物业费缴费" width="95" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.propertyNotice" :type="Number(row.propertyNotice.paymentStatus) === 1 ? 'success' : 'info'" size="small">
-              {{ Number(row.propertyNotice.paymentStatus) === 1 ? '已缴' : '未缴' }}
+            <el-tag v-if="row.propertyNotice" :type="payStatusMeta(row.propertyNotice).type" size="small">
+              {{ payStatusMeta(row.propertyNotice).shortLabel }}
             </el-tag>
             <span v-else>-</span>
           </template>
@@ -161,8 +161,8 @@
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="缴费状态" width="84" align="center">
-          <template #default="{ row }"><el-tag :type="Number(row.paymentStatus) === 1 ? 'success' : 'info'" size="small">{{ Number(row.paymentStatus) === 1 ? '已缴费' : '未缴费' }}</el-tag></template>
+        <el-table-column label="缴费状态" width="92" align="center">
+          <template #default="{ row }"><el-tag :type="payStatusMeta(row).type" size="small">{{ payStatusMeta(row).label }}</el-tag></template>
         </el-table-column>
         <el-table-column label="开票状态" width="90" align="center">
           <template #default="{ row }">
@@ -210,8 +210,8 @@
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="缴费状态" width="84" align="center">
-          <template #default="{ row }"><el-tag :type="Number(row.paymentStatus) === 1 ? 'success' : 'info'" size="small">{{ Number(row.paymentStatus) === 1 ? '已缴费' : '未缴费' }}</el-tag></template>
+        <el-table-column label="缴费状态" width="92" align="center">
+          <template #default="{ row }"><el-tag :type="payStatusMeta(row).type" size="small">{{ payStatusMeta(row).label }}</el-tag></template>
         </el-table-column>
         <el-table-column label="开票状态" width="90" align="center">
           <template #default="{ row }">
@@ -742,9 +742,24 @@ async function downloadBatch(list, category) {
 
 const paymentDialog = reactive({ visible: false, notice: null })
 const invoiceDialog = reactive({ visible: false, notice: null })
+function payStatusMeta(row) {
+  if (!row) return { code: 0, label: '未缴费', shortLabel: '未缴', type: 'info' }
+  const rec = row.receivedAmount != null ? Number(row.receivedAmount) : null
+  const due = row.totalDue != null ? Number(row.totalDue) : null
+  if (rec != null && rec > 0 && due != null && Math.abs(rec - due) >= 0.01) {
+    return { code: 2, label: '部分缴费', shortLabel: '部分缴', type: 'warning' }
+  }
+  const st = Number(row.paymentStatus)
+  if (st === 2) return { code: 2, label: '部分缴费', shortLabel: '部分缴', type: 'warning' }
+  if (st === 1) return { code: 1, label: '已缴费', shortLabel: '已缴', type: 'success' }
+  return { code: 0, label: '未缴费', shortLabel: '未缴', type: 'info' }
+}
 function noticeRowClass(row) {
   if (Number(row.invoiceStatus) === 1) return 'notice-invoice-issued'
-  return Number(row.paymentStatus) === 1 ? 'notice-payment-paid' : ''
+  const st = payStatusMeta(row).code
+  if (st === 1) return 'notice-payment-paid'
+  if (st === 2) return 'notice-payment-partial'
+  return ''
 }
 function openPayment(row) { paymentDialog.notice = row; paymentDialog.visible = true }
 function paymentSaved({ id, paymentStatus, receivedAmount }) {
@@ -842,6 +857,7 @@ function noticeSummary({ columns, data }) {
 .muted { color: var(--el-text-color-placeholder); font-size: 12px; }
 .preview-frame { width: 100%; height: 72vh; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; }
 :deep(.notice-payment-paid) td { background: var(--el-color-success-light-9) !important; }
+:deep(.notice-payment-partial) td { background: var(--el-color-warning-light-9) !important; }
 @keyframes rainbow-flow {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }

@@ -3,13 +3,18 @@ package com.zhyq.park.oa.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.oa.entity.OaParkStaff;
+import com.zhyq.park.oa.entity.OaStaffRosterMember;
 import com.zhyq.park.oa.entity.OaStaffShift;
+import com.zhyq.park.oa.entity.OaStaffShiftConfig;
 import com.zhyq.park.oa.mapper.OaParkStaffMapper;
+import com.zhyq.park.oa.mapper.OaStaffRosterMemberMapper;
+import com.zhyq.park.oa.mapper.OaStaffShiftConfigMapper;
 import com.zhyq.park.oa.mapper.OaStaffShiftMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -48,8 +53,209 @@ public class OaStaffRosterService {
 
     private final OaParkStaffMapper staffMapper;
     private final OaStaffShiftMapper shiftMapper;
+    @Autowired(required = false)
+    private OaStaffRosterMemberMapper rosterMemberMapper;
+    @Autowired(required = false)
+    private OaStaffShiftConfigMapper shiftConfigMapper;
 
     public record CopyMonthReq(String targetMonth, Boolean overwrite) {}
+
+    public record AddRosterMemberReq(
+            String month,
+            Long staffId,
+            String name,
+            String position,
+            String phone,
+            String unitName,
+            String department
+    ) {}
+
+    public record RemoveRosterMemberReq(String month, Long staffId, Boolean clearShifts) {}
+
+    public record ResetRosterMembersReq(String month) {}
+
+    // ------------------------------------------------------------------ 班次工作时间配置（早班/晚班/机动班）
+
+    @Transactional
+    public List<OaStaffShiftConfig> listShiftConfigs() {
+        if (shiftConfigMapper == null) {
+            return defaultShiftConfigs();
+        }
+        List<OaStaffShiftConfig> existing = shiftConfigMapper.selectList(
+                new LambdaQueryWrapper<OaStaffShiftConfig>()
+                        .orderByAsc(OaStaffShiftConfig::getSortOrder)
+                        .orderByAsc(OaStaffShiftConfig::getId));
+        if (existing.isEmpty()) {
+            List<OaStaffShiftConfig> defaults = defaultShiftConfigs();
+            for (OaStaffShiftConfig cfg : defaults) {
+                shiftConfigMapper.insert(cfg);
+            }
+            return defaults;
+        }
+        // 确保 MORNING / NIGHT / FLEX 三项核心班次均存在
+        Set<String> codes = new HashSet<>();
+        for (OaStaffShiftConfig c : existing) codes.add(normCode(c.getShiftCode()));
+        boolean added = false;
+        for (OaStaffShiftConfig def : defaultShiftConfigs()) {
+            if (!codes.contains(def.getShiftCode())) {
+                shiftConfigMapper.insert(def);
+                added = true;
+            }
+        }
+        return added
+                ? shiftConfigMapper.selectList(new LambdaQueryWrapper<OaStaffShiftConfig>()
+                        .orderByAsc(OaStaffShiftConfig::getSortOrder)
+                        .orderByAsc(OaStaffShiftConfig::getId))
+                : existing;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public List<OaStaffShiftConfig> saveShiftConfigs(List<OaStaffShiftConfig> reqList) {
+        if (reqList == null || reqList.isEmpty()) {
+            throw new BizException("请提供班次工作时间配置");
+        }
+        if (shiftConfigMapper == null) return reqList;
+        List<OaStaffShiftConfig> current = listShiftConfigs();
+        Map<String, OaStaffShiftConfig> byCode = new HashMap<>();
+        for (OaStaffShiftConfig c : current) {
+            byCode.put(normCode(c.getShiftCode()), c);
+        }
+        int seq = 10;
+        for (OaStaffShiftConfig item : reqList) {
+            if (item == null || !StringUtils.hasText(item.getShiftCode())) continue;
+            String code = normCode(item.getShiftCode());
+            OaStaffShiftConfig target = byCode.get(code);
+            if (target == null) {
+                target = new OaStaffShiftConfig();
+                target.setShiftCode(code);
+            }
+            target.setShiftName(StringUtils.hasText(item.getShiftName()) ? item.getShiftName().trim() : code);
+            target.setShortLabel(StringUtils.hasText(item.getShortLabel()) ? item.getShortLabel().trim() : shortLabelOf(code));
+            target.setStartTime(nvl(item.getStartTime()));
+            target.setEndTime(nvl(item.getEndTime()));
+            target.setSortOrder(item.getSortOrder() != null ? item.getSortOrder() : seq);
+            target.setEnabled(item.getEnabled() != null ? item.getEnabled() : 1);
+            target.setRemark(nvl(item.getRemark()));
+            if (target.getId() == null) {
+                shiftConfigMapper.insert(target);
+            } else {
+                shiftConfigMapper.updateById(target);
+            }
+            seq += 10;
+        }
+        return listShiftConfigs();
+    }
+
+    private List<OaStaffShiftConfig> defaultShiftConfigs() {
+        return List.of(
+                makeDefaultCfg("MORNING", "早班", "早", "07:00", "19:00", 10),
+                makeDefaultCfg("NIGHT", "晚班", "晚", "19:00", "07:00", 20),
+                makeDefaultCfg("FLEX", "机动班", "机", "09:00", "18:00", 30)
+        );
+    }
+
+    private OaStaffShiftConfig makeDefaultCfg(String code, String name, String label, String start, String end, int sort) {
+        OaStaffShiftConfig c = new OaStaffShiftConfig();
+        c.setShiftCode(code);
+        c.setShiftName(name);
+        c.setShortLabel(label);
+        c.setStartTime(start);
+        c.setEndTime(end);
+        c.setSortOrder(sort);
+        c.setEnabled(1);
+        c.setRemark("");
+        return c;
+    }
+
+    // ------------------------------------------------------------------ 按月增减排班人员（下月默认取员工信息表在职人员）
+
+    @Transactional(rollbackFor = Exception.class)
+    public OaParkStaff addRosterMember(AddRosterMemberReq req) {
+        if (req == null) throw new BizException("请求参数不能为空");
+        YearMonth ym = parseYearMonth(req.month());
+        String month = ym.toString();
+
+        OaParkStaff staff;
+        if (req.staffId() != null) {
+            staff = staffMapper.selectById(req.staffId());
+            if (staff == null) throw new BizException("所选员工不存在");
+        } else {
+            if (!StringUtils.hasText(req.name())) {
+                throw new BizException("请选择已有员工或填写新员工姓名");
+            }
+            staff = new OaParkStaff();
+            staff.setName(req.name().trim());
+            staff.setStaffNo("YG" + (System.currentTimeMillis() % 1_000_000));
+            staff.setUnitName(StringUtils.hasText(req.unitName()) ? req.unitName().trim() : "园区运营团队");
+            staff.setPosition(nvl(req.position()));
+            staff.setDepartment(StringUtils.hasText(req.department()) ? req.department().trim() : inferDepartment(req.position()));
+            staff.setPhone(normalizePhone(req.phone()));
+            staff.setEmploymentType("FULL_TIME");
+            staff.setWorkStatus("ON_DUTY");
+            staffMapper.insert(staff);
+        }
+
+        if (rosterMemberMapper != null) {
+            OaStaffRosterMember existing = rosterMemberMapper.selectOne(new LambdaQueryWrapper<OaStaffRosterMember>()
+                    .eq(OaStaffRosterMember::getRosterMonth, month)
+                    .eq(OaStaffRosterMember::getStaffId, staff.getId())
+                    .last("LIMIT 1"));
+            if (existing == null) {
+                OaStaffRosterMember mem = new OaStaffRosterMember();
+                mem.setRosterMonth(month);
+                mem.setStaffId(staff.getId());
+                mem.setMemberMode(OaStaffRosterMember.MODE_INCLUDED);
+                mem.setSortOrder(100);
+                rosterMemberMapper.insert(mem);
+            } else {
+                existing.setMemberMode(OaStaffRosterMember.MODE_INCLUDED);
+                rosterMemberMapper.updateById(existing);
+            }
+        }
+        return staff;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void removeRosterMember(RemoveRosterMemberReq req) {
+        if (req == null || req.staffId() == null) {
+            throw new BizException("请选择要移出本月排班的员工");
+        }
+        YearMonth ym = parseYearMonth(req.month());
+        String month = ym.toString();
+
+        if (rosterMemberMapper != null) {
+            OaStaffRosterMember existing = rosterMemberMapper.selectOne(new LambdaQueryWrapper<OaStaffRosterMember>()
+                    .eq(OaStaffRosterMember::getRosterMonth, month)
+                    .eq(OaStaffRosterMember::getStaffId, req.staffId())
+                    .last("LIMIT 1"));
+            if (existing == null) {
+                OaStaffRosterMember mem = new OaStaffRosterMember();
+                mem.setRosterMonth(month);
+                mem.setStaffId(req.staffId());
+                mem.setMemberMode(OaStaffRosterMember.MODE_EXCLUDED);
+                mem.setSortOrder(100);
+                rosterMemberMapper.insert(mem);
+            } else {
+                existing.setMemberMode(OaStaffRosterMember.MODE_EXCLUDED);
+                rosterMemberMapper.updateById(existing);
+            }
+        }
+        if (Boolean.TRUE.equals(req.clearShifts())) {
+            shiftMapper.delete(new LambdaQueryWrapper<OaStaffShift>()
+                    .eq(OaStaffShift::getStaffId, req.staffId())
+                    .ge(OaStaffShift::getShiftDate, ym.atDay(1))
+                    .le(OaStaffShift::getShiftDate, ym.atEndOfMonth()));
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void resetRosterMembers(String monthStr) {
+        YearMonth ym = parseYearMonth(monthStr);
+        if (rosterMemberMapper != null) {
+            rosterMemberMapper.delete(new LambdaQueryWrapper<OaStaffRosterMember>()
+                    .eq(OaStaffRosterMember::getRosterMonth, ym.toString()));
+        }
+    }
 
     // ------------------------------------------------------------------ 月度排班与可视化分析
 
@@ -82,7 +288,24 @@ public class OaStaffRosterService {
             if (s.getStaffId() != null) scheduledIdsInMonth.add(s.getStaffId());
         }
 
-        // 查询员工（在职员工 + 当月有排班记录的历史员工）
+        // 读取当月排班人员增减记录（未调整的月份如下个月默认取员工信息表在职人员）
+        Set<Long> includedInMonth = new HashSet<>();
+        Set<Long> excludedInMonth = new HashSet<>();
+        if (rosterMemberMapper != null) {
+            List<OaStaffRosterMember> mems = rosterMemberMapper.selectList(
+                    new LambdaQueryWrapper<OaStaffRosterMember>()
+                            .eq(OaStaffRosterMember::getRosterMonth, ym.toString()));
+            for (OaStaffRosterMember m : mems) {
+                if (m.getStaffId() == null) continue;
+                if (OaStaffRosterMember.MODE_EXCLUDED.equalsIgnoreCase(m.getMemberMode())) {
+                    excludedInMonth.add(m.getStaffId());
+                } else {
+                    includedInMonth.add(m.getStaffId());
+                }
+            }
+        }
+
+        // 查询员工（默认 = 员工信息表在职员工 + 当月有排班/手动加入员工 - 当月移出员工）
         LambdaQueryWrapper<OaParkStaff> sq = new LambdaQueryWrapper<OaParkStaff>()
                 .eq(StringUtils.hasText(unitName), OaParkStaff::getUnitName, nvl(unitName))
                 .eq(StringUtils.hasText(position), OaParkStaff::getPosition, nvl(position))
@@ -96,8 +319,13 @@ public class OaStaffRosterService {
                     .or().like(OaParkStaff::getStaffNo, kw));
         }
         List<OaParkStaff> staffList = staffMapper.selectList(sq).stream()
-                .filter(s -> !"RESIGNED".equalsIgnoreCase(s.getWorkStatus()) || scheduledIdsInMonth.contains(s.getId()))
+                .filter(s -> !excludedInMonth.contains(s.getId()))
+                .filter(s -> !"RESIGNED".equalsIgnoreCase(s.getWorkStatus())
+                        || scheduledIdsInMonth.contains(s.getId())
+                        || includedInMonth.contains(s.getId()))
                 .toList();
+
+        List<OaStaffShiftConfig> shiftConfigs = listShiftConfigs();
 
         Set<Long> staffIdSet = new HashSet<>();
         for (OaParkStaff st : staffList) staffIdSet.add(st.getId());
@@ -116,6 +344,7 @@ public class OaStaffRosterService {
         List<Map<String, Object>> days = new ArrayList<>();
         int[] dayMorning = new int[daysInMonth + 1];
         int[] dayNight = new int[daysInMonth + 1];
+        int[] dayFlex = new int[daysInMonth + 1];
         int[] dayOtherWork = new int[daysInMonth + 1];
         int[] dayRest = new int[daysInMonth + 1];
         int[] dayLeave = new int[daysInMonth + 1];
@@ -126,6 +355,7 @@ public class OaStaffRosterService {
             switch (code) {
                 case "MORNING" -> dayMorning[d]++;
                 case "NIGHT" -> dayNight[d]++;
+                case "FLEX" -> dayFlex[d]++;
                 case "DAY", "EVENING" -> dayOtherWork[d]++;
                 case "REST" -> dayRest[d]++;
                 case "SICK", "LEAVE" -> dayLeave[d]++;
@@ -145,8 +375,9 @@ public class OaStaffRosterService {
             dm.put("isToday", date.equals(today));
             dm.put("morningCount", dayMorning[d]);
             dm.put("nightCount", dayNight[d]);
+            dm.put("flexCount", dayFlex[d]);
             dm.put("otherWorkCount", dayOtherWork[d]);
-            dm.put("workCount", dayMorning[d] + dayNight[d] + dayOtherWork[d]);
+            dm.put("workCount", dayMorning[d] + dayNight[d] + dayFlex[d] + dayOtherWork[d]);
             dm.put("restCount", dayRest[d]);
             dm.put("leaveCount", dayLeave[d]);
             days.add(dm);
@@ -154,16 +385,16 @@ public class OaStaffRosterService {
 
         // 每人月度统计 + 岗位汇总 + 预警
         List<Map<String, Object>> staffRows = new ArrayList<>();
-        Map<String, int[]> posAgg = new LinkedHashMap<>(); // [staffCount, morning, night, otherWork, rest, leave]
+        Map<String, int[]> posAgg = new LinkedHashMap<>(); // [staffCount, morning, night, flex, otherWork, rest, leave]
         List<Map<String, Object>> alerts = new ArrayList<>();
 
-        int totalMorning = 0, totalNight = 0, totalOtherWork = 0, totalRest = 0, totalLeaveSick = 0;
+        int totalMorning = 0, totalNight = 0, totalFlex = 0, totalOtherWork = 0, totalRest = 0, totalLeaveSick = 0;
         int scheduledStaffCount = 0;
         int globalMaxConsecutive = 0;
 
         for (OaParkStaff st : staffList) {
             Map<Integer, OaStaffShift> smap = shiftByStaffDay.getOrDefault(st.getId(), Map.of());
-            int mCnt = 0, nCnt = 0, oCnt = 0, rCnt = 0, sCnt = 0, lCnt = 0, inCnt = 0, outCnt = 0;
+            int mCnt = 0, nCnt = 0, fCnt = 0, oCnt = 0, rCnt = 0, sCnt = 0, lCnt = 0, inCnt = 0, outCnt = 0;
             int curStreak = 0, maxStreak = 0;
 
             Map<String, Object> dayCells = new LinkedHashMap<>();
@@ -189,6 +420,7 @@ public class OaStaffRosterService {
                 switch (code) {
                     case "MORNING" -> { mCnt++; isWork = true; }
                     case "NIGHT" -> { nCnt++; isWork = true; }
+                    case "FLEX" -> { fCnt++; isWork = true; }
                     case "DAY", "EVENING" -> { oCnt++; isWork = true; }
                     case "REST" -> rCnt++;
                     case "SICK" -> sCnt++;
@@ -205,10 +437,11 @@ public class OaStaffRosterService {
                 }
             }
 
-            int workDays = mCnt + nCnt + oCnt;
+            int workDays = mCnt + nCnt + fCnt + oCnt;
             if (!smap.isEmpty()) scheduledStaffCount++;
             totalMorning += mCnt;
             totalNight += nCnt;
+            totalFlex += fCnt;
             totalOtherWork += oCnt;
             totalRest += rCnt;
             totalLeaveSick += (sCnt + lCnt);
@@ -217,13 +450,14 @@ public class OaStaffRosterService {
             double nightRatio = workDays == 0 ? 0.0 : Math.round(nCnt * 1000.0 / workDays) / 10.0;
 
             String posKey = StringUtils.hasText(st.getPosition()) ? st.getPosition().trim() : "未设岗位";
-            int[] pa = posAgg.computeIfAbsent(posKey, k -> new int[6]);
+            int[] pa = posAgg.computeIfAbsent(posKey, k -> new int[7]);
             pa[0]++;
             pa[1] += mCnt;
             pa[2] += nCnt;
-            pa[3] += oCnt;
-            pa[4] += rCnt;
-            pa[5] += (sCnt + lCnt);
+            pa[3] += fCnt;
+            pa[4] += oCnt;
+            pa[5] += rCnt;
+            pa[6] += (sCnt + lCnt);
 
             if (maxStreak >= 10) {
                 alerts.add(Map.of(
@@ -257,6 +491,7 @@ public class OaStaffRosterService {
             sr.put("workStatus", nvl(st.getWorkStatus()));
             sr.put("morningDays", mCnt);
             sr.put("nightDays", nCnt);
+            sr.put("flexDays", fCnt);
             sr.put("otherWorkDays", oCnt);
             sr.put("workDays", workDays);
             sr.put("restDays", rCnt);
@@ -279,14 +514,15 @@ public class OaStaffRosterService {
             pm.put("staffCount", v[0]);
             pm.put("morningDays", v[1]);
             pm.put("nightDays", v[2]);
-            pm.put("otherWorkDays", v[3]);
-            pm.put("workDays", v[1] + v[2] + v[3]);
-            pm.put("restDays", v[4]);
-            pm.put("leaveDays", v[5]);
+            pm.put("flexDays", v[3]);
+            pm.put("otherWorkDays", v[4]);
+            pm.put("workDays", v[1] + v[2] + v[3] + v[4]);
+            pm.put("restDays", v[5]);
+            pm.put("leaveDays", v[6]);
             positionBreakdown.add(pm);
         }
 
-        int totalWork = totalMorning + totalNight + totalOtherWork;
+        int totalWork = totalMorning + totalNight + totalFlex + totalOtherWork;
         double avgWorkDays = scheduledStaffCount == 0 ? 0.0 : Math.round(totalWork * 10.0 / scheduledStaffCount) / 10.0;
         double avgRestDays = scheduledStaffCount == 0 ? 0.0 : Math.round(totalRest * 10.0 / scheduledStaffCount) / 10.0;
 
@@ -294,7 +530,7 @@ public class OaStaffRosterService {
         if (totalNight > 0) {
             List<String> zeroNightDays = new ArrayList<>();
             for (int d = 1; d <= daysInMonth; d++) {
-                if ((dayMorning[d] + dayNight[d] + dayOtherWork[d]) > 0 && dayNight[d] == 0) {
+                if ((dayMorning[d] + dayNight[d] + dayFlex[d] + dayOtherWork[d]) > 0 && dayNight[d] == 0) {
                     zeroNightDays.add(d + "日");
                 }
             }
@@ -313,6 +549,7 @@ public class OaStaffRosterService {
         analytics.put("totalWorkShifts", totalWork);
         analytics.put("totalMorningShifts", totalMorning);
         analytics.put("totalNightShifts", totalNight);
+        analytics.put("totalFlexShifts", totalFlex);
         analytics.put("totalOtherWorkShifts", totalOtherWork);
         analytics.put("totalRestShifts", totalRest);
         analytics.put("totalLeaveSickShifts", totalLeaveSick);
@@ -328,6 +565,8 @@ public class OaStaffRosterService {
         resp.put("monthValue", ym.getMonthValue());
         resp.put("daysInMonth", daysInMonth);
         resp.put("availableMonths", new ArrayList<>(availableMonths));
+        resp.put("shiftConfigs", shiftConfigs);
+        resp.put("hasCustomMembers", !includedInMonth.isEmpty() || !excludedInMonth.isEmpty());
         resp.put("days", days);
         resp.put("rows", staffRows);
         resp.put("analytics", analytics);
@@ -531,7 +770,7 @@ public class OaStaffRosterService {
             CellStyle restStyle = borderedStyle(wb, IndexedColors.LIGHT_GREEN.getIndex(), false);
             CellStyle leaveStyle = borderedStyle(wb, IndexedColors.LIGHT_YELLOW.getIndex(), false);
 
-            int totalCols = 4 + daysInMonth + 5; // 编号 姓名 岗位 联系方式 + days + 早班 晚班 休 假/病 出勤
+            int totalCols = 4 + daysInMonth + 6; // 编号 姓名 岗位 联系方式 + days + 早班 晚班 机动 休 假/病 出勤
 
             // Row 0: Title
             Row r0 = sheet.createRow(0);
@@ -554,7 +793,7 @@ public class OaStaffRosterService {
                 c.setCellValue(d);
                 c.setCellStyle(headStyle);
             }
-            String[] rightHdr = {"早班", "晚班", "休", "假/病", "出勤合计"};
+            String[] rightHdr = {"早班", "晚班", "机动", "休", "假/病", "出勤合计"};
             for (int i = 0; i < rightHdr.length; i++) {
                 Cell c = r1.createCell(4 + daysInMonth + i);
                 c.setCellValue(rightHdr[i]);
@@ -598,7 +837,7 @@ public class OaStaffRosterService {
                         c.setCellValue(sym);
                         c.setCellStyle("休".equals(sym) ? restStyle : ("早".equals(sym) ? morningStyle : nightStyle));
                     }
-                    for (int i = 0; i < 5; i++) {
+                    for (int i = 0; i < 6; i++) {
                         r.createCell(4 + daysInMonth + i).setCellStyle(bodyStyle);
                     }
                 }
@@ -634,11 +873,12 @@ public class OaStaffRosterService {
                     int base = 4 + daysInMonth;
                     setIntCell(r, base, ((Number) sr.getOrDefault("morningDays", 0)).intValue(), bodyStyle);
                     setIntCell(r, base + 1, ((Number) sr.getOrDefault("nightDays", 0)).intValue(), bodyStyle);
-                    setIntCell(r, base + 2, ((Number) sr.getOrDefault("restDays", 0)).intValue(), bodyStyle);
+                    setIntCell(r, base + 2, ((Number) sr.getOrDefault("flexDays", 0)).intValue(), bodyStyle);
+                    setIntCell(r, base + 3, ((Number) sr.getOrDefault("restDays", 0)).intValue(), bodyStyle);
                     int leaveSick = ((Number) sr.getOrDefault("sickDays", 0)).intValue()
                             + ((Number) sr.getOrDefault("leaveDays", 0)).intValue();
-                    setIntCell(r, base + 3, leaveSick, bodyStyle);
-                    setIntCell(r, base + 4, ((Number) sr.getOrDefault("workDays", 0)).intValue(), headStyle);
+                    setIntCell(r, base + 4, leaveSick, bodyStyle);
+                    setIntCell(r, base + 5, ((Number) sr.getOrDefault("workDays", 0)).intValue(), headStyle);
                 }
 
                 // 底部统计行
@@ -661,7 +901,7 @@ public class OaStaffRosterService {
             sheet.setColumnWidth(2, 11 * 256);
             sheet.setColumnWidth(3, 14 * 256);
             for (int d = 1; d <= daysInMonth; d++) sheet.setColumnWidth(3 + d, 4 * 256 + 128);
-            for (int i = 0; i < 5; i++) sheet.setColumnWidth(4 + daysInMonth + i, 8 * 256);
+            for (int i = 0; i < 6; i++) sheet.setColumnWidth(4 + daysInMonth + i, 8 * 256);
 
             wb.write(out);
             return out.toByteArray();
@@ -702,10 +942,17 @@ public class OaStaffRosterService {
 
     private void upsertShift(Long staffId, LocalDate shiftDate, String code, String remark) {
         String norm = normCode(code);
+        OaStaffShiftConfig custom = shiftConfigMapper == null ? null : shiftConfigMapper.selectOne(
+                new LambdaQueryWrapper<OaStaffShiftConfig>()
+                        .eq(OaStaffShiftConfig::getShiftCode, norm)
+                        .last("LIMIT 1"));
         OaStaffService.ShiftPreset preset = OaStaffService.SHIFT_PRESETS.get(norm);
-        String name = preset != null ? preset.name() : norm;
-        String start = preset != null ? preset.startTime() : "";
-        String end = preset != null ? preset.endTime() : "";
+        String name = (custom != null && StringUtils.hasText(custom.getShiftName())) ? custom.getShiftName().trim()
+                : (preset != null ? preset.name() : norm);
+        String start = (custom != null && StringUtils.hasText(custom.getStartTime())) ? custom.getStartTime().trim()
+                : (preset != null ? preset.startTime() : "");
+        String end = (custom != null && StringUtils.hasText(custom.getEndTime())) ? custom.getEndTime().trim()
+                : (preset != null ? preset.endTime() : "");
 
         OaStaffShift existed = shiftMapper.selectOne(new LambdaQueryWrapper<OaStaffShift>()
                 .eq(OaStaffShift::getStaffId, staffId)
@@ -774,6 +1021,7 @@ public class OaStaffRosterService {
         String s = raw.trim().toUpperCase(Locale.ROOT);
         if (s.equals("早") || s.equals("早班") || s.equals("MORNING") || s.equals("A")) return "MORNING";
         if (s.equals("晚") || s.equals("晚班") || s.equals("夜") || s.equals("夜班") || s.equals("NIGHT") || s.equals("N")) return "NIGHT";
+        if (s.equals("机") || s.equals("机动") || s.equals("机动班") || s.equals("FLEX")) return "FLEX";
         if (s.equals("白") || s.equals("白班") || s.equals("常白") || s.equals("DAY")) return "DAY";
         if (s.equals("中") || s.equals("中班") || s.equals("EVENING")) return "EVENING";
         if (s.equals("休") || s.equals("休息") || s.equals("公休") || s.equals("轮休") || s.equals("REST")) return "REST";
@@ -788,6 +1036,7 @@ public class OaStaffRosterService {
         return switch (normCode(code)) {
             case "MORNING" -> "早";
             case "NIGHT" -> "晚";
+            case "FLEX" -> "机";
             case "DAY" -> "白";
             case "EVENING" -> "中";
             case "REST" -> "休";

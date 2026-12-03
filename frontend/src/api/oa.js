@@ -123,6 +123,11 @@ export const parkStaffApi = {
   batchShifts: (data) => request.post('/oa/staff/roster/batch', data),
   copyPrevWeek: (data) => request.post('/oa/staff/roster/copy-prev-week', data || {}),
   copyPrevMonth: (data) => request.post('/oa/staff/roster/copy-prev-month', data || {}),
+  shiftConfigs: () => request.get('/oa/staff/roster/shift-configs'),
+  saveShiftConfigs: (data) => request.put('/oa/staff/roster/shift-configs', data),
+  addRosterMember: (data) => request.post('/oa/staff/roster/members/add', data),
+  removeRosterMember: (data) => request.post('/oa/staff/roster/members/remove', data),
+  resetRosterMembers: (data) => request.post('/oa/staff/roster/members/reset', data),
   // 绩效管理
   perfTemplates: () => request.get('/oa/staff/performance/templates'),
   savePerfTemplate: (data) => request.post('/oa/staff/performance/templates', data),

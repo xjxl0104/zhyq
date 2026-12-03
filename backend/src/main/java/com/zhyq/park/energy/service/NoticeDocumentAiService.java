@@ -282,23 +282,45 @@ public class NoticeDocumentAiService {
             saved = MODE_LEASE.equals(normMode)
                     ? leaseFeePayments.upload(file, noticeId, stdName, false)
                     : feeNoticePayments.upload(file, noticeId, stdName, false);
+            BigDecimal cumulative = rec;
+            Integer newStatus = FeeNoticePaymentService.STATUS_PAID;
             if (MODE_LEASE.equals(normMode)) {
-                if (rec != null) leaseFeePayments.updateStatusAndReceived(noticeId, 1, rec);
-                else leaseFeePayments.updateStatus(noticeId, 1);
+                if (rec != null) {
+                    LeaseFeeNotice upd = leaseFeePayments.addReceivedAmount(noticeId, rec);
+                    if (upd != null) {
+                        cumulative = upd.getReceivedAmount();
+                        newStatus = upd.getPaymentStatus();
+                    }
+                } else {
+                    LeaseFeeNotice upd = leaseFeePayments.updateStatus(noticeId, FeeNoticePaymentService.STATUS_PAID);
+                    if (upd != null) newStatus = upd.getPaymentStatus();
+                }
             } else {
-                if (rec != null) feeNoticePayments.updateStatusAndReceived(noticeId, 1, rec);
-                else feeNoticePayments.updateStatus(noticeId, 1);
+                if (rec != null) {
+                    FeeNotice upd = feeNoticePayments.addReceivedAmount(noticeId, rec);
+                    if (upd != null) {
+                        cumulative = upd.getReceivedAmount();
+                        newStatus = upd.getPaymentStatus();
+                    }
+                } else {
+                    FeeNotice upd = feeNoticePayments.updateStatus(noticeId, FeeNoticePaymentService.STATUS_PAID);
+                    if (upd != null) newStatus = upd.getPaymentStatus();
+                }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount, rec != null ? rec : fallbackAmount);
+                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount, cumulative != null ? cumulative : fallbackAmount);
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
+            String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
+            String amtText = rec != null
+                    ? (cumulative != null && cumulative.compareTo(rec) > 0
+                        ? "，本次实收 ¥" + rec + "（累计实收 ¥" + cumulative + "），缴费状态已更新为「" + statusLabel + "」"
+                        : "，记录实收 ¥" + rec + "，缴费状态已更新为「" + statusLabel + "」")
+                    : "，缴费状态已更新为「" + statusLabel + "」";
             return new VerifyResult(
                     "MANUAL_BOUND", stdName, DOC_RECEIPT,
                     noticeId, noticeNo, tenantName, category,
                     saved != null ? saved.getId() : null,
-                    (rec != null
-                            ? "已人工核对并手动绑定回执（已自动命名），记录实收 ¥" + rec + "，缴费状态已更新为「已缴费」"
-                            : "已人工核对并手动绑定回执（已自动命名），缴费状态已更新为「已缴费」") + dtSuffix,
+                    "已人工核对并手动绑定回执（已自动命名）" + amtText + dtSuffix,
                     null, List.of()
             );
         } else {
@@ -615,21 +637,35 @@ public class NoticeDocumentAiService {
                     ? leaseFeePayments.upload(file, hit.id(), stdName, false)
                     : feeNoticePayments.upload(file, hit.id(), stdName, false);
             String unitName = "";
+            BigDecimal cumulative = recAmt;
+            Integer newStatus = FeeNoticePaymentService.STATUS_PAID;
             if (MODE_LEASE.equals(mode)) {
-                LeaseFeeNotice updated = leaseFeePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
-                if (updated != null && updated.getUnitName() != null) unitName = updated.getUnitName();
+                LeaseFeeNotice updated = leaseFeePayments.addReceivedAmount(hit.id(), recAmt);
+                if (updated != null) {
+                    if (updated.getUnitName() != null) unitName = updated.getUnitName();
+                    if (updated.getReceivedAmount() != null) cumulative = updated.getReceivedAmount();
+                    if (updated.getPaymentStatus() != null) newStatus = updated.getPaymentStatus();
+                }
             } else {
-                FeeNotice updated = feeNoticePayments.updateStatusAndReceived(hit.id(), 1, recAmt);
-                if (updated != null && updated.getUnitName() != null) unitName = updated.getUnitName();
+                FeeNotice updated = feeNoticePayments.addReceivedAmount(hit.id(), recAmt);
+                if (updated != null) {
+                    if (updated.getUnitName() != null) unitName = updated.getUnitName();
+                    if (updated.getReceivedAmount() != null) cumulative = updated.getReceivedAmount();
+                    if (updated.getPaymentStatus() != null) newStatus = updated.getPaymentStatus();
+                }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), recAmt);
+                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), cumulative);
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
+            String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
+            String amtDetail = (cumulative != null && recAmt != null && cumulative.compareTo(recAmt) > 0)
+                    ? "、本次实收 ¥" + recAmt + "（累计实收 ¥" + cumulative + "）"
+                    : "、记录实收 ¥" + recAmt;
             return new VerifyResult(
                     "AUTO_APPROVED", stdName, DOC_RECEIPT,
                     hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
                     saved != null ? saved.getId() : null,
-                    "AI 核对全部一致，已自动上传回执（" + stdName + "）、记录实收 ¥" + recAmt + " 并标记为「已缴费」" + dtSuffix,
+                    "AI 核对全部一致，已自动上传回执（" + stdName + "）" + amtDetail + " 并标记为「" + statusLabel + "」" + dtSuffix,
                     ex, evaluateReceipt(hit, ex)
             );
         }
@@ -718,10 +754,20 @@ public class NoticeDocumentAiService {
         String actualAccDisplay = formatActualAccount(ex.payeeAccount());
         checks.add(new CheckItem("接收单位账号", accOk, expAccStr, actualAccDisplay));
 
-        boolean amtOk = ex.amount() != null && c.totalDue() != null
+        BigDecimal remainingDue = (c.totalDue() != null && c.receivedAmount() != null && c.receivedAmount().signum() > 0)
+                ? scale2(c.totalDue().subtract(c.receivedAmount()))
+                : null;
+        boolean matchesFull = ex.amount() != null && c.totalDue() != null
                 && scale2(ex.amount()).compareTo(scale2(c.totalDue())) == 0;
+        boolean matchesRemaining = ex.amount() != null && remainingDue != null && remainingDue.signum() > 0
+                && scale2(ex.amount()).compareTo(remainingDue) == 0;
+        boolean amtOk = matchesFull || matchesRemaining;
+        String expAmtText = c.totalDue() == null ? "-"
+                : (remainingDue != null && remainingDue.signum() > 0
+                    ? "¥" + scale2(c.totalDue()) + "（剩余待付 ¥" + remainingDue + "）"
+                    : "¥" + scale2(c.totalDue()));
         checks.add(new CheckItem("支付金额", amtOk,
-                c.totalDue() == null ? "-" : "¥" + scale2(c.totalDue()),
+                expAmtText,
                 ex.amount() == null ? "(未识别)" : "¥" + scale2(ex.amount())));
         return checks;
     }

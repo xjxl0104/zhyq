@@ -6,6 +6,9 @@
       <el-descriptions-item label="通知单">{{ notice?.noticeNo || '-' }}</el-descriptions-item>
       <el-descriptions-item label="租户/公司">{{ notice?.tenantName || '-' }}</el-descriptions-item>
       <el-descriptions-item label="厂房/单元">{{ notice?.unitName || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="本期应收合计">
+        <strong>¥{{ notice?.totalDue != null ? Number(notice.totalDue).toFixed(2) : '-' }}</strong>
+      </el-descriptions-item>
     </el-descriptions>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="payment-error" />
     <div v-loading="loading" class="payment-files">
@@ -33,21 +36,52 @@
       <el-form-item label="缴费状态">
         <el-radio-group v-model="paymentStatus" :disabled="saving || loading || loadFailed">
           <el-radio :value="0">未缴费</el-radio>
+          <el-radio :value="2">部分缴费</el-radio>
           <el-radio :value="1">已缴费</el-radio>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="实收金额">
-        <el-input-number
-          v-model="receivedAmount"
-          :min="0"
-          :precision="2"
-          :controls="false"
-          placeholder="AI 识别回执后自动写入，也可手动填写"
-          :disabled="saving || loading || loadFailed"
-          style="width: 240px"
-          @change="receivedDirty = true"
-        />
-        <span class="payment-tip" style="margin-left: 8px">元（后续上传发票将同步核对与实收一致）</span>
+        <div class="received-row">
+          <el-input-number
+            v-model="receivedAmount"
+            :min="0"
+            :precision="2"
+            :controls="false"
+            placeholder="多笔回执金额将自动叠加，也可手动填写"
+            :disabled="saving || loading || loadFailed"
+            style="width: 195px"
+            @change="onReceivedChange"
+          />
+          <span class="payment-tip">元</span>
+          <el-button
+            v-if="parsedReceiptSum > 0"
+            size="small"
+            type="primary"
+            plain
+            :disabled="saving || loading || loadFailed"
+            @click="applyParsedSum"
+          >按回执合计 ¥{{ parsedReceiptSum.toFixed(2) }}</el-button>
+        </div>
+        <div class="add-split-row">
+          <el-input-number
+            v-model="splitDelta"
+            :min="0"
+            :precision="2"
+            :controls="false"
+            size="small"
+            placeholder="输入本次分笔金额"
+            :disabled="saving || loading || loadFailed"
+            style="width: 150px"
+          />
+          <el-button
+            size="small"
+            type="success"
+            plain
+            :disabled="saving || loading || loadFailed || !(Number(splitDelta) > 0)"
+            @click="addSplitAmount"
+          >+ 叠加一笔实收</el-button>
+          <span class="payment-tip">应付与实收不一致时将自动标记「部分缴费」</span>
+        </div>
       </el-form-item>
     </el-form>
     <p class="payment-tip">此处记录缴费资料、实收金额和状态；已付金额、前期欠费及本期应收合计保持原账单金额。</p>
@@ -72,6 +106,7 @@ const emit = defineEmits(['update:modelValue', 'saved'])
 const files = ref([])
 const paymentStatus = ref(0)
 const receivedAmount = ref(null)
+const splitDelta = ref(null)
 const receivedDirty = ref(false)
 const previewState = reactive({ visible: false, file: null })
 const loading = ref(false)
@@ -85,11 +120,59 @@ const BIZ_TYPE = 'fee_notice_payment'
 let generation = 0
 const active = (value) => value === generation && props.modelValue
 
+function parseReceiptAmountFromName(name) {
+  if (!name) return null
+  const m = String(name).match(/回执[_\-\s]*(\d+(?:\.\d{1,2})?)/)
+  if (!m) return null
+  const val = Number(m[1])
+  return Number.isFinite(val) && val > 0 ? val : null
+}
+
+const parsedReceiptSum = computed(() => {
+  const nums = (files.value || []).map((f) => parseReceiptAmountFromName(f?.originalName)).filter((n) => n != null)
+  if (nums.length < 2) return 0
+  return Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100
+})
+
+function resolveStatusByAmount(val, fallback) {
+  if (val == null || val === '') return fallback
+  const n = Number(val)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  const due = props.notice?.totalDue != null ? Number(props.notice.totalDue) : null
+  if (due != null && Math.abs(n - due) >= 0.01) return 2
+  return 1
+}
+
+function onReceivedChange() {
+  receivedDirty.value = true
+  paymentStatus.value = resolveStatusByAmount(receivedAmount.value, paymentStatus.value)
+}
+
+function addSplitAmount() {
+  const delta = Number(splitDelta.value)
+  if (!Number.isFinite(delta) || delta <= 0) return
+  const base = Number(receivedAmount.value || 0)
+  receivedAmount.value = Math.round((base + delta) * 100) / 100
+  splitDelta.value = null
+  onReceivedChange()
+}
+
+function applyParsedSum() {
+  if (!(parsedReceiptSum.value > 0)) return
+  receivedAmount.value = parsedReceiptSum.value
+  onReceivedChange()
+}
+
 watch(() => [props.modelValue, props.notice?.id], () => {
   generation++
   files.value = []
-  paymentStatus.value = Number(props.notice?.paymentStatus) === 1 ? 1 : 0
+  const rawSt = Number(props.notice?.paymentStatus)
+  const initSt = rawSt === 1 ? 1 : (rawSt === 2 ? 2 : 0)
   receivedAmount.value = props.notice?.receivedAmount != null ? Number(props.notice.receivedAmount) : null
+  paymentStatus.value = receivedAmount.value != null
+    ? resolveStatusByAmount(receivedAmount.value, initSt)
+    : initSt
+  splitDelta.value = null
   receivedDirty.value = false
   error.value = ''
   loading.value = loadFailed.value = saving.value = false
@@ -193,7 +276,8 @@ async function save() {
       : { paymentStatus: paymentStatus.value }
     const saved = await feePeriodApi.updateNoticePayment(id, payload)
     if (!active(current)) return
-    const savedEvent = { id, paymentStatus: Number(saved.paymentStatus) === 1 ? 1 : 0 }
+    const rawSavedSt = Number(saved.paymentStatus)
+    const savedEvent = { id, paymentStatus: rawSavedSt === 1 ? 1 : (rawSavedSt === 2 ? 2 : 0) }
     if (receivedDirty.value || saved.receivedAmount !== undefined) {
       savedEvent.receivedAmount = saved.receivedAmount ?? (receivedDirty.value ? receivedAmount.value : undefined)
     }
@@ -229,4 +313,6 @@ function fileSize(bytes) {
 .file-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .file-size { white-space: nowrap; font-size: 12px; color: var(--el-text-color-secondary); }
 .payment-state { margin-top: 20px; }
+.received-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.add-split-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 </style>

@@ -69,9 +69,20 @@ class FeeNoticePaymentServiceTest {
         assertThat(update.getValue().getSqlSet()).startsWith("payment_status=").doesNotContain("paid_amount", "total_due", "bill_id");
         verify(notices, never()).updateById(any(FeeNotice.class));
         assertThat(service.updateStatus(11L, 0).getPaymentStatus()).isZero();
+        assertThat(service.updateStatus(11L, 2).getPaymentStatus()).isEqualTo(2);
     }
 
-    @ParameterizedTest @NullSource @ValueSource(ints = {-1, 2, 99})
+    @Test void addReceivedAmountAccumulatesSplitReceiptsAndResolvesPartialVsPaid() {
+        FeeNotice first = service.addReceivedAmount(11L, new BigDecimal("30.00"));
+        assertThat(first.getReceivedAmount()).isEqualByComparingTo("30.00");
+        assertThat(first.getPaymentStatus()).isEqualTo(FeeNoticePaymentService.STATUS_PARTIAL);
+
+        FeeNotice second = service.addReceivedAmount(11L, new BigDecimal("40.00"));
+        assertThat(second.getReceivedAmount()).isEqualByComparingTo("70.00");
+        assertThat(second.getPaymentStatus()).isEqualTo(FeeNoticePaymentService.STATUS_PAID);
+    }
+
+    @ParameterizedTest @NullSource @ValueSource(ints = {-1, 3, 99})
     void invalidStatusDoesNotReadOrWriteAnyNotice(Integer status) {
         assertThatThrownBy(() -> service.updateStatus(11L, status)).isInstanceOfSatisfying(BizException.class,
                 e -> assertThat(e.getCode()).isEqualTo(400));

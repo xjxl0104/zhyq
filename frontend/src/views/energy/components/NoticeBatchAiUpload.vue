@@ -143,8 +143,8 @@
             :min="0"
             :precision="2"
             :controls="false"
-            placeholder="实收金额(元)"
-            style="width: 130px"
+            placeholder="本次实收(自动叠加)"
+            style="width: 148px"
           />
           <el-button
             size="small"
@@ -153,7 +153,7 @@
             :loading="r._binding"
             @click="bindManually(r)"
           >
-            {{ r.docType === 'RECEIPT' ? '手动绑定并标记已缴费' : '手动绑定并标记已开票' }}
+            {{ r.docType === 'RECEIPT' ? '手动绑定并叠加实收' : '手动绑定并标记已开票' }}
           </el-button>
         </div>
       </div>
@@ -199,7 +199,10 @@ function onNoticeSelected(row, noticeId) {
   if (row.docType !== 'RECEIPT' || row._receivedAmount != null) return
   const target = (props.notices || []).find((n) => String(n.id) === String(noticeId))
   if (target && target.totalDue != null) {
-    row._receivedAmount = Number(target.totalDue)
+    const due = Number(target.totalDue)
+    const rec = target.receivedAmount != null ? Number(target.receivedAmount) : 0
+    const rem = Math.round((due - rec) * 100) / 100
+    row._receivedAmount = rec > 0 && rem > 0 ? rem : due
   }
 }
 

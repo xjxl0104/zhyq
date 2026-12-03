@@ -85,5 +85,8 @@ class OaStaffRosterServiceTest {
         assertTrue(insertedShifts.stream().anyMatch(s -> "LEAVE".equals(s.getShiftCode())));
         assertTrue(insertedShifts.stream().anyMatch(s -> "ONBOARD".equals(s.getShiftCode())));
         assertTrue(insertedShifts.stream().anyMatch(s -> "RESIGNED".equals(s.getShiftCode())));
+        assertEquals("FLEX", OaStaffRosterService.parseShiftSymbol("机"));
+        assertEquals("FLEX", OaStaffRosterService.parseShiftSymbol("机动班"));
+        assertEquals("机", OaStaffRosterService.shortLabelOf("FLEX"));
     }
 }
