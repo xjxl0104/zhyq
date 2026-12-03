@@ -26,7 +26,7 @@
 
     <!-- 简明提示 -->
     <div class="rp-tip">
-      <span>支持按单选、多选或一键全选巡检班次生成{{ moduleTitle }}报告，同一天可按不同班次/时段生成多份独立编号报告并随时预览或打印归档。</span>
+      <span>支持按单选、多选或一键全选巡检班次生成{{ moduleTitle }}报告，采用高清大图排版直接输出为 PNG 图片格式，支持在线查看或一键下载图片转发归档。</span>
     </div>
 
     <!-- 巡检报告列表 -->
@@ -44,7 +44,16 @@
           </div>
           <div class="rp-m-meta">生成：{{ r.creatorName || '-' }} · {{ r.createTime }}</div>
           <div class="rp-m-actions">
-            <el-button size="small" type="primary" plain @click="openPreview(r.id)">查看 / 打印</el-button>
+            <el-button size="small" type="primary" plain @click="openPreview(r.id)">查看图片</el-button>
+            <el-button
+              size="small"
+              type="success"
+              plain
+              :loading="downloadingId === r.id"
+              @click="downloadReportDirect(r.id)"
+            >
+              下载图片
+            </el-button>
             <el-popconfirm title="确认删除该巡检报告？" @confirm="removeReport(r.id)">
               <template #reference>
                 <el-button size="small" type="danger" plain>删除</el-button>
@@ -72,9 +81,17 @@
         <el-table-column prop="creatorName" label="生成人" width="95" align="center" />
         <el-table-column prop="createTime" label="生成时间" width="160" align="center" />
         <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
-        <el-table-column label="操作" width="145" fixed="right" align="center">
+        <el-table-column label="操作" width="205" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openPreview(row.id)">查看/打印</el-button>
+            <el-button link type="primary" @click="openPreview(row.id)">查看图片</el-button>
+            <el-button
+              link
+              type="success"
+              :loading="downloadingId === row.id"
+              @click="downloadReportDirect(row.id)"
+            >
+              下载图片
+            </el-button>
             <el-popconfirm title="确认删除该巡检报告？" @confirm="removeReport(row.id)">
               <template #reference>
                 <el-button link type="danger">删除</el-button>
@@ -301,141 +318,73 @@
       </template>
     </el-dialog>
 
-    <!-- ==================== 弹窗 3：巡检报告预览 & 打印 ==================== -->
+    <!-- ==================== 弹窗 3：巡检报告高清图片预览 & 直接下载 ==================== -->
     <el-dialog
       v-model="previewDlg.visible"
-      :title="`巡检报告预览 · ${previewDlg.data?.reportNo || ''}`"
-      :width="isMobile ? '98vw' : '960px'"
+      :title="`巡检报告图片预览 · ${previewDlg.data?.reportNo || ''}`"
+      :width="isMobile ? '98vw' : '1060px'"
       top="3vh"
       destroy-on-close
       append-to-body
     >
-      <div v-loading="previewDlg.loading" class="rpt-preview-wrap">
-        <template v-if="previewDlg.data && previewDlg.data.snapshot">
-          <div class="rpt-paper">
-            <div class="rpt-header">
-              <div class="rpt-org">{{ snap.template?.orgName || '园区物业服务中心' }}</div>
-              <h2 class="rpt-title">{{ previewDlg.data.title }}</h2>
-              <div class="rpt-meta-grid">
-                <div><span>报告编号：</span><strong>{{ previewDlg.data.reportNo }}</strong></div>
-                <div><span>归属日期：</span><strong>{{ previewDlg.data.reportDate }}</strong></div>
-                <div><span>所属项目：</span>{{ snap.template?.projectName || '-' }}</div>
-                <div><span>报告模板：</span>{{ previewDlg.data.templateName || '-' }}</div>
-                <div><span>生成人：</span>{{ previewDlg.data.creatorName || '-' }}</div>
-                <div><span>生成时间：</span>{{ snap.generatedAt || previewDlg.data.createTime }}</div>
-              </div>
-              <div v-if="previewDlg.data.remark" class="rpt-remark">备注：{{ previewDlg.data.remark }}</div>
-            </div>
-
-            <!-- 汇总统计 -->
-            <div v-if="snap.template?.includeSummary !== false" class="rpt-kpi-row">
-              <div class="rk-box"><span>纳入班次数</span><strong>{{ snap.summary?.taskCount ?? 0 }}</strong></div>
-              <div class="rk-box ok"><span>已完成班次</span><strong>{{ snap.summary?.completedCount ?? 0 }}</strong></div>
-              <div class="rk-box"><span>班次完成率</span><strong>{{ snap.summary?.completionRate ?? 0 }}%</strong></div>
-              <div class="rk-box"><span>检查项完成</span><strong>{{ snap.summary?.checkedItems ?? 0 }} / {{ snap.summary?.totalItems ?? 0 }}</strong></div>
-              <div class="rk-box warn"><span>发现异常项</span><strong>{{ snap.summary?.issueCount ?? 0 }}</strong></div>
-            </div>
-
-            <!-- 异常问题汇总 -->
-            <div v-if="snap.template?.includeIssues !== false && (snap.issues || []).length" class="rpt-section">
-              <h4>一、巡检异常问题汇总（共 {{ snap.issues.length }} 项）</h4>
-              <el-table :data="snap.issues" border size="small">
-                <el-table-column prop="slotLabel" label="班次" width="95" />
-                <el-table-column prop="templateName" label="巡检任务" width="145" />
-                <el-table-column prop="itemName" label="异常检查项" width="145" />
-                <el-table-column prop="issueCategory" label="异常分类" width="105" />
-                <el-table-column prop="issueDesc" label="问题描述" min-width="180" />
-                <el-table-column prop="inspectorName" label="巡检人" width="95" />
-                <el-table-column prop="workOrderCode" label="关联工单" width="125">
-                  <template #default="{ row }">{{ row.workOrderCode || '-' }}</template>
-                </el-table-column>
-              </el-table>
-            </div>
-
-            <!-- 分班次明细 -->
-            <div class="rpt-section">
-              <h4>{{ (snap.template?.includeIssues !== false && (snap.issues || []).length) ? '二' : '一' }}、巡检班次与检查项明细</h4>
-              <div v-for="(t, idx) in (snap.tasks || [])" :key="t.id || idx" class="rpt-task-block">
-                <div class="rtb-head">
-                  <div>
-                    <strong>{{ idx + 1 }}. [{{ t.slotLabel }}] {{ t.templateName }}</strong>
-                    <span class="t-sub"> · 区域：{{ t.area || '-' }} · 巡检人：{{ t.inspectorName || '未指派' }}</span>
-                  </div>
-                  <el-tag :type="t.status === 'COMPLETED' ? 'success' : 'danger'" size="small" effect="dark">
-                    {{ statusText(t.status) }}（{{ t.completedItems }}/{{ t.totalItems }}）
-                  </el-tag>
-                </div>
-                <el-table :data="t.items || []" border size="small">
-                  <el-table-column prop="seqNo" label="#" width="44" align="center" />
-                  <el-table-column prop="itemName" label="检查项" min-width="140" />
-                  <el-table-column prop="areaPoint" label="点位" width="115" />
-                  <el-table-column label="检查结果" width="95" align="center">
-                    <template #default="{ row }">
-                      <el-tag v-if="!row.checked" type="info" size="small">未打卡</el-tag>
-                      <el-tag v-else-if="row.result === 'ABNORMAL'" type="danger" size="small">异常</el-tag>
-                      <el-tag v-else type="success" size="small">正常</el-tag>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="打卡人 / 时间" width="155">
-                    <template #default="{ row }">
-                      <div v-if="row.checked">{{ row.capturedBy || '-' }}</div>
-                      <div class="t-sub">{{ row.capturedTime || '-' }}</div>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="异常说明 / 现场水印照" min-width="200">
-                    <template #default="{ row }">
-                      <div v-if="row.result === 'ABNORMAL'" class="rp-issue">
-                        [{{ row.issueCategory || '异常' }}] {{ row.issueDesc || '-' }}
-                      </div>
-                      <div v-if="snap.template?.includePhotos !== false && (row.photos || []).length" class="rpt-photo-row">
-                        <img
-                          v-for="(p, pi) in row.photos"
-                          :key="p.fileId || pi"
-                          v-show="photoDataUrls[p.fileId]"
-                          :src="photoDataUrls[p.fileId]"
-                          class="rpt-thumb"
-                          alt="现场水印照"
-                          @click="zoomImg(photoDataUrls[p.fileId])"
-                        />
-                      </div>
-                    </template>
-                  </el-table-column>
-                </el-table>
-              </div>
-            </div>
-
-            <!-- 签字栏与页脚 -->
-            <div class="rpt-sign-row">
-              <div v-for="role in (snap.template?.signRoles || ['巡检人', '复核人', '物业负责人'])" :key="role" class="rpt-sign-item">
-                <span>{{ role }}签字：</span>
-                <span class="rpt-sign-line"></span>
-              </div>
-            </div>
-            <div v-if="snap.template?.footerNote" class="rpt-footer-note">{{ snap.template.footerNote }}</div>
+      <div
+        v-loading="previewDlg.loading"
+        element-loading-text="正在加载高清现场照片并生成巡检报告图片..."
+        class="rpt-preview-wrap"
+      >
+        <template v-if="previewDlg.imageUrl">
+          <div class="rpt-img-bar">
+            <span class="t-sub">
+              高清 PNG 报告图（{{ previewDlg.imageWidth }} × {{ previewDlg.imageHeight }} px）· 点击图片可放大细看，手机端可直接长按保存或点下方「下载图片」
+            </span>
+            <el-button size="small" type="primary" @click="downloadPreviewImage">直接下载图片</el-button>
+          </div>
+          <div class="rpt-img-stage">
+            <img
+              :src="previewDlg.imageUrl"
+              class="rpt-rendered-img"
+              alt="巡检报告高清图片"
+              @click="zoomImg(previewDlg.imageUrl)"
+            />
           </div>
         </template>
+        <div v-else-if="!previewDlg.loading" class="rp-empty">
+          未能生成报告图片，请关闭后重试。
+        </div>
       </div>
       <template #footer>
         <el-button @click="previewDlg.visible = false">关闭</el-button>
-        <el-button type="primary" :loading="printing" @click="printReport">打印 / 导出 PDF</el-button>
+        <el-button
+          type="primary"
+          :disabled="!previewDlg.imageUrl"
+          :loading="previewDlg.loading"
+          @click="downloadPreviewImage"
+        >
+          下载巡检报告图片（PNG）
+        </el-button>
       </template>
     </el-dialog>
 
-    <!-- 大图查验 -->
-    <el-dialog v-model="zoomDlg.visible" title="现场水印照片" :width="isMobile ? '95vw' : '820px'" append-to-body>
-      <div style="text-align: center">
-        <img v-if="zoomDlg.url" :src="zoomDlg.url" style="max-width: 100%; max-height: 75vh; border-radius: 6px" alt="水印照片" />
+    <!-- 全屏大图查验 -->
+    <el-dialog v-model="zoomDlg.visible" title="高清报告原图查验" :width="isMobile ? '98vw' : '92vw'" top="2vh" append-to-body>
+      <div class="zoom-stage">
+        <img v-if="zoomDlg.url" :src="zoomDlg.url" class="zoom-img" alt="高清报告原图" />
       </div>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { routineInspectionApi } from '@/api/property'
 import { fileApi } from '@/api/file'
 import { useResponsive } from '@/composables/useResponsive'
+import {
+  buildReportImageFilename,
+  renderReportToPngDataUrl,
+  triggerImageDownload
+} from './routineReportImage'
 
 const props = defineProps({
   moduleType: { type: String, required: true },
@@ -642,12 +591,18 @@ async function removeTemplate(id) {
   await loadTemplates()
 }
 
-// ---- 报告预览与打印 ----
-const previewDlg = reactive({ visible: false, loading: false, data: null })
-const snap = computed(() => previewDlg.data?.snapshot || {})
+// ---- 报告高清图片预览与直接下载 ----
+const previewDlg = reactive({
+  visible: false,
+  loading: false,
+  data: null,
+  imageUrl: '',
+  imageWidth: 0,
+  imageHeight: 0
+})
 const photoDataUrls = reactive({})
 const zoomDlg = reactive({ visible: false, url: '' })
-const printing = ref(false)
+const downloadingId = ref(null)
 
 function blobToDataUrl(blob) {
   return new Promise((resolve) => {
@@ -668,168 +623,65 @@ async function ensurePhotoDataUrl(fileId) {
   } catch {}
 }
 
+async function loadReportAndPhotos(id) {
+  const detail = await routineInspectionApi.getReport(id)
+  const tasks = detail?.snapshot?.tasks || []
+  const fileIds = []
+  tasks.forEach((t) => {
+    ;(t.items || []).forEach((it) => {
+      ;(it.photos || []).forEach((p) => {
+        if (p?.fileId) fileIds.push(p.fileId)
+      })
+    })
+  })
+  await Promise.all([...new Set(fileIds)].map((fid) => ensurePhotoDataUrl(fid)))
+  return detail
+}
+
 async function openPreview(id) {
   previewDlg.visible = true
   previewDlg.loading = true
   previewDlg.data = null
+  previewDlg.imageUrl = ''
+  previewDlg.imageWidth = 0
+  previewDlg.imageHeight = 0
   try {
-    const detail = await routineInspectionApi.getReport(id)
+    const detail = await loadReportAndPhotos(id)
     previewDlg.data = detail
-    const tasks = detail?.snapshot?.tasks || []
-    const fileIds = []
-    tasks.forEach((t) => {
-      ;(t.items || []).forEach((it) => {
-        ;(it.photos || []).forEach((p) => {
-          if (p?.fileId) fileIds.push(p.fileId)
-        })
-      })
-    })
-    await Promise.all([...new Set(fileIds)].map((fid) => ensurePhotoDataUrl(fid)))
+    const rendered = await renderReportToPngDataUrl(detail, photoDataUrls)
+    previewDlg.imageUrl = rendered.dataUrl
+    previewDlg.imageWidth = rendered.width
+    previewDlg.imageHeight = rendered.height
+  } catch (err) {
+    ElMessage.error(err?.message || '生成巡检报告图片失败')
   } finally {
     previewDlg.loading = false
+  }
+}
+
+function downloadPreviewImage() {
+  if (!previewDlg.imageUrl) return
+  triggerImageDownload(previewDlg.imageUrl, buildReportImageFilename(previewDlg.data))
+  ElMessage.success('巡检报告图片已开始下载')
+}
+
+async function downloadReportDirect(id) {
+  downloadingId.value = id
+  try {
+    const detail = await loadReportAndPhotos(id)
+    const rendered = await renderReportToPngDataUrl(detail, photoDataUrls)
+    triggerImageDownload(rendered.dataUrl, buildReportImageFilename(detail))
+    ElMessage.success('巡检报告图片已生成并开始下载')
+  } catch (err) {
+    ElMessage.error(err?.message || '下载巡检报告图片失败')
+  } finally {
+    downloadingId.value = null
   }
 }
 
 function zoomImg(url) {
   zoomDlg.url = url
   zoomDlg.visible = true
-}
-
-function statusText(st) {
-  if (st === 'COMPLETED') return '已自动完成'
-  if (st === 'OVERDUE') return '已逾期未完成'
-  if (st === 'IN_PROGRESS') return '巡检中'
-  return '待巡检'
-}
-
-function escapeHtml(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
-async function printReport() {
-  if (!previewDlg.data?.snapshot) return
-  printing.value = true
-  try {
-    const d = previewDlg.data
-    const s = d.snapshot
-    const tpl = s.template || {}
-    const sum = s.summary || {}
-    const issuesHtml = tpl.includeIssues !== false && (s.issues || []).length
-      ? `<h3>异常问题汇总（共 ${s.issues.length} 项）</h3>
-         <table>
-           <thead><tr><th>班次</th><th>巡检任务</th><th>检查项</th><th>分类</th><th>问题描述</th><th>巡检人</th><th>工单</th></tr></thead>
-           <tbody>
-             ${s.issues.map((i) => `<tr>
-               <td>${escapeHtml(i.slotLabel)}</td>
-               <td>${escapeHtml(i.templateName)}</td>
-               <td>${escapeHtml(i.itemName)}</td>
-               <td>${escapeHtml(i.issueCategory)}</td>
-               <td>${escapeHtml(i.issueDesc)}</td>
-               <td>${escapeHtml(i.inspectorName)}</td>
-               <td>${escapeHtml(i.workOrderCode || '-')}</td>
-             </tr>`).join('')}
-           </tbody>
-         </table>`
-      : ''
-
-    const tasksHtml = (s.tasks || []).map((t, idx) => `
-      <div class="task-block">
-        <div class="task-head">
-          <strong>${idx + 1}. [${escapeHtml(t.slotLabel)}] ${escapeHtml(t.templateName)}</strong>
-          <span>区域：${escapeHtml(t.area || '-')} ｜ 巡检人：${escapeHtml(t.inspectorName || '未指派')} ｜ 状态：${statusText(t.status)}（${t.completedItems}/${t.totalItems}）</span>
-        </div>
-        <table>
-          <thead><tr><th style="width:36px">#</th><th>检查项</th><th>点位</th><th style="width:70px">结论</th><th style="width:140px">打卡人/时间</th><th>异常说明与现场水印照片</th></tr></thead>
-          <tbody>
-            ${(t.items || []).map((it) => {
-              const resTxt = !it.checked ? '未打卡' : (it.result === 'ABNORMAL' ? '<b style="color:#d93025">异常</b>' : '<span style="color:#16a34a">正常</span>')
-              const photoImgs = tpl.includePhotos !== false
-                ? (it.photos || []).map((p) => photoDataUrls[p.fileId] ? `<img src="${photoDataUrls[p.fileId]}" class="thumb" />` : '').join('')
-                : ''
-              const issueTxt = it.result === 'ABNORMAL' ? `<div style="color:#d93025">[${escapeHtml(it.issueCategory || '异常')}] ${escapeHtml(it.issueDesc || '-')}</div>` : ''
-              return `<tr>
-                <td style="text-align:center">${escapeHtml(it.seqNo)}</td>
-                <td>${escapeHtml(it.itemName)}</td>
-                <td>${escapeHtml(it.areaPoint || '-')}</td>
-                <td style="text-align:center">${resTxt}</td>
-                <td>${escapeHtml(it.capturedBy || '-')}<br/><span style="color:#666;font-size:11px">${escapeHtml(it.capturedTime || '')}</span></td>
-                <td>${issueTxt}<div class="photos">${photoImgs}</div></td>
-              </tr>`
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    `).join('')
-
-    const signsHtml = (tpl.signRoles || ['巡检人', '复核人', '物业负责人'])
-      .map((r) => `<div class="sign-item">${escapeHtml(r)}签字：<span class="sign-line"></span></div>`).join('')
-
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(d.title)}</title>
-      <style>
-        body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #1e293b; margin: 20px; font-size: 12px; }
-        .org { text-align: center; color: #64748b; font-size: 13px; margin-bottom: 4px; }
-        h1 { text-align: center; font-size: 20px; margin: 0 0 12px; }
-        .meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; border: 1px solid #cbd5e1; padding: 10px 12px; border-radius: 4px; margin-bottom: 12px; background: #f8fafc; }
-        .kpi { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
-        .kpi div { border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px; text-align: center; }
-        .kpi span { display: block; color: #64748b; font-size: 11px; }
-        .kpi strong { font-size: 16px; }
-        h3 { font-size: 14px; margin: 14px 0 6px; border-left: 3px solid #2563eb; padding-left: 8px; }
-        .task-block { margin-bottom: 14px; page-break-inside: avoid; }
-        .task-head { display: flex; justify-content: space-between; background: #eff6ff; padding: 6px 10px; border: 1px solid #bfdbfe; border-bottom: none; font-size: 12px; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-        th, td { border: 1px solid #cbd5e1; padding: 5px 7px; vertical-align: top; }
-        th { background: #f1f5f9; font-weight: 600; }
-        .photos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-        .thumb { width: 88px; height: 66px; object-fit: cover; border: 1px solid #cbd5e1; border-radius: 3px; }
-        .signs { display: flex; justify-content: space-between; margin-top: 28px; padding-top: 12px; }
-        .sign-line { display: inline-block; width: 120px; border-bottom: 1px solid #334155; }
-        .footer { margin-top: 16px; color: #64748b; font-size: 11px; text-align: center; }
-        @media print { body { margin: 8mm; } }
-      </style></head><body>
-      <div class="org">${escapeHtml(tpl.orgName || '园区物业服务中心')}</div>
-      <h1>${escapeHtml(d.title)}</h1>
-      <div class="meta">
-        <div><b>报告编号：</b>${escapeHtml(d.reportNo)}</div>
-        <div><b>归属日期：</b>${escapeHtml(d.reportDate)}</div>
-        <div><b>项目名称：</b>${escapeHtml(tpl.projectName || '-')}</div>
-        <div><b>报告模板：</b>${escapeHtml(d.templateName || '-')}</div>
-        <div><b>生成人：</b>${escapeHtml(d.creatorName || '-')}</div>
-        <div><b>生成时间：</b>${escapeHtml(s.generatedAt || d.createTime)}</div>
-      </div>
-      ${tpl.includeSummary !== false ? `<div class="kpi">
-        <div><span>纳入班次</span><strong>${sum.taskCount ?? 0}</strong></div>
-        <div><span>已完成班次</span><strong>${sum.completedCount ?? 0}</strong></div>
-        <div><span>完成率</span><strong>${sum.completionRate ?? 0}%</strong></div>
-        <div><span>检查项</span><strong>${sum.checkedItems ?? 0}/${sum.totalItems ?? 0}</strong></div>
-        <div><span>异常项</span><strong>${sum.issueCount ?? 0}</strong></div>
-      </div>` : ''}
-      ${issuesHtml}
-      <h3>巡检班次与检查项明细</h3>
-      ${tasksHtml}
-      <div class="signs">${signsHtml}</div>
-      ${tpl.footerNote ? `<div class="footer">${escapeHtml(tpl.footerNote)}</div>` : ''}
-      </body></html>`
-
-    const win = window.open('', '_blank', 'width=1024,height=760')
-    if (!win) {
-      ElMessage.warning('请允许浏览器弹出打印窗口')
-      return
-    }
-    win.document.open()
-    win.document.write(html)
-    win.document.close()
-    setTimeout(() => {
-      win.focus()
-      win.print()
-    }, 350)
-  } finally {
-    printing.value = false
-  }
 }
 
 watch(filterDate, () => loadReports())
@@ -961,134 +813,52 @@ onMounted(async () => {
   gap: 8px;
 }
 .rpt-preview-wrap {
-  min-height: 220px;
-  max-height: 76vh;
+  min-height: 280px;
+  max-height: 78vh;
   overflow-y: auto;
   padding: 4px;
 }
-.rpt-paper {
-  background: #fff;
-  border: 1px solid #dbe2ea;
-  border-radius: 8px;
-  padding: 20px 22px;
-}
-.rpt-header {
-  border-bottom: 2px solid #e2e8f0;
-  padding-bottom: 12px;
-  margin-bottom: 14px;
-}
-.rpt-org {
-  text-align: center;
-  color: #64748b;
-  font-size: 13px;
-}
-.rpt-title {
-  text-align: center;
-  font-size: 20px;
-  margin: 4px 0 12px;
-  color: #0f172a;
-}
-.rpt-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 6px 14px;
-  font-size: 12px;
-  color: #334155;
-  background: #f8fafc;
-  padding: 10px 12px;
-  border-radius: 6px;
-}
-.rpt-meta-grid span {
-  color: #64748b;
-}
-.rpt-remark {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #475569;
-}
-.rpt-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.rk-box {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 10px 12px;
-  text-align: center;
-  background: #f8fafc;
-}
-.rk-box span {
-  display: block;
-  font-size: 12px;
-  color: #64748b;
-}
-.rk-box strong {
-  font-size: 20px;
-  color: #0f172a;
-}
-.rk-box.ok strong { color: #16a34a; }
-.rk-box.warn strong { color: #d97706; }
-.rpt-section {
-  margin-top: 14px;
-}
-.rpt-section h4 {
-  margin: 0 0 8px;
-  font-size: 14px;
-  color: #0f172a;
-  border-left: 3px solid #2563eb;
-  padding-left: 8px;
-}
-.rpt-task-block {
-  margin-bottom: 14px;
-}
-.rtb-head {
+.rpt-img-bar {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 6px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-bottom: none;
-  padding: 7px 10px;
-  border-radius: 6px 6px 0 0;
-  font-size: 13px;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin-bottom: 10px;
 }
-.rpt-photo-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-.rpt-thumb {
-  width: 72px;
-  height: 54px;
-  object-fit: cover;
-  border-radius: 4px;
-  border: 1px solid #cbd5e1;
-  cursor: pointer;
-}
-.rpt-sign-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 14px;
-  margin-top: 22px;
-  padding-top: 14px;
-  border-top: 1px dashed #cbd5e1;
-  font-size: 13px;
-}
-.rpt-sign-line {
-  display: inline-block;
-  width: 110px;
-  border-bottom: 1px solid #334155;
-}
-.rpt-footer-note {
-  margin-top: 14px;
+.rpt-img-stage {
+  background: #e2e8f0;
+  padding: 14px;
+  border-radius: 10px;
   text-align: center;
-  font-size: 12px;
-  color: #64748b;
+}
+.rpt-rendered-img {
+  display: block;
+  width: 100%;
+  max-width: 1000px;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  cursor: zoom-in;
+}
+.zoom-stage {
+  max-height: 82vh;
+  overflow: auto;
+  text-align: center;
+  background: #f1f5f9;
+  padding: 12px;
+  border-radius: 8px;
+}
+.zoom-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.15);
 }
 </style>
