@@ -746,6 +746,7 @@ public class LeaseFeeService {
             if (input.getInvoiceTitle() == null) input.setInvoiceTitle("");
             if (input.getInvoiceTaxNo() == null) input.setInvoiceTaxNo("");
             if (input.getInvoiceType() == null) input.setInvoiceType("");
+            if (input.getInvoiceTaxpayerType() == null) input.setInvoiceTaxpayerType("");
             if (input.getInvoiceBankName() == null) input.setInvoiceBankName("");
             if (input.getInvoiceBankAccount() == null) input.setInvoiceBankAccount("");
             if (input.getInvoiceAddress() == null) input.setInvoiceAddress("");
@@ -766,6 +767,7 @@ public class LeaseFeeService {
             if (input.getInvoiceTitle() == null) input.setInvoiceTitle(existed.getInvoiceTitle());
             if (input.getInvoiceTaxNo() == null) input.setInvoiceTaxNo(existed.getInvoiceTaxNo());
             if (input.getInvoiceType() == null) input.setInvoiceType(existed.getInvoiceType());
+            if (input.getInvoiceTaxpayerType() == null) input.setInvoiceTaxpayerType(existed.getInvoiceTaxpayerType());
             if (input.getInvoiceBankName() == null) input.setInvoiceBankName(existed.getInvoiceBankName());
             if (input.getInvoiceBankAccount() == null) input.setInvoiceBankAccount(existed.getInvoiceBankAccount());
             if (input.getInvoiceAddress() == null) input.setInvoiceAddress(existed.getInvoiceAddress());

@@ -60,6 +60,8 @@ public class LeaseContract extends BaseEntity {
     private String invoiceTitle;
     private String invoiceTaxNo;
     private String invoiceType;
+    /** 纳税人类型：一般纳税人 / 小规模纳税人 */
+    private String invoiceTaxpayerType;
     private String invoiceBankName;
     private String invoiceBankAccount;
     private String invoiceAddress;

@@ -68,6 +68,7 @@ class DingTalkInvoiceNotifyServiceTest {
         c.setInvoiceTitle("广州数智物流有限公司");
         c.setInvoiceTaxNo("91440101MA59XXXXXX");
         c.setInvoiceType("增值税专用发票");
+        c.setInvoiceTaxpayerType("一般纳税人");
         c.setInvoiceBankName("中国工商银行广州分行");
         c.setInvoiceBankAccount("3602000109200123456");
         c.setInvoiceEmail("finance@example.com");
@@ -84,6 +85,7 @@ class DingTalkInvoiceNotifyServiceTest {
         String body = capturedBodies.get(0);
         assertTrue(body.contains("物业管理费"));
         assertTrue(body.contains("91440101MA59XXXXXX"));
+        assertTrue(body.contains("一般纳税人"));
         assertTrue(body.contains("增值税专用发票"));
         assertTrue(body.contains("13800138000"));
         assertTrue(body.contains("finance@example.com"));

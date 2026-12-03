@@ -77,6 +77,7 @@
               <div class="inv-pop">
                 <div><b>开票抬头：</b>{{ row.invoiceTitle || '-' }}</div>
                 <div><b>纳税人识别号：</b>{{ row.invoiceTaxNo || '-' }}</div>
+                <div><b>纳税人类型：</b>{{ row.invoiceTaxpayerType || '-' }}</div>
                 <div><b>发票类型：</b>{{ row.invoiceType || '-' }}</div>
                 <div><b>开户银行：</b>{{ row.invoiceBankName || '-' }}</div>
                 <div><b>银行账号：</b>{{ row.invoiceBankAccount || '-' }}</div>
@@ -180,13 +181,19 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="纳税人识别号/税号">
-              <el-input v-model="form.invoiceTaxNo" placeholder="统一社会信用代码/纳税人识别号" />
+            <el-form-item label="纳税人类型">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                <el-radio-group v-model="form.invoiceTaxpayerType">
+                  <el-radio value="一般纳税人">一般纳税人</el-radio>
+                  <el-radio value="小规模纳税人">小规模纳税人</el-radio>
+                </el-radio-group>
+                <el-button v-if="form.invoiceTaxpayerType" link type="info" size="small" @click="form.invoiceTaxpayerType = ''">清空</el-button>
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="收票邮箱 / 通知手机">
-              <el-input v-model="form.invoiceEmail" placeholder="用于接收电子发票的邮箱或手机号" />
+            <el-form-item label="纳税人识别号/税号">
+              <el-input v-model="form.invoiceTaxNo" placeholder="统一社会信用代码/纳税人识别号" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -207,6 +214,11 @@
           <el-col :span="10">
             <el-form-item label="注册电话" label-width="88px">
               <el-input v-model="form.invoicePhone" placeholder="公司座机或财务电话" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="收票邮箱 / 通知手机">
+              <el-input v-model="form.invoiceEmail" placeholder="用于接收电子发票的邮箱或手机号" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -280,7 +292,7 @@ async function syncFormal() {
 }
 
 function hasInvoiceInfo(row) {
-  return !!(row?.invoiceTitle || row?.invoiceTaxNo || row?.invoiceBankAccount || row?.invoiceEmail)
+  return !!(row?.invoiceTitle || row?.invoiceTaxNo || row?.invoiceTaxpayerType || row?.invoiceBankAccount || row?.invoiceEmail)
 }
 
 function openEdit(row) {
@@ -292,6 +304,7 @@ function openEdit(row) {
     invoiceTitle: row.invoiceTitle || '',
     invoiceTaxNo: row.invoiceTaxNo || '',
     invoiceType: row.invoiceType || '',
+    invoiceTaxpayerType: row.invoiceTaxpayerType || '',
     invoiceBankName: row.invoiceBankName || '',
     invoiceBankAccount: row.invoiceBankAccount || '',
     invoiceAddress: row.invoiceAddress || '',
@@ -302,7 +315,7 @@ function openEdit(row) {
     leaseArea: 0, startDate: '', endDate: '', rentUnitPrice: 0, fixedMonthlyRent: null, propertyUnitPrice: 2,
     escalationRate: 0.1, escalationMonths: 36, rentDeposit: null, propertyDeposit: null, depositTerms: '',
     collectionTiming: '', rulesJson: '', status: 1,
-    invoiceTitle: '', invoiceTaxNo: '', invoiceType: '', invoiceBankName: '',
+    invoiceTitle: '', invoiceTaxNo: '', invoiceType: '', invoiceTaxpayerType: '', invoiceBankName: '',
     invoiceBankAccount: '', invoiceAddress: '', invoicePhone: '', invoiceEmail: ''
   })
   editVisible.value = true

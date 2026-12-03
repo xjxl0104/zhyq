@@ -308,6 +308,7 @@ public class DingTalkInvoiceNotifyService {
         if (contract != null && hasAnyInvoiceInfo(contract)) {
             appendIfText(md, "开票抬头", contract.getInvoiceTitle());
             appendIfText(md, "纳税人识别号", contract.getInvoiceTaxNo());
+            appendIfText(md, "纳税人类型", contract.getInvoiceTaxpayerType());
             appendIfText(md, "发票类型", contract.getInvoiceType());
             appendIfText(md, "开户银行", contract.getInvoiceBankName());
             appendIfText(md, "银行账号", contract.getInvoiceBankAccount());
@@ -329,6 +330,7 @@ public class DingTalkInvoiceNotifyService {
         return StringUtils.hasText(c.getInvoiceTitle())
                 || StringUtils.hasText(c.getInvoiceTaxNo())
                 || StringUtils.hasText(c.getInvoiceType())
+                || StringUtils.hasText(c.getInvoiceTaxpayerType())
                 || StringUtils.hasText(c.getInvoiceBankName())
                 || StringUtils.hasText(c.getInvoiceBankAccount())
                 || StringUtils.hasText(c.getInvoiceAddress())
