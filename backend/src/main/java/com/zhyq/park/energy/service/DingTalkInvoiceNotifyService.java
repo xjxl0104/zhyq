@@ -69,6 +69,11 @@ public class DingTalkInvoiceNotifyService {
         def.setAtAll(0);
         def.setTitlePrefix(DEFAULT_TITLE_PREFIX);
         def.setRemark("");
+        def.setStreamEnabled(0);
+        def.setAppKey("");
+        def.setAppSecret("");
+        def.setRobotCode("");
+        def.setAllowedConversationIds("");
         return def;
     }
 
@@ -95,6 +100,25 @@ public class DingTalkInvoiceNotifyService {
         target.setAtAll(Integer.valueOf(1).equals(req.getAtAll()) ? 1 : 0);
         target.setTitlePrefix(StringUtils.hasText(req.getTitlePrefix()) ? req.getTitlePrefix().trim() : DEFAULT_TITLE_PREFIX);
         target.setRemark(req.getRemark() == null ? "" : req.getRemark().trim());
+
+        // 方案A：Stream 自动收票机器人字段（仅在请求显式传入或新增时更新，避免旧调用误清空）
+        if (req.getStreamEnabled() != null || target.getId() == null) {
+            int se = Integer.valueOf(1).equals(req.getStreamEnabled()) ? 1 : 0;
+            String ak = req.getAppKey() != null ? req.getAppKey().trim() : safe(target.getAppKey());
+            String as = req.getAppSecret() != null ? req.getAppSecret().trim() : safe(target.getAppSecret());
+            if (se == 1 && (!StringUtils.hasText(ak) || !StringUtils.hasText(as))) {
+                throw new BizException("启用钉钉自动收票机器人（Stream 模式）时，请填写企业内部应用的 AppKey (ClientId) 和 AppSecret (ClientSecret)");
+            }
+            target.setStreamEnabled(se);
+            target.setAppKey(ak);
+            target.setAppSecret(as);
+            if (req.getRobotCode() != null || target.getId() == null) {
+                target.setRobotCode(req.getRobotCode() == null ? "" : req.getRobotCode().trim());
+            }
+            if (req.getAllowedConversationIds() != null || target.getId() == null) {
+                target.setAllowedConversationIds(normalizeMobilesText(req.getAllowedConversationIds()));
+            }
+        }
 
         if (target.getId() == null) {
             configMapper.insert(target);

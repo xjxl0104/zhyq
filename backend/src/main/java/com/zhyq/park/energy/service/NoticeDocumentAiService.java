@@ -137,6 +137,43 @@ public class NoticeDocumentAiService {
             List<CheckItem> checks
     ) {}
 
+    public record CrossPeriodCandidateView(
+            String mode,           // lease | utility
+            Long noticeId,
+            String noticeNo,
+            String period,
+            String tenantName,
+            String unitName,
+            String category,
+            BigDecimal totalDue,
+            BigDecimal receivedAmount,
+            Integer invoiceStatus,
+            String summary
+    ) {}
+
+    public record CrossPeriodInvoiceResult(
+            String status,         // AUTO_ARCHIVED | AMBIGUOUS | PENDING_REVIEW
+            String fileName,
+            String mode,
+            Long matchedNoticeId,
+            String matchedNoticeNo,
+            String matchedPeriod,
+            String matchedTenantName,
+            String matchedCategory,
+            Long archivedFileId,
+            String effectivePeriodHint,
+            String reason,
+            ExtractedFields extracted,
+            List<CrossPeriodCandidateView> candidates
+    ) {}
+
+    private record GlobalNoticeCandidate(
+            String mode,
+            NoticeCandidate candidate,
+            String unitName,
+            Integer invoiceStatus
+    ) {}
+
     record NoticeCandidate(
             Long id,
             String noticeNo,
@@ -739,6 +776,324 @@ public class NoticeDocumentAiService {
 
         String detail = buildMismatchSummary(bestByBuyer, bestChecks, "发票信息与通知单不完全一致，请人工核对");
         return manualReview(fileName, DOC_INVOICE, ex, detail, bestChecks);
+    }
+
+    // ------------------------------------------------------------------ 跨账期全库「未开票池」AI 自动收票（钉钉群机器人专用）
+
+    /**
+     * 跨账期自动收票：从全系统所有账期（租金/物业费 + 水电/垃圾费）的「未开票通知单池」中自动识别并匹配发票：
+     * 1. 解析购买方、销售方、含税金额、发票号码以及发票内备注账期；
+     * 2. 同时提取群消息文字/文件名中的通知单号或账期线索（可选，绝大多数场景不需要人工输入）；
+     * 3. 全库未开票池唯一命中 -> 立即归档至目标通知单并标记「已开票」；
+     * 4. 若同租户同金额多账期均未开票 -> 先按线索账期/单号收窄；仍有多条则返回 AMBIGUOUS 候选列表供群内回复 1/2 或收件箱一键绑定；
+     * 5. 若全库仅命中已开票通知单 -> 明确提示疑似重复发送，绝不重复归档。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CrossPeriodInvoiceResult matchInvoiceAcrossAllPeriods(
+            byte[] bytes,
+            String fileName,
+            String contentType,
+            String messageHint) {
+        if (bytes == null || bytes.length == 0) {
+            throw new BizException("发票文件内容为空");
+        }
+        String safeName = StringUtils.hasText(fileName) ? fileName.trim() : "dingtalk_invoice.pdf";
+        MultipartFile reusableFile = new InMemoryMultipartFile("file", safeName, contentType, bytes);
+
+        List<GlobalNoticeCandidate> allGlobal = loadAllGlobalCandidates();
+        List<GlobalNoticeCandidate> uninvoiced = allGlobal.stream()
+                .filter(g -> !Integer.valueOf(1).equals(g.invoiceStatus()))
+                .toList();
+        List<GlobalNoticeCandidate> alreadyInvoiced = allGlobal.stream()
+                .filter(g -> Integer.valueOf(1).equals(g.invoiceStatus()))
+                .toList();
+        List<NoticeCandidate> allNoticeCandidates = allGlobal.stream().map(GlobalNoticeCandidate::candidate).toList();
+
+        ExtractionBundle bundle = extractFieldsWithRaw(bytes, safeName, DOC_INVOICE, null);
+        ExtractedFields ex = recoverInvoiceFromCandidates(bundle.rawText(), allNoticeCandidates, bundle.fields());
+        CrossPeriodInvoiceResult first = resolveCrossPeriodInvoice(reusableFile, safeName, messageHint, uninvoiced, alreadyInvoiced, ex);
+        if (!"AUTO_ARCHIVED".equals(first.status()) && shouldRetryWithDeepSeek(bundle)) {
+            ExtractedFields ds = callDeepSeekExtract(bundle.rawText(), DOC_INVOICE);
+            if (ds != null) {
+                ExtractedFields refined = recoverInvoiceFromCandidates(
+                        bundle.rawText(), allNoticeCandidates, mergeExtracted(ex, ds));
+                CrossPeriodInvoiceResult second = resolveCrossPeriodInvoice(
+                        reusableFile, safeName, messageHint, uninvoiced, alreadyInvoiced, refined);
+                if ("AUTO_ARCHIVED".equals(second.status())
+                        || ("AMBIGUOUS".equals(second.status()) && "PENDING_REVIEW".equals(first.status()))) {
+                    return second;
+                }
+            }
+        }
+        return first;
+    }
+
+    /** 列出全系统所有未开票通知单（用于钉钉收票收件箱手工绑定下拉检索） */
+    public List<CrossPeriodCandidateView> listAllUninvoicedNotices(String keyword) {
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        return loadAllGlobalCandidates().stream()
+                .filter(g -> !Integer.valueOf(1).equals(g.invoiceStatus()))
+                .filter(g -> kw.isEmpty()
+                        || safeLower(g.candidate().tenantName()).contains(kw)
+                        || safeLower(g.candidate().noticeNo()).contains(kw)
+                        || safeLower(g.candidate().period()).contains(kw)
+                        || safeLower(g.unitName()).contains(kw)
+                        || safeLower(g.candidate().category()).contains(kw))
+                .limit(200)
+                .map(g -> toCandidateView(g, null))
+                .toList();
+    }
+
+    public String buildStandardInvoiceFileName(String period, String tenantName, String category, BigDecimal amount, String originalName) {
+        return buildStandardFileName(period, tenantName, category, "发票", amount, originalName);
+    }
+
+    public MultipartFile createInMemoryFile(String fileName, String contentType, byte[] bytes) {
+        return new InMemoryMultipartFile("file", fileName, contentType, bytes);
+    }
+
+    private List<GlobalNoticeCandidate> loadAllGlobalCandidates() {
+        List<GlobalNoticeCandidate> out = new ArrayList<>();
+
+        Map<Long, LeaseFeePeriod> leasePeriodMap = new LinkedHashMap<>();
+        for (LeaseFeePeriod p : leasePeriodMapper.selectList(
+                new LambdaQueryWrapper<LeaseFeePeriod>().orderByDesc(LeaseFeePeriod::getPeriod).orderByDesc(LeaseFeePeriod::getId))) {
+            leasePeriodMap.put(p.getId(), p);
+        }
+        List<LeaseFeeNotice> leaseNotices = leaseNoticeMapper.selectList(
+                new LambdaQueryWrapper<LeaseFeeNotice>().orderByDesc(LeaseFeeNotice::getPeriod).orderByAsc(LeaseFeeNotice::getSort).orderByAsc(LeaseFeeNotice::getId));
+        for (LeaseFeeNotice n : leaseNotices) {
+            LeaseFeePeriod p = leasePeriodMap.get(n.getLeasePeriodId());
+            boolean isRent = "RENT".equalsIgnoreCase(n.getFeeCategory());
+            String payee = firstNonBlank(n.getPayeeName(),
+                    p == null ? "" : (isRent ? p.getRentPayeeName() : p.getPropertyPayeeName()));
+            String acc = firstNonBlank(n.getPaymentAccount(),
+                    p == null ? "" : (isRent ? p.getRentPaymentAccount() : p.getPropertyPaymentAccount()));
+            String period = firstNonBlank(n.getPeriod(), p == null ? "" : p.getPeriod());
+            NoticeCandidate nc = new NoticeCandidate(
+                    n.getId(), n.getNoticeNo(), n.getTenantName(),
+                    isRent ? "租金" : "物业管理费",
+                    period, payee, acc, extractAccountNumbers(acc),
+                    scale2(n.getTotalDue()), scale2(n.getReceivedAmount())
+            );
+            out.add(new GlobalNoticeCandidate(MODE_LEASE, nc, n.getUnitName(), n.getInvoiceStatus()));
+        }
+
+        Map<Long, FeePeriod> feePeriodMap = new LinkedHashMap<>();
+        for (FeePeriod p : feePeriodMapper.selectList(
+                new LambdaQueryWrapper<FeePeriod>().orderByDesc(FeePeriod::getPeriod).orderByDesc(FeePeriod::getId))) {
+            feePeriodMap.put(p.getId(), p);
+        }
+        List<FeeNotice> feeNotices = feeNoticeMapper.selectList(
+                new LambdaQueryWrapper<FeeNotice>().orderByDesc(FeeNotice::getPeriod).orderByAsc(FeeNotice::getSort).orderByAsc(FeeNotice::getId));
+        for (FeeNotice n : feeNotices) {
+            FeePeriod p = feePeriodMap.get(n.getFeePeriodId());
+            String ovAcc = readOverrideField(n.getHeaderOverrideJson(), "paymentAccount");
+            String acc = firstNonBlank(ovAcc, p == null ? "" : p.getPaymentAccount());
+            String payee = extractPayeeNameFromAccountText(acc);
+            String period = firstNonBlank(n.getPeriod(), p == null ? "" : p.getPeriod());
+            NoticeCandidate nc = new NoticeCandidate(
+                    n.getId(), n.getNoticeNo(), n.getTenantName(),
+                    "水电/垃圾费",
+                    period, payee, acc, extractAccountNumbers(acc),
+                    scale2(n.getTotalDue()), scale2(n.getReceivedAmount())
+            );
+            out.add(new GlobalNoticeCandidate(MODE_UTILITY, nc, n.getUnitName(), n.getInvoiceStatus()));
+        }
+
+        out.sort((a, b) -> {
+            int cmp = firstNonBlank(b.candidate().period()).compareTo(firstNonBlank(a.candidate().period()));
+            if (cmp != 0) return cmp;
+            return Long.compare(a.candidate().id() == null ? 0L : a.candidate().id(),
+                    b.candidate().id() == null ? 0L : b.candidate().id());
+        });
+        return out;
+    }
+
+    private CrossPeriodInvoiceResult resolveCrossPeriodInvoice(
+            MultipartFile reusableFile,
+            String fileName,
+            String messageHint,
+            List<GlobalNoticeCandidate> uninvoiced,
+            List<GlobalNoticeCandidate> alreadyInvoiced,
+            ExtractedFields ex) {
+        String hintNoticeNo = firstNonBlank(extractNoticeNoHint(messageHint), extractNoticeNoHint(fileName));
+        String hintPeriod = firstNonBlank(
+                extractPeriodHint(messageHint),
+                extractPeriodHint(fileName),
+                ex != null ? ex.billingPeriod() : null);
+
+        if (ex == null || (!StringUtils.hasText(ex.buyerName()) && !StringUtils.hasText(ex.sellerName())
+                && ex.taxInclusiveAmount() == null)) {
+            String diag = (ex != null && StringUtils.hasText(ex.diagnostic())) ? "（诊断：" + ex.diagnostic() + "）" : "";
+            return new CrossPeriodInvoiceResult(
+                    "PENDING_REVIEW", fileName, null, null, null, null, null, null, null, hintPeriod,
+                    "无法从该发票中提取清晰的购销方或含税金额，已暂存到「钉钉收票箱」待人工绑定" + diag,
+                    ex, List.of());
+        }
+
+        List<GlobalNoticeCandidate> fullMatches = new ArrayList<>();
+        List<GlobalNoticeCandidate> tenantRelated = new ArrayList<>();
+        GlobalNoticeCandidate bestCandidate = null;
+        List<CheckItem> bestChecks = List.of();
+        int bestScore = -1;
+
+        for (GlobalNoticeCandidate g : uninvoiced) {
+            List<CheckItem> checks = evaluateInvoice(g.candidate(), ex);
+            int passed = (int) checks.stream().filter(CheckItem::passed).count();
+            if (passed == checks.size()) {
+                fullMatches.add(g);
+            }
+            boolean buyerHit = nameMatches(g.candidate().tenantName(), ex.buyerName());
+            if (buyerHit) {
+                tenantRelated.add(g);
+            }
+            int score = passed + (buyerHit ? 2 : 0)
+                    + (StringUtils.hasText(hintPeriod) && hintPeriod.equals(g.candidate().period()) ? 1 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                bestCandidate = g;
+                bestChecks = checks;
+            }
+        }
+
+        // 优先用消息/文件名中的精确通知单号收窄
+        if (fullMatches.size() > 1 && StringUtils.hasText(hintNoticeNo)) {
+            List<GlobalNoticeCandidate> byNo = fullMatches.stream()
+                    .filter(g -> hintNoticeNo.equalsIgnoreCase(firstNonBlank(g.candidate().noticeNo())))
+                    .toList();
+            if (!byNo.isEmpty()) {
+                fullMatches = byNo;
+            }
+        }
+        // 其次用账期线索（消息文字 > 文件名 > 发票备注/品名账期）收窄
+        if (fullMatches.size() > 1 && StringUtils.hasText(hintPeriod)) {
+            List<GlobalNoticeCandidate> byPeriod = fullMatches.stream()
+                    .filter(g -> hintPeriod.equals(firstNonBlank(g.candidate().period())))
+                    .toList();
+            if (!byPeriod.isEmpty()) {
+                fullMatches = byPeriod;
+            }
+        }
+
+        // 唯一命中未开票通知单 -> 自动归档并标记已开票
+        if (fullMatches.size() == 1) {
+            GlobalNoticeCandidate hit = fullMatches.get(0);
+            NoticeCandidate c = hit.candidate();
+            BigDecimal invAmt = scale2(ex.taxInclusiveAmount());
+            String stdName = buildStandardFileName(c.period(), c.tenantName(), c.category(), "发票",
+                    invAmt != null ? invAmt : c.totalDue(), fileName);
+            SysFile saved = MODE_LEASE.equals(hit.mode())
+                    ? leaseFeePayments.uploadInvoice(reusableFile, c.id(), stdName)
+                    : feeNoticePayments.uploadInvoice(reusableFile, c.id(), stdName);
+            if (MODE_LEASE.equals(hit.mode())) {
+                leaseFeePayments.updateInvoiceStatus(c.id(), 1);
+            } else {
+                feeNoticePayments.updateInvoiceStatus(c.id(), 1);
+            }
+            return new CrossPeriodInvoiceResult(
+                    "AUTO_ARCHIVED", stdName, hit.mode(),
+                    c.id(), c.noticeNo(), c.period(), c.tenantName(), c.category(),
+                    saved != null ? saved.getId() : null,
+                    firstNonBlank(hintPeriod, c.period()),
+                    "AI 核对购销方与含税金额全部一致，已自动归档至【" + c.period() + " " + c.category() + " · " + c.noticeNo() + "】并标记为「已开票」",
+                    ex,
+                    List.of(toCandidateView(hit, "已自动归档"))
+            );
+        }
+
+        // 命中多张未开票通知单（例如同一租户多个月金额相同且都未开票，且未提供账期线索）
+        if (fullMatches.size() > 1) {
+            List<CrossPeriodCandidateView> candViews = fullMatches.stream()
+                    .limit(6)
+                    .map(g -> toCandidateView(g, "购销方与含税金额全部一致（待确认归属账期）"))
+                    .toList();
+            return new CrossPeriodInvoiceResult(
+                    "AMBIGUOUS", fileName, null, null, null, null, ex.buyerName(), null, null, hintPeriod,
+                    "检测到 " + fullMatches.size() + " 张未开票通知单的购销方与金额均完全一致，为避免归错账期，请回复对应序号（1~" + candViews.size() + "）或在系统「钉钉收票箱」中一键确认",
+                    ex, candViews
+            );
+        }
+
+        // 未开票池未命中 -> 检查是否命中了已开票单据（防止重复发同一张发票）
+        List<GlobalNoticeCandidate> dupInvoiced = alreadyInvoiced.stream()
+                .filter(g -> {
+                    List<CheckItem> checks = evaluateInvoice(g.candidate(), ex);
+                    return checks.stream().allMatch(CheckItem::passed);
+                })
+                .toList();
+        if (!dupInvoiced.isEmpty()) {
+            GlobalNoticeCandidate dup = dupInvoiced.stream()
+                    .filter(g -> StringUtils.hasText(hintPeriod) && hintPeriod.equals(g.candidate().period()))
+                    .findFirst()
+                    .orElse(dupInvoiced.get(0));
+            NoticeCandidate c = dup.candidate();
+            return new CrossPeriodInvoiceResult(
+                    "PENDING_REVIEW", fileName, dup.mode(),
+                    c.id(), c.noticeNo(), c.period(), c.tenantName(), c.category(), null, hintPeriod,
+                    "该发票与【" + c.period() + " " + c.category() + " · " + c.noticeNo() + "】一致，但该通知单已处于「已开票」状态，疑似重复发送，未重复归档（如有需要请在「钉钉收票箱」手动绑定）",
+                    ex,
+                    List.of(toCandidateView(dup, "该通知单已开票"))
+            );
+        }
+
+        // 否则返回最相近的未开票候选与详细差异说明
+        String detail = buildMismatchSummary(
+                bestCandidate != null ? bestCandidate.candidate() : null,
+                bestChecks,
+                "在全账期未开票通知单中未找到购销方与金额完全一致的单据，已暂存到「钉钉收票箱」待人工绑定");
+        List<CrossPeriodCandidateView> nearCandidates = (tenantRelated.isEmpty() && bestCandidate != null
+                ? List.of(bestCandidate)
+                : tenantRelated).stream()
+                .limit(6)
+                .map(g -> toCandidateView(g, "同租户未开票通知单"))
+                .toList();
+        return new CrossPeriodInvoiceResult(
+                "PENDING_REVIEW", fileName, null, null, null, null, ex.buyerName(), null, null, hintPeriod,
+                detail, ex, nearCandidates
+        );
+    }
+
+    private CrossPeriodCandidateView toCandidateView(GlobalNoticeCandidate g, String summary) {
+        NoticeCandidate c = g.candidate();
+        return new CrossPeriodCandidateView(
+                g.mode(), c.id(), c.noticeNo(), c.period(), c.tenantName(), g.unitName(),
+                c.category(), c.totalDue(), c.receivedAmount(), g.invoiceStatus(), summary);
+    }
+
+    private static String safeLower(String s) {
+        return s == null ? "" : s.toLowerCase(Locale.ROOT);
+    }
+
+    /** 从群消息文字或文件名中提取账期 YYYY-MM（支持 2026-12 / 2026年12月 / 2026.12 / 202612 / 12月） */
+    public static String extractPeriodHint(String text) {
+        if (!StringUtils.hasText(text)) return null;
+        Matcher full = Pattern.compile("(20\\d{2})\\s*[-/年._]\\s*(0?[1-9]|1[0-2])(?:\\s*月)?(?!\\d)").matcher(text);
+        if (full.find()) {
+            int y = Integer.parseInt(full.group(1));
+            int m = Integer.parseInt(full.group(2));
+            return String.format("%04d-%02d", y, m);
+        }
+        Matcher compact = Pattern.compile("(?<!\\d)(20\\d{2})(0[1-9]|1[0-2])(?!\\d)").matcher(text);
+        if (compact.find()) {
+            int y = Integer.parseInt(compact.group(1));
+            int m = Integer.parseInt(compact.group(2));
+            return String.format("%04d-%02d", y, m);
+        }
+        Matcher monthOnly = Pattern.compile("(?<!\\d)(1[0-2]|0?[1-9])\\s*月份?").matcher(text);
+        if (monthOnly.find()) {
+            int y = java.time.LocalDate.now().getYear();
+            int m = Integer.parseInt(monthOnly.group(1));
+            return String.format("%04d-%02d", y, m);
+        }
+        return null;
+    }
+
+    /** 从群消息文字或文件名中提取通知单号（如 DIPARK-WY-202612-03 / SD-202612-01） */
+    public static String extractNoticeNoHint(String text) {
+        if (!StringUtils.hasText(text)) return null;
+        Matcher m = Pattern.compile("(?i)(DIPARK-[A-Z]+-\\d{6}-\\d+|[A-Z]{2,8}-\\d{6}-\\d+)").matcher(text);
+        return m.find() ? m.group(1).toUpperCase(Locale.ROOT) : null;
     }
 
     static List<CheckItem> evaluateReceipt(NoticeCandidate c, ExtractedFields ex) {

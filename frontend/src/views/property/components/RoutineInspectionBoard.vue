@@ -246,7 +246,22 @@
     />
 
     <!-- ==================== 任务执行抽屉（逐项即时拍照打卡） ==================== -->
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" :size="isMobile ? '96%' : '780px'" destroy-on-close>
+    <el-drawer
+      v-model="drawerVisible"
+      :title="drawerTitle"
+      :size="isMobile ? '100%' : '780px'"
+      append-to-body
+      destroy-on-close
+      class="inspection-task-drawer"
+    >
+      <template #header>
+        <div class="drawer-nav-bar">
+          <el-button class="drawer-back-btn" type="primary" plain size="small" @click="drawerVisible = false">
+            <el-icon><ArrowLeft /></el-icon>返回
+          </el-button>
+          <span class="drawer-nav-title">{{ drawerTitle }}</span>
+        </div>
+      </template>
       <template v-if="currentTask">
         <div class="drawer-head-card" :class="{ done: currentTask.task.status === 'COMPLETED', red: currentTask.task.status !== 'COMPLETED' }">
           <div>
@@ -363,6 +378,13 @@
               </template>
             </div>
           </div>
+        </div>
+      </template>
+      <template v-if="isMobile" #footer>
+        <div class="drawer-mobile-footer">
+          <el-button type="primary" plain style="width: 100%" @click="drawerVisible = false">
+            <el-icon><ArrowLeft /></el-icon>返回巡检任务列表
+          </el-button>
         </div>
       </template>
     </el-drawer>
@@ -599,7 +621,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Camera, Plus } from '@element-plus/icons-vue'
+import { ArrowLeft, Camera, Plus } from '@element-plus/icons-vue'
 import { routineInspectionApi } from '@/api/property'
 import { fileApi } from '@/api/file'
 import { useResponsive } from '@/composables/useResponsive'
@@ -1046,6 +1068,10 @@ onBeforeUnmount(() => {
 .issue-pill { color: #dc2626; font-weight: 700; }
 .empty-box { text-align: center; padding: 28px 0; color: var(--el-text-color-placeholder); font-size: 13px; }
 :deep(.row-incomplete) > td { background: var(--el-color-danger-light-9) !important; }
+.drawer-nav-bar { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; }
+.drawer-back-btn { flex-shrink: 0; font-weight: 600; }
+.drawer-nav-title { font-size: 15px; font-weight: 700; color: var(--el-text-color-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-mobile-footer { width: 100%; }
 .drawer-head-card {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 12px 14px; border-radius: 10px; margin-bottom: 12px; border: 1px solid var(--el-border-color);

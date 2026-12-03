@@ -92,5 +92,17 @@ export const noticeAiApi = {
     }),
   getDingTalkConfig: () => request.get('/energy/notice-ai/dingtalk-config'),
   saveDingTalkConfig: (data) => request.put('/energy/notice-ai/dingtalk-config', data),
-  testDingTalkConfig: (data) => request.post('/energy/notice-ai/dingtalk-test', data || {})
+  testDingTalkConfig: (data) => request.post('/energy/notice-ai/dingtalk-test', data || {}),
+  getDingTalkStreamStatus: () => request.get('/energy/notice-ai/dingtalk-stream/status'),
+  reconnectDingTalkStream: () => request.post('/energy/notice-ai/dingtalk-stream/reconnect'),
+  testDingTalkStream: (data) => request.post('/energy/notice-ai/dingtalk-stream/test', data || {}),
+  listDingTalkInbox: (status) => request.get('/energy/notice-ai/dingtalk-inbox', { params: status ? { status } : {} }),
+  listUninvoicedNotices: (keyword) => request.get('/energy/notice-ai/dingtalk-inbox/uninvoiced-notices', { params: keyword ? { keyword } : {} }),
+  bindDingTalkInbox: (id, data) => request.post(`/energy/notice-ai/dingtalk-inbox/${id}/bind`, data),
+  ignoreDingTalkInbox: (id) => request.post(`/energy/notice-ai/dingtalk-inbox/${id}/ignore`),
+  testDingTalkInboxUpload: (formData) =>
+    request.post('/energy/notice-ai/dingtalk-inbox/test-upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
+    })
 }

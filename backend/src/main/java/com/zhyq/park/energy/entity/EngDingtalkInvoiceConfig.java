@@ -24,4 +24,16 @@ public class EngDingtalkInvoiceConfig extends BaseEntity {
     private String titlePrefix;
     /** 补充说明 */
     private String remark;
+
+    // ---- 方案A：钉钉企业内部应用机器人（Stream 长连接自动收票）----
+    /** 启用钉钉 Stream 自动收票机器人(1启用 0停用) */
+    private Integer streamEnabled;
+    /** 钉钉企业内部应用 ClientId / AppKey */
+    private String appKey;
+    /** 钉钉企业内部应用 ClientSecret / AppSecret */
+    private String appSecret;
+    /** 钉钉机器人 RobotCode（留空默认同 appKey） */
+    private String robotCode;
+    /** 允许收票的会话ID（逗号分隔，留空表示不限制群聊/单聊） */
+    private String allowedConversationIds;
 }
