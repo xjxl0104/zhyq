@@ -129,7 +129,8 @@ const routes = [
       { path: 'archive/doc', meta: { title: '资料库' }, component: () => import('@/views/archive/Doc.vue') },
       { path: 'archive/setting', meta: { title: '分类与规则' }, component: () => import('@/views/archive/Setting.vue') },
 
-      // 应用中心
+      // 应用中心 & 集包管理(园区运营下)
+      { path: 'ops/jibao', meta: { title: '集包管理' }, component: () => import('@/views/ops/Jibao.vue') },
       { path: 'app/center', meta: { title: '应用中心' }, component: () => import('@/views/app/AppCenter.vue') },
       { path: 'app/vending', meta: { title: '自动售货机' }, component: () => import('@/views/app/Vending.vue') },
 
