@@ -143,6 +143,7 @@ export const menuTree = [
           { title: '资料库', path: '/archive/doc' }
         ]
       },
+      { title: '集包管理', icon: 'Van', path: '/ops/jibao' },
       { title: '应用中心', icon: 'Grid', path: '/app/center' }
     ]
   },
