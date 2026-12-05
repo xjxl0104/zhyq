@@ -25,7 +25,7 @@
     { "path": "pages/withdraw/index", "style": { "navigationBarTitleText": "结算支取" } },
     { "path": "pages/withdrawal-approvals/index", "style": { "navigationBarTitleText": "结算支取审批", "enablePullDownRefresh": true } },
     { "path": "pages/withdrawal-detail/index", "style": { "navigationBarTitleText": "结算支取详情", "enablePullDownRefresh": true } },
-    { "path": "pages/settlement/index", "style": { "navigationBarTitleText": "结算结算支取", "enablePullDownRefresh": true } },
+    { "path": "pages/settlement/index", "style": { "navigationBarTitleText": "结算支取", "enablePullDownRefresh": true } },
     { "path": "pages/settlement/contract", "style": { "navigationBarTitleText": "合同结算" } },
     { "path": "pages/notices/index", "style": { "navigationBarTitleText": "消息通知" } },
     { "path": "pages/invite/index", "style": { "navigationBarTitleText": "邀请伙伴" } },
@@ -50,7 +50,7 @@
     { "path": "pages/warehouse-notice/index", "style": { "navigationBarTitleText": "消息通知" } }
   ],
   "tabBar": {
-    "color": "#8a93a8", "selectedColor": "#3857f5", "backgroundColor": "#ffffff", "borderStyle": "white",
+    "color": "#64748b", "selectedColor": "#2563eb", "backgroundColor": "#ffffff", "borderStyle": "white",
     "list": [
       { "pagePath": "pages/home/index", "text": "首页", "iconPath": "static/tabbar/home.png", "selectedIconPath": "static/tabbar/home-active.png" },
       { "pagePath": "pages/customers/index", "text": "客户", "iconPath": "static/tabbar/customers.png", "selectedIconPath": "static/tabbar/customers-active.png" },
@@ -60,7 +60,7 @@
   },
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarBackgroundColor": "#f4f6fb",
-    "backgroundColor": "#f4f6fb"
+    "navigationBarBackgroundColor": "#f4f6f9",
+    "backgroundColor": "#f4f6f9"
   }
 }
