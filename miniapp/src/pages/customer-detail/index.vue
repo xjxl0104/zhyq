@@ -1,34 +1,78 @@
 <template>
-  <view class="page-wrap">
-    <view v-if="error" class="card"><view class="error">{{ error }}</view><button @click="load()">重新加载</button></view>
-    <view v-if="loading && !c" class="card muted">正在读取客户资料…</view>
+  <view class="page-wrap detail-page">
+    <view v-if="error" class="card"><view class="error">{{ error }}</view><button class="btn secondary" @click="load()">重新加载</button></view>
+    <view v-if="loading && !c" class="card list-empty">正在读取客户档案…</view>
     <template v-if="c">
-      <view class="card">
-        <view class="title">{{ c.name }}</view>
-        <view class="row"><text class="muted">品牌名称</text><text>{{ c.brandName || '未填写' }}</text></view>
-        <view class="row"><text class="muted">联系人</text><text>{{ c.contact || '未填写' }} {{ c.phone }}</text></view>
-        <view class="row"><text class="muted">评级</text><text>{{ c.grade || '未评级' }}</text></view>
-        <view class="row"><text class="muted">状态</text><text>{{ STATUS[c.status] || '待确认' }}</text></view>
-        <view class="row"><text class="muted">客户归属</text><text>{{ lockText }}</text></view>
-        <view v-if="c.intendedWarehouseName" class="row"><text class="muted">意向云仓</text><text>{{ c.intendedWarehouseName }}</text></view>
-        <view class="row"><text class="muted">分派云仓</text><text>{{ c.assignedWarehouseName || '待园区分派' }}</text></view>
-        <view class="row"><text class="muted">承接状态</text><text>{{ ASSIGN[c.warehouseAssignmentStatus || 0] }}</text></view>
-        <view class="row"><text class="muted">推荐时间</text><text>{{ c.createTime?.slice(0, 16) }}</text></view>
+      <!-- 顶部档案头卡 -->
+      <view class="card hero-card cust-hero">
+        <view class="hero-top">
+          <view class="hero-avatar">{{ (c.name || '客').slice(0, 1) }}</view>
+          <view class="hero-info">
+            <view class="hero-name">{{ c.name }}</view>
+            <view class="hero-sub">{{ c.brandName ? '品牌：' + c.brandName : '未填写品牌' }}</view>
+          </view>
+        </view>
+        <view class="hero-badges">
+          <text class="hero-pill">{{ STATUS[c.status] || '待确认' }}</text>
+          <text class="hero-pill">{{ c.grade ? c.grade + ' 级客户' : '未评级' }}</text>
+          <text class="hero-pill accent">{{ lockText }}</text>
+        </view>
+        <view class="hero-contact">
+          <text>对接人：{{ c.contact || '未填写' }}</text>
+          <text class="tabular">{{ c.phone || '' }}</text>
+        </view>
       </view>
+
+      <!-- 2x2 紧凑履约信息矩阵 -->
+      <view class="card matrix-card">
+        <view class="matrix-grid">
+          <view class="matrix-cell">
+            <text class="caption">分派云仓</text>
+            <text class="matrix-val">{{ c.assignedWarehouseName || '待园区分派' }}</text>
+          </view>
+          <view class="matrix-cell">
+            <text class="caption">承接状态</text>
+            <text class="matrix-val">{{ ASSIGN[c.warehouseAssignmentStatus || 0] }}</text>
+          </view>
+          <view class="matrix-cell" v-if="c.intendedWarehouseName">
+            <text class="caption">意向云仓</text>
+            <text class="matrix-val">{{ c.intendedWarehouseName }}</text>
+          </view>
+          <view class="matrix-cell">
+            <text class="caption">推荐时间</text>
+            <text class="matrix-val tabular">{{ String(c.createTime || '').replace('T', ' ').slice(0, 16) || '—' }}</text>
+          </view>
+        </view>
+      </view>
+
       <CustomerRequirements :requirements="c.requirements || c.fulfillmentRequirements" :demand="c.demand || c.demandArea" :remark="c.remark || c.intakeRemark" />
       <CustomerQuoteDemand v-if="c.quoteIntake?.submittedAt" :intake="c.quoteIntake" show-assessment />
-      <view v-else class="card"><view class="title">报价需求</view><button class="btn secondary" @click="navigateTo('/pages/customer-quote/index?id=' + c.id)">客户意向与填写码</button></view>
-      <view v-if="Number(me.status) === 1" class="card">
-        <view class="title">客户分佣</view>
-        <view class="muted" style="margin-top:16rpx">{{ me.positionCode === 'P4' ? '按签约合同查看并设置每单分绩效额。' : '查看该客户合同分配给您的每单绩效。' }}</view>
-        <button class="btn secondary" @click="navigateTo('/pages/allocation/index?customerId=' + c.id)">查看客户分佣</button>
+      <view v-else class="card action-row-card">
+        <view class="action-copy">
+          <view class="title">报价需求</view>
+          <view class="caption">生成客户报价意向填写码</view>
+        </view>
+        <button class="inline-btn" @click="navigateTo('/pages/customer-quote/index?id=' + c.id)">去发起 ›</button>
       </view>
+
+      <view v-if="Number(me.status) === 1" class="card action-row-card">
+        <view class="action-copy">
+          <view class="title">客户分佣</view>
+          <view class="caption">{{ me.positionCode === 'P4' ? '按签约合同查看并配置每单分绩效额' : '查看该客户合同分配给您的每单绩效' }}</view>
+        </view>
+        <button class="inline-btn" @click="navigateTo('/pages/allocation/index?customerId=' + c.id)">查看 ›</button>
+      </view>
+
       <CustomerProgress :customer="c" />
-      <button class="btn ghost" :disabled="loading" @click="load()">刷新进度</button>
-      <DeleteCustomerButton :customer="c" :disabled="loading" @deleted="switchTab('/pages/customers/index')" />
+
+      <view class="bottom-tools">
+        <button class="btn ghost" :disabled="loading" @click="load()">刷新最新进度</button>
+        <DeleteCustomerButton :customer="c" :disabled="loading" @deleted="switchTab('/pages/customers/index')" />
+      </view>
     </template>
   </view>
 </template>
+
 <script>
 import { appShareMixin } from '@/utils/share'
 
@@ -76,6 +120,45 @@ const lockText = computed(() => {
   return x.lockStatus === 4 ? '已释放' : '未锁定'
 })
 </script>
+
 <style scoped>
-.row{gap:24rpx;align-items:flex-start}.row text:last-child{max-width:66%;text-align:right;overflow-wrap:anywhere}.progress{margin:20rpx 0;white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere}.error{color:#a3293e;margin-bottom:20rpx}
+.cust-hero { padding: 30rpx 28rpx 26rpx; }
+.hero-top { display: flex; align-items: center; gap: 20rpx; }
+.hero-avatar {
+  display: flex; align-items: center; justify-content: center;
+  width: 76rpx; height: 76rpx; flex: 0 0 76rpx; border-radius: 22rpx;
+  background: rgba(255, 255, 255, 0.16); color: #ffffff;
+  font-size: 34rpx; font-weight: 800;
+}
+.hero-info { flex: 1; min-width: 0; }
+.hero-name { font-size: 34rpx; font-weight: 750; color: #ffffff; overflow-wrap: anywhere; }
+.hero-sub { margin-top: 6rpx; color: rgba(255, 255, 255, 0.7); font-size: 23rpx; }
+.hero-badges { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 20rpx; }
+.hero-pill {
+  padding: 6rpx 16rpx; border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.92);
+  font-size: 21rpx; font-weight: 500;
+}
+.hero-pill.accent { background: rgba(52, 211, 153, 0.22); color: #a7f3d0; }
+.hero-contact {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 20rpx; padding-top: 18rpx;
+  border-top: 1rpx solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.85); font-size: 24rpx;
+}
+
+.matrix-card { padding: 22rpx 24rpx; }
+.matrix-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18rpx 20rpx; }
+.matrix-cell { display: flex; flex-direction: column; gap: 6rpx; }
+.matrix-val { font-size: 26rpx; font-weight: 600; color: var(--park-ink); overflow-wrap: anywhere; }
+
+.action-row-card { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 24rpx 26rpx; }
+.action-copy { flex: 1; min-width: 0; }
+.inline-btn {
+  flex-shrink: 0; width: auto; margin: 0; padding: 12rpx 24rpx;
+  border-radius: 999rpx; background: var(--park-blue-soft); color: var(--park-blue);
+  font-size: 24rpx; font-weight: 600; line-height: 1.4; white-space: nowrap;
+}
+.bottom-tools { margin: 0 24rpx; }
+.error { color: var(--park-red); margin-bottom: 16rpx; }
 </style>
