@@ -23,6 +23,21 @@ describe('compact operating panel navigation', () => {
     wrapper.unmount()
   })
 
+  it('renders real live area and 100% occupancy when liveData is supplied', () => {
+    const liveData = {
+      totalArea: 91600,
+      occupancyRate: 100.0,
+      floors: [1, 2, 3, 4, 5, 6, 7].map(floorNo => ({ floorNo, label: `${floorNo}F`, occupancy: 100 })),
+      rentTrend: [{ month: '12月', billed: 115.41, collected: 115.41 }],
+    }
+    const wrapper = mount(TwinOperationsPanel, { props: { side: 'left', liveData } })
+    expect(wrapper.get('.ops-occupancy-metric').text()).toContain('100.0%')
+    expect(wrapper.get('.ops-occupancy-metric').text()).toContain('实时')
+    expect(wrapper.get('.ops-reference').text()).toContain('9.16万㎡')
+    expect(wrapper.get('.ops-rent').text()).toContain('115.41')
+    wrapper.unmount()
+  })
+
   it('opens the existing six modules through the corresponding business buttons', async () => {
     const left = mount(TwinOperationsPanel, { props: { side: 'left' } })
     const right = mount(TwinOperationsPanel, { props: { side: 'right' } })

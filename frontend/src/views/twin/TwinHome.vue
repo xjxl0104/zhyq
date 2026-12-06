@@ -8,6 +8,7 @@ import { planFloor } from './floorPlanData'
 import TwinIcon from './TwinIcon.vue'
 import TwinOperationsPanel from './TwinOperationsPanel.vue'
 import { FLOORS, MODULES, POINTS, PARK_REFERENCE, floorHeight, moduleDestination } from './twinData'
+import { dashboardApi } from '@/api/dashboard'
 import './twin.css'
 import './twin-dashboard.css'
 import './twin-immersive.css'
@@ -31,8 +32,49 @@ function toggleModelFocus() {
   else enterPureFocus()
 }
 const currentTime = ref(new Date())
-const averageOccupancy = computed(() => (FLOORS.filter(item => item.id > 0).reduce((sum, item) => sum + item.occupancy, 0) / FLOORS.filter(item => item.id > 0).length).toFixed(1))
+const twinLive = ref(null)
+async function loadTwinLive() {
+  if (preview.value || !hasSession) return
+  try {
+    const rawId = localStorage.getItem('zhyq_project_id')
+    const pid = rawId ? Number(rawId) : undefined
+    twinLive.value = await dashboardApi.twinSummary(Number.isFinite(pid) && pid > 0 ? pid : undefined)
+  } catch {
+    twinLive.value = null
+  }
+}
+const formattedTotalArea = computed(() => {
+  const n = Number(twinLive.value?.totalArea)
+  if (Number.isFinite(n) && n > 0) {
+    return Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  }
+  return PARK_REFERENCE.totalArea
+})
+const averageOccupancy = computed(() => {
+  if (twinLive.value && twinLive.value.occupancyRate != null) {
+    return Number(twinLive.value.occupancyRate).toFixed(1)
+  }
+  return (FLOORS.filter(item => item.id > 0).reduce((sum, item) => sum + item.occupancy, 0) / FLOORS.filter(item => item.id > 0).length).toFixed(1)
+})
 const currentFloor = computed(() => FLOORS.find(item => item.id === floor.value))
+const currentFloorOccupancy = computed(() => {
+  if (!currentFloor.value) return averageOccupancy.value
+  const liveFloors = twinLive.value?.floors
+  if (Array.isArray(liveFloors)) {
+    const match = liveFloors.find(f => Number(f.floorNo) === currentFloor.value.id)
+    if (match && match.occupancy != null) {
+      const v = Number(match.occupancy)
+      return Number.isInteger(v) ? String(v) : v.toFixed(1)
+    }
+  }
+  return currentFloor.value.occupancy ?? '—'
+})
+const executingContractsCount = computed(() => {
+  if (twinLive.value && twinLive.value.executingContracts != null) {
+    return Number(twinLive.value.executingContracts)
+  }
+  return 36
+})
 const selectedModule = computed(() => MODULES.find(item => item.id === selectedPoint.value?.module))
 const dateLabel = computed(() => currentTime.value.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }))
 const moduleRows = computed(() => {
@@ -157,7 +199,7 @@ watch(() => route.query.floor, value => {
   const numeric = Number(value)
   if (Number.isInteger(numeric) && FLOORS.some(item => item.id === numeric)) { if (selectedPoint.value && selectedPoint.value.floor !== numeric) selectedPoint.value = null; floor.value = numeric; if (numeric === -1 || route.query.workOrderId) { mode.value = 'interior'; modelFocus.value = true; rotating.value = false } }
 }, { immediate: true })
-onMounted(() => { observeMainWidth(); clockTimer = setInterval(() => { currentTime.value = new Date() }, 60000); window.addEventListener('keydown', onKey) })
+onMounted(() => { observeMainWidth(); loadTwinLive(); clockTimer = setInterval(() => { currentTime.value = new Date() }, 60000); window.addEventListener('keydown', onKey) })
 onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnOutside); mainObserver?.disconnect(); clearInterval(clockTimer); clearTimeout(toastTimer); window.removeEventListener('keydown', onKey) })
 </script>
 
@@ -183,21 +225,21 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
     <main class="twin-main">
       <template v-if="!moduleView">
         <section class="twin-heading">
-          <div><div class="heading-kicker"><button v-if="preview" class="mobile-menu icon-button" aria-label="打开菜单" :aria-expanded="sidebarOpen" @click="sidebarOpen = !sidebarOpen"><TwinIcon name="menu" /></button><h1>云仓运营总览</h1><span class="demo-pill">演示数据</span></div><p>{{ preview ? '主楼平面图模型 · 地下室与 1–7 层' : '主楼按建筑平面图还原 · 选择楼层查看结构与工单位置' }}</p></div>
+          <div><div class="heading-kicker"><button v-if="preview" class="mobile-menu icon-button" aria-label="打开菜单" :aria-expanded="sidebarOpen" @click="sidebarOpen = !sidebarOpen"><TwinIcon name="menu" /></button><h1>云仓运营总览</h1><span class="demo-pill">{{ twinLive ? '实时数据' : '演示数据' }}</span></div><p>{{ preview ? '主楼平面图模型 · 地下室与 1–7 层' : '主楼按建筑平面图还原 · 选择楼层查看结构与工单位置' }}</p></div>
           <div class="heading-actions"><span class="twin-date">{{ dateLabel }}</span></div>
         </section>
-        <section class="twin-kpi-strip" aria-label="园区资料与运营演示指标">
-          <button class="twin-kpi" style="--kpi-color:#387eaa" @click="openModule('park')"><span class="kpi-icon"><TwinIcon name="building" :size="21" /></span><span><span class="kpi-caption">{{ currentFloor ? currentFloor.label + ' 资料层高' : '园区资料面积' }}</span><strong>{{ currentFloor ? floorHeight(currentFloor.id) : PARK_REFERENCE.totalArea }}<em>{{ currentFloor ? 'm' : 'm²' }}</em></strong></span><small class="kpi-note">招商资料</small></button>
-          <button class="twin-kpi" style="--kpi-color:#208b7c" @click="openModule('park')"><span class="kpi-icon"><TwinIcon name="layers" :size="21" /></span><span><span class="kpi-caption">{{ currentFloor ? currentFloor.label + ' 出租率' : '空间出租率' }}</span><strong>{{ currentFloor ? (currentFloor.occupancy ?? '—') : averageOccupancy }}<em>%</em></strong></span><small class="kpi-note">演示</small></button>
-          <button class="twin-kpi" style="--kpi-color:#8c79b1" @click="openModule('contract')"><span class="kpi-icon"><TwinIcon name="document" :size="21" /></span><span><span class="kpi-caption">执行中合同</span><strong>36<em>份</em></strong></span><small class="kpi-note">演示</small></button>
+        <section class="twin-kpi-strip" aria-label="园区资料与运营指标">
+          <button class="twin-kpi" style="--kpi-color:#387eaa" @click="openModule('park')"><span class="kpi-icon"><TwinIcon name="building" :size="21" /></span><span><span class="kpi-caption">{{ currentFloor ? currentFloor.label + ' 资料层高' : (twinLive ? '园区总面积' : '园区资料面积') }}</span><strong>{{ currentFloor ? floorHeight(currentFloor.id) : formattedTotalArea }}<em>{{ currentFloor ? 'm' : 'm²' }}</em></strong></span><small class="kpi-note">{{ currentFloor ? '招商资料' : (twinLive ? '实时' : '招商资料') }}</small></button>
+          <button class="twin-kpi" style="--kpi-color:#208b7c" @click="openModule('park')"><span class="kpi-icon"><TwinIcon name="layers" :size="21" /></span><span><span class="kpi-caption">{{ currentFloor ? currentFloor.label + ' 出租率' : '空间出租率' }}</span><strong>{{ currentFloor ? currentFloorOccupancy : averageOccupancy }}<em>%</em></strong></span><small class="kpi-note">{{ twinLive ? '实时' : '演示' }}</small></button>
+          <button class="twin-kpi" style="--kpi-color:#8c79b1" @click="openModule('contract')"><span class="kpi-icon"><TwinIcon name="document" :size="21" /></span><span><span class="kpi-caption">执行中合同</span><strong>{{ executingContractsCount }}<em>份</em></strong></span><small class="kpi-note">{{ twinLive ? '实时' : '演示' }}</small></button>
           <button v-if="dockAvailable" class="twin-kpi" data-testid="kpi-work-orders" :style="{ '--kpi-color': orderSummary.urgent ? '#b34134' : '#b38e55' }" @click="showOrders"><span class="kpi-icon"><TwinIcon name="tool" :size="21" /></span><span><span class="kpi-caption">待处理工单</span><strong>{{ ordersCountLabel }}<em>项</em></strong></span><small class="kpi-note" :class="{ 'kpi-urgent': orderSummary.urgent }">{{ orderSummary.urgent ? '紧急 ' + orderSummary.urgent : '实时' }}</small></button>
           <button v-else class="twin-kpi" style="--kpi-color:#b38e55" @click="openModule('property')"><span class="kpi-icon"><TwinIcon name="tool" :size="21" /></span><span><span class="kpi-caption">物业服务</span><strong>工单管理</strong></span><small class="kpi-note">进入</small></button>
         </section>
 
         <div class="twin-content-grid" :class="{ 'is-focused': modelFocus }">
           <div class="twin-world-scene"><WarehouseScene ref="scene" :mode="mode" :floor="floor" :layers="layers" :focused="modelFocus" :viewpoint="viewpoint" :rotating="rotating" :markers="markers" :work-orders="workOrders" :selected-point="selectedPoint" :plan-labels="planLabels" @select-floor="enterFloor" @select-point="selectPoint" @open-module="openPointModule" @ready="sceneReady = true" @error="sceneFailed = true" /></div>
-          <header class="environment-bar"><div class="environment-location"><TwinIcon name="pin" :size="14" /><strong>数智云仓产业园</strong><span>广州 · 花都炭步</span></div></header>
-          <aside class="twin-board-rail twin-board-left"><TwinOperationsPanel side="left" :show-issue-examples="false" :floor="floor" @open-module="openModule" @select-floor="selectFloor" @select-point="locatePanelPoint" /></aside>
+          <header class="environment-bar"><div class="environment-location"><TwinIcon name="pin" :size="14" /><strong>{{ twinLive?.projectName || '数智云仓产业园' }}</strong><span>广州 · 花都炭步</span></div></header>
+          <aside class="twin-board-rail twin-board-left"><TwinOperationsPanel side="left" :show-issue-examples="false" :floor="floor" :live-data="twinLive" @open-module="openModule" @select-floor="selectFloor" @select-point="locatePanelPoint" /></aside>
           <section class="twin-viewport" :class="{ 'plan-open': planOpen && mode === 'interior', 'is-interior': mode === 'interior' }" aria-label="三维空间工作台">
             <div v-if="planOpen && mode === 'interior' && hasSession && !preview && !ordersHidden" class="plan-source-panel" aria-label="报修图纸"><header><strong>{{ currentFloor?.label }} · {{ planFloor(floor)?.drawing }}</strong><button class="icon-button" aria-label="收起图纸" @click="planOpen = false"><TwinIcon name="close" :size="16" /></button></header><FloorPlanViewer :file-id="selectedPoint?.planFileId || planFloor(floor)?.fileId" :point="selectedPoint?.planPoint" /></div>
             <div class="viewport-caption"><span>{{ mode === 'exterior' ? '一座建筑，一个运营入口' : mode === 'exploded' ? '逐层看见空间的价值' : '结构、设备与业务，在此相遇' }}</span><small>{{ mode === 'interior' ? '柱网 / 分区墙 / 楼梯 / 货梯井 / 前室' : dockAvailable ? '从左上角物业工单定位' : '点击建筑选择楼层，查看室内空间' }}</small></div>
@@ -217,9 +259,9 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
             <Transition name="twin-detail"><aside v-if="selectedPoint && !(selectedPoint.orderId && dockAvailable)" class="point-detail" :style="{ '--detail-color': selectedModule.color }" aria-label="空间点位详情"><div class="detail-header"><span class="detail-icon"><TwinIcon :name="selectedModule.icon" :size="22" /></span><span>{{ selectedModule.name }}</span><button class="icon-button" aria-label="关闭点位详情" @click="selectedPoint = null"><TwinIcon name="close" :size="17" /></button></div><small class="detail-code">{{ selectedPoint.code }}</small><h3>{{ selectedPoint.name }}</h3><p class="detail-location"><TwinIcon name="pin" :size="14" />{{ selectedPoint.location }}</p><span class="detail-status"><i />{{ selectedPoint.status }}</span><div v-if="selectedPoint.module === 'camera'" class="camera-placeholder"><TwinIcon name="camera" :size="28" /><strong>视频通道待接入</strong><small>连接后可查看实时画面</small></div><dl><div v-for="pair in selectedPoint.values" :key="pair[0]"><dt>{{ pair[0] }}</dt><dd>{{ pair[1] }}</dd></div></dl><div class="detail-data-note">{{ selectedPoint.orderId ? '真实工单 · 按报修图纸定位' : '示例点位 · 未连接现场业务数据' }}</div><button data-testid="point-open-module" class="twin-button primary detail-action" @click="openPointModule(selectedPoint)">{{ selectedPoint.orderId ? '打开工单' : '进入' + selectedModule.name }}<TwinIcon name="arrow" :size="16" /></button></aside></Transition>
           </section>
 
-          <aside class="twin-board-rail twin-board-right"><div v-if="!preview && hasSession" ref="railOrdersSlot" class="rail-orders-slot" /><TwinOperationsPanel side="right" :show-issue-examples="false" :floor="floor" @open-module="openModule" @select-floor="selectFloor" @select-point="locatePanelPoint" /></aside>
+          <aside class="twin-board-rail twin-board-right"><div v-if="!preview && hasSession" ref="railOrdersSlot" class="rail-orders-slot" /><TwinOperationsPanel side="right" :show-issue-examples="false" :floor="floor" :live-data="twinLive" @open-module="openModule" @select-floor="selectFloor" @select-point="locatePanelPoint" /></aside>
         </div>
-        <footer class="twin-footer"><span><span class="footer-logo">DIPARK</span>让园区更有生命力</span><span>建筑图纸模型 · 设备细节待现场核对<span class="footer-separator">/</span>业务数据为演示数据</span></footer>
+        <footer class="twin-footer"><span><span class="footer-logo">DIPARK</span>让园区更有生命力</span><span>{{ twinLive ? '空间模型与租控台账实时联动' : '建筑图纸模型 · 设备细节待现场核对 / 业务数据为演示数据' }}</span></footer>
       </template>
 
       <section v-else class="twin-module-view">
