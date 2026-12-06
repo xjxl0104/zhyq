@@ -8,12 +8,36 @@ const props = defineProps({
   floor: { type: Number, default: null },
   compact: { type: Boolean, default: false },
   showIssueExamples: { type: Boolean, default: true },
+  liveData: { type: Object, default: null },
 })
 const emit = defineEmits(['open-module', 'select-floor', 'select-point'])
-const rentableFloors = FLOORS.filter(item => item.id > 0)
-const occupancy = (rentableFloors.reduce((sum, floor) => sum + floor.occupancy, 0) / rentableFloors.length).toFixed(1)
-const referenceArea = Number(PARK_REFERENCE.totalArea.replace(/,/g, '')) / 10000
-const rent = [
+const isLive = computed(() => Boolean(props.liveData))
+const rentableFloors = computed(() => {
+  const base = FLOORS.filter(item => item.id > 0)
+  const liveFloors = props.liveData?.floors
+  if (!Array.isArray(liveFloors) || !liveFloors.length) return base
+  const byFloor = new Map(liveFloors.map(f => [Number(f.floorNo), Number(f.occupancy ?? 0)]))
+  return base.map(item => {
+    const raw = byFloor.has(item.id) ? byFloor.get(item.id) : item.occupancy
+    const val = Number.isFinite(raw) ? (Number.isInteger(raw) ? raw : Number(raw.toFixed(1))) : 0
+    return { ...item, occupancy: val }
+  })
+})
+const occupancy = computed(() => {
+  if (props.liveData && props.liveData.occupancyRate != null) {
+    return Number(props.liveData.occupancyRate).toFixed(1)
+  }
+  const list = rentableFloors.value
+  return (list.reduce((sum, floor) => sum + floor.occupancy, 0) / list.length).toFixed(1)
+})
+const referenceArea = computed(() => {
+  if (props.liveData && Number(props.liveData.totalArea) > 0) {
+    return Number((Number(props.liveData.totalArea) / 10000).toFixed(2))
+  }
+  return Number(PARK_REFERENCE.totalArea.replace(/,/g, '')) / 10000
+})
+const referenceSource = computed(() => isLive.value ? '系统实时' : PARK_REFERENCE.source)
+const demoRent = [
   { month: '4月', billed: 69, collected: 64 },
   { month: '5月', billed: 73, collected: 68 },
   { month: '6月', billed: 70, collected: 67 },
@@ -21,6 +45,24 @@ const rent = [
   { month: '8月', billed: 81, collected: 75 },
   { month: '9月', billed: 78.6, collected: 74.8 },
 ]
+const hasLiveRent = computed(() => Array.isArray(props.liveData?.rentTrend) && props.liveData.rentTrend.length > 0)
+const rent = computed(() => {
+  if (!hasLiveRent.value) return demoRent
+  return props.liveData.rentTrend.map(item => ({
+    month: item.month,
+    billed: Number(item.billed || 0),
+    collected: Number(item.collected || 0),
+  }))
+})
+const rentMax = computed(() => {
+  const maxVal = rent.value.reduce((m, item) => Math.max(m, item.billed, item.collected), 0)
+  return maxVal > 0 ? maxVal * 1.12 : 90
+})
+const latestRent = computed(() => rent.value[rent.value.length - 1] || { month: '本月', billed: 0, collected: 0 })
+const latestRentRatio = computed(() => {
+  if (!latestRent.value.billed) return '0.0'
+  return Math.min(100, (latestRent.value.collected / latestRent.value.billed) * 100).toFixed(1)
+})
 const devices = MODULES.filter(module => ['camera', 'fire'].includes(module.id))
 const pendingPoints = computed(() => POINTS
   .filter(point => ['property', 'fire'].includes(point.module))
@@ -32,35 +74,35 @@ const pendingPoints = computed(() => POINTS
     <template v-if="side === 'left'">
       <section class="ops-card ops-occupancy">
         <header class="ops-heading">
-          <h3>空间出租</h3><span class="ops-demo">演示</span>
+          <h3>空间出租</h3><span class="ops-demo">{{ isLive ? '实时' : '演示' }}</span>
           <button class="ops-link" type="button" aria-label="进入园区空间" @click="emit('open-module', 'park')"><TwinIcon name="chevron" :size="15" /></button>
         </header>
         <div class="ops-occupancy-overview">
-          <div class="ops-occupancy-metric"><strong>{{ occupancy }}<small>%</small></strong><span>{{ rentableFloors.length }} 层平均出租率 · 演示</span></div>
+          <div class="ops-occupancy-metric"><strong>{{ occupancy }}<small>%</small></strong><span>{{ isLive ? `${rentableFloors.length} 层综合出租率 · 实时` : `${rentableFloors.length} 层平均出租率 · 演示` }}</span></div>
           <svg class="ops-occupancy-ring" viewBox="0 0 48 48" aria-hidden="true">
             <circle class="ops-ring-track" cx="24" cy="24" r="18" fill="none" stroke-width="5" />
             <circle class="ops-ring-value" cx="24" cy="24" r="18" fill="none" stroke-width="5" stroke-linecap="round" pathLength="100" :stroke-dasharray="`${occupancy} 100`" transform="rotate(-90 24 24)" />
           </svg>
         </div>
         <div class="ops-floor-list" aria-label="点击楼层定位模型">
-          <button v-for="item in [...rentableFloors].reverse()" :key="item.id" class="ops-floor-row" :class="{ 'is-selected': floor === item.id }" type="button" :aria-label="`定位 ${item.label}，演示出租率 ${item.occupancy}%`" :aria-pressed="floor === item.id" @click="emit('select-floor', item.id)">
-            <b>{{ item.label }}</b><span class="ops-floor-track"><span :style="{ width: item.occupancy + '%' }" /></span><span>{{ item.occupancy }}<small>%</small></span>
+          <button v-for="item in [...rentableFloors].reverse()" :key="item.id" class="ops-floor-row" :class="{ 'is-selected': floor === item.id }" type="button" :aria-label="`定位 ${item.label}，${isLive ? '实时' : '演示'}出租率 ${item.occupancy}%`" :aria-pressed="floor === item.id" @click="emit('select-floor', item.id)">
+            <b>{{ item.label }}</b><span class="ops-floor-track"><span :style="{ width: Math.min(100, item.occupancy) + '%' }" /></span><span>{{ item.occupancy }}<small>%</small></span>
           </button>
         </div>
-        <div class="ops-reference" :aria-label="`来源：${PARK_REFERENCE.source}，园区建筑面积${referenceArea}万平方米，${PARK_REFERENCE.freightLifts}台货梯`">
-          <span class="ops-reference-source">{{ PARK_REFERENCE.source }}</span>
+        <div class="ops-reference" :aria-label="`来源：${referenceSource}，园区建筑面积${referenceArea}万平方米，${PARK_REFERENCE.freightLifts}台货梯`">
+          <span class="ops-reference-source">{{ referenceSource }}</span>
           <span>{{ referenceArea }}万㎡</span><span>·</span><span>{{ PARK_REFERENCE.freightLifts }}台货梯</span>
         </div>
       </section>
 
       <section class="ops-card ops-rent">
         <header class="ops-heading">
-          <h3>租金收缴</h3><span class="ops-demo">演示</span>
+          <h3>租金收缴</h3><span class="ops-demo">{{ hasLiveRent ? '实时' : '演示' }}</span>
           <button class="ops-link" type="button" aria-label="进入租赁合同" @click="emit('open-module', 'contract')"><TwinIcon name="chevron" :size="15" /></button>
         </header>
-        <div class="ops-metric-line"><div><strong>74.8<small>万元</small></strong><span>9月已收租金</span></div><div class="ops-rent-ratio"><b>95.2<small>%</small></b><span>收缴率</span></div></div>
-        <div class="ops-rent-chart" role="img" aria-label="演示租金趋势，4月至9月应收分别为69、73、70、76、81、78.6万元，已收分别为64、68、67、72、75、74.8万元">
-          <div v-for="item in rent" :key="item.month" class="ops-rent-column"><div class="ops-rent-bars"><i :style="{ height: `${item.billed / 90 * 100}%` }" /><i :style="{ height: `${item.collected / 90 * 100}%` }" /></div><span>{{ item.month }}</span></div>
+        <div class="ops-metric-line"><div><strong>{{ latestRent.collected }}<small>万元</small></strong><span>{{ latestRent.month }}已收租金</span></div><div class="ops-rent-ratio"><b>{{ latestRentRatio }}<small>%</small></b><span>收缴率</span></div></div>
+        <div class="ops-rent-chart" role="img" :aria-label="`${hasLiveRent ? '实时' : '演示'}租金趋势`">
+          <div v-for="item in rent" :key="item.month" class="ops-rent-column"><div class="ops-rent-bars"><i :style="{ height: `${Math.min(100, item.billed / rentMax * 100)}%` }" /><i :style="{ height: `${Math.min(100, item.collected / rentMax * 100)}%` }" /></div><span>{{ item.month }}</span></div>
         </div>
         <div class="ops-chart-legend"><span><i class="ops-dot ops-dot--pale" />应收</span><span><i class="ops-dot" />已收</span><span>单位：万元</span></div>
       </section>
