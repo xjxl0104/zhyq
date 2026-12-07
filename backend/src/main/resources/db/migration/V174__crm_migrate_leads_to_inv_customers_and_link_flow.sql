@@ -11,9 +11,8 @@ WHERE deleted = 0 AND channel_category = '伙伴';
 
 UPDATE crm_inv_customer c
 JOIN crm_channel ch ON ch.id = c.channel_id
-SET c.channel_category = ch.channel_category
-WHERE c.deleted = 0 AND ch.deleted = 0
-  AND COALESCE(c.channel_category, '') <> COALESCE(ch.channel_category, '');
+SET c.channel_category = LEFT(ch.channel_category, 32)
+WHERE c.deleted = 0 AND ch.deleted = 0;
 
 -- 1) crm_inv_customer 幂等补列
 SET @c1 := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_inv_customer' AND COLUMN_NAME = 'last_follow_date');
@@ -49,18 +48,26 @@ LEFT JOIN crm_inv_customer c ON c.id = l.inv_customer_id AND c.deleted = 0
 SET l.inv_customer_id = NULL
 WHERE l.deleted = 0 AND l.inv_customer_id IS NOT NULL AND c.id IS NULL;
 
--- 4) 先按「公司/姓名 + 手机号」匹配已存在于 crm_inv_customer 的客户，避免重复建档
+-- 3.5) 若此前迁移已按 migrated_lead_id 生成过客户，先回写 inv_customer_id 防止重复插入
+UPDATE crm_lead l
+JOIN crm_inv_customer c ON c.migrated_lead_id = l.id AND c.deleted = 0
+SET l.inv_customer_id = c.id
+WHERE l.deleted = 0 AND l.inv_customer_id IS NULL;
+
+-- 4) 先按「公司/姓名 + 手机号」匹配已存在于 crm_inv_customer 的客户，避免重复建档（显式统一排序规则防 utf8mb4_general_ci / utf8mb4_unicode_ci 混用报错）
 UPDATE crm_lead l
 JOIN crm_inv_customer c
   ON c.deleted = 0
- AND c.name = LEFT(COALESCE(NULLIF(TRIM(l.company), ''), NULLIF(TRIM(l.contact), ''), CONCAT('历史客户#', l.id)), 128)
- AND COALESCE(TRIM(c.phone), '') = COALESCE(TRIM(l.phone), '')
+ AND CONVERT(c.name USING utf8mb4) COLLATE utf8mb4_unicode_ci
+     = CONVERT(LEFT(COALESCE(NULLIF(TRIM(l.company), ''), NULLIF(TRIM(l.contact), ''), CONCAT('历史客户#', l.id)), 128) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+ AND CONVERT(COALESCE(TRIM(c.phone), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci
+     = CONVERT(COALESCE(TRIM(l.phone), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci
 SET l.inv_customer_id = c.id
 WHERE l.deleted = 0 AND l.inv_customer_id IS NULL;
 
 -- 5) 将其余未在客户表中的历史 crm_lead 全量迁移到 crm_inv_customer
-SET @zk_seq := COALESCE((SELECT MAX(CAST(SUBSTRING(customer_no, 4) AS UNSIGNED)) FROM crm_inv_customer WHERE customer_no LIKE 'ZK-%'), 0);
-SET @ds_seq := COALESCE((SELECT MAX(CAST(SUBSTRING(customer_no, 4) AS UNSIGNED)) FROM crm_inv_customer WHERE customer_no LIKE 'DS-%'), 0);
+SET @zk_seq := COALESCE((SELECT MAX(CAST(SUBSTRING(customer_no, 4) AS UNSIGNED)) FROM crm_inv_customer WHERE customer_no REGEXP '^ZK-[0-9]+$'), 0);
+SET @ds_seq := COALESCE((SELECT MAX(CAST(SUBSTRING(customer_no, 4) AS UNSIGNED)) FROM crm_inv_customer WHERE customer_no REGEXP '^DS-[0-9]+$'), 0);
 
 INSERT INTO crm_inv_customer (
     customer_no, biz_type, name, contact, phone, industry, source,
@@ -85,8 +92,8 @@ SELECT
     LEFT(src.goods_type, 64),
     LEFT(src.source, 64),
     src.channel_id,
-    LEFT(COALESCE(NULLIF(TRIM(src.channel_name), ''), ch.name), 128),
-    LEFT(COALESCE(NULLIF(TRIM(ch.channel_category), ''), CASE WHEN src.channel_id IS NOT NULL THEN '中介' ELSE NULL END), 32),
+    LEFT(COALESCE(NULLIF(TRIM(CONVERT(src.channel_name USING utf8mb4) COLLATE utf8mb4_unicode_ci), ''), CONVERT(ch.name USING utf8mb4) COLLATE utf8mb4_unicode_ci), 128),
+    LEFT(COALESCE(NULLIF(TRIM(CONVERT(ch.channel_category USING utf8mb4) COLLATE utf8mb4_unicode_ci), ''), CASE WHEN src.channel_id IS NOT NULL THEN '中介' ELSE NULL END), 32),
     LEFT(src.demand_area, 64),
     LEFT(src.coop_mode, 64),
     LEFT(src.budget_price, 64),
