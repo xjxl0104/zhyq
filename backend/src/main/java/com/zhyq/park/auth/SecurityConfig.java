@@ -73,6 +73,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/open/v1/ad-leads/*").permitAll()
                 .requestMatchers(HttpMethod.GET, "/open/shop-verify/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/open/shop-verify/*/submit").permitAll()
+                .requestMatchers(HttpMethod.GET, "/open/invoice-upload/{token}").permitAll()
+                .requestMatchers(HttpMethod.POST, "/open/invoice-upload/{token}").permitAll()
                 .requestMatchers(
                         "/auth/login",
                         "/mp/v1/auth/**",

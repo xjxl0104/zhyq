@@ -88,6 +88,18 @@
           >+ 叠加一笔实收</el-button>
           <span class="payment-tip">应付与实收不一致时将自动标记「部分缴费」</span>
         </div>
+        <div v-if="excessAmount >= 0.01 && carryoverDelta > 0" class="carryover-tip-box">
+          <div class="co-tip-text">
+            检测到实收超出本账单应收 <strong>¥{{ excessAmount.toFixed(2) }}</strong>：可一键将超出部分自动顺延抵扣后续月份同费种账单（下月未出账则自动转入预收结余池），并将回执按区分名称自动传至下月。
+          </div>
+          <el-button
+            size="small"
+            type="warning"
+            :loading="carryoverLoading"
+            :disabled="busy"
+            @click="runCarryoverFromDialog"
+          >预览并跨月自动顺延</el-button>
+        </div>
       </el-form-item>
     </el-form>
     <template #footer>
@@ -101,7 +113,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { leaseFeeApi } from '@/api/energy'
+import { leaseFeeApi, paymentSummaryApi } from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
 import { renameUploadFile } from '../feePeriod'
@@ -120,8 +132,20 @@ const loadFailed = ref(false)
 const pendingUploads = ref(0)
 const removingId = ref(null)
 const saving = ref(false)
+const carryoverLoading = ref(false)
 const error = ref('')
-const busy = computed(() => loading.value || saving.value || pendingUploads.value > 0 || removingId.value !== null)
+const busy = computed(() => loading.value || saving.value || carryoverLoading.value || pendingUploads.value > 0 || removingId.value !== null)
+const excessAmount = computed(() => {
+  const rec = Number(receivedAmount.value || 0)
+  const due = Number(props.notice?.totalDue || 0)
+  if (!(rec > 0) || !(due >= 0)) return 0
+  return Math.max(0, Math.round((rec - due) * 100) / 100)
+})
+const carryoverDelta = computed(() => {
+  const rec = Number(receivedAmount.value || 0)
+  const prev = Number(props.notice?.receivedAmount || 0)
+  return Math.max(0, Math.round((rec - prev) * 100) / 100)
+})
 const BIZ_TYPE = 'lease_fee_notice_payment'
 let generation = 0
 const active = (value) => value === generation && props.modelValue
@@ -145,7 +169,7 @@ function resolveStatusByAmount(val, fallback) {
   const n = Number(val)
   if (!Number.isFinite(n) || n <= 0) return 0
   const due = props.notice?.totalDue != null ? Number(props.notice.totalDue) : null
-  if (due != null && Math.abs(n - due) >= 0.01) return 2
+  if (due != null && (due - n) >= 0.01) return 2
   return 1
 }
 
@@ -259,10 +283,59 @@ async function remove(file) {
     if (active(current)) removingId.value = null
   }
 }
+async function runCarryoverFromDialog() {
+  if (!props.notice?.id || !(carryoverDelta.value > 0)) return
+  carryoverLoading.value = true
+  try {
+    const latestFile = files.value?.length ? files.value[files.value.length - 1] : null
+    const preview = await paymentSummaryApi.previewCarryover({
+      mode: 'lease',
+      noticeId: props.notice.id,
+      payAmount: carryoverDelta.value,
+      fileName: latestFile?.originalName || 'receipt.pdf'
+    })
+    const lines = (preview?.allocations || []).map(
+      (s) => `• ${s.period} 核销 ¥${Number(s.applyAmount).toFixed(2)}（${s.afterStatusLabel}）`
+    )
+    if (Number(preview?.excessToCredit || 0) > 0) {
+      lines.push(`• 剩余 ¥${Number(preview.excessToCredit).toFixed(2)} 自动转入「预收结余池」（下月出账自动抵扣）`)
+    }
+    await ElMessageBox.confirm(
+      `本次新增实收 ¥${carryoverDelta.value.toFixed(2)} 将按以下方案自动顺延核销，并按区分名称挂载回执：\n${lines.join('\n')}`,
+      '确认跨月自动顺延',
+      { type: 'warning', confirmButtonText: '确认顺延核销', cancelButtonText: '取消' }
+    )
+    const fd = new FormData()
+    fd.append('mode', 'lease')
+    fd.append('noticeId', String(props.notice.id))
+    fd.append('payAmount', String(carryoverDelta.value))
+    if (latestFile?.id) fd.append('existingFileId', String(latestFile.id))
+    const res = await paymentSummaryApi.executeCarryover(fd)
+    const originStep = (res?.applied || []).find((a) => String(a.noticeId) === String(props.notice.id))
+    emit('saved', {
+      id: props.notice.id,
+      paymentStatus: originStep?.afterStatus ?? 1,
+      receivedAmount: originStep?.afterReceived ?? props.notice.totalDue
+    })
+    ElMessage.success(res?.summaryText || '跨月自动顺延核销完成')
+    changeVisible(false)
+  } catch (cause) {
+    if (cause !== 'cancel' && cause !== 'close') {
+      error.value = cause?.message || '跨月顺延核销失败'
+    }
+  } finally {
+    carryoverLoading.value = false
+  }
+}
+
 async function save() {
   const current = generation
   const id = props.notice?.id
   if (!active(current) || !id) return
+  if (receivedDirty.value && excessAmount.value >= 0.01 && carryoverDelta.value > 0) {
+    await runCarryoverFromDialog()
+    return
+  }
   saving.value = true
   try {
     const payload = receivedDirty.value
@@ -303,4 +376,6 @@ function changeVisible(v) { if (!busy.value) emit('update:modelValue', v) }
 .payment-state { margin-top: 6px; }
 .received-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .add-split-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.carryover-tip-box { margin-top: 10px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.co-tip-text { font-size: 12.5px; color: #92400e; line-height: 1.5; }
 </style>

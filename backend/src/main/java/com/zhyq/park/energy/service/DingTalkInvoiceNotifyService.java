@@ -10,6 +10,7 @@ import com.zhyq.park.energy.mapper.EngDingtalkInvoiceConfigMapper;
 import com.zhyq.park.energy.mapper.LeaseContractMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -46,6 +47,9 @@ public class DingTalkInvoiceNotifyService {
     private final EngDingtalkInvoiceConfigMapper configMapper;
     private final LeaseContractMapper leaseContractMapper;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private PublicInvoiceUploadTokenService uploadTokenService;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -145,6 +149,7 @@ public class DingTalkInvoiceNotifyService {
         md.append("- **测试时间**：").append(LocalDateTime.now().format(TS_FMT)).append("\n");
         md.append("- **触发规则**：除**租金**外，水电及垃圾费、物业管理费通知单导入回执后自动推送开票通知\n");
         md.append("- **通知内容**：自动附带费用明细与合同基础台账中已维护的租户开票信息\n");
+        md.append("- **一键传发票**：每条真实通知卡片底部自动附带「📤 点此传发票」按钮，财务免登录点一下即可直接选 PDF/OFD/图片回传归档\n");
         if (StringUtils.hasText(cfg.getRemark())) {
             md.append("- **配置备注**：").append(cfg.getRemark().trim()).append("\n");
         }
@@ -155,8 +160,20 @@ public class DingTalkInvoiceNotifyService {
         return Map.of("ok", true, "message", "测试通知已发送至钉钉群，请在钉钉中查收");
     }
 
+    public boolean notifyAfterReceipt(
+            String feeCategory,
+            String noticeNo,
+            String period,
+            String tenantName,
+            String unitName,
+            BigDecimal totalDue,
+            BigDecimal receivedAmount) {
+        return notifyAfterReceipt(feeCategory, noticeNo, period, tenantName, unitName, totalDue, receivedAmount, null, null);
+    }
+
     /**
      * 缴费通知单导入回执后自动发送开票通知（严格跳过租金 RENT）。
+     * 当传入 noticeMode + noticeId 时，自动使用钉钉 ActionCard 并在卡片底部附带「📤 点此传发票」免登录直达按钮。
      * 永不抛出异常影响主回执上传流程；成功发送返回 true，未配置/跳过/异常返回 false。
      */
     public boolean notifyAfterReceipt(
@@ -166,7 +183,9 @@ public class DingTalkInvoiceNotifyService {
             String tenantName,
             String unitName,
             BigDecimal totalDue,
-            BigDecimal receivedAmount) {
+            BigDecimal receivedAmount,
+            String noticeMode,
+            Long noticeId) {
         if (isRentCategory(feeCategory)) {
             return false;
         }
@@ -182,18 +201,77 @@ public class DingTalkInvoiceNotifyService {
             String prefix = StringUtils.hasText(cfg.getTitlePrefix()) ? cfg.getTitlePrefix().trim() : DEFAULT_TITLE_PREFIX;
             String title = prefix + " " + safe(tenantName) + "（" + categoryLabel + "）";
 
+            String uploadUrl = resolveUploadUrl(noticeMode, noticeId);
             String markdown = buildInvoiceMarkdown(
                     title, categoryLabel, noticeNo, period, tenantName, unitName,
                     totalDue, receivedAmount, contract, cfg.getRemark(), mobiles, atAll);
 
-            String resp = dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown, mobiles, atAll);
+            String resp = StringUtils.hasText(uploadUrl)
+                    ? dispatchActionCardWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown,
+                            "📤 点此传发票", uploadUrl, mobiles, atAll)
+                    : dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown, mobiles, atAll);
             verifyDingTalkResponse(resp);
-            log.info("DingTalk invoice notification sent: tenant={}, category={}, noticeNo={}", tenantName, categoryLabel, noticeNo);
+            log.info("DingTalk invoice notification sent: tenant={}, category={}, noticeNo={}, hasUploadBtn={}",
+                    tenantName, categoryLabel, noticeNo, StringUtils.hasText(uploadUrl));
             return true;
         } catch (Exception e) {
             log.warn("DingTalk invoice notification skipped/failed for tenant={} noticeNo={}: {}",
                     tenantName, noticeNo, e.getMessage());
             return false;
+        }
+    }
+
+    /** 财务通过卡片按钮上传发票成功后，向钉钉群回推一条简洁的归档确认消息（永不抛出异常）。 */
+    public void notifyInvoiceUploaded(
+            String categoryLabel,
+            String noticeNo,
+            String period,
+            String tenantName,
+            String fileName,
+            BigDecimal amount,
+            String uploaderName) {
+        try {
+            EngDingtalkInvoiceConfig cfg = getConfig();
+            if (!Integer.valueOf(1).equals(cfg.getEnabled()) || !StringUtils.hasText(cfg.getWebhookUrl())) {
+                return;
+            }
+            String title = "✅ 发票已归档：" + safe(tenantName);
+            StringBuilder md = new StringBuilder();
+            md.append("### ✅ 发票已上传并自动归档\n\n");
+            md.append("- **租户名称**：").append(safe(tenantName)).append("\n");
+            if (StringUtils.hasText(period)) {
+                md.append("- **所属账期**：").append(period.trim()).append("\n");
+            }
+            md.append("- **费用类型**：").append(normalizeCategoryLabel(categoryLabel)).append("\n");
+            if (StringUtils.hasText(noticeNo)) {
+                md.append("- **通知单号**：").append(noticeNo.trim()).append("\n");
+            }
+            if (amount != null) {
+                md.append("- **金额**：¥").append(fmtMoney(amount)).append("\n");
+            }
+            if (StringUtils.hasText(fileName)) {
+                md.append("- **归档文件**：").append(fileName.trim()).append("\n");
+            }
+            if (StringUtils.hasText(uploaderName)) {
+                md.append("- **操作方式**：").append(uploaderName.trim()).append("\n");
+            }
+            md.append("- **系统状态**：已自动挂载至缴费汇总并标记为 **已开票**\n");
+            String resp = dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, md.toString(), List.of(), false);
+            verifyDingTalkResponse(resp);
+        } catch (Exception e) {
+            log.debug("DingTalk invoice-uploaded ack skipped: {}", e.getMessage());
+        }
+    }
+
+    private String resolveUploadUrl(String noticeMode, Long noticeId) {
+        if (uploadTokenService == null || noticeId == null || noticeId <= 0 || !StringUtils.hasText(noticeMode)) {
+            return null;
+        }
+        try {
+            return uploadTokenService.buildPublicUploadUrl(noticeMode, noticeId);
+        } catch (Exception e) {
+            log.warn("Build public invoice upload url failed for mode={} noticeId={}: {}", noticeMode, noticeId, e.getMessage());
+            return null;
         }
     }
 
@@ -261,6 +339,34 @@ public class DingTalkInvoiceNotifyService {
             throw be;
         } catch (Exception e) {
             throw new BizException("推送钉钉消息失败: " + e.getMessage());
+        }
+    }
+
+    private String dispatchActionCardWebhook(String webhookUrl, String secret, String title, String markdownText,
+                                             String singleTitle, String singleUrl,
+                                             List<String> atMobiles, boolean atAll) {
+        try {
+            String signedUrl = buildSignedUrl(webhookUrl, secret, System.currentTimeMillis());
+            Map<String, Object> card = new LinkedHashMap<>();
+            card.put("title", title);
+            card.put("text", markdownText);
+            card.put("btnOrientation", "0");
+            card.put("singleTitle", singleTitle);
+            card.put("singleURL", singleUrl);
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("msgtype", "actionCard");
+            body.put("actionCard", card);
+            Map<String, Object> at = new LinkedHashMap<>();
+            at.put("atMobiles", atMobiles);
+            at.put("isAtAll", atAll);
+            body.put("at", at);
+            String json = objectMapper.writeValueAsString(body);
+            return sendHttpPost(signedUrl, json);
+        } catch (BizException be) {
+            throw be;
+        } catch (Exception e) {
+            throw new BizException("推送钉钉卡片消息失败: " + e.getMessage());
         }
     }
 

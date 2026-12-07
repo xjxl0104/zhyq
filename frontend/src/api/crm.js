@@ -25,6 +25,7 @@ export const invCustomerApi = {
   add: (data) => request.post('/crm/inv-customer', data),
   update: (data) => request.put('/crm/inv-customer', data),
   markVisited: (id, visited) => request.put(`/crm/inv-customer/${id}/visited`, { visited }),
+  createLead: (id, data) => request.post(`/crm/inv-customer/${id}/create-lead`, data || {}),
   remove: (id) => request.delete(`/crm/inv-customer/${id}`)
 }
 
@@ -39,9 +40,11 @@ export const invMapApi = {
   markCustomerVisited: (id, visited) => request.put(`/crm/map/customer/${id}/visited`, { visited })
 }
 
-// 跟进记录
+// 跟进记录（支持按 leadId 或 invCustomerId 查询）
 export const followApi = {
-  list: (leadId) => request.get('/crm/follow/list', { params: { leadId } }),
+  list: (params) => request.get('/crm/follow/list', {
+    params: (params && typeof params === 'object') ? params : { leadId: params }
+  }),
   add: (data) => request.post('/crm/follow', data)
 }
 

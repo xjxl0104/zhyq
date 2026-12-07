@@ -57,6 +57,8 @@ public class LeaseFeeService {
     private final FieldEncryptionService encryption;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NoticeHeaderProfileService headerProfiles;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaymentSummaryAndCarryoverService paymentSummaryService;
 
     public record Sheet(LeaseFeePeriod period, String feeType,
                         BigDecimal totalArea, BigDecimal standardRentTotal, BigDecimal standardPropertyTotal,
@@ -1288,7 +1290,15 @@ public class LeaseFeeService {
                 .set(LeaseFeePeriod::getPropertyTotalAmount, LeaseFeeCalculator.money(propDueSum))
                 .set(LeaseFeePeriod::getNoticeCount, fresh.size())
                 .set(LeaseFeePeriod::getGeneratedTime, now));
-        return new GenerateResult(require(periodId), fresh);
+        LeaseFeePeriod latestPeriod = require(periodId);
+        if (paymentSummaryService != null) {
+            int applied = paymentSummaryService.autoApplyCreditsForPeriod(
+                    PaymentSummaryAndCarryoverService.MODE_LEASE, latestPeriod.getPeriod());
+            if (applied > 0) {
+                return new GenerateResult(latestPeriod, notices(periodId));
+            }
+        }
+        return new GenerateResult(latestPeriod, fresh);
     }
 
     public List<LeaseFeeNotice> notices(Long periodId) {

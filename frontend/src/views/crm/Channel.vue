@@ -121,6 +121,7 @@
           </div>
         </template>
         <template #actions="{ row }">
+          <el-button link type="success" @click="addCustomerForChannel(row)">+ 录入客户</el-button>
           <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
           <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
           <el-popconfirm title="确认删除?" @confirm="remove(row.id)">
@@ -186,8 +187,9 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
+            <el-button link type="success" @click="addCustomerForChannel(row)">录入客户</el-button>
             <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
             <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
             <el-popconfirm title="确认删除?" @confirm="remove(row.id)">
@@ -347,6 +349,7 @@
 
 <script setup>
 import { reactive, ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { channelApi } from '@/api/crm'
 import ChannelFollowDrawer from './ChannelFollowDrawer.vue'
@@ -358,7 +361,12 @@ import {
   agencyGradeType, channelCategoryType
 } from './agencyOptions'
 
+const router = useRouter()
 const { isMobile } = useResponsive()
+
+function addCustomerForChannel(row) {
+  router.push({ path: '/crm/inv-customer', query: { channelId: String(row.id), action: 'add' } })
+}
 
 const loading = ref(false)
 const list = ref([])

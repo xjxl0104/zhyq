@@ -25,6 +25,7 @@ spring:
     encoding: UTF-8
 
 zhyq:
+  public-web-url: ${ZHYQ_PUBLIC_WEB_URL:https://zhyq.aoleplat.com}
   auth:
     # 默认不信任代理头。反向代理部署必须显式填写实际代理 IP/CIDR，禁止 0.0.0.0/0。
     trusted-proxies: ${ZHYQ_AUTH_TRUSTED_PROXIES:}
