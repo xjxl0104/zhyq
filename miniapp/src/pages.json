@@ -1,6 +1,6 @@
 {
   "pages": [
-    { "path": "pages/entry/index", "style": { "navigationBarTitleText": "选择身份" } },
+    { "path": "pages/entry/index", "style": { "navigationBarTitleText": "选择身份", "navigationBarBackgroundColor": "#f0f1f4" } },
     { "path": "pages/demo/index", "style": { "navigationBarTitleText": "测试体验" } },
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "全民营销" } },
     { "path": "pages/v3-workbench/index", "style": { "navigationBarTitleText": "全国云仓调度工作台" } },
@@ -50,7 +50,7 @@
     { "path": "pages/warehouse-notice/index", "style": { "navigationBarTitleText": "消息通知" } }
   ],
   "tabBar": {
-    "color": "#64748b", "selectedColor": "#2563eb", "backgroundColor": "#ffffff", "borderStyle": "white",
+    "color": "#8a90a0", "selectedColor": "#1f3fd1", "backgroundColor": "#ffffff", "borderStyle": "white",
     "list": [
       { "pagePath": "pages/home/index", "text": "首页", "iconPath": "static/tabbar/home.png", "selectedIconPath": "static/tabbar/home-active.png" },
       { "pagePath": "pages/customers/index", "text": "客户", "iconPath": "static/tabbar/customers.png", "selectedIconPath": "static/tabbar/customers-active.png" },
@@ -60,7 +60,7 @@
   },
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarBackgroundColor": "#f4f6f9",
-    "backgroundColor": "#f4f6f9"
+    "navigationBarBackgroundColor": "#f0f1f4",
+    "backgroundColor": "#f0f1f4"
   }
 }

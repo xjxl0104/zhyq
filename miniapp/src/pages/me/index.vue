@@ -6,6 +6,7 @@
     <template v-if="me">
       <!-- 顶部精致个人名片卡 -->
       <view class="card hero-card me-hero">
+        <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
         <view class="me-top" @click="go('/pages/profile/index')">
           <view class="me-avatar">{{ (me.name || '伙').slice(0, 1) }}</view>
           <view class="me-info">
@@ -42,7 +43,9 @@
       <!-- 收款资料：默认折叠摘要 -->
       <view class="card payout-card">
         <view class="payout-head" @click="showAccount = !showAccount">
-          <image class="payout-ico" src="/static/icons/list-card.png" mode="aspectFit" />
+          <view class="payout-ico-wrap">
+            <image class="payout-ico" src="/static/icons/list-card.png" mode="aspectFit" />
+          </view>
           <view class="payout-left">
             <view class="title">收款资料</view>
             <view class="caption" v-if="account.submitted">
@@ -228,7 +231,7 @@ function logout() { token.clear(); uni.reLaunch({url:'/pages/entry/index?select=
 .me-name { font-size: 34rpx; font-weight: 750; color: #ffffff; }
 .me-pos {
   padding: 4rpx 14rpx; border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.16); color: #bfdbfe;
+  background: rgba(255, 255, 255, 0.16); color: #b5eee3;
   font-size: 20rpx; font-weight: 600;
 }
 .me-phone { margin-top: 8rpx; color: rgba(255, 255, 255, 0.72); font-size: 23rpx; }
@@ -260,7 +263,12 @@ function logout() { token.clear(); uni.reLaunch({url:'/pages/entry/index?select=
 
 .payout-card { padding: 24rpx 26rpx; }
 .payout-head { display: flex; align-items: center; gap: 18rpx; }
-.payout-ico { width: 46rpx; height: 46rpx; flex: 0 0 46rpx; display: block; }
+.payout-ico-wrap {
+  display: flex; align-items: center; justify-content: center;
+  width: 72rpx; height: 72rpx; flex: 0 0 72rpx; border-radius: 16rpx;
+  background: var(--ico-tile);
+}
+.payout-ico { width: 40rpx; height: 40rpx; display: block; }
 .payout-left { flex: 1; min-width: 0; }
 .payout-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8rpx; flex-shrink: 0; }
 .payout-toggle { color: var(--park-blue); font-size: 22rpx; font-weight: 600; }
@@ -289,7 +297,8 @@ function logout() { token.clear(); uni.reLaunch({url:'/pages/entry/index?select=
 .logout-btn {
   width: 100%;
   height: 84rpx; line-height: 84rpx; border-radius: 18rpx;
-  background: #ffffff; border: 1rpx solid var(--park-line-strong);
+  background: var(--glass-bg-strong); border: 1rpx solid var(--glass-border);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
   color: var(--park-muted); font-size: 26rpx; font-weight: 600;
 }
 .error { color: var(--park-red); line-height: 1.6; margin: 14rpx 0; }

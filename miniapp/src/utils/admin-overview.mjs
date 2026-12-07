@@ -21,6 +21,13 @@ export function overviewQuery({ view, selectionId, group = 'p4', keyword = '', r
     keyword: String(keyword).trim(), ...range, page, size: 20 }
 }
 
+// 千位分隔：按字符串处理，只给整数部分加逗号，不经过 Number 以免丢精度（12860.50 → 12,860.50）
+export const groupDigits = value => {
+  if (value == null || value === '—') return value ?? '—'
+  const [int, dec] = String(value).split('.')
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return dec === undefined ? grouped : `${grouped}.${dec}`
+}
 export const overviewMoney = value => value == null ? '—' : Number(value).toFixed(3)
 export const overviewCount = value => value == null ? '—' : String(value)
 export const PARTNER_STATUS = { 1: '正常', 2: '冻结', 3: '待审核', 4: '已退出' }

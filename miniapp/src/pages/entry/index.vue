@@ -1,61 +1,42 @@
 <template>
   <view class="page-wrap entry-page">
-    <view class="card hero-card entry-banner">
-      <view class="banner-top">
-        <view class="brand-emblem">
-          <image class="emblem-img" src="/static/icons/brand-cube.png" mode="aspectFit" />
+    <view class="entry-header">
+      <image class="entry-logo" src="/static/icons/dipark-logo.png" mode="aspectFit" />
+      <view class="entry-title">选择你的身份</view>
+      <view class="entry-sub">数智云仓全民营销助手</view>
+    </view>
+
+    <view class="role-list">
+      <view class="role-card pressable" @click="goPartner">
+        <view class="role-icon">
+          <image class="role-svg" src="/static/icons/role-partner.png" mode="aspectFit" />
         </view>
-        <view class="banner-kicker">DIPARK · 智慧园区</view>
-      </view>
-      <view class="banner-title">数智云仓全民营销助手</view>
-      <view class="banner-sub">请选择您的业务身份进入对应工作台</view>
-      <view class="banner-pills">
-        <text class="banner-pill">客户推荐追踪</text>
-        <text class="banner-pill">发货量可视化</text>
-        <text class="banner-pill">绩效透明结算</text>
-      </view>
-    </view>
-
-    <view class="section-head entry-sec-head">
-      <text class="section-title">选择登录身份</text>
-      <text class="caption">双端独立权限</text>
-    </view>
-
-    <view class="card role-card pressable" @click="goPartner">
-      <image class="role-svg" src="/static/icons/role-partner.png" mode="aspectFit" />
-      <view class="role-main">
-        <view class="role-top">
-          <text class="role-title">全民营销</text>
-          <text class="tag">推荐 · 收益</text>
+        <view class="role-main">
+          <view class="role-title">全民营销</view>
+          <view class="role-desc">报备客户，追踪签约发货与团队绩效</view>
         </view>
-        <view class="role-desc">报备客户、追踪签约发货与团队绩效</view>
+        <text class="role-arrow">›</text>
       </view>
-      <view class="role-arrow">›</view>
-    </view>
 
-    <view class="card role-card pressable" @click="goWarehouse">
-      <image class="role-svg" src="/static/icons/role-warehouse.png" mode="aspectFit" />
-      <view class="role-main">
-        <view class="role-top">
-          <text class="role-title">云仓商家</text>
-          <text class="tag ok">承接 · 履约</text>
+      <view class="role-card pressable" @click="goWarehouse">
+        <view class="role-icon">
+          <image class="role-svg" src="/static/icons/role-warehouse.png" mode="aspectFit" />
         </view>
-        <view class="role-desc">主账号管理云仓与价卡，业务员跟进客户</view>
+        <view class="role-main">
+          <view class="role-title">云仓商家</view>
+          <view class="role-desc">管理云仓与价卡，业务员跟进客户</view>
+        </view>
+        <text class="role-arrow">›</text>
       </view>
-      <view class="role-arrow">›</view>
     </view>
 
-    <view class="section-head entry-sec-head">
-      <text class="section-title">免登录快捷工具</text>
-    </view>
-
-    <view class="card tool-strip pressable" @click="goPublicCalc">
+    <view class="tool-row pressable" @click="goPublicCalc">
       <image class="tool-svg" src="/static/icons/calc-spark.png" mode="aspectFit" />
       <view class="tool-main">
-        <view class="tool-title">30 秒测算云仓底价</view>
-        <view class="tool-desc">发货货主专用 · 多仓一口价对比</view>
+        <text class="tool-title">30 秒测算云仓底价</text>
+        <text class="tool-desc">货主免登录</text>
       </view>
-      <view class="tool-cta">立即测算</view>
+      <text class="tool-go">去测算 ›</text>
     </view>
 
     <view v-if="showDemo" class="demo-aux-wrap">
@@ -98,53 +79,91 @@ function goDemo() { if (showDemo) uni.navigateTo({ url: '/pages/demo/index' }) }
 </script>
 
 <style scoped>
-.entry-page { padding: 12rpx 0 56rpx; }
-.entry-banner { padding: 34rpx 30rpx 30rpx; }
-.banner-top { display: flex; align-items: center; gap: 14rpx; }
-.brand-emblem {
-  display: flex; align-items: center; justify-content: center;
-  width: 56rpx; height: 56rpx; border-radius: 16rpx;
-  background: rgba(255, 255, 255, 0.12); border: 1rpx solid rgba(255, 255, 255, 0.16);
+/* 入口页：一屏只做一件事——选身份。
+ * 层次：品牌 Logo + 标题 → 两张同权重身份卡 → 次级免登录工具行 → 演示文字链。
+ * 品牌色只出现在 Logo、图标底和背后几团柔光斑里，卡片是毛玻璃。 */
+.entry-page {
+  padding: 0 0 64rpx;
 }
-.emblem-img { width: 34rpx; height: 34rpx; display: block; }
-.banner-kicker { color: #93c5fd; font-size: 22rpx; font-weight: 600; letter-spacing: 2rpx; }
-.banner-title { margin-top: 22rpx; font-size: 42rpx; font-weight: 700; letter-spacing: -0.5rpx; }
-.banner-sub { margin-top: 8rpx; color: rgba(255, 255, 255, 0.72); font-size: 24rpx; }
-.banner-pills { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 22rpx; }
-.banner-pill {
-  padding: 6rpx 16rpx; border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.1); border: 1rpx solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.88); font-size: 21rpx;
+
+.entry-header { padding: 72rpx 40rpx 8rpx; }
+.entry-logo {
+  display: block;
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
 }
-.entry-sec-head { margin-top: 26rpx; margin-bottom: 10rpx; }
-.role-card { display: flex; align-items: center; gap: 24rpx; padding: 32rpx 28rpx; margin-top: 14rpx; margin-bottom: 14rpx; }
-.role-svg { width: 64rpx; height: 64rpx; flex: 0 0 64rpx; display: block; }
+.entry-title {
+  margin-top: 36rpx;
+  color: var(--park-ink);
+  font-size: 48rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.5rpx;
+}
+.entry-sub {
+  margin-top: 12rpx;
+  color: var(--park-muted);
+  font-size: 26rpx;
+  line-height: 1.5;
+}
+
+.role-list { margin: 56rpx 32rpx 0; }
+.role-card {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  padding: 32rpx 28rpx;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1rpx solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--glass-shadow);
+}
+.role-card + .role-card { margin-top: 20rpx; }
+.role-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80rpx;
+  height: 80rpx;
+  flex: 0 0 80rpx;
+  border-radius: 18rpx;
+  background: var(--ico-tile);
+}
+.role-svg { display: block; width: 44rpx; height: 44rpx; }
 .role-main { flex: 1; min-width: 0; }
-.role-top { display: flex; align-items: center; gap: 12rpx; }
-.role-title { color: var(--park-ink); font-size: 32rpx; font-weight: 700; }
-.role-desc { margin-top: 8rpx; color: var(--park-muted); font-size: 24rpx; line-height: 1.45; }
-.role-arrow { color: #cbd5e1; font-size: 42rpx; line-height: 1; }
+.role-title { color: var(--park-ink); font-size: 32rpx; font-weight: 600; line-height: 1.3; }
+.role-desc { margin-top: 6rpx; color: var(--park-muted); font-size: 24rpx; line-height: 1.45; }
+.role-arrow { color: var(--park-subtle); font-size: 40rpx; line-height: 1; }
 
-.tool-strip {
-  display: flex; align-items: center; gap: 20rpx;
-  padding: 26rpx 26rpx; margin-top: 12rpx;
-  background: linear-gradient(135deg, #fffbeb 0%, #ffffff 68%);
-  border-color: #fde68a;
+/* 次级工具：无卡片投影、低一档字号，作为轻入口衔接在主卡下方 */
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: 28rpx 32rpx 0;
+  padding: 24rpx 28rpx;
+  border-radius: var(--radius-ctl);
+  background: rgba(79, 193, 174, 0.1);
 }
-.tool-svg { width: 56rpx; height: 56rpx; flex: 0 0 56rpx; display: block; }
-.tool-main { flex: 1; min-width: 0; }
-.tool-title { color: #0f172a; font-size: 28rpx; font-weight: 700; }
-.tool-desc { margin-top: 4rpx; color: #64748b; font-size: 22rpx; }
-.tool-cta {
-  padding: 10rpx 22rpx; border-radius: 999rpx;
-  background: #d97706; color: #ffffff; font-size: 22rpx; font-weight: 600;
-  white-space: nowrap;
-}
+.tool-svg { display: block; width: 40rpx; height: 40rpx; flex: 0 0 40rpx; }
+.tool-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12rpx; flex-wrap: wrap; }
+.tool-title { color: var(--park-ink-2); font-size: 27rpx; font-weight: 600; }
+.tool-desc { color: var(--park-muted); font-size: 22rpx; }
+.tool-go { color: var(--park-blue); font-size: 24rpx; font-weight: 600; white-space: nowrap; }
 
-.demo-aux-wrap { margin-top: 32rpx; text-align: center; }
+.demo-aux-wrap { margin-top: 40rpx; text-align: center; }
 .demo-aux-link {
-  display: inline-block; width: auto; margin: 0 auto; padding: 12rpx 24rpx;
-  color: var(--park-muted); background: transparent; font-size: 24rpx; line-height: 1.5;
+  display: inline-block;
+  width: auto;
+  margin: 0 auto;
+  padding: 12rpx 24rpx;
+  color: var(--park-muted);
+  background: transparent;
+  font-size: 24rpx;
+  line-height: 1.5;
 }
 .demo-aux-link::after { display: none; }
 </style>

@@ -115,7 +115,7 @@ onUnmounted(pager.invalidate)
   padding: 12rpx 24rpx; border-radius: 999rpx;
   background: var(--park-blue); color: #ffffff;
   font-size: 24rpx; font-weight: 600;
-  box-shadow: 0 6rpx 16rpx rgba(37, 99, 235, 0.22);
+  box-shadow: 0 6rpx 16rpx rgba(31, 63, 209, 0.2);
 }
 .filter-strip { display: flex; gap: 10rpx; margin-top: 20rpx; flex-wrap: wrap; }
 .filter-chip {

@@ -40,16 +40,16 @@
 
     <!-- 深色驾驶舱核心 KPI 主卡 -->
     <view v-if="summary" class="card hero-card cockpit-hero">
+      <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
       <view class="cockpit-top">
         <view>
-          <view class="hero-label">{{ selectionId ? '范围内总发货量（票）' : '总发货量（票）' }}</view>
-          <view class="hero-number">{{ count(summary.shipmentVolume) }}</view>
+          <view class="hero-tag"><text>{{ selectionId ? '范围内总发货量 · 票' : '总发货量 · 票' }}</text></view>
+          <view class="hero-number">{{ groupDigits(count(summary.shipmentVolume)) }}</view>
         </view>
-        <view class="cockpit-badge">{{ warehouse ? '云仓口径' : '伙伴口径' }}</view>
       </view>
       <view class="kpi-grid">
         <view v-for="item in indicators" :key="item.label" class="kpi-tile">
-          <text class="kpi-v">{{ count(item.value) }}</text>
+          <text class="kpi-v">{{ groupDigits(count(item.value)) }}</text>
           <text class="kpi-k">{{ item.label }}</text>
         </view>
       </view>
@@ -184,7 +184,7 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { adminOverviewApi } from '@/api'
 import { navigateTo } from '@/utils/nav.mjs'
-import { overviewRange, overviewQuery, overviewMoney as money, overviewCount as count, PARTNER_STATUS, WAREHOUSE_STATUS } from '@/utils/admin-overview.mjs'
+import { overviewRange, overviewQuery, overviewMoney as money, overviewCount as count, groupDigits, PARTNER_STATUS, WAREHOUSE_STATUS } from '@/utils/admin-overview.mjs'
 
 const props = defineProps({ view: { type: String, required: true }, refreshKey: { type: Number, default: 0 } })
 const presets = [{ value: 'all', label: '累计' }, { value: 'month', label: '本月' }, { value: 'recent', label: '近30天' }]
@@ -204,8 +204,8 @@ function chartBars(items) {
 }
 const distribution = computed(() => {
   const fields = warehouse.value
-    ? [['待承接','pendingCustomerCount','#f59e0b'],['已承接','acceptedCustomerCount','#3b82f6'],['已签约','signedCustomerCount','#0891b2'],['已入仓','storedCustomerCount','#10b981'],['期内有发货','shippingCustomerCount','#047857']]
-    : [['待结算','pendingCommission','#f59e0b'],['已结算','settledCommission','#10b981'],['已支取','withdrawnAmount','#3b82f6']]
+    ? [['待承接','pendingCustomerCount','#d4a54a'],['已承接','acceptedCustomerCount','#a9d3ca'],['已签约','signedCustomerCount','#3fb8a4'],['已入仓','storedCustomerCount','#2a9d8c'],['期内有发货','shippingCustomerCount','#1f3fd1']]
+    : [['待结算','pendingCommission','#d4a54a'],['已结算','settledCommission','#3fb8a4'],['已支取','withdrawnAmount','#1f3fd1']]
   return chartBars(fields.map(([label,key,color]) => {
     const value = summary.value?.[key]
     return {label,value,color,display: warehouse.value ? count(value) + ' 家' : money(value) + ' 元'}
@@ -276,24 +276,20 @@ onUnmounted(() => { sequence++ })
   display: flex; align-items: center; justify-content: space-between;
   margin: 0 24rpx 16rpx; padding: 18rpx 24rpx;
   border-radius: 18rpx; background: var(--park-blue-soft);
-  border: 1rpx solid rgba(37, 99, 235, 0.16);
+  border: 1rpx solid rgba(31, 63, 209, 0.16);
 }
 .drill-name { font-size: 28rpx; font-weight: 700; color: var(--park-ink); }
 .drill-back { color: var(--park-blue); font-size: 24rpx; font-weight: 600; }
 
 .cockpit-hero { padding: 28rpx; }
 .cockpit-top { display: flex; align-items: flex-start; justify-content: space-between; }
-.cockpit-badge {
-  padding: 6rpx 16rpx; border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.12); color: #bfdbfe; font-size: 21rpx;
-}
 .kpi-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14rpx; margin-top: 18rpx; padding-top: 20rpx;
   border-top: 1rpx solid rgba(255, 255, 255, 0.12);
 }
 .kpi-tile { display: flex; flex-direction: column; gap: 4rpx; }
-.kpi-v { color: #ffffff; font-size: 32rpx; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi-v { color: #ffffff; font-family: var(--font-display); font-size: 46rpx; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .kpi-k { color: rgba(255, 255, 255, 0.65); font-size: 20rpx; }
 
 .viz-card { padding: 26rpx; }
@@ -303,7 +299,7 @@ onUnmounted(() => { sequence++ })
 
 .perf-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; margin-bottom: 18rpx; }
 .perf-box { padding: 18rpx 20rpx; border-radius: 16rpx; background: #f8fafc; border: 1rpx solid var(--park-line); }
-.perf-box.accent { background: #eff6ff; border-color: #dbeafe; }
+.perf-box.accent { background: var(--park-blue-soft); border-color: rgba(31, 63, 209, 0.16); }
 .perf-num { margin-top: 8rpx; font-size: 32rpx; font-weight: 750; color: var(--park-ink); font-variant-numeric: tabular-nums; }
 .perf-num.blue { color: var(--park-blue); }
 
@@ -318,7 +314,7 @@ onUnmounted(() => { sequence++ })
 .bar-track { height: 14rpx; border-radius: 999rpx; background: #eef2f7; margin-top: 10rpx; overflow: hidden; }
 .bar-track.thin { height: 10rpx; margin-top: 8rpx; }
 .bar-fill { height: 100%; border-radius: 999rpx; background: var(--park-blue); }
-.bar-fill.blue-grad { background: linear-gradient(90deg, #3b82f6, #1d4ed8); }
+.bar-fill.blue-grad { background: linear-gradient(90deg, #3fb8a4, #1f3fd1); }
 
 .rank-item { display: flex; align-items: center; gap: 16rpx; padding: 14rpx 0; border-bottom: 1rpx solid var(--park-line); }
 .rank-item:last-child { border-bottom: 0; }

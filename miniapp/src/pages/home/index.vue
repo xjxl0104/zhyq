@@ -35,9 +35,10 @@
 
       <!-- 核心资产可视化主卡 -->
       <view v-if="home" class="card hero-card asset-hero">
+        <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
         <view class="asset-head">
           <view>
-            <view class="hero-label">累计收益（元）</view>
+            <view class="hero-tag"><text>累计收益 · 元</text></view>
             <view class="hero-number">{{ fmt(home.total) }}</view>
           </view>
           <view class="settle-pill pressable" @click="go('/pages/settlement/index')">结算支取 ›</view>
@@ -68,7 +69,7 @@
 
       <!-- 3 列核心经营脉搏 -->
       <view v-if="bench" class="pulse-grid">
-        <view class="pulse-card pressable" @click="go(shipmentEntry.url)">
+        <view class="pulse-card pulse-card--accent pressable" @click="go(shipmentEntry.url)">
           <view class="pulse-label">今日发货</view>
           <view class="pulse-val primary">{{ formatVolume(bench.todayShipmentVolume) }}</view>
           <view class="pulse-sub">查看趋势 ›</view>
@@ -97,23 +98,31 @@
         </view>
       </view>
 
-      <!-- 无框双色矢量工具栏（对标支付宝 / 飞书） -->
+      <!-- 轻底座矢量工具栏 -->
       <view class="card dock-card">
         <view class="dock-grid">
           <view class="dock-item pressable" @click="go('/pages/v3-workbench/index')">
-            <image class="dock-svg" src="/static/icons/dock-dispatch.png" mode="aspectFit" />
+            <view class="dock-ico-wrap">
+              <image class="dock-svg" src="/static/icons/dock-dispatch.png" mode="aspectFit" />
+            </view>
             <view class="dock-label">全国调度台</view>
           </view>
           <view v-if="Number(me.status) === 1" class="dock-item pressable" @click="go('/pages/allocation/index')">
-            <image class="dock-svg" src="/static/icons/dock-split.png" mode="aspectFit" />
+            <view class="dock-ico-wrap">
+              <image class="dock-svg" src="/static/icons/dock-split.png" mode="aspectFit" />
+            </view>
             <view class="dock-label">客户分佣</view>
           </view>
           <view class="dock-item pressable" @click="go('/pages/position/index')">
-            <image class="dock-svg" src="/static/icons/dock-award.png" mode="aspectFit" />
+            <view class="dock-ico-wrap dock-ico-wrap--warm">
+              <image class="dock-svg" src="/static/icons/dock-award.png" mode="aspectFit" />
+            </view>
             <view class="dock-label">{{ me.positionCode ? me.positionCode + ' 称号' : '我的称号' }}</view>
           </view>
           <view class="dock-item pressable" @click="go('/pages/invite/index')">
-            <image class="dock-svg" src="/static/icons/dock-invite.png" mode="aspectFit" />
+            <view class="dock-ico-wrap">
+              <image class="dock-svg" src="/static/icons/dock-invite.png" mode="aspectFit" />
+            </view>
             <view class="dock-label">邀请伙伴</view>
           </view>
         </view>
@@ -198,7 +207,11 @@ const error = ref(''), loading = ref(false)
 const REFRESH_MS = 10000
 const bench = ref(null)
 // 首页金额显示到分；3 位小数的精确值保留在收益明细里。
-const fmt = (v) => v == null ? '—' : Number(v).toFixed(2)
+const fmt = (v) => {
+  if (v == null) return '—'
+  const [int, dec] = Number(v).toFixed(2).split('.')
+  return `${int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${dec}`
+}
 const go = (url) => uni.navigateTo({ url })
 let requestNo = 0, validatedToken = ''
 
@@ -255,14 +268,14 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
 .top-left { display: flex; align-items: center; gap: 12rpx; }
 .top-title { font-size: 36rpx; font-weight: 750; color: var(--park-ink); letter-spacing: -0.5rpx; }
 .pos-pill {
-  padding: 4rpx 14rpx; border-radius: 999rpx;
+  padding: 4rpx 12rpx; border-radius: 8rpx;
   background: var(--park-blue-soft); color: var(--park-blue);
   font-size: 21rpx; font-weight: 700;
 }
 .notice-pill {
   display: flex; align-items: center; gap: 8rpx;
   padding: 8rpx 18rpx; border-radius: 999rpx;
-  background: #ffffff; border: 1rpx solid var(--park-line);
+  background: rgba(255, 255, 255, 0.86); border: 1rpx solid rgba(13, 21, 48, 0.08);
   color: var(--park-text-2); font-size: 22rpx; font-weight: 500;
 }
 .pill-ico { width: 28rpx; height: 28rpx; display: block; }
@@ -277,26 +290,26 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
   color: #ffffff; font-size: 23rpx; font-weight: 600;
 }
 .balance-bar {
-  display: flex; height: 12rpx; margin: 12rpx 0 24rpx;
+  display: flex; height: 12rpx; margin: 4rpx 0 26rpx;
   border-radius: 999rpx; overflow: hidden;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
 }
 .bar-seg { height: 100%; transition: width 0.3s ease; }
-.seg-avail { background: #34d399; }
-.seg-frozen { background: #fbbf24; }
-.seg-other { background: #60a5fa; }
+.seg-avail { background: #ffffff; }
+.seg-frozen { background: #8fe0d1; }
+.seg-other { background: rgba(255, 255, 255, 0.28); }
 
 .asset-metrics {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14rpx; padding-top: 20rpx;
-  border-top: 1rpx solid rgba(255, 255, 255, 0.12);
+  border-top: 0;
 }
 .asset-k { display: flex; align-items: center; gap: 8rpx; color: rgba(255, 255, 255, 0.68); font-size: 21rpx; }
-.asset-v { margin-top: 8rpx; color: #ffffff; font-size: 30rpx; font-weight: 700; font-variant-numeric: tabular-nums; }
+.asset-v { margin-top: 8rpx; color: #ffffff; font-family: var(--font-display); font-size: 42rpx; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .dot { display: inline-block; width: 12rpx; height: 12rpx; border-radius: 50%; }
-.dot-avail { background: #34d399; }
-.dot-frozen { background: #fbbf24; }
-.dot-month { background: #93c5fd; }
+.dot-avail { background: #ffffff; }
+.dot-frozen { background: #8fe0d1; }
+.dot-month { background: rgba(255, 255, 255, 0.55); }
 
 .pulse-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -304,8 +317,12 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
 }
 .pulse-card {
   padding: 22rpx 18rpx; border-radius: 20rpx;
-  background: #ffffff; border: 1rpx solid var(--park-line);
-  box-shadow: 0 4rpx 14rpx rgba(15, 23, 42, 0.03);
+  background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1rpx solid var(--glass-border); box-shadow: var(--glass-shadow);
+}
+.pulse-card--accent {
+  background: linear-gradient(160deg, rgba(31, 63, 209, 0.12) 0%, rgba(255, 255, 255, 0.6) 100%);
+  border-color: rgba(31, 63, 209, 0.18);
 }
 .pulse-label { color: var(--park-muted); font-size: 22rpx; }
 .pulse-val {
@@ -319,38 +336,45 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
 .cta-primary {
   flex: 1.5; display: flex; align-items: center; justify-content: center; gap: 12rpx;
   height: 86rpx; border-radius: 18rpx;
-  background: var(--park-blue); color: #ffffff;
+  background: linear-gradient(135deg, #2b55e6 0%, #3f8ef5 100%); color: #ffffff;
   font-size: 28rpx; font-weight: 650;
-  box-shadow: 0 8rpx 20rpx rgba(37, 99, 235, 0.22);
+  box-shadow: 0 8rpx 20rpx rgba(61, 123, 250, 0.26);
 }
 .cta-secondary {
   flex: 1; display: flex; align-items: center; justify-content: center; gap: 10rpx;
   height: 86rpx; border-radius: 18rpx;
-  background: #ffffff; color: var(--park-ink);
-  border: 1rpx solid var(--park-line-strong);
+  background: var(--glass-bg-strong); color: var(--park-ink);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1rpx solid var(--glass-border); box-shadow: var(--glass-shadow);
   font-size: 27rpx; font-weight: 600;
 }
 .cta-ico { width: 34rpx; height: 34rpx; display: block; }
 
-.dock-card { padding: 26rpx 16rpx 24rpx; margin-top: 0; margin-bottom: 10rpx; }
+.dock-card { padding: 24rpx 16rpx 22rpx; margin-top: 0; margin-bottom: 10rpx; }
 .dock-grid { display: flex; justify-content: space-around; gap: 8rpx; }
 .dock-item {
   flex: 1; display: flex; flex-direction: column; align-items: center;
   gap: 12rpx; padding: 4rpx 4rpx;
 }
-.dock-svg { width: 52rpx; height: 52rpx; display: block; }
+.dock-ico-wrap {
+  display: flex; align-items: center; justify-content: center;
+  width: 76rpx; height: 76rpx; border-radius: 18rpx;
+  background: var(--ico-tile);
+}
+.dock-ico-wrap--warm { background: var(--ico-tile); }
+.dock-svg { width: 42rpx; height: 42rpx; display: block; }
 .dock-label { color: var(--park-text-2); font-size: 22rpx; font-weight: 500; text-align: center; }
 
 .activity-card { padding: 8rpx 26rpx; margin-top: 10rpx; }
 .activity-row { min-height: 80rpx; padding: 18rpx 0; }
 .act-left { display: flex; align-items: center; gap: 16rpx; min-width: 0; flex: 1; }
 .act-dot { width: 14rpx; height: 14rpx; flex: 0 0 14rpx; border-radius: 50%; }
-.act-dot.ok { background: #10b981; }
-.act-dot.warn { background: #f59e0b; }
-.act-dot.neutral { background: #94a3b8; }
+.act-dot.ok { background: var(--park-brand); }
+.act-dot.warn { background: #d4a54a; }
+.act-dot.neutral { background: var(--park-subtle); }
 .act-copy { min-width: 0; }
 .act-title { color: var(--park-ink); font-size: 27rpx; font-weight: 600; }
-.act-amount { font-size: 30rpx; color: #059669; }
+.act-amount { font-size: 30rpx; color: var(--park-blue); }
 .negative { color: var(--park-red); }
 .error-card { margin-top: 12rpx; }
 </style>
