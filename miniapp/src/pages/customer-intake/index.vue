@@ -7,7 +7,7 @@
     </view>
     <template v-else>
       <view class="card">
-        <view class="title">客户意向</view>
+        <view class="title">客户意向与报备填写</view>
         <view v-if="info.partnerName" class="muted message">{{ info.partnerName }} 邀请您填写客户资料及云仓需求，一次填写完成即可，无需注册账号。</view>
         <view v-if="initialLoading" class="muted message">正在读取填写入口…</view>
         <view v-if="error" class="error">{{ error }}</view>
@@ -19,8 +19,8 @@
           <view class="muted">{{ submitting ? '正在提交，请稍候…' : '尚未确认提交结果。请再次确认，系统将核对同一次提交，避免重复推荐。' }}</view>
           <button class="btn" :loading="submitting" :disabled="submitting" @click="submit(pendingBody)">确认提交结果</button>
         </view>
-        <ReferralForm v-else :form="form" :loading="submitting" submit-label="确认" @submit="submit">
-          <view class="consent">点击“确认”即表示您同意将以上信息提交给园区及推荐伙伴，用于需求对接和跟进。</view>
+        <ReferralForm v-else :form="form" :loading="submitting" submit-label="提交报备" @submit="submit">
+          <view class="consent">点击“提交报备”即表示您同意将以上信息提交给园区及推荐伙伴，用于需求对接和跟进。</view>
         </ReferralForm>
       </view>
     </template>

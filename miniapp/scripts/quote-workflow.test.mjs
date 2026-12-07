@@ -18,9 +18,9 @@ function page(api) {
   return {open,run:js => vm.runInContext(js,context)}
 }
 
-test('quote form offers 9 simplified groups without invoice, exact courier weight bands, all-platforms and both-material options',() => {
-  assert.equal(quote.QUOTE_FIELDS.length,9)
-  assert.equal(quote.QUOTE_FIELDS.some(f=>['palletCount','services','invoice'].includes(f.key)),false)
+test('quote form offers 10 simplified groups, exact courier weight bands, all-platforms and both-material options',() => {
+  assert.equal(quote.QUOTE_FIELDS.length,10)
+  assert.equal(quote.QUOTE_FIELDS.some(f=>['palletCount','services'].includes(f.key)),false)
   assert.equal(quote.SUPPLEMENT.length,0)
   assert.ok(quote.QUOTE_FIELDS.find(f=>f.key==='salesPlatforms').options.some(o=>o.value==='以上都有'))
   assert.ok(quote.QUOTE_FIELDS.find(f=>f.key==='materialProviders').options.some(o=>o.value==='两者皆可'))

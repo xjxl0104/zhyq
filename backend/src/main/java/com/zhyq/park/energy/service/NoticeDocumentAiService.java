@@ -90,8 +90,6 @@ public class NoticeDocumentAiService {
     private RapidOcrEngine rapidOcr;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DingTalkInvoiceNotifyService dingTalkNotify;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private PaymentSummaryAndCarryoverService carryoverService;
 
     @Value("${zhyq.ai.vision-api-url:${ZHYQ_AI_VISION_URL:}}")
     private String visionApiUrl;
@@ -294,7 +292,6 @@ public class NoticeDocumentAiService {
         String category;
         String periodText;
         BigDecimal fallbackAmount;
-        BigDecimal existingReceived;
         if (MODE_LEASE.equals(normMode)) {
             LeaseFeeNotice n = leaseNoticeMapper.selectById(noticeId);
             if (n == null) throw new BizException(404, "目标租金/物业费通知单不存在，请刷新后重试");
@@ -304,7 +301,6 @@ public class NoticeDocumentAiService {
             category = "RENT".equalsIgnoreCase(n.getFeeCategory()) ? "租金" : "物业管理费";
             periodText = n.getPeriod();
             fallbackAmount = scale2(n.getTotalDue());
-            existingReceived = n.getReceivedAmount() == null ? BigDecimal.ZERO : scale2(n.getReceivedAmount());
         } else {
             FeeNotice n = feeNoticeMapper.selectById(noticeId);
             if (n == null) throw new BizException(404, "目标水电/垃圾费通知单不存在，请刷新后重试");
@@ -314,32 +310,11 @@ public class NoticeDocumentAiService {
             category = "水电/垃圾费";
             periodText = n.getPeriod();
             fallbackAmount = scale2(n.getTotalDue());
-            existingReceived = n.getReceivedAmount() == null ? BigDecimal.ZERO : scale2(n.getReceivedAmount());
         }
 
         SysFile saved;
         if (DOC_RECEIPT.equals(normDoc)) {
             BigDecimal rec = (receivedAmount != null && receivedAmount.signum() >= 0) ? scale2(receivedAmount) : null;
-            BigDecimal remainingNeed = fallbackAmount.subtract(existingReceived).max(BigDecimal.ZERO);
-            // 超额回执自动走跨月顺延 & 预收结余池引擎：本月满额标记「已缴费」，超出部分自动顺延下月或入预收结余池
-            if (carryoverService != null && rec != null
-                    && rec.compareTo(remainingNeed.add(new BigDecimal("0.005"))) > 0) {
-                Map<String, Object> co = carryoverService.executeCarryover(normMode, noticeId, rec, file, null);
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> applied = (List<Map<String, Object>>) co.getOrDefault("applied", List.of());
-                Map<String, Object> firstStep = applied.isEmpty() ? null : applied.get(0);
-                Long firstFileId = firstStep != null && firstStep.get("fileId") instanceof Number num ? num.longValue() : null;
-                String firstFileName = firstStep != null && firstStep.get("fileName") != null
-                        ? String.valueOf(firstStep.get("fileName")) : fileName;
-                String coSummary = String.valueOf(co.getOrDefault("summaryText", ""));
-                return new VerifyResult(
-                        "MANUAL_BOUND", firstFileName, DOC_RECEIPT,
-                        noticeId, noticeNo, tenantName, category,
-                        firstFileId,
-                        "检测到超额回执（¥" + rec + "），已自动核销并顺延：" + coSummary,
-                        null, List.of()
-                );
-            }
             String stdName = buildStandardFileName(periodText, tenantName, category, "回执", rec != null ? rec : fallbackAmount, fileName);
             saved = MODE_LEASE.equals(normMode)
                     ? leaseFeePayments.upload(file, noticeId, stdName, false)
@@ -370,9 +345,7 @@ public class NoticeDocumentAiService {
                 }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount,
-                    cumulative != null ? cumulative : fallbackAmount,
-                    normMode, noticeId);
+                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount, cumulative != null ? cumulative : fallbackAmount);
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
             String amtText = rec != null
@@ -696,33 +669,6 @@ public class NoticeDocumentAiService {
         if (fullMatches.size() == 1) {
             NoticeCandidate hit = fullMatches.get(0);
             BigDecimal recAmt = scale2(ex.amount());
-            BigDecimal currentRec = BigDecimal.ZERO;
-            if (MODE_LEASE.equals(mode)) {
-                LeaseFeeNotice cur = leaseNoticeMapper.selectById(hit.id());
-                if (cur != null && cur.getReceivedAmount() != null) currentRec = scale2(cur.getReceivedAmount());
-            } else {
-                FeeNotice cur = feeNoticeMapper.selectById(hit.id());
-                if (cur != null && cur.getReceivedAmount() != null) currentRec = scale2(cur.getReceivedAmount());
-            }
-            BigDecimal remainingNeed = scale2(hit.totalDue()).subtract(currentRec).max(BigDecimal.ZERO);
-            if (carryoverService != null && recAmt != null
-                    && recAmt.compareTo(remainingNeed.add(new BigDecimal("0.005"))) > 0) {
-                Map<String, Object> co = carryoverService.executeCarryover(mode, hit.id(), recAmt, file, null);
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> applied = (List<Map<String, Object>>) co.getOrDefault("applied", List.of());
-                Map<String, Object> firstStep = applied.isEmpty() ? null : applied.get(0);
-                Long firstFileId = firstStep != null && firstStep.get("fileId") instanceof Number num ? num.longValue() : null;
-                String firstFileName = firstStep != null && firstStep.get("fileName") != null
-                        ? String.valueOf(firstStep.get("fileName")) : fileName;
-                String coSummary = String.valueOf(co.getOrDefault("summaryText", ""));
-                return new VerifyResult(
-                        "AUTO_APPROVED", firstFileName, DOC_RECEIPT,
-                        hit.id(), hit.noticeNo(), hit.tenantName(), hit.category(),
-                        firstFileId,
-                        "AI 核对通过并触发超额自动顺延：" + coSummary,
-                        ex, evaluateReceipt(hit, ex)
-                );
-            }
             String stdName = buildStandardFileName(hit.period(), hit.tenantName(), hit.category(), "回执", recAmt, fileName);
             SysFile saved = MODE_LEASE.equals(mode)
                     ? leaseFeePayments.upload(file, hit.id(), stdName, false)
@@ -746,8 +692,7 @@ public class NoticeDocumentAiService {
                 }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), cumulative,
-                    mode, hit.id());
+                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), cumulative);
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
             String amtDetail = (cumulative != null && recAmt != null && cumulative.compareTo(recAmt) > 0)
@@ -905,18 +850,6 @@ public class NoticeDocumentAiService {
 
     public MultipartFile createInMemoryFile(String fileName, String contentType, byte[] bytes) {
         return new InMemoryMultipartFile("file", fileName, contentType, bytes);
-    }
-
-    /** 轻量提取发票关键字段（购买方/销售方/价税合计/发票号码），用于钉钉免登录传票防传错单校验，绝不抛出异常阻塞上传。 */
-    public ExtractedFields quickInspectInvoice(byte[] bytes, String fileName) {
-        if (bytes == null || bytes.length == 0) return null;
-        try {
-            String safeName = StringUtils.hasText(fileName) ? fileName.trim() : "invoice.pdf";
-            ExtractionBundle bundle = extractFieldsWithRaw(bytes, safeName, DOC_INVOICE, null);
-            return bundle == null ? null : bundle.fields();
-        } catch (Exception ignored) {
-            return null;
-        }
     }
 
     private List<GlobalNoticeCandidate> loadAllGlobalCandidates() {

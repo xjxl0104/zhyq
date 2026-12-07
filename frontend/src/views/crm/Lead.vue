@@ -18,19 +18,8 @@
           发货线索（云仓电商客户）
         </el-button>
       </div>
-      <span class="hint">聚焦需求已明晰的重点商机（由「客户管理」立项跟进或直接关联客户档案）；普通客户日常档案请先在「客户管理」维护</span>
+      <span class="hint">每条商机均支持记录跟进、动态调整阶段与完成比例、高德地图定位（独立于全民营销）</span>
     </div>
-
-    <el-alert
-      v-if="query.invCustomerId"
-      type="info"
-      show-icon
-      :closable="false"
-      style="margin-bottom: 12px"
-      :title="`当前仅展示指定客户（#${query.invCustomerId}）关联的重点需求线索`"
-    >
-      <el-button size="small" link type="primary" @click="clearCustomerFilter">查看全部线索</el-button>
-    </el-alert>
 
     <!-- 统计卡 -->
     <div class="stat-row">
@@ -184,7 +173,7 @@
         <template #actions="{ row }">
           <el-button :aria-label="`查看线索 ${row.leadNo || row.contact || row.company || row.id} 跟进记录`" link type="primary" @click="openFollow(row)">跟进记录</el-button>
           <el-button :aria-label="`编辑线索 ${row.leadNo || row.contact || row.company || row.id}`" link type="primary" @click="openDialog(row)">编辑</el-button>
-          <el-button v-if="!row.invCustomerId && row.status !== 5 && row.status !== 7" :aria-label="`将线索 ${row.leadNo || row.contact || row.company || row.id} 转为客户`" link type="success" @click="convert(row)">关联客户</el-button>
+          <el-button v-if="row.status !== 5 && row.status !== 7" :aria-label="`将线索 ${row.leadNo || row.contact || row.company || row.id} 转为客户`" link type="success" @click="convert(row)">转客户</el-button>
           <el-popconfirm title="确认删除该线索?" @confirm="remove(row.id)">
             <template #reference><el-button :aria-label="`删除线索 ${row.leadNo || row.contact || row.company || row.id}`" link type="danger">删除</el-button></template>
           </el-popconfirm>
@@ -261,11 +250,11 @@
         <el-table-column prop="lastFollowDate" label="最近跟进" width="110" />
         <el-table-column prop="followCount" label="跟进次数" width="100" align="center" />
         <el-table-column prop="nextFollow" label="下次跟进计划" width="170" />
-          <el-table-column label="操作" width="230" fixed="right">
+          <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
             <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
-            <el-button v-if="!row.invCustomerId && row.status !== 5 && row.status !== 7" link type="success" @click="convert(row)">同步客户</el-button>
+            <el-button v-if="row.status !== 5 && row.status !== 7" link type="success" @click="convert(row)">转客户</el-button>
             <el-popconfirm title="确认删除该线索?" @confirm="remove(row.id)">
               <template #reference><el-button link type="danger">删除</el-button></template>
             </el-popconfirm>
@@ -279,44 +268,10 @@
     </div>
 
     <!-- 新增/编辑 -->
-    <el-dialog v-model="dialogVisible" :title="form.id ? `编辑线索 ${form.leadNo || ''}` : '新增重点需求线索'" width="880px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? `编辑线索 ${form.leadNo || ''}` : '新增线索'" width="880px">
       <el-form :model="form" label-width="130px" ref="formRef" :rules="rules">
-        <el-alert
-          v-if="!form.id"
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 12px"
-          title="建议先在下方选择「关联客户档案」，系统会自动带入该客户的联系人、电话、公司、来源渠道与定位，您只需补充本次明确的需求要点与阶段即可。"
-        />
-        <el-divider content-position="left">关联客户与基本信息</el-divider>
+        <el-divider content-position="left">基本信息</el-divider>
         <el-row :gutter="16">
-          <el-col :span="14">
-            <el-form-item label="关联招商客户">
-              <el-select
-                v-model="form.invCustomerId"
-                clearable
-                filterable
-                placeholder="选择客户管理中的客户（选中自动带入档案信息）"
-                style="width: 100%"
-                @change="onCustomerPick"
-              >
-                <el-option
-                  v-for="c in invCustomerList"
-                  :key="c.id"
-                  :label="`${c.customerNo || ''} ${c.name}${c.contact ? ' · ' + c.contact : ''}（${c.bizType === 'ECOMMERCE' ? '电商' : '租仓'}）`"
-                  :value="c.id"
-                />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="10">
-            <el-form-item label="关联渠道人员">
-              <el-select v-model="form.channelId" clearable filterable placeholder="选填：中介/同行/伙伴" style="width: 100%" @change="onChannelPick">
-                <el-option v-for="ch in channelList" :key="ch.id" :label="`[${ch.channelCategory || '中介'}] ${ch.name}`" :value="ch.id" />
-              </el-select>
-            </el-form-item>
-          </el-col>
           <el-col :span="8">
             <el-form-item label="登记日期" prop="registerDate">
               <el-date-picker v-model="form.registerDate" type="date" value-format="YYYY-MM-DD"
@@ -356,6 +311,20 @@
             <el-form-item label="意向合作方式">
               <el-select v-model="form.coopMode" placeholder="请选择" clearable style="width: 100%">
                 <el-option v-for="m in COOP_MODE_OPTIONS" :key="m" :label="m" :value="m" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联渠道人员">
+              <el-select v-model="form.channelId" clearable filterable placeholder="选填：中介/同行/伙伴" style="width: 100%" @change="onChannelPick">
+                <el-option v-for="ch in channelList" :key="ch.id" :label="`[${ch.channelCategory || '中介'}] ${ch.name}`" :value="ch.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联招商客户">
+              <el-select v-model="form.invCustomerId" clearable filterable placeholder="选填：关联客户管理档案" style="width: 100%">
+                <el-option v-for="c in invCustomerList" :key="c.id" :label="`${c.name}（${c.bizType === 'ECOMMERCE' ? '电商' : '租仓'}）`" :value="c.id" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -579,7 +548,6 @@
 <script setup>
 import { parkToday as today } from '@/utils/parkDate'
 import { onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { leadApi } from '@/api/crm'
 import request from '@/utils/request'
@@ -597,8 +565,6 @@ import {
   statusText, statusType, statusPercent, gradeType
 } from './leadOptions'
 
-const route = useRoute()
-const router = useRouter()
 const { isMobile } = useResponsive()
 
 const leadCategory = ref('LEASE')
@@ -612,16 +578,9 @@ const invCustomerList = ref([])
 const defaultQuery = () => ({
   pageNo: 1, pageSize: 10,
   leadNo: '', contact: '', phone: '', company: '',
-  customerType: '', grade: '', status: null, ownerName: '', invCustomerId: null
+  customerType: '', grade: '', status: null, ownerName: ''
 })
 const query = reactive(defaultQuery())
-
-function clearCustomerFilter() {
-  query.invCustomerId = null
-  query.pageNo = 1
-  router.replace({ path: '/crm/lead' })
-  load()
-}
 
 function switchLeadCategory(cat) {
   if (leadCategory.value === cat) return
@@ -693,43 +652,6 @@ const rules = {
 function onChannelPick(cid) {
   const ch = channelList.value.find((c) => String(c.id) === String(cid))
   form.channelName = ch ? ch.name : ''
-}
-
-function onCustomerPick(custId) {
-  const c = invCustomerList.value.find((item) => String(item.id) === String(custId))
-  if (!c) return
-  form.company = c.name || form.company
-  form.contact = c.contact || c.name || form.contact
-  form.phone = c.phone || form.phone
-  form.source = c.source || (c.channelId ? '渠道引荐' : form.source)
-  if (c.channelId) {
-    form.channelId = c.channelId
-    form.channelName = c.channelName || ''
-  }
-  form.demandArea = c.demandArea || form.demandArea
-  form.coopMode = c.coopMode || form.coopMode
-  form.budgetPrice = c.budgetPrice || form.budgetPrice
-  form.coopPeriod = c.coopPeriod || form.coopPeriod
-  form.intentPark = c.intentPark || form.intentPark
-  form.goodsType = c.productCategories || c.industry || form.goodsType
-  form.orderVolume = c.dailyOrders || form.orderVolume
-  form.region = c.region || form.region
-  form.address = c.address || form.address
-  if (c.lng != null) form.lng = c.lng
-  if (c.lat != null) form.lat = c.lat
-  form.grade = c.grade || form.grade
-  form.ownerName = c.ownerName || form.ownerName
-  if (c.visited != null) form.visited = c.visited
-  if (c.bizType === 'ECOMMERCE') {
-    ecomForm.salesPlatforms = splitCsv(c.salesPlatforms)
-    ecomForm.productCategories = splitCsv(c.productCategories)
-    ecomForm.productWeights = splitCsv(c.productWeights)
-    ecomForm.skuCount = c.skuCount || ''
-    ecomForm.itemsPerParcel = c.itemsPerParcel || ''
-    ecomForm.warehouseMode = c.warehouseMode || ''
-    ecomForm.couriers = splitCsv(c.couriers)
-    ecomForm.painPoints = splitCsv(c.painPoints)
-  }
 }
 
 const splitCsv = (s) => (s ? String(s).split(/[、,，]/).map((x) => x.trim()).filter(Boolean) : [])
@@ -848,17 +770,7 @@ async function doImport() {
   }
 }
 
-onMounted(() => {
-  if (route.query.leadCategory === 'SHIPPING' || route.query.leadCategory === 'LEASE') {
-    leadCategory.value = route.query.leadCategory
-  }
-  if (route.query.invCustomerId) {
-    const cid = Number(route.query.invCustomerId)
-    if (Number.isFinite(cid) && cid > 0) query.invCustomerId = cid
-  }
-  load()
-  loadStats()
-})
+onMounted(() => { load(); loadStats() })
 </script>
 
 <style scoped>

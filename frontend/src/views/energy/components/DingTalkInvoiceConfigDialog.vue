@@ -11,11 +11,11 @@
       <!-- Tab 1: 自定义 Webhook 开票通知推送 -->
       <el-tab-pane label="开票通知推送（Webhook）" name="webhook">
         <el-alert
-          type="success"
+          type="info"
           :closable="false"
           show-icon
           style="margin-bottom: 14px"
-          title="零配置一键回传：除「租金」外，水电垃圾费、物业管理费导入回执后会自动发钉钉开票卡片，并在卡片底部自动附带「📤 点此传发票」按钮——财务在钉钉里点一下即可免登录选 PDF/OFD/图片直传，自动归档到对应月份缴费单，无需配置钉钉开放平台！"
+          title="触发规则：除「租金」以外，水电及垃圾费、物业管理费等缴费通知单导入回执后，系统会自动发送开票通知到钉钉群，并自动附带合同基础台账中的租户开票信息。"
         />
 
         <el-form v-loading="loading" :model="form" label-width="124px" size="small">

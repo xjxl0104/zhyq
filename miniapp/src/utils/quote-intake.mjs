@@ -17,14 +17,14 @@ export const QUOTE_FIELDS = [
   { key: 'peakOrders', label: '大促单量', hint: '大促最高一天的单量', type: 'single', options: options(peakRanges, n => rangeLabel(n,'单')) },
   { key: 'materialProviders', label: '纸箱耗材提供', type: 'multi', options: options(['客户提供','云仓提供','两者皆可']) },
   { key: 'erpSystems', label: '系统名称', type: 'multi', options: options(['旺店通','聚水潭','管家婆','管易云','万里牛','其他']), other: 'erpOther' },
-  { key: 'couriers', label: '指定快递承运商', type: 'multi', options: options(COURIERS), other: 'courierOther' }
+  { key: 'couriers', label: '指定快递承运商', type: 'multi', options: options(COURIERS), other: 'courierOther' },
+  { key: 'invoice', label: '是否开发票', type: 'single', options: options(['不开票','开普通发票','开增值税专票','待确认']) }
 ]
-// 历史保留字段（仓储面积、增值服务、是否开发票、报价补充信息）不再在表单采集，仅保留用于历史已提交数据展示。
+// 历史保留字段（仓储面积、增值服务、报价补充信息）不再在表单采集，仅保留用于历史已提交数据展示。
 export const SUPPLEMENT = []
 const LEGACY_DISPLAY_FIELDS = [
   { key: 'palletCount', label: '仓储面积', unit: '个卡板位' },
-  { key: 'services', label: '增值服务', type: 'services' },
-  { key: 'invoice', label: '是否开发票', type: 'single', options: options(['不开票','开普通发票','开增值税专票','待确认']) }
+  { key: 'services', label: '增值服务', type: 'services' }
 ]
 const LEGACY_SUPPLEMENT = [
   { key:'itemsPerParcel', label:'平均每包商品件数(BU)', unit:'件' },

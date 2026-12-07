@@ -7,7 +7,6 @@ import com.zhyq.park.energy.service.DingTalkInvoiceInboxService;
 import com.zhyq.park.energy.service.DingTalkInvoiceNotifyService;
 import com.zhyq.park.energy.service.DingTalkStreamRobotService;
 import com.zhyq.park.energy.service.NoticeDocumentAiService;
-import com.zhyq.park.energy.service.PublicInvoiceUploadTokenService;
 import com.zhyq.park.energy.service.NoticeDocumentAiService.CrossPeriodCandidateView;
 import com.zhyq.park.energy.service.NoticeDocumentAiService.VerifyResult;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,7 +29,6 @@ public class NoticeDocumentAiController {
     private final DingTalkInvoiceNotifyService dingTalkService;
     private final DingTalkStreamRobotService streamRobotService;
     private final DingTalkInvoiceInboxService inboxService;
-    private final PublicInvoiceUploadTokenService uploadTokenService;
 
     @Operation(summary = "上传租户缴费回执或发票并由AI自动识别核准")
     @PostMapping(value = "/verify-upload", consumes = "multipart/form-data")
@@ -143,16 +141,6 @@ public class NoticeDocumentAiController {
     @PostMapping("/dingtalk-inbox/{id}/ignore")
     public Result<EngDingtalkInvoiceInbox> ignoreDingTalkInbox(@PathVariable("id") Long id) {
         return Result.ok(inboxService.ignoreInboxItem(id));
-    }
-
-    @Operation(summary = "生成指定缴费通知单的免登录传发票直达链接（用于钉钉/微信发给财务）")
-    @GetMapping("/public-invoice-link")
-    public Result<Map<String, Object>> createPublicInvoiceLink(
-            @RequestParam("mode") String mode,
-            @RequestParam("noticeId") Long noticeId) {
-        String token = uploadTokenService.createToken(mode, noticeId);
-        String url = uploadTokenService.buildPublicUploadUrl(mode, noticeId);
-        return Result.ok(Map.of("token", token, "url", url));
     }
 
     @Operation(summary = "本地上传发票测试全账期未开票池自动匹配归档（走与钉钉群收票相同引擎）")

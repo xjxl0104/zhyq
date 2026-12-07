@@ -19,10 +19,7 @@ public class Follow extends BaseEntity {
 
     /** 跟进编号 GF-0001,服务端生成 */
     private String followNo;
-    /** 关联需求线索 crm_lead.id（客户日常跟进可为空） */
     private Long leadId;
-    /** 关联招商客户 crm_inv_customer.id */
-    private Long invCustomerId;
     private LocalDate followDate;
     /** 跟进方式:电话/微信·在线沟通/上门拜访/邀约看仓/邮件/其他 */
     private String type;

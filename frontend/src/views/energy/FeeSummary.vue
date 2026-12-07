@@ -22,11 +22,6 @@
       <div class="lease-picker-section">
         <LeaseMonthPicker ref="leasePicker" kind="summary" @select="(m) => (leaseMonth = m)" />
       </div>
-      <PaymentOverviewPanel
-        ref="paymentOverview"
-        @open-month="onOverviewOpenMonth"
-        @changed="onOverviewChanged"
-      />
     </template>
 
     <LeaseFeeSummaryDetail v-else-if="leaseMonth" :month="leaseMonth" @back="leaseMonth = null" />
@@ -382,11 +377,9 @@ import LeaseMonthPicker from './components/LeaseMonthPicker.vue'
 import LeaseFeeSummaryDetail from './components/LeaseFeeSummaryDetail.vue'
 import DingTalkInvoiceConfigDialog from './components/DingTalkInvoiceConfigDialog.vue'
 import DingTalkInvoiceInboxDialog from './components/DingTalkInvoiceInboxDialog.vue'
-import PaymentOverviewPanel from './components/PaymentOverviewPanel.vue'
 
 const leaseMonth = ref(null)
 const leasePicker = ref(null)
-const paymentOverview = ref(null)
 const dingTalkVisible = ref(false)
 const dingTalkTab = ref('webhook')
 const dingTalkEnabled = ref(false)
@@ -410,20 +403,6 @@ const streamTagLabel = computed(() => {
 function openDingTalkConfig(tab = 'webhook') {
   dingTalkTab.value = tab
   dingTalkVisible.value = true
-}
-
-function onOverviewOpenMonth({ mode, period }) {
-  if (!period) return
-  if (mode === 'lease') {
-    leaseMonth.value = period
-  } else {
-    month.value = period
-  }
-}
-
-function onOverviewChanged() {
-  picker.value?.reload?.()
-  leasePicker.value?.reload?.()
 }
 
 async function loadDingTalkStatus() {

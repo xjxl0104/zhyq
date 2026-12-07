@@ -16,8 +16,6 @@ const routes = [
   // 公开免登录获客页:10秒货主扫码验店 & 30秒云仓代发底价计算器
   { path: '/open/shop-verify/:token', name: 'ShopVerifyOpen', meta: { title: '店铺发货量登记', public: true }, component: () => import('@/views/open/ShopVerifyOpen.vue') },
   { path: '/open/public-calc', name: 'PublicCalcOpen', meta: { title: '30秒云仓底价计算器', public: true }, component: () => import('@/views/open/PublicCalcOpen.vue') },
-  // 零配置钉钉卡片一键传发票（HMAC 签名直达单张缴费通知单，免登录）
-  { path: '/open/invoice-upload/:token', name: 'InvoiceUploadOpen', meta: { title: '上传电子发票', public: true }, component: () => import('@/views/open/InvoiceUploadOpen.vue') },
   {
     path: '/',
     component: Layout,

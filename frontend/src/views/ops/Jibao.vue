@@ -6,7 +6,6 @@
       class="jibao-iframe"
       src="/jibao/?embed=1"
       title="集包管理"
-      allowtransparency="true"
       @load="loading = false"
     />
   </div>
@@ -41,20 +40,19 @@ onBeforeUnmount(() => {
 .jibao-embed-page {
   position: relative;
   width: 100%;
-  height: 100%;
+  height: calc(100vh - 104px);
   min-height: 640px;
-  border-radius: inherit;
+  border-radius: 12px;
   overflow: hidden;
-  background: transparent;
-  border: 0;
+  background: #f5f7fa;
+  border: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .jibao-loading {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(8px);
+  background: rgba(245, 247, 250, 0.9);
 }
 
 .jibao-iframe {
@@ -62,6 +60,5 @@ onBeforeUnmount(() => {
   height: 100%;
   border: 0;
   display: block;
-  background: transparent;
 }
 </style>

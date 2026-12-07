@@ -72,8 +72,7 @@ public class FeeNoticePaymentService {
         if (receivedAmount.signum() <= 0) {
             return STATUS_UNPAID;
         }
-        // 仅当实收小于应收（差额 >= 0.01）时才为部分缴费；实收 >= 应收一律视为已缴费
-        if (totalDue != null && totalDue.subtract(receivedAmount).compareTo(new BigDecimal("0.01")) >= 0) {
+        if (totalDue != null && receivedAmount.subtract(totalDue).abs().compareTo(new BigDecimal("0.01")) >= 0) {
             return STATUS_PARTIAL;
         }
         return STATUS_PAID;
@@ -179,8 +178,7 @@ public class FeeNoticePaymentService {
                         dingTalkNotify.notifyAfterReceipt(
                                 "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
                                 current.getTenantName(), current.getUnitName(),
-                                current.getTotalDue(), current.getReceivedAmount(),
-                                PublicInvoiceUploadTokenService.MODE_UTILITY, current.getId());
+                                current.getTotalDue(), current.getReceivedAmount());
                     }
                 }
             });
@@ -201,8 +199,7 @@ public class FeeNoticePaymentService {
             dingTalkNotify.notifyAfterReceipt(
                     "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
                     current.getTenantName(), current.getUnitName(),
-                    current.getTotalDue(), current.getReceivedAmount(),
-                    PublicInvoiceUploadTokenService.MODE_UTILITY, current.getId());
+                    current.getTotalDue(), current.getReceivedAmount());
         }
         return result;
     }

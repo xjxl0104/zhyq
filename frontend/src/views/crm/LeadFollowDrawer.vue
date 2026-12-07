@@ -1,12 +1,11 @@
 <template>
-  <el-drawer :model-value="modelValue" :title="drawerTitle" :size="isMobile ? '100%' : '64%'"
-             append-to-body
+  <el-drawer :model-value="modelValue" :title="drawerTitle" size="64%"
              @update:model-value="(v) => emit('update:modelValue', v)" @open="load">
     <div class="table-card">
       <div class="toolbar">
         <span class="section-title">
           回访跟进记录
-          <span class="hint">— 每次电话、微信、上门后追加一条；保存后自动更新最近跟进日期与累计次数</span>
+          <span class="hint">— 每次电话、微信、上门后追加一条；保存后自动更新线索的最近跟进日期与累计次数</span>
         </span>
         <el-button type="primary" @click="openDialog"><el-icon><Plus /></el-icon>新增跟进</el-button>
       </div>
@@ -126,20 +125,14 @@ const { isMobile } = useResponsive()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  lead: { type: Object, default: null },
-  customer: { type: Object, default: null }
+  lead: { type: Object, default: null }
 })
-// saved 让父页面在关闭抽屉后刷新列表——线索/客户的最近跟进日期/累计次数由后端回写，需要重新拉取
+// saved 让父页面在关闭抽屉后刷新列表——线索的最近跟进日期/累计次数由后端回写，需要重新拉取
 const emit = defineEmits(['update:modelValue', 'saved'])
 
 const leadId = computed(() => props.lead?.id || null)
-const customerId = computed(() => props.customer?.id || null)
-const targetKey = computed(() => (leadId.value ? `L:${leadId.value}` : (customerId.value ? `C:${customerId.value}` : '')))
-const drawerTitle = computed(() => {
-  if (props.lead) return `线索跟进记录 · ${props.lead.leadNo || ''} ${props.lead.contact || ''}`
-  if (props.customer) return `客户跟进记录 · ${props.customer.customerNo || ''} ${props.customer.name || ''}`
-  return '跟进记录'
-})
+const drawerTitle = computed(() =>
+  props.lead ? `跟进记录 · ${props.lead.leadNo || ''} ${props.lead.contact || ''}` : '跟进记录')
 
 const intentType = (c) => {
   if (c === '明显升温' || c === '已成交') return 'success'
@@ -151,19 +144,17 @@ const loading = ref(false)
 const list = ref([])
 
 async function load() {
-  if (!leadId.value && !customerId.value) return
+  if (!leadId.value) return
   loading.value = true
   try {
-    list.value = leadId.value
-      ? await followApi.list({ leadId: leadId.value })
-      : await followApi.list({ invCustomerId: customerId.value })
+    list.value = await followApi.list(leadId.value)
   } finally {
     loading.value = false
   }
 }
 
-// 换一条记录再打开时清空，避免闪现上一条的记录
-watch(targetKey, () => { list.value = [] })
+// 换一条线索再打开时清空，避免闪现上一条的记录
+watch(leadId, () => { list.value = [] })
 
 const formRef = ref()
 const dialogVisible = ref(false)
@@ -188,10 +179,7 @@ async function submit() {
   await formRef.value.validate()
   saving.value = true
   try {
-    const payload = { ...form }
-    if (leadId.value) payload.leadId = leadId.value
-    else if (customerId.value) payload.invCustomerId = customerId.value
-    await followApi.add(payload)
+    await followApi.add({ ...form, leadId: leadId.value })
     ElMessage.success('跟进记录已保存')
     dialogVisible.value = false
     await load()
