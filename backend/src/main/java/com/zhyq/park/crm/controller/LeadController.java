@@ -62,6 +62,7 @@ public class LeadController {
                                          @RequestParam(required = false) String customerType,
                                          @RequestParam(required = false) String ownerName,
                                          @RequestParam(required = false) Long channelId,
+                                         @RequestParam(required = false) Long invCustomerId,
                                          @RequestParam(required = false) Integer visited) {
         LambdaQueryWrapper<Lead> qw = new LambdaQueryWrapper<>();
         qw.eq(StringUtils.hasText(leadCategory), Lead::getLeadCategory, leadCategory)
@@ -75,6 +76,7 @@ public class LeadController {
           .eq(StringUtils.hasText(customerType), Lead::getCustomerType, customerType)
           .like(StringUtils.hasText(ownerName), Lead::getOwnerName, ownerName)
           .eq(channelId != null, Lead::getChannelId, channelId)
+          .eq(invCustomerId != null, Lead::getInvCustomerId, invCustomerId)
           .eq(visited != null, Lead::getVisited, visited)
           .orderByDesc(Lead::getId);
         IPage<Lead> p = leadMapper.selectPage(new Page<>(pageNo, pageSize), qw);
