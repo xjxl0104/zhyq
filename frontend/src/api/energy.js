@@ -106,3 +106,16 @@ export const noticeAiApi = {
       timeout: 120000
     })
 }
+
+// 缴费汇总-本月/累计收缴总览、跨月超额顺延与预收结余池
+export const paymentSummaryApi = {
+  overview: (month) => request.get('/energy/payment-summary/overview', { params: month ? { month } : {} }),
+  previewCarryover: (data) => request.post('/energy/payment-summary/carryover/preview', data),
+  executeCarryover: (formData) =>
+    request.post('/energy/payment-summary/carryover/execute', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000
+    }),
+  applyCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/apply`),
+  voidCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/void`)
+}
