@@ -168,7 +168,8 @@ public class LeaseFeePaymentService {
                         dingTalkNotify.notifyAfterReceipt(
                                 current.getFeeCategory(), current.getNoticeNo(), current.getPeriod(),
                                 current.getTenantName(), current.getUnitName(),
-                                current.getTotalDue(), current.getReceivedAmount());
+                                current.getTotalDue(), current.getReceivedAmount(),
+                                PublicInvoiceUploadTokenService.MODE_LEASE, current.getId());
                     }
                 }
             });
@@ -193,7 +194,8 @@ public class LeaseFeePaymentService {
             dingTalkNotify.notifyAfterReceipt(
                     current.getFeeCategory(), current.getNoticeNo(), current.getPeriod(),
                     current.getTenantName(), current.getUnitName(),
-                    current.getTotalDue(), current.getReceivedAmount());
+                    current.getTotalDue(), current.getReceivedAmount(),
+                    PublicInvoiceUploadTokenService.MODE_LEASE, current.getId());
         }
         return result;
     }
