@@ -18,6 +18,8 @@ import com.zhyq.park.file.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -499,6 +501,140 @@ public class PaymentSummaryAndCarryoverService {
         credit.setStatus(EngPaymentCredit.STATUS_VOID);
         credit.setRemainingAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         creditMapper.updateById(credit);
+    }
+
+    /**
+     * 启动时一次性幂等梳理存量超额缴费单（例如实收 120,000 > 应收 117,000 且被旧逻辑误标为「部分缴费」）：
+     * - 将原账单实收修正为满额应收并标记「已缴费」；
+     * - 将超额部分连同原回执自动顺延至后续同费种未缴月份，若无未缴月份则自动转入「预收结余池」。
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void reconcileOverpaidNoticesOnStartup() {
+        try {
+            int fixed = reconcileExistingOverpaidNotices();
+            if (fixed > 0) {
+                log.info("Auto-reconciled {} historical overpaid notice(s) into PAID + carryover/credit pool", fixed);
+            }
+        } catch (Exception e) {
+            log.warn("reconcileOverpaidNoticesOnStartup skipped: {}", e.getMessage());
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public int reconcileExistingOverpaidNotices() {
+        List<UnifiedNotice> all = loadAllActiveNotices();
+        int count = 0;
+        for (UnifiedNotice n : all) {
+            if (n.receivedAmount() == null || n.dueSafe().compareTo(BigDecimal.ZERO) <= 0) continue;
+            BigDecimal excess = scale2(n.receivedAmount().subtract(n.dueSafe()));
+            if (excess.compareTo(EPS) <= 0) continue;
+
+            BigDecimal origTotal = scale2(n.receivedAmount());
+            // 1. 将本账单封顶为满额应收并标记「已缴费」
+            if (MODE_LEASE.equals(n.mode())) {
+                leasePayments.updateStatusAndReceived(n.id(), FeeNoticePaymentService.STATUS_PAID, n.dueSafe());
+            } else {
+                feePayments.updateStatusAndReceived(n.id(), FeeNoticePaymentService.STATUS_PAID, n.dueSafe());
+            }
+
+            // 2. 找到本账单已有最新回执文件，便于复制挂载到顺延月 / 预收结余池
+            String bizType = MODE_LEASE.equals(n.mode())
+                    ? LeaseFeePaymentService.BIZ_TYPE : FeeNoticePaymentService.BIZ_TYPE;
+            List<SysFile> receiptFiles = sysFileMapper.selectList(
+                    new LambdaQueryWrapper<SysFile>()
+                            .eq(SysFile::getBizType, bizType)
+                            .eq(SysFile::getBizId, n.id())
+                            .orderByDesc(SysFile::getId)
+                            .last("LIMIT 1"));
+            byte[] srcBytes = null;
+            String srcOrigName = "receipt.pdf";
+            String srcContentType = "application/octet-stream";
+            if (!receiptFiles.isEmpty()) {
+                SysFile sf = receiptFiles.get(0);
+                if (StringUtils.hasText(sf.getOriginalName())) srcOrigName = sf.getOriginalName();
+                if (StringUtils.hasText(sf.getContentType())) srcContentType = sf.getContentType();
+                if (StringUtils.hasText(sf.getStorePath())) {
+                    try {
+                        srcBytes = Files.readAllBytes(storageService.resolveExisting(sf.getStorePath()));
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            // 3. 优先将超额部分顺延至该租户同费种后续已出账未缴月份；剩余部分转入预收结余池
+            List<UnifiedNotice> nextUnpaid = loadUnpaidNoticesForTenant(n.mode(), n.feeCategory(), n.tenantName(), null)
+                    .stream()
+                    .filter(u -> !Objects.equals(u.id(), n.id()))
+                    .sorted(Comparator.comparing(UnifiedNotice::period).thenComparing(UnifiedNotice::id))
+                    .toList();
+
+            BigDecimal remaining = excess;
+            int stepIdx = 0;
+            for (UnifiedNotice target : nextUnpaid) {
+                if (remaining.compareTo(EPS) <= 0) break;
+                BigDecimal need = target.arrears();
+                if (need.compareTo(EPS) <= 0) continue;
+                stepIdx++;
+                BigDecimal apply = scale2(remaining.min(need));
+                if (MODE_LEASE.equals(n.mode())) {
+                    leasePayments.addReceivedAmount(target.id(), apply);
+                } else {
+                    feePayments.addReceivedAmount(target.id(), apply);
+                }
+                if (srcBytes != null && srcBytes.length > 0) {
+                    String displayName = buildCarryoverReceiptName(
+                            target.period(), target.tenantName(), target.categoryLabel(),
+                            apply, origTotal, n.period(), stepIdx + 1, stepIdx + 1, true, false, srcOrigName);
+                    MultipartFile copy = inMemoryFile(displayName, srcContentType, srcBytes);
+                    if (MODE_LEASE.equals(n.mode())) {
+                        leasePayments.upload(copy, target.id(), displayName, false);
+                    } else {
+                        feePayments.upload(copy, target.id(), displayName, false);
+                    }
+                }
+                remaining = scale2(remaining.subtract(apply).max(BigDecimal.ZERO));
+            }
+
+            if (remaining.compareTo(EPS) > 0) {
+                EngPaymentCredit credit = new EngPaymentCredit();
+                credit.setMode(n.mode());
+                credit.setFeeCategory(n.feeCategory());
+                credit.setTenantName(n.tenantName());
+                credit.setSourcePeriod(n.period());
+                credit.setSourceNoticeId(n.id());
+                credit.setSourceNoticeNo(safe(n.noticeNo()));
+                credit.setOriginalReceiptAmount(origTotal);
+                credit.setCreditAmount(remaining);
+                credit.setRemainingAmount(remaining);
+                credit.setStatus(EngPaymentCredit.STATUS_AVAILABLE);
+                credit.setRemark("来自 " + n.period() + " 超额缴费（实收 ¥" + fmtMoney(origTotal)
+                        + " / 应收 ¥" + fmtMoney(n.dueSafe()) + "）自动梳理转入预收结余池");
+                creditMapper.insert(credit);
+
+                if (srcBytes != null && srcBytes.length > 0) {
+                    String creditFileName = buildCreditPoolFileName(
+                            n.period(), n.tenantName(), n.categoryLabel(), remaining, origTotal, srcOrigName);
+                    MultipartFile creditFile = inMemoryFile(creditFileName, srcContentType, srcBytes);
+                    FileStorageService.StoredResult stored = storageService.store(creditFile);
+                    SysFile sf = new SysFile();
+                    sf.setBizType(BIZ_TYPE_CREDIT_RECEIPT);
+                    sf.setBizId(credit.getId());
+                    sf.setOriginalName(creditFileName);
+                    sf.setStorePath(stored.storePath());
+                    sf.setUrl(stored.url());
+                    sf.setExt(stored.ext());
+                    sf.setContentType(stored.contentType());
+                    sf.setFileSize(stored.size());
+                    sysFileMapper.insert(sf);
+
+                    credit.setSourceFileId(sf.getId());
+                    credit.setSourceFileName(creditFileName);
+                    creditMapper.updateById(credit);
+                }
+            }
+            count++;
+        }
+        return count;
     }
 
     private Map<String, Object> doOffsetCredit(EngPaymentCredit credit, List<UnifiedNotice> targets) {

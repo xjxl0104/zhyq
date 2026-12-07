@@ -169,7 +169,7 @@ function resolveStatusByAmount(val, fallback) {
   const n = Number(val)
   if (!Number.isFinite(n) || n <= 0) return 0
   const due = props.notice?.totalDue != null ? Number(props.notice.totalDue) : null
-  if (due != null && Math.abs(n - due) >= 0.01) return 2
+  if (due != null && (due - n) >= 0.01) return 2
   return 1
 }
 
@@ -332,6 +332,10 @@ async function save() {
   const current = generation
   const id = props.notice?.id
   if (!active(current) || !id) return
+  if (receivedDirty.value && excessAmount.value >= 0.01 && carryoverDelta.value > 0) {
+    await runCarryoverFromDialog()
+    return
+  }
   saving.value = true
   try {
     const payload = receivedDirty.value

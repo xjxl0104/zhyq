@@ -168,6 +168,35 @@ class PaymentSummaryAndCarryoverTest {
         assertEquals("甲公司", arrears.get(0).get("tenantName"));
     }
 
+    @Test
+    void resolvePaymentStatusTreatsOverpaymentAsPaidAndReconcilesIntoCreditPool() {
+        assertEquals(FeeNoticePaymentService.STATUS_PAID,
+                FeeNoticePaymentService.resolvePaymentStatus(new BigDecimal("117000.00"), new BigDecimal("120000.00"), 2));
+        assertEquals(FeeNoticePaymentService.STATUS_PARTIAL,
+                FeeNoticePaymentService.resolvePaymentStatus(new BigDecimal("117000.00"), new BigDecimal("100000.00"), 1));
+
+        LeaseFeePeriod lp11 = new LeaseFeePeriod(); lp11.setId(11L); lp11.setPeriod("2026-11");
+        when(feePeriodMapper.selectList(any())).thenReturn(List.of());
+        when(leasePeriodMapper.selectList(any())).thenReturn(List.of(lp11));
+        LeaseFeeNotice xinchen11 = makeLeaseNotice(301L, 11L, "2026-11", "RENT", "鑫晨", "117000.00", "120000.00", 2);
+        when(leaseNoticeMapper.selectList(any())).thenReturn(List.of(xinchen11));
+        when(sysFileMapper.selectList(any())).thenReturn(List.of());
+        when(creditMapper.insert(any(EngPaymentCredit.class))).thenAnswer(inv -> {
+            EngPaymentCredit c = inv.getArgument(0);
+            c.setId(901L);
+            return 1;
+        });
+
+        int fixed = service.reconcileExistingOverpaidNotices();
+        assertEquals(1, fixed);
+        verify(leasePayments).updateStatusAndReceived(301L, FeeNoticePaymentService.STATUS_PAID, new BigDecimal("117000.00"));
+        ArgumentCaptor<EngPaymentCredit> creditCap = ArgumentCaptor.forClass(EngPaymentCredit.class);
+        verify(creditMapper).insert(creditCap.capture());
+        assertEquals("鑫晨", creditCap.getValue().getTenantName());
+        assertEquals(new BigDecimal("3000.00"), creditCap.getValue().getRemainingAmount());
+        assertEquals(new BigDecimal("120000.00"), creditCap.getValue().getOriginalReceiptAmount());
+    }
+
     private static LeaseFeeNotice makeLeaseNotice(Long id, Long periodId, String period, String cat,
                                                   String tenant, String due, String rec, int st) {
         LeaseFeeNotice n = new LeaseFeeNotice();
