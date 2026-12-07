@@ -1,65 +1,41 @@
 <template>
   <view class="page-wrap entry-page">
-    <view class="card hero-card entry-banner">
-      <view class="banner-top">
-        <view class="brand-emblem">
-          <image class="emblem-img" src="/static/icons/brand-cube.png" mode="aspectFit" />
-        </view>
-        <view class="banner-kicker">DIPARK · 智慧园区</view>
-      </view>
-      <view class="banner-title">数智云仓全民营销助手</view>
-      <view class="banner-sub">请选择您的业务身份进入对应工作台</view>
-      <view class="banner-pills">
-        <text class="banner-pill">客户推荐追踪</text>
-        <text class="banner-pill">发货量可视化</text>
-        <text class="banner-pill">绩效透明结算</text>
-      </view>
-    </view>
-
-    <view class="section-head entry-sec-head">
-      <text class="section-title">选择登录身份</text>
-      <text class="caption">双端独立权限</text>
+    <view class="entry-hero">
+      <view class="brand-mark">D</view>
+      <view class="eyebrow">DIPARK · SMART PARK</view>
+      <view class="entry-title">选择你的身份</view>
+      <view class="entry-subtitle">进入全民营销或云仓商家工作台</view>
     </view>
 
     <view class="card role-card pressable" @click="goPartner">
-      <image class="role-svg" src="/static/icons/role-partner.png" mode="aspectFit" />
+      <view class="role-mark partner">P</view>
       <view class="role-main">
-        <view class="role-top">
-          <text class="role-title">全民营销</text>
-          <text class="tag">推荐 · 收益</text>
-        </view>
-        <view class="role-desc">报备客户、追踪签约发货与团队绩效</view>
+        <view class="role-title">全民营销</view>
+        <view class="role-desc">推荐客户、查看收益与团队</view>
       </view>
       <view class="role-arrow">›</view>
     </view>
 
     <view class="card role-card pressable" @click="goWarehouse">
-      <image class="role-svg" src="/static/icons/role-warehouse.png" mode="aspectFit" />
+      <view class="role-mark warehouse">W</view>
       <view class="role-main">
-        <view class="role-top">
-          <text class="role-title">云仓商家</text>
-          <text class="tag ok">承接 · 履约</text>
-        </view>
-        <view class="role-desc">主账号管理云仓与价卡，业务员跟进客户</view>
+        <view class="role-title">云仓商家</view>
+        <view class="role-desc">主账号管理云仓，业务员跟进客户</view>
       </view>
       <view class="role-arrow">›</view>
     </view>
 
-    <view class="section-head entry-sec-head">
-      <text class="section-title">免登录快捷工具</text>
-    </view>
-
-    <view class="card tool-strip pressable" @click="goPublicCalc">
-      <image class="tool-svg" src="/static/icons/calc-spark.png" mode="aspectFit" />
-      <view class="tool-main">
-        <view class="tool-title">30 秒测算云仓底价</view>
-        <view class="tool-desc">发货货主专用 · 多仓一口价对比</view>
+    <view class="card role-card pressable" @click="goPublicCalc">
+      <view class="role-mark calc">¥</view>
+      <view class="role-main">
+        <view class="role-title">30秒测算云仓底价</view>
+        <view class="role-desc">我是发货货主 · 免登录测多仓一口价领试发券</view>
       </view>
-      <view class="tool-cta">立即测算</view>
+      <view class="role-arrow">›</view>
     </view>
 
     <view v-if="showDemo" class="demo-aux-wrap">
-      <button class="demo-aux-link" @click="goDemo">先体验功能演示（示例数据） ›</button>
+      <button class="demo-aux-link" @click="goDemo">查看功能演示（示例数据） ›</button>
     </view>
   </view>
 </template>
@@ -98,53 +74,21 @@ function goDemo() { if (showDemo) uni.navigateTo({ url: '/pages/demo/index' }) }
 </script>
 
 <style scoped>
-.entry-page { padding: 12rpx 0 56rpx; }
-.entry-banner { padding: 34rpx 30rpx 30rpx; }
-.banner-top { display: flex; align-items: center; gap: 14rpx; }
-.brand-emblem {
-  display: flex; align-items: center; justify-content: center;
-  width: 56rpx; height: 56rpx; border-radius: 16rpx;
-  background: rgba(255, 255, 255, 0.12); border: 1rpx solid rgba(255, 255, 255, 0.16);
-}
-.emblem-img { width: 34rpx; height: 34rpx; display: block; }
-.banner-kicker { color: #93c5fd; font-size: 22rpx; font-weight: 600; letter-spacing: 2rpx; }
-.banner-title { margin-top: 22rpx; font-size: 42rpx; font-weight: 700; letter-spacing: -0.5rpx; }
-.banner-sub { margin-top: 8rpx; color: rgba(255, 255, 255, 0.72); font-size: 24rpx; }
-.banner-pills { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 22rpx; }
-.banner-pill {
-  padding: 6rpx 16rpx; border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.1); border: 1rpx solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.88); font-size: 21rpx;
-}
-.entry-sec-head { margin-top: 26rpx; margin-bottom: 10rpx; }
-.role-card { display: flex; align-items: center; gap: 24rpx; padding: 32rpx 28rpx; margin-top: 14rpx; margin-bottom: 14rpx; }
-.role-svg { width: 64rpx; height: 64rpx; flex: 0 0 64rpx; display: block; }
-.role-main { flex: 1; min-width: 0; }
-.role-top { display: flex; align-items: center; gap: 12rpx; }
-.role-title { color: var(--park-ink); font-size: 32rpx; font-weight: 700; }
-.role-desc { margin-top: 8rpx; color: var(--park-muted); font-size: 24rpx; line-height: 1.45; }
-.role-arrow { color: #cbd5e1; font-size: 42rpx; line-height: 1; }
-
-.tool-strip {
-  display: flex; align-items: center; gap: 20rpx;
-  padding: 26rpx 26rpx; margin-top: 12rpx;
-  background: linear-gradient(135deg, #fffbeb 0%, #ffffff 68%);
-  border-color: #fde68a;
-}
-.tool-svg { width: 56rpx; height: 56rpx; flex: 0 0 56rpx; display: block; }
-.tool-main { flex: 1; min-width: 0; }
-.tool-title { color: #0f172a; font-size: 28rpx; font-weight: 700; }
-.tool-desc { margin-top: 4rpx; color: #64748b; font-size: 22rpx; }
-.tool-cta {
-  padding: 10rpx 22rpx; border-radius: 999rpx;
-  background: #d97706; color: #ffffff; font-size: 22rpx; font-weight: 600;
-  white-space: nowrap;
-}
-
-.demo-aux-wrap { margin-top: 32rpx; text-align: center; }
-.demo-aux-link {
-  display: inline-block; width: auto; margin: 0 auto; padding: 12rpx 24rpx;
-  color: var(--park-muted); background: transparent; font-size: 24rpx; line-height: 1.5;
-}
+.entry-page { padding: 32rpx 24rpx 56rpx; }
+.entry-hero { padding: 30rpx 18rpx 34rpx; }
+.entry-hero .brand-mark { margin-bottom: 34rpx; }
+.entry-title { margin-top: 12rpx; color: var(--park-ink); font-size: 52rpx; font-weight: 750; letter-spacing: -1rpx; }
+.entry-subtitle { max-width: 560rpx; margin-top: 12rpx; color: var(--park-muted); font-size: 26rpx; line-height: 1.6; }
+.role-card { display: flex; align-items: center; gap: 24rpx; padding: 34rpx 30rpx; }
+.role-mark { display: flex; align-items: center; justify-content: center; width: 88rpx; height: 88rpx; flex: 0 0 88rpx; border-radius: 22rpx; color: #fff; font-size: 40rpx; font-weight: 700; }
+.role-mark.partner { background: linear-gradient(145deg, var(--park-blue-2), var(--park-blue)); }
+.role-mark.warehouse { background: linear-gradient(145deg, #50c7d8, #299cb0); }
+.role-mark.calc { background: linear-gradient(145deg, #f59e0b, #d97706); }
+.role-main { flex: 1; }
+.role-title { color: var(--park-ink); font-size: 32rpx; font-weight: 650; }
+.role-desc { margin-top: 8rpx; color: var(--park-muted); font-size: 25rpx; }
+.role-arrow { color: #c3cadb; font-size: 40rpx; }
+.demo-aux-wrap { margin-top: 36rpx; text-align: center; }
+.demo-aux-link { display: inline-block; margin: 0 auto; padding: 12rpx 20rpx; color: #8691a8; background: transparent; font-size: 24rpx; line-height: 1.5; }
 .demo-aux-link::after { display: none; }
 </style>

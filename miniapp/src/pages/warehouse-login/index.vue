@@ -1,7 +1,7 @@
 <template>
   <view class="page-wrap warehouse-login-page">
     <view class="warehouse-login-hero">
-      <image class="login-icon" src="/static/icons/role-warehouse.png" mode="aspectFit" />
+      <view class="brand-mark">W</view>
       <view class="login-title">云仓商家端</view>
       <view class="login-subtitle">加盟进度、ERP 接入、订单与结算，一站式掌握</view>
     </view>
@@ -52,7 +52,7 @@ function goDemo() { if (showDemo && !busy.value) uni.navigateTo({ url: '/pages/d
 .login-roles label { display: flex; align-items: center; gap: 6rpx; }
 .warehouse-login-page { padding: 24rpx 0 56rpx; }
 .warehouse-login-hero { padding: 30rpx 42rpx 12rpx; }
-.login-icon { width: 76rpx; height: 76rpx; margin-bottom: 20rpx; display: block; }
+.warehouse-login-hero .brand-mark { margin-bottom: 24rpx; background: #248596; }
 .login-title { color: var(--park-ink); font-size: 48rpx; font-weight: 750; }
 .login-subtitle { margin-top: 12rpx; color: #58617d; font-size: 28rpx; line-height: 1.6; }
 .login-card { padding: 32rpx; }

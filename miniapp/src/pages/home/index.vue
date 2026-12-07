@@ -1,144 +1,62 @@
 <template>
   <view class="page-wrap home-page">
-    <!-- 超级管理员视图切换栏 -->
-    <view v-if="me.superAdmin" class="admin-bar">
-      <view class="seg-control admin-segs">
-        <button
-          v-for="item in viewTabs"
-          :key="item.value"
-          :class="['seg-item', { active: activeView === item.value }]"
-          @click="setView(item.value)"
-        >{{ item.short }}</button>
+    <view v-if="me.superAdmin" class="view-toolbar"><text class="caption">{{ viewLabel }}</text><button class="view-switch" @click="chooseView">切换总览 ▾</button></view>
+    <AdminOverview v-if="me.superAdmin && activeView !== 'personal'" :view="activeView" :refresh-key="overviewRefresh" />
+    <template v-if="activeView === 'personal' || !me.superAdmin">
+    <view v-if="error" class="card"><view class="muted">{{ error }}</view><button class="btn" :disabled="loading" @click="load">重新加载</button></view>
+    <view v-if="loading" class="card muted">正在读取收益…</view>
+    <view v-if="home" class="card hero-card">
+      <view class="hero-title">全民营销</view>
+      <view class="hero-subtitle">连接客户、空间与云仓服务，让每一次推荐都有回响</view>
+      <view class="hero-label">累计收益（元）</view>
+      <view class="hero-number">{{ fmt(home.total) }}</view>
+      <view class="hero-meta">
+        <text class="hero-meta-item">可支取 {{ fmt(home.withdrawable) }}</text>
+        <text class="hero-meta-item">冻结中 {{ fmt(home.frozen) }}</text>
+        <text class="hero-meta-item">本月 {{ fmt(home.month) }}</text>
       </view>
     </view>
 
-    <AdminOverview v-if="me.superAdmin && activeView !== 'personal'" :view="activeView" :refresh-key="overviewRefresh" />
-
-    <template v-if="activeView === 'personal' || !me.superAdmin">
-      <!-- 顶部轻量身份条 -->
-      <view class="top-strip">
-        <view class="top-left">
-          <view class="top-title">全民营销</view>
-          <text v-if="me.positionCode" class="pos-pill">{{ me.positionCode }}</text>
-        </view>
-        <view class="notice-pill pressable" @click="go('/pages/notices/index')">
-          <image class="pill-ico" src="/static/icons/bell-slate.png" mode="aspectFit" />
-          <text>消息</text>
-        </view>
+    <view v-if="bench" class="grid bench-grid">
+      <view class="stat pressable" @click="go('/pages/team/index')"><view class="caption">团队人数</view><view class="v">{{ bench.teamCount }}</view></view>
+      <view class="stat pressable" @click="switchTab('/pages/customers/index')"><view class="caption">客户数</view><view class="v">{{ bench.customerCount }}</view></view>
+      <view class="stat"><view class="caption">已赚（元）</view><view class="v">{{ fmt(bench.earned) }}</view></view>
+      <view class="stat pressable" @click="go(shipmentEntry.url)">
+        <view class="caption">{{ shipmentEntry.title }} · 今日</view>
+        <view class="v">{{ formatVolume(bench.todayShipmentVolume) }}</view>
       </view>
+    </view>
 
-      <view v-if="error" class="card error-card">
-        <view class="muted">{{ error }}</view>
-        <button class="btn secondary" :disabled="loading" @click="load">重新加载</button>
+    <view class="section-head"><text class="section-title">快捷入口</text><text class="section-link">运营服务</text></view>
+    <view class="grid quick-grid">
+      <view class="quick-card pressable" @click="go('/pages/v3-workbench/index')">
+        <view class="quick-icon">仓</view><view><view class="quick-title">全国云仓调度台</view><view class="quick-desc">防切单带看码 / LBS打卡</view></view>
       </view>
-      <view v-if="loading && !home" class="card muted">正在读取收益数据…</view>
-
-      <!-- 核心资产可视化主卡 -->
-      <view v-if="home" class="card hero-card asset-hero">
-        <view class="asset-head">
-          <view>
-            <view class="hero-label">累计收益（元）</view>
-            <view class="hero-number">{{ fmt(home.total) }}</view>
-          </view>
-          <view class="settle-pill pressable" @click="go('/pages/settlement/index')">结算支取 ›</view>
-        </view>
-
-        <!-- 三段式资金状态可视化进度条 -->
-        <view class="balance-bar">
-          <view class="bar-seg seg-avail" :style="{ width: balanceShares.withdrawable + '%' }" />
-          <view class="bar-seg seg-frozen" :style="{ width: balanceShares.frozen + '%' }" />
-          <view class="bar-seg seg-other" :style="{ width: balanceShares.other + '%' }" />
-        </view>
-
-        <view class="asset-metrics">
-          <view class="asset-item">
-            <view class="asset-k"><text class="dot dot-avail" />可支取</view>
-            <view class="asset-v">{{ fmt(home.withdrawable) }}</view>
-          </view>
-          <view class="asset-item">
-            <view class="asset-k"><text class="dot dot-frozen" />冻结中</view>
-            <view class="asset-v">{{ fmt(home.frozen) }}</view>
-          </view>
-          <view class="asset-item">
-            <view class="asset-k"><text class="dot dot-month" />本月新增</view>
-            <view class="asset-v">{{ fmt(home.month) }}</view>
-          </view>
-        </view>
+      <view class="quick-card pressable" @click="go('/pages/referral/index')">
+        <view class="quick-icon">荐</view><view><view class="quick-title">推荐客户</view><view class="quick-desc">园区入驻 / 云仓服务</view></view>
       </view>
+      <view class="quick-card pressable" @click="go('/pages/position/index')">
+        <view class="quick-icon">岗</view><view><view class="quick-title">我的称号</view><view class="quick-desc">{{ me.positionCode || '-' }} · 查看详情</view></view>
+      </view>
+      <view class="quick-card pressable" @click="go('/pages/team/index')">
+        <view class="quick-icon">团</view><view><view class="quick-title">我的团队</view><view class="quick-desc">查看直属成员</view></view>
+      </view>
+      <view class="quick-card pressable" @click="go('/pages/settlement/index')">
+        <view class="quick-icon">结</view><view><view class="quick-title">结算支取</view><view class="quick-desc">可提 {{ fmt(home?.withdrawable) }} · 自动结算</view></view>
+      </view>
+      <view v-if="Number(me.status) === 1" class="quick-card pressable" @click="go('/pages/allocation/index')">
+        <view class="quick-icon">佣</view><view><view class="quick-title">客户分佣</view><view class="quick-desc">{{ me.positionCode === 'P4' ? '合同客户 / 分佣管理' : '合同客户 / 我的每单金额' }}</view></view>
+      </view>
+    </view>
 
-      <!-- 3 列核心经营脉搏 -->
-      <view v-if="bench" class="pulse-grid">
-        <view class="pulse-card pressable" @click="go(shipmentEntry.url)">
-          <view class="pulse-label">今日发货</view>
-          <view class="pulse-val primary">{{ formatVolume(bench.todayShipmentVolume) }}</view>
-          <view class="pulse-sub">查看趋势 ›</view>
-        </view>
-        <view class="pulse-card pressable" @click="switchTab('/pages/customers/index')">
-          <view class="pulse-label">服务客户</view>
-          <view class="pulse-val">{{ bench.customerCount ?? 0 }}</view>
-          <view class="pulse-sub">全部客户 ›</view>
-        </view>
-        <view class="pulse-card pressable" @click="go('/pages/team/index')">
-          <view class="pulse-label">团队成员</view>
-          <view class="pulse-val">{{ bench.teamCount ?? 0 }}</view>
-          <view class="pulse-sub">直属成员 ›</view>
-        </view>
+    <view class="section-head"><text class="section-title">最近动态</text><text class="caption" @click="navigateTo('/pages/notices/index')">消息通知 ›</text></view>
+    <view v-if="home" class="card activity-card">
+      <view v-if="!home.recent?.length" class="list-empty">还没有收益记录，去推荐第一位客户吧</view>
+      <view class="row" v-for="(r, i) in home.recent" :key="i">
+        <view><view>{{ STATUS[r.status] }}</view><view class="caption">{{ r.time?.slice(0, 16) }}</view></view>
+        <text class="money" :class="{ negative: r.amount < 0 }">{{ fmt(r.amount) }}</text>
       </view>
-
-      <!-- 高频主操作栏 -->
-      <view class="action-bar">
-        <view class="cta-primary pressable" @click="go('/pages/referral/index')">
-          <image class="cta-ico" src="/static/icons/cta-plus-white.png" mode="aspectFit" />
-          <text>推荐新客户</text>
-        </view>
-        <view class="cta-secondary pressable" @click="go('/pages/settlement/index')">
-          <image class="cta-ico" src="/static/icons/cta-wallet-dark.png" mode="aspectFit" />
-          <text>结算支取</text>
-        </view>
-      </view>
-
-      <!-- 无框双色矢量工具栏（对标支付宝 / 飞书） -->
-      <view class="card dock-card">
-        <view class="dock-grid">
-          <view class="dock-item pressable" @click="go('/pages/v3-workbench/index')">
-            <image class="dock-svg" src="/static/icons/dock-dispatch.png" mode="aspectFit" />
-            <view class="dock-label">全国调度台</view>
-          </view>
-          <view v-if="Number(me.status) === 1" class="dock-item pressable" @click="go('/pages/allocation/index')">
-            <image class="dock-svg" src="/static/icons/dock-split.png" mode="aspectFit" />
-            <view class="dock-label">客户分佣</view>
-          </view>
-          <view class="dock-item pressable" @click="go('/pages/position/index')">
-            <image class="dock-svg" src="/static/icons/dock-award.png" mode="aspectFit" />
-            <view class="dock-label">{{ me.positionCode ? me.positionCode + ' 称号' : '我的称号' }}</view>
-          </view>
-          <view class="dock-item pressable" @click="go('/pages/invite/index')">
-            <image class="dock-svg" src="/static/icons/dock-invite.png" mode="aspectFit" />
-            <view class="dock-label">邀请伙伴</view>
-          </view>
-        </view>
-      </view>
-
-      <!-- 最近动态 -->
-      <view class="section-head">
-        <text class="section-title">最近动态</text>
-        <text class="section-link" @click="switchTab('/pages/income/index')">全部收益 ›</text>
-      </view>
-      <view v-if="home" class="card activity-card">
-        <view v-if="!home.recent?.length" class="list-empty">还没有收益记录，推荐第一位客户即可开始追踪</view>
-        <view class="row activity-row" v-for="(r, i) in home.recent" :key="i">
-          <view class="act-left">
-            <view :class="['act-dot', r.status === 1 ? 'warn' : r.status >= 2 && r.status <= 4 ? 'ok' : 'neutral']" />
-            <view class="act-copy">
-              <view class="act-title">{{ STATUS[r.status] || '收益更新' }}</view>
-              <view class="caption">{{ String(r.time || '').replace('T', ' ').slice(0, 16) }}</view>
-            </view>
-          </view>
-          <text class="money act-amount" :class="{ negative: Number(r.amount) < 0 }">
-            {{ Number(r.amount) > 0 ? '+' : '' }}{{ fmt(r.amount) }}
-          </text>
-        </view>
-      </view>
+    </view>
     </template>
   </view>
 </template>
@@ -160,19 +78,10 @@ import AdminOverview from '@/components/AdminOverview.vue'
 import { ADMIN_VIEWS } from '@/utils/admin-overview.mjs'
 
 const STATUS = { 1: '冻结', 2: '可结算', 3: '已结算', 4: '已支取', 5: '作废' }
-const viewTabs = [
-  { value: 'personal', short: '个人' },
-  { value: 'partners', short: '伙伴总览' },
-  { value: 'warehouses', short: '云仓总览' },
-]
 const home = ref(null)
 const me = ref({})
 const activeView = ref('personal'), overviewRefresh = ref(0)
 const viewLabel = computed(() => ADMIN_VIEWS.find(item => item.value === activeView.value)?.label || '个人总览')
-function setView(value) {
-  if (!me.value.superAdmin) return
-  activeView.value = value
-}
 function chooseView() {
   if (!me.value.superAdmin) return
   uni.showActionSheet({ itemList: ADMIN_VIEWS.map(item => item.label), success(result) {
@@ -181,19 +90,6 @@ function chooseView() {
   } })
 }
 const shipmentEntry = computed(() => shipmentNavigation(me.value))
-const balanceShares = computed(() => {
-  const h = home.value
-  if (!h) return { withdrawable: 0, frozen: 0, other: 0 }
-  const w = Math.max(0, Number(h.withdrawable) || 0)
-  const f = Math.max(0, Number(h.frozen) || 0)
-  const t = Math.max(0, Number(h.total) || 0)
-  const base = Math.max(t, w + f)
-  if (!base) return { withdrawable: 0, frozen: 0, other: 0 }
-  const wp = Math.min(100, (w / base) * 100)
-  const fp = Math.min(100 - wp, (f / base) * 100)
-  const op = Math.max(0, 100 - wp - fp)
-  return { withdrawable: wp.toFixed(1), frozen: fp.toFixed(1), other: op.toFixed(1) }
-})
 const error = ref(''), loading = ref(false)
 const REFRESH_MS = 10000
 const bench = ref(null)
@@ -244,113 +140,12 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
 </script>
 
 <style scoped>
-.home-page { padding-top: 8rpx; }
-.admin-bar { margin: 8rpx 24rpx 14rpx; }
-.admin-segs { width: 100%; }
-
-.top-strip {
-  display: flex; align-items: center; justify-content: space-between;
-  margin: 4rpx 28rpx 14rpx;
-}
-.top-left { display: flex; align-items: center; gap: 12rpx; }
-.top-title { font-size: 36rpx; font-weight: 750; color: var(--park-ink); letter-spacing: -0.5rpx; }
-.pos-pill {
-  padding: 4rpx 14rpx; border-radius: 999rpx;
-  background: var(--park-blue-soft); color: var(--park-blue);
-  font-size: 21rpx; font-weight: 700;
-}
-.notice-pill {
-  display: flex; align-items: center; gap: 8rpx;
-  padding: 8rpx 18rpx; border-radius: 999rpx;
-  background: #ffffff; border: 1rpx solid var(--park-line);
-  color: var(--park-text-2); font-size: 22rpx; font-weight: 500;
-}
-.pill-ico { width: 28rpx; height: 28rpx; display: block; }
-
-.asset-hero { margin-top: 0; padding: 30rpx 28rpx 26rpx; }
-.asset-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }
-.settle-pill {
-  flex-shrink: 0;
-  padding: 12rpx 22rpx; border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1rpx solid rgba(255, 255, 255, 0.22);
-  color: #ffffff; font-size: 23rpx; font-weight: 600;
-}
-.balance-bar {
-  display: flex; height: 12rpx; margin: 12rpx 0 24rpx;
-  border-radius: 999rpx; overflow: hidden;
-  background: rgba(255, 255, 255, 0.14);
-}
-.bar-seg { height: 100%; transition: width 0.3s ease; }
-.seg-avail { background: #34d399; }
-.seg-frozen { background: #fbbf24; }
-.seg-other { background: #60a5fa; }
-
-.asset-metrics {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14rpx; padding-top: 20rpx;
-  border-top: 1rpx solid rgba(255, 255, 255, 0.12);
-}
-.asset-k { display: flex; align-items: center; gap: 8rpx; color: rgba(255, 255, 255, 0.68); font-size: 21rpx; }
-.asset-v { margin-top: 8rpx; color: #ffffff; font-size: 30rpx; font-weight: 700; font-variant-numeric: tabular-nums; }
-.dot { display: inline-block; width: 12rpx; height: 12rpx; border-radius: 50%; }
-.dot-avail { background: #34d399; }
-.dot-frozen { background: #fbbf24; }
-.dot-month { background: #93c5fd; }
-
-.pulse-grid {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14rpx; margin: 0 24rpx 18rpx;
-}
-.pulse-card {
-  padding: 22rpx 18rpx; border-radius: 20rpx;
-  background: #ffffff; border: 1rpx solid var(--park-line);
-  box-shadow: 0 4rpx 14rpx rgba(15, 23, 42, 0.03);
-}
-.pulse-label { color: var(--park-muted); font-size: 22rpx; }
-.pulse-val {
-  margin-top: 10rpx; color: var(--park-ink);
-  font-size: 38rpx; font-weight: 750; font-variant-numeric: tabular-nums;
-}
-.pulse-val.primary { color: var(--park-blue); }
-.pulse-sub { margin-top: 8rpx; color: var(--park-subtle); font-size: 20rpx; }
-
-.action-bar { display: flex; gap: 14rpx; margin: 0 24rpx 18rpx; }
-.cta-primary {
-  flex: 1.5; display: flex; align-items: center; justify-content: center; gap: 12rpx;
-  height: 86rpx; border-radius: 18rpx;
-  background: var(--park-blue); color: #ffffff;
-  font-size: 28rpx; font-weight: 650;
-  box-shadow: 0 8rpx 20rpx rgba(37, 99, 235, 0.22);
-}
-.cta-secondary {
-  flex: 1; display: flex; align-items: center; justify-content: center; gap: 10rpx;
-  height: 86rpx; border-radius: 18rpx;
-  background: #ffffff; color: var(--park-ink);
-  border: 1rpx solid var(--park-line-strong);
-  font-size: 27rpx; font-weight: 600;
-}
-.cta-ico { width: 34rpx; height: 34rpx; display: block; }
-
-.dock-card { padding: 26rpx 16rpx 24rpx; margin-top: 0; margin-bottom: 10rpx; }
-.dock-grid { display: flex; justify-content: space-around; gap: 8rpx; }
-.dock-item {
-  flex: 1; display: flex; flex-direction: column; align-items: center;
-  gap: 12rpx; padding: 4rpx 4rpx;
-}
-.dock-svg { width: 52rpx; height: 52rpx; display: block; }
-.dock-label { color: var(--park-text-2); font-size: 22rpx; font-weight: 500; text-align: center; }
-
-.activity-card { padding: 8rpx 26rpx; margin-top: 10rpx; }
-.activity-row { min-height: 80rpx; padding: 18rpx 0; }
-.act-left { display: flex; align-items: center; gap: 16rpx; min-width: 0; flex: 1; }
-.act-dot { width: 14rpx; height: 14rpx; flex: 0 0 14rpx; border-radius: 50%; }
-.act-dot.ok { background: #10b981; }
-.act-dot.warn { background: #f59e0b; }
-.act-dot.neutral { background: #94a3b8; }
-.act-copy { min-width: 0; }
-.act-title { color: var(--park-ink); font-size: 27rpx; font-weight: 600; }
-.act-amount { font-size: 30rpx; color: #059669; }
-.negative { color: var(--park-red); }
-.error-card { margin-top: 12rpx; }
+.home-page { padding-top: 12rpx; }
+.quick-grid { margin: 0 24rpx; }
+.activity-card { padding-top: 14rpx; padding-bottom: 14rpx; }
+.negative { color: #c84b5c; }
+.bench-grid { margin-top: 20rpx; }
+.view-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 20rpx; margin: 8rpx 24rpx 24rpx; }
+.view-switch { margin: 0; padding: 10rpx 20rpx; color: #3857f5; background: #fff; border-radius: 14rpx; font-size: 26rpx; line-height: 1.5; }
+.view-switch::after { border-color: #d8def7; }
 </style>

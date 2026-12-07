@@ -1,7 +1,7 @@
 <template>
   <view class="page-wrap login-page">
     <view class="login-hero">
-      <image class="login-icon" src="/static/icons/role-partner.png" mode="aspectFit" />
+      <view class="brand-mark">P</view>
       <view class="login-title">全民营销</view>
       <view class="login-subtitle">连接客户与园区服务，让每一次推荐更有价值</view>
     </view>
@@ -52,7 +52,7 @@ function goDemo() { if (showDemo && !busy.value) uni.navigateTo({ url: '/pages/d
 <style scoped>
 .login-page { padding: 24rpx 0 56rpx; }
 .login-hero { padding: 30rpx 42rpx 12rpx; }
-.login-icon { width: 76rpx; height: 76rpx; margin-bottom: 20rpx; display: block; }
+.login-hero .brand-mark { margin-bottom: 24rpx; }
 .login-title { color: var(--park-ink); font-size: 48rpx; font-weight: 750; }
 .login-subtitle { max-width: 560rpx; margin-top: 12rpx; color: #58617d; font-size: 28rpx; line-height: 1.6; }
 .login-card { padding: 32rpx; }
