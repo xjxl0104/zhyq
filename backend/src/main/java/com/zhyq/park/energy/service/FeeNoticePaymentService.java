@@ -178,7 +178,8 @@ public class FeeNoticePaymentService {
                         dingTalkNotify.notifyAfterReceipt(
                                 "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
                                 current.getTenantName(), current.getUnitName(),
-                                current.getTotalDue(), current.getReceivedAmount());
+                                current.getTotalDue(), current.getReceivedAmount(),
+                                PublicInvoiceUploadTokenService.MODE_UTILITY, current.getId());
                     }
                 }
             });
@@ -199,7 +200,8 @@ public class FeeNoticePaymentService {
             dingTalkNotify.notifyAfterReceipt(
                     "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
                     current.getTenantName(), current.getUnitName(),
-                    current.getTotalDue(), current.getReceivedAmount());
+                    current.getTotalDue(), current.getReceivedAmount(),
+                    PublicInvoiceUploadTokenService.MODE_UTILITY, current.getId());
         }
         return result;
     }

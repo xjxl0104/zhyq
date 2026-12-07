@@ -67,7 +67,7 @@
       <el-table-column label="来源 / 发送人" width="145" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="cell-strong">{{ row.senderNick || '-' }}</div>
-          <div class="cell-sub">{{ row.conversationTitle || (row.sourceType === 'MANUAL_TEST' ? '本地测试' : '钉钉群') }}</div>
+          <div class="cell-sub">{{ row.conversationTitle || (row.sourceType === 'MANUAL_TEST' ? '本地测试' : (row.sourceType === 'DINGTALK_CARD_LINK' ? '钉钉卡片一键直传' : '钉钉群')) }}</div>
         </template>
       </el-table-column>
       <el-table-column label="发票原件" min-width="175" show-overflow-tooltip>

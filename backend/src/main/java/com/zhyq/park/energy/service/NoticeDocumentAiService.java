@@ -345,7 +345,9 @@ public class NoticeDocumentAiService {
                 }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount, cumulative != null ? cumulative : fallbackAmount);
+                    category, noticeNo, periodText, tenantName, unitName, fallbackAmount,
+                    cumulative != null ? cumulative : fallbackAmount,
+                    normMode, noticeId);
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
             String amtText = rec != null
@@ -692,7 +694,8 @@ public class NoticeDocumentAiService {
                 }
             }
             boolean dtSent = dingTalkNotify != null && dingTalkNotify.notifyAfterReceipt(
-                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), cumulative);
+                    hit.category(), hit.noticeNo(), hit.period(), hit.tenantName(), unitName, hit.totalDue(), cumulative,
+                    mode, hit.id());
             String dtSuffix = dtSent ? "，已自动推送钉钉开票通知" : "";
             String statusLabel = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(newStatus) ? "部分缴费" : "已缴费";
             String amtDetail = (cumulative != null && recAmt != null && cumulative.compareTo(recAmt) > 0)
@@ -850,6 +853,18 @@ public class NoticeDocumentAiService {
 
     public MultipartFile createInMemoryFile(String fileName, String contentType, byte[] bytes) {
         return new InMemoryMultipartFile("file", fileName, contentType, bytes);
+    }
+
+    /** 轻量提取发票关键字段（购买方/销售方/价税合计/发票号码），用于钉钉免登录传票防传错单校验，绝不抛出异常阻塞上传。 */
+    public ExtractedFields quickInspectInvoice(byte[] bytes, String fileName) {
+        if (bytes == null || bytes.length == 0) return null;
+        try {
+            String safeName = StringUtils.hasText(fileName) ? fileName.trim() : "invoice.pdf";
+            ExtractionBundle bundle = extractFieldsWithRaw(bytes, safeName, DOC_INVOICE, null);
+            return bundle == null ? null : bundle.fields();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private List<GlobalNoticeCandidate> loadAllGlobalCandidates() {
