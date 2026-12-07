@@ -19,7 +19,7 @@
         </el-button>
       </div>
       <div class="biz-tip">
-        招商板块独立客户档案（与全民营销完全隔离），支持关联「渠道管理」精准追溯中介/同行/伙伴引荐来源
+        招商闭环：<strong>渠道管理（获取客户） → 客户管理（日常维护与跟进） → 线索管理（需求明晰后立项重点跟进）</strong>；点「明确线索」即可为客户立项重点跟进商机
       </div>
     </div>
 
@@ -133,8 +133,23 @@
           <div v-if="row.address || row.region" class="mobile-record-meta">
             地址：{{ row.address || row.region }} · 负责人 {{ row.ownerName || '—' }}
           </div>
+          <div class="mobile-record-meta">
+            跟进 {{ row.followCount ?? 0 }} 次{{ row.lastFollowDate ? `（最近 ${row.lastFollowDate}）` : '' }}
+            <el-tag
+              v-if="row.activeLeadCount > 0"
+              type="warning"
+              size="small"
+              effect="plain"
+              style="margin-left: 6px; cursor: pointer"
+              @click="goCustomerLeads(row)"
+            >
+              重点线索 {{ row.activeLeadCount }} 条
+            </el-tag>
+          </div>
         </template>
         <template #actions="{ row }">
+          <el-button link type="warning" @click="openClarifyLead(row)">明确线索</el-button>
+          <el-button link type="primary" @click="openFollow(row)">跟进记录</el-button>
           <el-button link :type="row.visited === 1 ? 'info' : 'success'" @click="toggleVisited(row)">
             {{ row.visited === 1 ? '改为未拜访' : '标记已拜访' }}
           </el-button>
@@ -212,6 +227,24 @@
           </template>
         </el-table-column>
         <el-table-column prop="ownerName" label="负责人" width="90" />
+        <el-table-column label="跟进 / 重点线索" width="155">
+          <template #default="{ row }">
+            <div class="follow-cell">
+              <span>跟进 {{ row.followCount ?? 0 }} 次</span>
+              <span v-if="row.lastFollowDate" class="sub-txt">{{ row.lastFollowDate }}</span>
+              <el-tag
+                v-if="row.activeLeadCount > 0"
+                type="warning"
+                size="small"
+                effect="plain"
+                style="cursor: pointer; margin-top: 2px"
+                @click="goCustomerLeads(row)"
+              >
+                已立项 {{ row.activeLeadCount }} 条线索 →
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 2 ? 'success' : (row.status === 3 ? 'danger' : 'primary')" size="small">
@@ -219,8 +252,10 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
+            <el-button link type="warning" @click="openClarifyLead(row)">明确线索</el-button>
+            <el-button link type="primary" @click="openFollow(row)">跟进</el-button>
             <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
             <el-popconfirm title="确认删除该客户？" @confirm="remove(row.id)">
               <template #reference><el-button link type="danger">删除</el-button></template>
@@ -444,11 +479,110 @@
         <el-button type="primary" :loading="dialog.saving" @click="submit">保存客户</el-button>
       </template>
     </el-dialog>
+
+    <!-- 明确线索（从客户立项为重点需求线索）弹窗 -->
+    <el-dialog
+      v-model="clarifyDlg.visible"
+      title="明确客户需求 · 立项为重点线索"
+      width="640px"
+      destroy-on-close
+      append-to-body
+    >
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        :title="`客户「${clarifyDlg.customer?.name || ''}」的需求已明晰？立项后将在线索管理中生成一条关联该客户的重点线索，方便推进看仓、报价与签约。`"
+      />
+      <el-form :model="clarifyDlg.form" label-width="110px" size="small">
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="线索业务线" required>
+              <el-radio-group v-model="clarifyDlg.form.leadCategory">
+                <el-radio-button value="LEASE">租仓线索</el-radio-button>
+                <el-radio-button value="SHIPPING">发货线索</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="初始商机阶段">
+              <el-select v-model="clarifyDlg.form.status" style="width: 100%">
+                <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="`${s.shortLabel} (${s.percent}%)`" :value="s.value" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col v-if="clarifyDlg.form.leadCategory === 'LEASE'" :span="12">
+            <el-form-item label="明确需求面积">
+              <el-input v-model="clarifyDlg.form.demandArea" placeholder="如：3500㎡" />
+            </el-form-item>
+          </el-col>
+          <el-col v-else :span="12">
+            <el-form-item label="日均单量">
+              <el-input v-model="clarifyDlg.form.orderVolume" placeholder="如：3000-5000单" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="心理价位/预算">
+              <el-input v-model="clarifyDlg.form.budgetPrice" placeholder="如：22元/㎡·月" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="意向合作方式">
+              <el-select v-model="clarifyDlg.form.coopMode" clearable allow-create filterable style="width: 100%">
+                <el-option v-for="m in COOP_MODE_OPTIONS" :key="m" :label="m" :value="m" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="线索等级">
+              <el-select v-model="clarifyDlg.form.grade" clearable style="width: 100%">
+                <el-option v-for="g in GRADE_OPTIONS" :key="g" :label="g" :value="g" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="跟进负责人">
+              <el-input v-model="clarifyDlg.form.ownerName" placeholder="负责推进成交的同事" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="下次跟进计划">
+              <el-date-picker
+                v-model="clarifyDlg.form.nextFollow"
+                type="datetime"
+                value-format="YYYY-MM-DD HH:mm:ss"
+                placeholder="选择计划时间"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="明确需求说明">
+              <el-input
+                v-model="clarifyDlg.form.remark"
+                type="textarea"
+                :rows="3"
+                placeholder="记录本次客户明晰下来的具体需求、入驻时间节点、关键决策点等"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <template #footer>
+        <el-button @click="clarifyDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="clarifyDlg.saving" @click="submitClarifyLead(false)">立项并留在本页</el-button>
+        <el-button type="warning" :loading="clarifyDlg.saving" @click="submitClarifyLead(true)">立项并去线索管理跟进</el-button>
+      </template>
+    </el-dialog>
+
+    <LeadFollowDrawer v-model="followVisible" :customer="followCustomer" @saved="load" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { channelApi, invCustomerApi } from '@/api/crm'
@@ -457,12 +591,15 @@ import {
   COOP_MODE_OPTIONS, ECOM_CATEGORY_OPTIONS, ECOM_COURIER_OPTIONS, ECOM_DAILY_ORDER_OPTIONS,
   ECOM_ITEMS_PER_PARCEL_OPTIONS, ECOM_PAIN_POINT_OPTIONS, ECOM_PLATFORM_OPTIONS,
   ECOM_SKU_OPTIONS, ECOM_WAREHOUSE_MODE_OPTIONS, ECOM_WEIGHT_OPTIONS,
-  GRADE_OPTIONS, SOURCE_OPTIONS, gradeType
+  GRADE_OPTIONS, SOURCE_OPTIONS, STATUS_OPTIONS, gradeType
 } from './leadOptions'
 import AmapLocationPicker from './AmapLocationPicker.vue'
+import LeadFollowDrawer from './LeadFollowDrawer.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
 import { useResponsive } from '@/composables/useResponsive'
 
+const route = useRoute()
+const router = useRouter()
 const { isMobile } = useResponsive()
 const bizType = ref('WAREHOUSE_LEASE')
 const isEcom = computed(() => bizType.value === 'ECOMMERCE')
@@ -599,13 +736,84 @@ async function remove(id) {
   await load()
 }
 
+// 客户日常跟进抽屉
+const followVisible = ref(false)
+const followCustomer = ref(null)
+function openFollow(row) {
+  followCustomer.value = row
+  followVisible.value = true
+}
+
+// 明确需求 -> 立项为重点线索
+const clarifyDlg = reactive({
+  visible: false,
+  saving: false,
+  customer: null,
+  form: {}
+})
+
+function openClarifyLead(row) {
+  clarifyDlg.customer = row
+  clarifyDlg.form = {
+    leadCategory: row.bizType === 'ECOMMERCE' ? 'SHIPPING' : 'LEASE',
+    status: 2, // 默认进入「跟进中/需求确认」
+    demandArea: row.demandArea || '',
+    orderVolume: row.dailyOrders || '',
+    budgetPrice: row.budgetPrice || '',
+    coopMode: row.coopMode || '',
+    coopPeriod: row.coopPeriod || '',
+    intentPark: row.intentPark || '',
+    grade: row.grade || 'A级（高意向/急需）',
+    ownerName: row.ownerName || '',
+    nextFollow: row.nextFollow || '',
+    remark: row.remark || ''
+  }
+  clarifyDlg.visible = true
+}
+
+async function submitClarifyLead(goLeadPage = false) {
+  if (!clarifyDlg.customer?.id) return
+  clarifyDlg.saving = true
+  try {
+    const res = await invCustomerApi.createLead(clarifyDlg.customer.id, clarifyDlg.form)
+    ElMessage.success(`已为「${clarifyDlg.customer.name}」立项重点线索 ${res?.leadNo || ''}`)
+    clarifyDlg.visible = false
+    if (goLeadPage) {
+      router.push({
+        path: '/crm/lead',
+        query: { invCustomerId: String(clarifyDlg.customer.id), leadCategory: res?.leadCategory || clarifyDlg.form.leadCategory }
+      })
+    } else {
+      await load()
+    }
+  } finally {
+    clarifyDlg.saving = false
+  }
+}
+
+function goCustomerLeads(row) {
+  router.push({
+    path: '/crm/lead',
+    query: { invCustomerId: String(row.id), leadCategory: row.bizType === 'ECOMMERCE' ? 'SHIPPING' : 'LEASE' }
+  })
+}
+
 onMounted(async () => {
   await loadChannels()
   await load()
+  if (route.query.channelId && route.query.action === 'add') {
+    const cid = Number(route.query.channelId)
+    openDialog(null)
+    if (Number.isFinite(cid) && cid > 0) {
+      form.channelId = cid
+      form.source = '渠道引荐'
+    }
+  }
 })
 </script>
 
 <style scoped>
+.follow-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 12px; }
 .biz-switch-bar {
   display: flex; align-items: center; justify-content: space-between;
   flex-wrap: wrap; gap: 10px; margin-bottom: 14px;

@@ -3,11 +3,15 @@ package com.zhyq.park.crm.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.crm.entity.InvCustomer;
 import com.zhyq.park.crm.entity.Lead;
+import com.zhyq.park.crm.mapper.InvCustomerMapper;
 import com.zhyq.park.crm.mapper.LeadMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 /**
  * 线索服务:客户编号生成 + 白名单更新。
@@ -49,6 +53,8 @@ public class LeadService {
 
     private final LeadMapper leadMapper;
     private final com.zhyq.park.marketing.mapper.MktPromoterMapper promoterMapper;
+    @Autowired(required = false)
+    private InvCustomerMapper invCustomerMapper;
 
     @Transactional(rollbackFor = Exception.class)
     public Long create(Lead lead) {
@@ -56,6 +62,23 @@ public class LeadService {
             var promoter = promoterMapper.selectForUpdate(lead.getReferrerId());
             if (promoter == null || !Integer.valueOf(1).equals(promoter.getStatus()))
                 throw new BizException("推荐伙伴不存在或状态异常");
+        }
+        // 若关联了招商客户档案，自动补齐基础客户信息与渠道溯源
+        if (lead.getInvCustomerId() != null && invCustomerMapper != null) {
+            InvCustomer cust = invCustomerMapper.selectById(lead.getInvCustomerId());
+            if (cust != null) {
+                if (!StringUtils.hasText(lead.getCompany())) lead.setCompany(cust.getName());
+                if (!StringUtils.hasText(lead.getContact())) lead.setContact(StringUtils.hasText(cust.getContact()) ? cust.getContact() : cust.getName());
+                if (!StringUtils.hasText(lead.getPhone())) lead.setPhone(cust.getPhone());
+                if (!StringUtils.hasText(lead.getSource())) lead.setSource(cust.getSource());
+                if (lead.getChannelId() == null) lead.setChannelId(cust.getChannelId());
+                if (!StringUtils.hasText(lead.getChannelName())) lead.setChannelName(cust.getChannelName());
+                if (!StringUtils.hasText(lead.getRegion())) lead.setRegion(cust.getRegion());
+                if (!StringUtils.hasText(lead.getAddress())) lead.setAddress(cust.getAddress());
+                if (lead.getLng() == null) lead.setLng(cust.getLng());
+                if (lead.getLat() == null) lead.setLat(cust.getLat());
+                if (!StringUtils.hasText(lead.getOwnerName())) lead.setOwnerName(cust.getOwnerName());
+            }
         }
         lead.setId(null);
         lead.setLeadNo(nextLeadNo());

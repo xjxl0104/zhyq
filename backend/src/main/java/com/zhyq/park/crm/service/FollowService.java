@@ -1,26 +1,24 @@
 package com.zhyq.park.crm.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.crm.entity.Follow;
+import com.zhyq.park.crm.entity.InvCustomer;
 import com.zhyq.park.crm.entity.Lead;
 import com.zhyq.park.crm.mapper.FollowMapper;
+import com.zhyq.park.crm.mapper.InvCustomerMapper;
 import com.zhyq.park.crm.mapper.LeadMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 
 /**
- * 跟进记录服务:发跟进编号 + 回写线索的跟进统计。
- *
- * <p>登记表里「最近跟进日期」「累计跟进次数」是两列自动公式,这里对应成新增跟进后回写线索。
- * 回写与插入同事务:统计对不上比没有统计更糟。</p>
- *
- * <p>次数用 SQL 原子累加(follow_count = follow_count + 1),不做「先查后改」——
- * 两人同时给一条线索加跟进时,读改写会丢掉一次。</p>
+ * 跟进记录服务:发跟进编号 + 同步回写线索与招商客户的跟进统计。
+ * - 支持仅传 invCustomerId（客户管理日常跟进）
+ * - 支持传 leadId（线索管理重点跟进，若该线索关联了客户，自动双向回填 invCustomerId 并同步累加客户跟进统计）
  */
 @Service
 @RequiredArgsConstructor
@@ -30,14 +28,29 @@ public class FollowService {
 
     private final FollowMapper followMapper;
     private final LeadMapper leadMapper;
+    @Autowired(required = false)
+    private InvCustomerMapper invCustomerMapper;
 
     @Transactional(rollbackFor = Exception.class)
     public Long add(Follow follow) {
-        if (follow.getLeadId() == null) {
-            throw new BizException("缺少所属线索");
+        if (follow == null || (follow.getLeadId() == null && follow.getInvCustomerId() == null)) {
+            throw new BizException("缺少所属线索或客户");
         }
-        if (leadMapper.selectById(follow.getLeadId()) == null) {
-            throw new BizException("线索不存在或已删除");
+        Lead lead = null;
+        if (follow.getLeadId() != null) {
+            lead = leadMapper.selectById(follow.getLeadId());
+            if (lead == null) {
+                throw new BizException("线索不存在或已删除");
+            }
+            if (follow.getInvCustomerId() == null && lead.getInvCustomerId() != null) {
+                follow.setInvCustomerId(lead.getInvCustomerId());
+            }
+        }
+        if (follow.getInvCustomerId() != null && invCustomerMapper != null) {
+            InvCustomer cust = invCustomerMapper.selectById(follow.getInvCustomerId());
+            if (cust == null && lead == null) {
+                throw new BizException("客户不存在或已删除");
+            }
         }
         follow.setId(null);
         follow.setFollowNo(nextFollowNo());
@@ -46,23 +59,37 @@ public class FollowService {
         }
         followMapper.insert(follow);
 
-        // 回写一:次数原子累加(SQL 里没有任何入参,不存在拼接风险)。
-        // 顺带把线索的下次跟进计划同步成本次填的,列表里「下次跟进」才是最新的那条。
-        LambdaUpdateWrapper<Lead> uw = new LambdaUpdateWrapper<Lead>()
-                .eq(Lead::getId, follow.getLeadId())
-                .setSql("follow_count = follow_count + 1");
-        if (follow.getNextFollow() != null) {
-            uw.set(Lead::getNextFollow, follow.getNextFollow());
-        }
-        leadMapper.update(null, uw);
+        if (lead != null) {
+            LambdaUpdateWrapper<Lead> uw = new LambdaUpdateWrapper<Lead>()
+                    .eq(Lead::getId, follow.getLeadId())
+                    .setSql("follow_count = COALESCE(follow_count, 0) + 1");
+            if (follow.getNextFollow() != null) {
+                uw.set(Lead::getNextFollow, follow.getNextFollow());
+            }
+            leadMapper.update(null, uw);
 
-        // 回写二:最近跟进日期只在本次更晚时才推进 —— 补录一条早于已有记录的跟进不该把日期改回去。
-        // 用条件更新表达,参数走占位符,不拼 SQL。
-        leadMapper.update(null, new LambdaUpdateWrapper<Lead>()
-                .eq(Lead::getId, follow.getLeadId())
-                .and(w -> w.isNull(Lead::getLastFollowDate)
-                           .or().lt(Lead::getLastFollowDate, follow.getFollowDate()))
-                .set(Lead::getLastFollowDate, follow.getFollowDate()));
+            leadMapper.update(null, new LambdaUpdateWrapper<Lead>()
+                    .eq(Lead::getId, follow.getLeadId())
+                    .and(w -> w.isNull(Lead::getLastFollowDate)
+                               .or().lt(Lead::getLastFollowDate, follow.getFollowDate()))
+                    .set(Lead::getLastFollowDate, follow.getFollowDate()));
+        }
+
+        if (follow.getInvCustomerId() != null && invCustomerMapper != null) {
+            LambdaUpdateWrapper<InvCustomer> cuw = new LambdaUpdateWrapper<InvCustomer>()
+                    .eq(InvCustomer::getId, follow.getInvCustomerId())
+                    .setSql("follow_count = COALESCE(follow_count, 0) + 1");
+            if (follow.getNextFollow() != null) {
+                cuw.set(InvCustomer::getNextFollow, follow.getNextFollow());
+            }
+            invCustomerMapper.update(null, cuw);
+
+            invCustomerMapper.update(null, new LambdaUpdateWrapper<InvCustomer>()
+                    .eq(InvCustomer::getId, follow.getInvCustomerId())
+                    .and(w -> w.isNull(InvCustomer::getLastFollowDate)
+                               .or().lt(InvCustomer::getLastFollowDate, follow.getFollowDate()))
+                    .set(InvCustomer::getLastFollowDate, follow.getFollowDate()));
+        }
         return follow.getId();
     }
 
