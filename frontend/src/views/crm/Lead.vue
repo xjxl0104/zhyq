@@ -100,10 +100,31 @@
     <!-- 表格区 -->
     <div class="table-card">
       <div class="toolbar">
-        <span class="section-title">
-          {{ leadCategory === 'SHIPPING' ? '发货线索商机表（云仓/电商发货）' : '租仓线索商机表' }}
-          <span class="hint">— 支持行内动态调整商机阶段与进度；「最近跟进」「跟进次数」由跟进记录自动维护</span>
-        </span>
+        <div class="toolbar-left">
+          <span class="section-title">
+            {{ leadCategory === 'SHIPPING' ? '发货线索商机表（云仓/电商发货）' : '租仓线索商机表' }}
+            <span class="hint">— 支持行内动态调整商机阶段与进度；「最近跟进」「跟进次数」由跟进记录自动维护</span>
+          </span>
+          <div v-if="leadCategory === 'SHIPPING'" class="shipping-stage-btns">
+            <el-button
+              size="small"
+              :type="shippingStageTab === 'FOLLOWING' ? 'primary' : 'default'"
+              :plain="shippingStageTab !== 'FOLLOWING'"
+              @click="switchShippingStage('FOLLOWING')"
+            >
+              跟进中<span v-if="stats.followingCount != null">（{{ stats.followingCount }}）</span>
+            </el-button>
+            <el-button
+              size="small"
+              :type="shippingStageTab === 'COMPLETED' ? 'success' : 'default'"
+              :plain="shippingStageTab !== 'COMPLETED'"
+              :class="{ 'completed-rainbow-btn': shippingStageTab === 'COMPLETED' }"
+              @click="switchShippingStage('COMPLETED')"
+            >
+              ✨ 已完成<span v-if="stats.completedCount != null">（{{ stats.completedCount }}）</span>
+            </el-button>
+          </div>
+        </div>
         <div>
           <el-button @click="importVisible = true"><el-icon><Upload /></el-icon>导入登记表</el-button>
           <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>{{ leadCategory === 'SHIPPING' ? '新增发货线索' : '新增租仓线索' }}</el-button>
@@ -112,8 +133,9 @@
 
       <MobileRecordList v-if="isMobile" :items="list" :loading="loading" empty-text="暂无线索">
         <template #title="{ row }">
-          <span>{{ row.contact || row.company || `线索 #${row.id}` }}</span>
-          <el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+          <span :class="{ 'm-rainbow-title': isLeadCompleted(row) }">{{ row.contact || row.company || `线索 #${row.id}` }}</span>
+          <span v-if="isLeadCompleted(row)" class="lead-rainbow-pill">✨ {{ statusText(row.status) }}</span>
+          <el-tag v-else :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
         </template>
         <template #default="{ row }">
           <div class="mobile-record-summary">
@@ -190,7 +212,7 @@
           </el-popconfirm>
         </template>
       </MobileRecordList>
-      <el-table v-else :data="list" v-loading="loading" border stripe>
+      <el-table v-else :data="list" v-loading="loading" border :row-class-name="leadRowClass">
         <el-table-column type="index" label="序号" width="70" />
         <el-table-column prop="leadNo" label="客户编号" width="110" fixed />
         <el-table-column prop="registerDate" label="登记日期" width="110" />
@@ -602,10 +624,29 @@ const router = useRouter()
 const { isMobile } = useResponsive()
 
 const leadCategory = ref('LEASE')
+const shippingStageTab = ref('COMPLETED') // 发货线索商机表默认显示「已完成」
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
-const stats = ref({ total: 0, todayNew: 0, monthNew: 0, invalid: 0, convertRate: 0 })
+const stats = ref({ total: 0, todayNew: 0, monthNew: 0, invalid: 0, convertRate: 0, followingCount: 0, completedCount: 0 })
+
+function isLeadCompleted(row) {
+  if (!row) return false
+  const st = Number(row.status)
+  return st === 5 || st === 7 || Number(row.stagePercent) >= 100
+}
+
+function leadRowClass({ row }) {
+  return isLeadCompleted(row) ? 'lead-completed-rainbow' : ''
+}
+
+function switchShippingStage(tab) {
+  if (shippingStageTab.value === tab) return
+  shippingStageTab.value = tab
+  query.status = null
+  query.pageNo = 1
+  load()
+}
 const channelList = ref([])
 const invCustomerList = ref([])
 
@@ -634,7 +675,11 @@ function switchLeadCategory(cat) {
 async function load() {
   loading.value = true
   try {
-    const res = await leadApi.page({ ...query, leadCategory: leadCategory.value })
+    const params = { ...query, leadCategory: leadCategory.value }
+    if (leadCategory.value === 'SHIPPING' && query.status == null) {
+      params.stageGroup = shippingStageTab.value
+    }
+    const res = await leadApi.page(params)
     list.value = res.records || []
     total.value = res.total || 0
   } finally {
@@ -659,6 +704,9 @@ async function changeRowStage(row, nextStatus) {
   row.stagePercent = pct
   ElMessage.success(`阶段已更新为「${statusText(nextStatus)}」（${pct}%）`)
   loadStats()
+  if (leadCategory.value === 'SHIPPING') {
+    load()
+  }
 }
 
 async function loadPickerRefs() {
@@ -884,7 +932,78 @@ onMounted(() => {
 .stat-value { font-size: 24px; font-weight: 700; color: #303133; margin-top: 4px; }
 .section-title { font-size: 15px; font-weight: 600; color: #303133; }
 .hint { font-size: 13px; font-weight: 400; color: #909399; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; flex-wrap: wrap; }
+.toolbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.shipping-stage-btns { display: inline-flex; align-items: center; gap: 6px; }
+.completed-rainbow-btn {
+  border: none !important;
+  color: #fff !important;
+  font-weight: 600;
+  background: linear-gradient(120deg, #ff5e9c, #ff9a44, #22c55e, #38bdf8, #a855f7, #ff5e9c) !important;
+  background-size: 300% 300% !important;
+  animation: lead-rainbow-flow 5s ease infinite;
+  box-shadow: 0 3px 10px rgba(168, 85, 247, 0.28);
+}
+.lead-rainbow-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(120deg, #ff5e9c, #ff9a44, #22c55e, #38bdf8, #a855f7, #ff5e9c);
+  background-size: 300% 300%;
+  animation: lead-rainbow-flow 5s ease infinite;
+}
+.m-rainbow-title {
+  background: linear-gradient(90deg, #db2777, #ea580c, #059669, #2563eb, #7c3aed);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 700;
+}
+:deep(.el-table__body tr.lead-completed-rainbow) {
+  background: linear-gradient(
+    115deg,
+    rgba(255, 196, 224, 0.52) 0%,
+    rgba(255, 232, 179, 0.52) 20%,
+    rgba(178, 245, 212, 0.52) 40%,
+    rgba(179, 229, 255, 0.52) 60%,
+    rgba(221, 196, 255, 0.52) 80%,
+    rgba(255, 196, 224, 0.52) 100%
+  ) !important;
+  background-size: 320% 320% !important;
+  animation: lead-rainbow-flow 6.5s ease infinite;
+}
+:deep(.el-table__body tr.lead-completed-rainbow > td.el-table__cell) {
+  background: transparent !important;
+  border-bottom-color: rgba(168, 85, 247, 0.22) !important;
+}
+:deep(.el-table__body tr.lead-completed-rainbow > td.el-table-fixed-column--left),
+:deep(.el-table__body tr.lead-completed-rainbow > td.el-table-fixed-column--right) {
+  background: linear-gradient(
+    115deg,
+    rgba(255, 214, 234, 0.92),
+    rgba(255, 240, 204, 0.92),
+    rgba(206, 248, 226, 0.92),
+    rgba(206, 238, 255, 0.92),
+    rgba(232, 214, 255, 0.92)
+  ) !important;
+  background-size: 320% 320% !important;
+  animation: lead-rainbow-flow 6.5s ease infinite;
+}
+:deep(.el-table__body tr.lead-completed-rainbow > td.el-table__cell:first-child) {
+  box-shadow: inset 4px 0 0 0 #a855f7;
+}
+:deep(.el-table__body tr.lead-completed-rainbow:hover > td.el-table__cell) {
+  background: rgba(255, 255, 255, 0.25) !important;
+}
+@keyframes lead-rainbow-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
 .pager { margin-top: 16px; justify-content: flex-end; }
 .picked { margin-top: 10px; font-size: 13px; color: #606266; }
 .import-result { margin-top: 14px; }

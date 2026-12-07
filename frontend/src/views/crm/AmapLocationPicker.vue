@@ -16,7 +16,7 @@
 
     <el-dialog
       v-model="visible"
-      title="高德地图定位（打开自动定位 · 支持搜索或手动点击精准选点）"
+      title="高德地图定位（输入地址实时联想 · 支持搜索或点击地图精准标点）"
       width="880px"
       top="5vh"
       append-to-body
@@ -25,32 +25,60 @@
       @closed="destroyMap"
     >
       <div class="picker-toolbar">
-        <el-input
+        <el-select v-model="searchCity" size="small" style="width: 100px" @change="onCityChange">
+          <el-option label="广州市" value="广州市" />
+          <el-option label="佛山市" value="佛山市" />
+          <el-option label="东莞市" value="东莞市" />
+          <el-option label="深圳市" value="深圳市" />
+          <el-option label="全国" value="全国" />
+        </el-select>
+        <el-autocomplete
+          ref="autoRef"
           v-model="searchText"
           size="small"
           clearable
-          placeholder="搜索广州市产业园、写字楼或具体地址（回车搜索）"
+          :debounce="260"
+          :trigger-on-focus="false"
+          highlight-first-item
+          value-key="name"
+          placeholder="输入地点关键词自动联想（如：万达广场、白云工业园、花都）"
           style="flex: 1"
+          :fetch-suggestions="fetchPlaceSuggestions"
+          @select="pickPoi"
           @keyup.enter="searchPlace"
         >
-          <template #append>
-            <el-button @click="searchPlace">搜索</el-button>
+          <template #default="{ item }">
+            <div class="ac-item">
+              <div class="ac-main">
+                <el-icon class="ac-pin"><Location /></el-icon>
+                <span class="ac-name">{{ item.name }}</span>
+                <span v-if="item.district" class="ac-dist">{{ item.district }}</span>
+              </div>
+              <div v-if="item.address" class="ac-addr">{{ item.address }}</div>
+            </div>
           </template>
-        </el-input>
-        <el-button size="small" type="success" plain :loading="locating" @click="doAutoLocate">
-          <el-icon><Aim /></el-icon>自动定位到当前位置
+          <template #append>
+            <el-button :loading="searching" @click="searchPlace">搜索</el-button>
+          </template>
+        </el-autocomplete>
+        <el-button size="small" type="success" plain :loading="locating" @click="doAutoLocate(false)">
+          <el-icon><Aim /></el-icon>自动定位
         </el-button>
       </div>
+
+      <div v-if="searchHint" class="search-inline-hint">{{ searchHint }}</div>
 
       <div v-if="searchResults.length" class="poi-strip">
         <el-tag
           v-for="(p, i) in searchResults"
-          :key="i"
+          :key="`${p.name}-${i}`"
           size="small"
           class="poi-chip"
-          @click="pickPoi(p)"
+          :type="activePoiIndex === i ? 'primary' : 'info'"
+          :effect="activePoiIndex === i ? 'dark' : 'plain'"
+          @click="pickPoi(p, i)"
         >
-          {{ p.name }}（{{ p.address || p.district || '广州' }}）
+          {{ p.name }}{{ p.district || p.address ? `（${p.address || p.district}）` : '' }}
         </el-tag>
       </div>
 
@@ -61,10 +89,10 @@
         <div>
           <strong>已选坐标：</strong>
           <span v-if="draft.lng != null && draft.lat != null">{{ draft.lng }}, {{ draft.lat }}</span>
-          <span v-else class="muted">请点击地图任意位置进行精准标点</span>
+          <span v-else class="muted">请搜索选择地址，或在地图任意位置点击进行精准标点</span>
         </div>
         <div class="picked-addr-row">
-          <el-input v-model="draft.address" size="small" placeholder="详细地址（点击地图后自动解析，可微调）" />
+          <el-input v-model="draft.address" size="small" placeholder="详细地址（选点后自动解析，可微调）" />
         </div>
       </div>
 
@@ -82,7 +110,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Aim, Location } from '@element-plus/icons-vue'
-import { GUANGZHOU_CENTER, loadAMap, locateCurrentPosition, reverseGeocode } from '@/utils/amap'
+import { GUANGZHOU_CENTER, loadAMap, locateCurrentPosition, reverseGeocode, searchAddressTips } from '@/utils/amap'
 
 const props = defineProps({
   lng: { type: [Number, String], default: null },
@@ -94,16 +122,22 @@ const emit = defineEmits(['update:lng', 'update:lat', 'update:address', 'update:
 
 const visible = ref(false)
 const mapEl = ref(null)
+const autoRef = ref(null)
 const mapLoading = ref(false)
 const locating = ref(false)
+const searching = ref(false)
 const mapError = ref('')
+const searchCity = ref('广州市')
 const searchText = ref('')
+const searchHint = ref('')
 const searchResults = ref([])
+const activePoiIndex = ref(-1)
 const draft = reactive({ lng: null, lat: null, address: '', district: '', region: '' })
 
 let amapLib = null
 let mapInstance = null
 let marker = null
+let querySeq = 0
 
 const hasCoords = computed(() => props.lng != null && props.lng !== '' && props.lat != null && props.lat !== '')
 
@@ -114,7 +148,9 @@ function openPicker() {
   draft.region = props.region || ''
   draft.district = ''
   searchText.value = ''
+  searchHint.value = ''
   searchResults.value = []
+  activePoiIndex.value = -1
   mapError.value = ''
   visible.value = true
 }
@@ -149,7 +185,6 @@ async function initMap() {
       await placeMarker(lng, lat, true)
     })
 
-    // 若尚未定位，打开即自动定位
     if (draft.lng == null || draft.lat == null) {
       doAutoLocate(true)
     }
@@ -200,32 +235,57 @@ async function doAutoLocate(silent = false) {
   }
 }
 
-function searchPlace() {
-  const kw = searchText.value.trim()
-  if (!kw || !amapLib?.PlaceSearch) return
-  const ps = new amapLib.PlaceSearch({ city: '广州市', citylimit: false, pageSize: 6 })
-  ps.search(kw, (status, res) => {
-    if (status === 'complete' && res?.poiList?.pois?.length) {
-      searchResults.value = res.poiList.pois.map((p) => ({
-        name: p.name,
-        address: p.address || '',
-        district: p.adname || '',
-        lng: +p.location.lng.toFixed(6),
-        lat: +p.location.lat.toFixed(6)
-      }))
-      pickPoi(searchResults.value[0])
-    } else {
-      searchResults.value = []
-      ElMessage.info('未搜到匹配地点，请换关键词或在地图上直接点击定位')
-    }
-  })
+async function fetchPlaceSuggestions(queryString, cb) {
+  const kw = String(queryString || '').trim()
+  if (!kw) {
+    cb([])
+    return
+  }
+  const seq = ++querySeq
+  searchHint.value = ''
+  try {
+    const list = await searchAddressTips(amapLib, kw, searchCity.value)
+    if (seq !== querySeq) return
+    searchResults.value = list
+    cb(list)
+  } catch {
+    if (seq === querySeq) cb([])
+  }
 }
 
-function pickPoi(p) {
-  draft.address = p.address ? `${p.name}（${p.address}）` : p.name
+function onCityChange() {
+  if (searchText.value.trim()) {
+    searchPlace()
+  }
+}
+
+async function searchPlace() {
+  const kw = searchText.value.trim()
+  if (!kw) return
+  searching.value = true
+  searchHint.value = ''
+  try {
+    const list = await searchAddressTips(amapLib, kw, searchCity.value)
+    searchResults.value = list
+    if (list.length) {
+      pickPoi(list[0], 0)
+    } else {
+      activePoiIndex.value = -1
+      searchHint.value = `未搜到「${kw}」的匹配地点，可切换「全国」搜索、换更完整的关键词，或直接在地图上点击定位`
+    }
+  } finally {
+    searching.value = false
+  }
+}
+
+function pickPoi(p, idx = 0) {
+  if (!p || p.lng == null || p.lat == null) return
+  activePoiIndex.value = idx
+  searchHint.value = ''
+  draft.address = p.address && p.address !== p.name ? `${p.name}（${p.address}）` : p.name
   draft.district = p.district || ''
-  draft.region = p.district ? `广州市${p.district}` : '广州市'
-  placeMarker(p.lng, p.lat, false)
+  draft.region = p.district || (searchCity.value === '全国' ? '' : searchCity.value)
+  placeMarker(Number(p.lng), Number(p.lat), false)
   if (mapInstance) mapInstance.setZoom(16)
 }
 
@@ -253,15 +313,22 @@ function destroyMap() {
 .loc-addr { font-size: 12px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loc-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .picker-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.search-inline-hint { font-size: 12px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; }
 .poi-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .poi-chip { cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .picker-map { width: 100%; height: 420px; border: 1px solid var(--el-border-color); border-radius: 10px; background: #f5f7fa; }
 .picked-info { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .picked-addr-row { width: 100%; }
 .muted { color: var(--el-text-color-placeholder); }
+.ac-item { padding: 4px 0; line-height: 1.4; }
+.ac-main { display: flex; align-items: center; gap: 5px; }
+.ac-pin { color: var(--el-color-primary); flex-shrink: 0; }
+.ac-name { font-weight: 600; color: #1e293b; font-size: 13px; }
+.ac-dist { font-size: 11px; color: #2563eb; background: #eff6ff; padding: 0 6px; border-radius: 4px; margin-left: auto; flex-shrink: 0; }
+.ac-addr { font-size: 11.5px; color: #64748b; padding-left: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 767px) {
   .picker-toolbar { flex-direction: column; align-items: stretch; }
-  .picker-toolbar > .el-button { width: 100%; margin-left: 0; }
+  .picker-toolbar > .el-button, .picker-toolbar > .el-select { width: 100% !important; margin-left: 0; }
   .picker-map { height: 42dvh; min-height: 250px; max-height: 340px; }
 }
 </style>

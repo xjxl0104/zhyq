@@ -69,12 +69,25 @@ export const attendanceApi = {
 // 公文
 export const documentApi = {
   page: (params) => request.get('/oa/document/page', { params }),
+  stats: () => request.get('/oa/document/stats'),
+  nextNo: (category, year) => request.get('/oa/document/next-no', { params: { category, ...(year ? { year } : {}) } }),
+  get: (id) => request.get(`/oa/document/${id}`),
   add: (data) => request.post('/oa/document', data),
   update: (data) => request.put('/oa/document', data),
+  offlineUpload: (formData) => request.post('/oa/document/offline-upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000
+  }),
   remove: (id) => request.delete(`/oa/document/${id}`),
   review: (id) => request.post(`/oa/document/${id}/review`),
   sign: (id) => request.post(`/oa/document/${id}/sign`),
-  archive: (id) => request.post(`/oa/document/${id}/archive`)
+  archive: (id) => request.post(`/oa/document/${id}/archive`),
+  getConfig: () => request.get('/oa/document/config'),
+  saveConfig: (data) => request.put('/oa/document/config', data),
+  listTemplates: (category) => request.get('/oa/document/templates', { params: category ? { category } : {} }),
+  addTemplate: (data) => request.post('/oa/document/templates', data),
+  updateTemplate: (data) => request.put('/oa/document/templates', data),
+  removeTemplate: (id) => request.delete(`/oa/document/templates/${id}`)
 }
 
 // 流程管理

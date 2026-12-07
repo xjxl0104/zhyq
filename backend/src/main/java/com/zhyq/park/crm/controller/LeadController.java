@@ -56,6 +56,7 @@ public class LeadController {
                                          @RequestParam(required = false) String phone,
                                          @RequestParam(required = false) String company,
                                          @RequestParam(required = false) Integer status,
+                                         @RequestParam(required = false) String stageGroup,
                                          @RequestParam(required = false) String source,
                                          @RequestParam(required = false) String leadNo,
                                          @RequestParam(required = false) String grade,
@@ -77,8 +78,16 @@ public class LeadController {
           .like(StringUtils.hasText(ownerName), Lead::getOwnerName, ownerName)
           .eq(channelId != null, Lead::getChannelId, channelId)
           .eq(invCustomerId != null, Lead::getInvCustomerId, invCustomerId)
-          .eq(visited != null, Lead::getVisited, visited)
-          .orderByDesc(Lead::getId);
+          .eq(visited != null, Lead::getVisited, visited);
+        if (status == null && StringUtils.hasText(stageGroup)) {
+            if ("COMPLETED".equalsIgnoreCase(stageGroup.trim())) {
+                qw.in(Lead::getStatus, LeadService.ST_SIGNED, LeadService.ST_MOVED_IN);
+            } else if ("FOLLOWING".equalsIgnoreCase(stageGroup.trim())) {
+                qw.in(Lead::getStatus, LeadService.ST_PENDING, LeadService.ST_FOLLOWING,
+                        LeadService.ST_VISITED, LeadService.ST_QUOTED);
+            }
+        }
+        qw.orderByDesc(Lead::getId);
         IPage<Lead> p = leadMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return Result.ok(PageResult.of(p.getTotal(), p.getRecords()));
     }
@@ -110,12 +119,26 @@ public class LeadController {
         BigDecimal convertRate = monthNew == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(monthConverted * 100.0 / monthNew).setScale(1, RoundingMode.HALF_UP);
 
+        long followingCount = all.stream()
+                .filter(l -> l.getStatus() == null
+                        || Integer.valueOf(LeadService.ST_PENDING).equals(l.getStatus())
+                        || Integer.valueOf(LeadService.ST_FOLLOWING).equals(l.getStatus())
+                        || Integer.valueOf(LeadService.ST_VISITED).equals(l.getStatus())
+                        || Integer.valueOf(LeadService.ST_QUOTED).equals(l.getStatus()))
+                .count();
+        long completedCount = all.stream()
+                .filter(l -> Integer.valueOf(LeadService.ST_SIGNED).equals(l.getStatus())
+                        || Integer.valueOf(LeadService.ST_MOVED_IN).equals(l.getStatus()))
+                .count();
+
         Map<String, Object> map = new HashMap<>();
         map.put("total", total);
         map.put("todayNew", todayNew);
         map.put("monthNew", monthNew);
         map.put("invalid", invalid);
         map.put("convertRate", convertRate);
+        map.put("followingCount", followingCount);
+        map.put("completedCount", completedCount);
         return Result.ok(map);
     }
 

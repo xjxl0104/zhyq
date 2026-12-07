@@ -242,10 +242,25 @@
             <span>{{ year }}年 {{ focusedMonth }}月 任务节点清单</span>
             <el-tag size="small" type="primary" effect="plain">共 {{ focusedMonthNodes.length }} 个节点</el-tag>
           </div>
-          <div class="focus-hint">点击上方任意月份表头可切换查看当月任务节点清单</div>
+          <div class="focus-hint">点击上方任意月份表头可切换月份 · 支持直接拖拽资料到下方卡片上传</div>
         </div>
         <div v-if="focusedMonthNodes.length" class="focus-grid">
-          <div v-for="item in focusedMonthNodes" :key="item.task.id" class="focus-card">
+          <div
+            v-for="item in focusedMonthNodes"
+            :key="item.task.id"
+            class="focus-card"
+            :class="{
+              'is-file-drag': dragFileTaskId === item.task.id,
+              'is-uploading': uploadingNodeTaskId === item.task.id
+            }"
+            @dragenter.prevent="onNodeFileDragEnter($event, item.task.id)"
+            @dragover.prevent="onNodeFileDragOver($event, item.task.id)"
+            @dragleave="onNodeFileDragLeave($event, item.task.id)"
+            @drop.prevent="onNodeFileDrop($event, item)"
+          >
+            <div v-if="dragFileTaskId === item.task.id" class="fc-drop-overlay">
+              <span>📤 松开鼠标，上传资料至「{{ item.task.name }}」</span>
+            </div>
             <div class="fc-top">
               <span class="fc-dot" :style="{ background: item.task.color || '#4F46E5' }" />
               <strong class="fc-name">{{ item.task.name }}</strong>
@@ -255,6 +270,15 @@
               <span>{{ cycleLabels[item.task.cycleType] }} · {{ item.task.nodeDay || 15 }}日前</span>
               <span v-if="item.task.owner">负责：{{ item.task.owner }}</span>
               <span v-if="item.task.vendor">单位：{{ item.task.vendor }}</span>
+            </div>
+            <div
+              class="fc-dropzone"
+              :class="{ 'has-files': (item.log?.attachmentCount || 0) > 0 }"
+              @click="triggerFocusCardUpload(item)"
+            >
+              <span v-if="uploadingNodeTaskId === item.task.id">⏳ 正在上传资料…</span>
+              <span v-else-if="item.log?.attachmentCount">📎 已传 {{ item.log.attachmentCount }} 份资料 · 拖拽或点此继续上传</span>
+              <span v-else>📤 拖拽资料到卡片上传，或点此选择文件</span>
             </div>
             <div class="fc-actions">
               <el-button
@@ -271,6 +295,13 @@
           </div>
         </div>
         <div v-else class="focus-empty">{{ year }}年 {{ focusedMonth }}月 暂无计划节点</div>
+        <input
+          ref="focusCardFileInput"
+          type="file"
+          multiple
+          style="display: none"
+          @change="onFocusCardFileInputChange"
+        />
       </div>
     </template>
 
@@ -728,6 +759,113 @@ async function saveNode() {
   }
 }
 
+// ---- 月度节点清单卡片直接拖拽 / 点击上传资料 ----
+const dragFileTaskId = ref(null)
+const uploadingNodeTaskId = ref(null)
+const focusCardFileInput = ref(null)
+const pendingUploadNodeItem = ref(null)
+
+function isExternalFileDrag(ev) {
+  const types = ev?.dataTransfer?.types
+  if (!types) return false
+  return Array.from(types).includes('Files')
+}
+
+function onNodeFileDragEnter(ev, taskId) {
+  if (!isExternalFileDrag(ev)) return
+  dragFileTaskId.value = taskId
+}
+
+function onNodeFileDragOver(ev, taskId) {
+  if (!isExternalFileDrag(ev)) return
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'
+  dragFileTaskId.value = taskId
+}
+
+function onNodeFileDragLeave(ev, taskId) {
+  if (dragFileTaskId.value !== taskId) return
+  const rect = ev.currentTarget?.getBoundingClientRect?.()
+  if (rect && ev.clientX > rect.left && ev.clientX < rect.right && ev.clientY > rect.top && ev.clientY < rect.bottom) {
+    return
+  }
+  dragFileTaskId.value = null
+}
+
+async function onNodeFileDrop(ev, item) {
+  dragFileTaskId.value = null
+  const dropped = Array.from(ev?.dataTransfer?.files || [])
+  if (!dropped.length) return
+  await uploadFilesToFocusNode(item, dropped)
+}
+
+function triggerFocusCardUpload(item) {
+  if (uploadingNodeTaskId.value != null) return
+  pendingUploadNodeItem.value = item
+  if (focusCardFileInput.value) {
+    focusCardFileInput.value.value = ''
+    focusCardFileInput.value.click()
+  }
+}
+
+async function onFocusCardFileInputChange(ev) {
+  const picked = Array.from(ev?.target?.files || [])
+  const item = pendingUploadNodeItem.value
+  pendingUploadNodeItem.value = null
+  if (!picked.length || !item) return
+  await uploadFilesToFocusNode(item, picked)
+}
+
+async function uploadFilesToFocusNode(item, filesToUpload) {
+  const task = item?.task
+  if (!task?.id || !filesToUpload.length) return
+  const validFiles = filesToUpload.filter((f) => {
+    if (f.size > 100 * 1024 * 1024) {
+      ElMessage.warning(`「${f.name}」超过 100MB 上限，已跳过`)
+      return false
+    }
+    return true
+  })
+  if (!validFiles.length) return
+
+  uploadingNodeTaskId.value = task.id
+  try {
+    const monthNo = focusedMonth.value
+    const existing = getLog(task.id, monthNo)
+    let logId = existing?.id
+    if (!logId) {
+      const planned = `${year.value}-${String(monthNo).padStart(2, '0')}-${String(Math.min(task.nodeDay || 15, 28)).padStart(2, '0')}`
+      const savedLog = await periodicTaskApi.upsertLog({
+        taskId: task.id,
+        yearNo: year.value,
+        monthNo,
+        status: 1,
+        plannedDate: planned,
+        executor: task.owner || '',
+        remark: ''
+      })
+      logId = savedLog?.id
+    }
+    if (!logId) {
+      throw new Error('未能创建任务节点记录，请重试')
+    }
+    let okCount = 0
+    for (const f of validFiles) {
+      const fd = new FormData()
+      fd.append('file', f)
+      fd.append('bizType', 'oa_task_node')
+      fd.append('bizId', String(logId))
+      await fileApi.upload(fd, { timeout: 10 * 60 * 1000 })
+      okCount++
+    }
+    ElMessage.success(`已成功上传 ${okCount} 份资料至「${task.name}」${monthNo}月节点`)
+    await loadBoard()
+  } catch (err) {
+    ElMessage.error(err?.message || '资料上传失败，请重试')
+  } finally {
+    uploadingNodeTaskId.value = null
+  }
+}
+
 async function quickComplete(task, monthNo) {
   const existing = getLog(task.id, monthNo)
   const planned = `${year.value}-${String(monthNo).padStart(2, '0')}-${String(Math.min(task.nodeDay || 15, 28)).padStart(2, '0')}`
@@ -992,8 +1130,56 @@ thead .sticky-left { z-index: 8; background: #f8fafc; text-align: left !importan
 .focus-hint { font-size: 12px; color: #94a3b8; }
 .focus-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
 .focus-card {
+  position: relative;
   border: 1px solid #e6e9f2; border-radius: 10px; padding: 12px 14px; background: #fafbfe;
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; gap: 8px;
+  transition: border-color 0.16s, background 0.16s, box-shadow 0.16s;
+}
+.focus-card.is-file-drag {
+  border: 2px dashed #4f46e5;
+  background: #eef2ff;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.16);
+}
+.focus-card.is-uploading {
+  opacity: 0.78;
+}
+.fc-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  border-radius: 9px;
+  background: rgba(238, 242, 255, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #3730a3;
+  pointer-events: none;
+}
+.fc-dropzone {
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fff;
+  color: #64748b;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.fc-dropzone:hover {
+  border-color: #4f46e5;
+  color: #4f46e5;
+  background: #f5f7ff;
+}
+.fc-dropzone.has-files {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 500;
 }
 .fc-top { display: flex; align-items: center; gap: 8px; }
 .fc-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }

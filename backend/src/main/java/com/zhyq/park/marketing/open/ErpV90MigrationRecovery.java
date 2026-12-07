@@ -48,10 +48,10 @@ public class ErpV90MigrationRecovery {
             if (!historyExists(connection)) return;
             try (Statement statement = connection.createStatement()) {
                 int removed = statement.executeUpdate(
-                        "DELETE FROM flyway_schema_history WHERE version IN ('166', '167', '174', '175') AND success=0");
+                        "DELETE FROM flyway_schema_history WHERE version IN ('166', '167', '174', '175', '176') AND success=0");
                 if (removed > 0) {
                     if (!connection.getAutoCommit()) connection.commit();
-                    log.warn("Cleared {} failed V166/V167/V174/V175 migration history row(s) so idempotent migration can re-run", removed);
+                    log.warn("Cleared {} failed V166/V167/V174/V175/V176 migration history row(s) so idempotent migration can re-run", removed);
                 }
             }
         } catch (SQLException error) {
