@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS eng_payment_credit (
     deleted                 TINYINT        NOT NULL DEFAULT 0,
     KEY idx_credit_lookup (mode, fee_category, tenant_name, status),
     KEY idx_credit_tenant (tenant_name, status)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='缴费汇总-租户超额缴费预收结余池';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='缴费汇总-租户超额缴费预收结余池';
