@@ -1,0 +1,26 @@
+-- V175: 缴费汇总 - 跨月超额缴费预收结余池（同租户同费种 FIFO 顺延抵扣后仍有结余时入池，待后续月份出账自动/一键抵扣）
+CREATE TABLE IF NOT EXISTS eng_payment_credit (
+    id                      BIGINT AUTO_INCREMENT PRIMARY KEY,
+    mode                    VARCHAR(20)    NOT NULL COMMENT 'lease(租金/物业) | utility(水电及垃圾费)',
+    fee_category            VARCHAR(32)    NOT NULL COMMENT 'RENT | PROPERTY | UTILITY',
+    tenant_name             VARCHAR(128)   NOT NULL COMMENT '租户/公司名称',
+    source_period           VARCHAR(16)    NOT NULL COMMENT '产生超额结余的来源账期 YYYY-MM',
+    source_notice_id        BIGINT         NULL     COMMENT '来源缴费通知单ID',
+    source_notice_no        VARCHAR(64)    NULL     COMMENT '来源通知单编号',
+    source_file_id          BIGINT         NULL     COMMENT '原始缴费回执 sys_file.id（后续抵扣新月份时复制挂载并区别命名）',
+    source_file_name        VARCHAR(255)   NULL     COMMENT '原始回执文件名快照',
+    original_receipt_amount DECIMAL(14,2)  NOT NULL DEFAULT 0.00 COMMENT '该笔原始转账总金额',
+    credit_amount           DECIMAL(14,2)  NOT NULL DEFAULT 0.00 COMMENT '初始入池超额结余金额',
+    remaining_amount        DECIMAL(14,2)  NOT NULL DEFAULT 0.00 COMMENT '当前剩余可用结余金额',
+    status                  TINYINT        NOT NULL DEFAULT 1    COMMENT '1可用结余 2已全部抵扣 3已作废',
+    remark                  VARCHAR(500)   NULL     COMMENT '说明与核销轨迹',
+    tenant_id               BIGINT         NOT NULL DEFAULT 1,
+    create_by               VARCHAR(32)    NULL,
+    create_time             DATETIME       NULL,
+    update_by               VARCHAR(32)    NULL,
+    update_time             DATETIME       NULL,
+    version                 INT            NOT NULL DEFAULT 1,
+    deleted                 TINYINT        NOT NULL DEFAULT 0,
+    KEY idx_credit_lookup (mode, fee_category, tenant_name, status),
+    KEY idx_credit_tenant (tenant_name, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='缴费汇总-租户超额缴费预收结余池';

@@ -66,6 +66,8 @@ public class FeeNoticeService {
     private final FeeNoticePaymentService payments;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NoticeHeaderProfileService headerProfiles;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaymentSummaryAndCarryoverService paymentSummaryService;
 
     /** 一种能源的工作表:行 + 汇总,给 电费 / 水费 页面 */
     public record Sheet(FeePeriod period, String energyType, BigDecimal total, String totalSource,
@@ -586,7 +588,15 @@ public class FeeNoticeService {
         snap.setCalculationVersion(2);
         snap.setGeneratedTime(LocalDateTime.now());
         periodMapper.updateById(snap);
-        return new GenerateResult(require(periodId), batch.notices(), batch.warnings());
+        FeePeriod latestPeriod = require(periodId);
+        if (paymentSummaryService != null) {
+            int applied = paymentSummaryService.autoApplyCreditsForPeriod(
+                    PaymentSummaryAndCarryoverService.MODE_UTILITY, latestPeriod.getPeriod());
+            if (applied > 0) {
+                return new GenerateResult(latestPeriod, notices(periodId), batch.warnings());
+            }
+        }
+        return new GenerateResult(latestPeriod, batch.notices(), batch.warnings());
     }
 
     public List<FeeNotice> notices(Long periodId) {
