@@ -54,3 +54,23 @@ for (const page of ['login', 'warehouse-login']) {
     assert.match(template, /<PasswordAuthForm[^>]+@busy="busy = \$event"/)
   })
 }
+
+test('云仓看板可直接切换身份且不保留会回跳的首页按钮，切换不清除云仓会话', () => {
+  const routes = []
+  let show
+  let hidden = 0
+  let cleared = 0
+  const context = vm.createContext({
+    reactive: value => value, ref: value => ({ value }), onShow: callback => { show = callback },
+    warehouseApi: { dashboard: async () => ({}), me: async () => ({}) },
+    warehouseToken: { clear: () => { cleared += 1 } },
+    uni: { reLaunch: options => routes.push(options.url), navigateTo: () => {}, hideHomeButton: () => { hidden += 1 } },
+  })
+  vm.runInContext(script('warehouse-dashboard'), context)
+  show()
+  assert.equal(hidden, 1)
+  vm.runInContext('switchRole()', context)
+  assert.deepEqual(routes, ['/pages/entry/index?select=1'])
+  assert.equal(cleared, 0)
+  assert.match(readFileSync(new URL('../src/pages/warehouse-dashboard/index.vue', import.meta.url), 'utf8'), /@click="switchRole"/)
+})

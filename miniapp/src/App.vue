@@ -193,6 +193,8 @@ button { font-family: inherit; }
   line-height: 86rpx;
 }
 .btn + .btn { margin-top: 14rpx; }
+/* 直接放在页面上的按钮（我的团队、邀请等）与卡片同宽，不贴屏幕边 */
+.page-wrap > .btn { width: calc(100% - 48rpx); margin-left: 24rpx; margin-right: 24rpx; }
 .btn.secondary {
   color: var(--park-blue);
   border: 1rpx solid rgba(31, 63, 209, 0.2);
