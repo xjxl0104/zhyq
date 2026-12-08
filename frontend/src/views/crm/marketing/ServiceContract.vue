@@ -33,6 +33,16 @@
         <el-table-column label="服务" width="80"><template #default="{ row }">{{ SVC[row.serviceType] }}</template></el-table-column>
         <el-table-column prop="warehouseName" label="承接云仓" width="130" />
         <el-table-column prop="grade" label="评级" width="60" align="center" />
+        <el-table-column label="签约职级标准" width="165" align="center">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.partnerPositionSnapshot" content="升级前合同永久锁定签约时职级与分润标准不变，升级后新签合同按新标准执行" placement="top">
+              <el-tag size="small" type="info">
+                {{ row.partnerPositionSnapshot }}<span v-if="row.commissionRateSnapshot != null"> · {{ row.commissionRateSnapshot }}%</span>
+              </el-tag>
+            </el-tooltip>
+            <span v-else class="hint">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="期限" width="200"><template #default="{ row }">{{ row.startDate || '-' }} ~ {{ row.endDate || '-' }}</template></el-table-column>
         <el-table-column label="保证金(元)" width="110" align="right"><template #default="{ row }">{{ money(row.deposit) }}</template></el-table-column>
         <el-table-column label="状态" width="100">

@@ -95,6 +95,54 @@ public class MktServiceContractService {
     @lombok.Setter
     private MktPublicSeaMetaMapper seaMetas;
 
+    /** 非构造注入：签约时快照成交伙伴职级与分佣标准，确保伙伴升级后老合同不变、新合同按新标准。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.mapper.MktPromoterMapper promoterMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.mapper.MktPositionMapper positionMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.engine.LadderResolver ladderResolver;
+
+    /** 冻结当前成交伙伴职级与分佣标准快照到合同实体（若已有锁定快照则保持不变）。 */
+    private void applyCommissionStandardSnapshot(MktServiceContract c, boolean persistUpdate) {
+        if (c == null || c.getPartnerId() == null || promoterMapper == null) return;
+        if (StringUtils.hasText(c.getCommissionChainSnapshot()) && c.getCommissionStandardLockedAt() != null) {
+            return;
+        }
+        com.zhyq.park.marketing.entity.MktPromoter partner = promoterMapper.selectById(c.getPartnerId());
+        if (partner == null) return;
+        java.util.List<com.zhyq.park.marketing.entity.MktPosition> allPositions = java.util.List.of();
+        if (positionMapper != null) {
+            try {
+                allPositions = positionMapper.selectList(null);
+            } catch (Exception ignored) {
+                allPositions = java.util.List.of();
+            }
+        }
+        String code = StringUtils.hasText(c.getPartnerPositionSnapshot())
+                ? c.getPartnerPositionSnapshot() : partner.getPositionCode();
+        var snap = MktContractCommissionSnapshotHelper.buildSnapshot(partner, code, allPositions, ladderResolver);
+        String snapJson = MktContractCommissionSnapshotHelper.toJson(snap);
+        LocalDateTime lockedAt = LocalDateTime.now();
+        c.setPartnerPositionSnapshot(snap.partnerPosition());
+        c.setCommissionRateSnapshot(snap.commissionRate());
+        c.setCommissionChainSnapshot(snapJson);
+        c.setCommissionStandardLockedAt(lockedAt);
+        if (persistUpdate && c.getId() != null) {
+            contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
+                    .eq(MktServiceContract::getId, c.getId())
+                    .set(MktServiceContract::getPartnerPositionSnapshot, snap.partnerPosition())
+                    .set(MktServiceContract::getCommissionRateSnapshot, snap.commissionRate())
+                    .set(MktServiceContract::getCommissionChainSnapshot, snapJson)
+                    .set(MktServiceContract::getCommissionStandardLockedAt, lockedAt));
+        }
+    }
+
     /** V3.0 物理隔离与零空头签约奖守卫：生产态开启后废除无出库的一次性签约奖，100% 基于真实出库实收计提。 */
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
     @lombok.Setter
@@ -152,6 +200,7 @@ public class MktServiceContractService {
             draft.setRebateUnitPrice(null);
         }
         validateEconomics(draft);
+        applyCommissionStandardSnapshot(draft, false);
         contractMapper.insert(draft);
         if (standardGuardService != null) {
             standardGuardService.syncAndValidateOnDraftOrSubmit(draft);
@@ -421,6 +470,8 @@ public class MktServiceContractService {
     // ---------------- 生效副作用 ----------------
 
     private void afterEffective(MktServiceContract c) {
+        // 确保合同生效时已锁定成交伙伴职级与分佣标准快照（升级前合同永久按原标准，升级后新合同按新标准）。
+        applyCommissionStandardSnapshot(c, true);
         // 合同生效与锁客成交必须在同一事务内完成；锁客更新失败时合同生效一起回滚。
         assignmentService.contractEffective(c);
         lockService.markDeal(c.getCustomerId(), c.getPartnerId());

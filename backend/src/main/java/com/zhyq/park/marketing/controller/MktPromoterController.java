@@ -49,6 +49,10 @@ public class MktPromoterController {
     private final MktWithdrawalMapper withdrawalMapper;
     private final CustomerMapper customerMapper;
 
+    /** 非构造注入：加载直营管理轨道与 P1–P4 强制归口直营管理绑定（保持既有构造器单测兼容）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.marketing.service.MktDirectStaffService directStaffService;
+
     @Operation(summary = "分页")
     @PreAuthorize("hasAuthority('crm:marketing:promoter:query')")
     @GetMapping("/page")
@@ -57,7 +61,9 @@ public class MktPromoterController {
                                                 @RequestParam(required = false) String keyword,
                                                 @RequestParam(required = false) String positionCode,
                                                 @RequestParam(required = false) Integer status,
-                                                @RequestParam(required = false) Long projectId) {
+                                                @RequestParam(required = false) Long projectId,
+                                                @RequestParam(required = false) Long internalOwnerId,
+                                                @RequestParam(required = false) Boolean unboundOnly) {
         LambdaQueryWrapper<MktPromoter> qw = new LambdaQueryWrapper<MktPromoter>()
                 .and(StringUtils.hasText(keyword), w -> w.like(MktPromoter::getName, keyword)
                         .or().like(MktPromoter::getPhone, keyword).or().eq(MktPromoter::getInviteCode, keyword))
@@ -65,6 +71,22 @@ public class MktPromoterController {
                 .eq(status != null, MktPromoter::getStatus, status)
                 .and(projectId != null, q -> q.eq(MktPromoter::getProjectId, projectId).or().isNull(MktPromoter::getProjectId))
                 .orderByDesc(MktPromoter::getId);
+        if (directStaffService != null) {
+            if (internalOwnerId != null) {
+                List<Long> boundIds = directStaffService.boundPartnerIdsOf(internalOwnerId);
+                if (boundIds.isEmpty()) {
+                    return Result.ok(PageResult.of(0L, List.of()));
+                }
+                qw.in(MktPromoter::getId, boundIds);
+            } else if (Boolean.TRUE.equals(unboundOnly)) {
+                qw.in(MktPromoter::getPositionCode, List.of("P1", "P2", "P3", "P4"))
+                  .ne(MktPromoter::getStatus, MktPromoterService.ST_EXITED);
+                java.util.Set<Long> boundIds = directStaffService.allBoundExternalPartnerIds();
+                if (!boundIds.isEmpty()) {
+                    qw.notIn(MktPromoter::getId, boundIds);
+                }
+            }
+        }
         IPage<MktPromoter> p = promoterMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         return Result.ok(PageResult.of(p.getTotal(), toVos(p.getRecords())));
     }
@@ -117,20 +139,32 @@ public class MktPromoterController {
                                     String path, String positionCode, LocalDateTime positionSince, Integer status,
                                     Integer isInternal, String agreementVersion, LocalDateTime agreedAt, Integer idVerified,
                                     LocalDateTime bindTime, LocalDateTime inviteDeadline, LocalDateTime lastLogin,
-                                    String source, String remark, Long projectId, LocalDateTime createTime, boolean loginable) {
-        static PromoterVO of(MktPromoter p, java.util.Set<Long> loginableIds) {
+                                    String source, String remark, Long projectId, LocalDateTime createTime, boolean loginable,
+                                    String staffTrack, String directGrade, Long internalOwnerId,
+                                    String internalOwnerName, String internalOwnerGrade, String internalOwnerTrack) {
+        static PromoterVO of(MktPromoter p, java.util.Set<Long> loginableIds,
+                             com.zhyq.park.marketing.service.MktDirectStaffService.PromoterDirectMeta meta) {
             boolean loginable = (p.getPhone() != null && !p.getPhone().startsWith("p:")) || (p.getOpenid() != null && !p.getOpenid().isBlank())
                     || (loginableIds != null && loginableIds.contains(p.getId()));
             return new PromoterVO(p.getId(), p.getName(), p.jsonPhone(), p.getAvatar(), p.getInviteCode(), p.getParentId(),
                     p.getPath(), p.getPositionCode(), p.getPositionSince(), p.getStatus(), p.getIsInternal(),
                     p.getAgreementVersion(), p.getAgreedAt(), p.getIdVerified(), p.getBindTime(), p.getInviteDeadline(),
-                    p.getLastLogin(), p.getSource(), p.getRemark(), p.getProjectId(), p.getCreateTime(), loginable);
+                    p.getLastLogin(), p.getSource(), p.getRemark(), p.getProjectId(), p.getCreateTime(), loginable,
+                    meta == null ? null : meta.staffTrack(),
+                    meta == null ? null : meta.directGrade(),
+                    meta == null ? null : meta.internalOwnerId(),
+                    meta == null ? null : meta.internalOwnerName(),
+                    meta == null ? null : meta.internalOwnerGrade(),
+                    meta == null ? null : meta.internalOwnerTrack());
         }
     }
 
     private java.util.List<PromoterVO> toVos(java.util.List<MktPromoter> rows) {
         java.util.Set<Long> ids = promoterService.loginableIds(rows);
-        return rows.stream().map(p -> PromoterVO.of(p, ids)).collect(java.util.stream.Collectors.toList());
+        Map<Long, com.zhyq.park.marketing.service.MktDirectStaffService.PromoterDirectMeta> metaMap =
+                directStaffService == null ? Map.of()
+                        : directStaffService.loadDirectMetaMap(rows.stream().map(MktPromoter::getId).toList());
+        return rows.stream().map(p -> PromoterVO.of(p, ids, metaMap.get(p.getId()))).collect(java.util.stream.Collectors.toList());
     }
 
     @Operation(summary = "推荐的客户")
@@ -189,21 +223,51 @@ public class MktPromoterController {
         private String positionCode;
         private String remark;
         private Long projectId;
+        /** 归口直营管理 ID（P1–P4 必选：在职的直营经理 M1–M5 或直营业务 D1–D5）。 */
+        private Long internalOwnerId;
     }
 
-    @Operation(summary = "后台手工录入伙伴(阶段 A 无小程序时用)")
+    @Operation(summary = "后台手工录入伙伴(P1-P4 必绑直营管理)")
     @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
     @PostMapping("/manual")
     public Result<MktPromoter> manual(@RequestBody ManualReq req) {
+        String effectiveCode = StringUtils.hasText(req.getPositionCode())
+                ? req.getPositionCode().trim().toUpperCase() : "P1";
+        if (directStaffService != null
+                && com.zhyq.park.marketing.service.MktDirectStaffService.isExternalPCode(effectiveCode)) {
+            if (req.getInternalOwnerId() == null) {
+                throw new BizException("每一位 P1–P4 伙伴必须绑定一名直营管理人员（直营经理 M1–M5 或直营业务 D1–D5）");
+            }
+            directStaffService.requireActiveDirectStaff(req.getInternalOwnerId());
+        }
         MktPromoter p = new MktPromoter();
         p.setName(req.getName());
         p.setPhone(req.getPhone());
-        p.setPositionCode(req.getPositionCode());
+        p.setPositionCode(effectiveCode);
         p.setRemark(req.getRemark());
         p.setProjectId(req.getProjectId());
         // 登录成员必须填手机号；不登录成员留空手机号，只作记录/分佣对象。
-        if (req.getPhone() == null || req.getPhone().isBlank()) return Result.ok(promoterService.registerManaged(p, req.getParentInviteCode()));
-        return Result.ok(promoterService.register(p, req.getParentInviteCode(), "admin"));
+        MktPromoter created = (req.getPhone() == null || req.getPhone().isBlank())
+                ? promoterService.registerManaged(p, req.getParentInviteCode())
+                : promoterService.register(p, req.getParentInviteCode(), "admin");
+        if (directStaffService != null && req.getInternalOwnerId() != null
+                && com.zhyq.park.marketing.service.MktDirectStaffService.isExternalPCode(created.getPositionCode())) {
+            directStaffService.bindDirectOwner(created.getId(), req.getInternalOwnerId(), "后台录入伙伴时初始绑定直营管理");
+        }
+        return Result.ok(created);
+    }
+
+    @Operation(summary = "后台为 P1-P4 伙伴绑定或更换归口直营管理")
+    @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
+    @PostMapping("/{id}/direct-owner")
+    public Result<Void> bindDirectOwner(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        if (directStaffService == null) throw new BizException("直营管理服务未就绪");
+        Object oid = body == null ? null : body.get("directOwnerId");
+        if (oid == null && body != null) oid = body.get("internalOwnerId");
+        Long ownerId = oid == null ? null : Long.valueOf(oid.toString());
+        String reason = body == null || body.get("reason") == null ? null : body.get("reason").toString();
+        directStaffService.bindDirectOwner(id, ownerId, reason);
+        return Result.ok();
     }
 
     @Operation(summary = "审核(待审核 → 正常 / 拒绝)")

@@ -48,6 +48,7 @@ const routes = [
       { path: 'crm/marketing/v3-dispatch', meta: { title: '全国调度总控' }, component: () => import('@/views/crm/marketing/CloudDispatchV3Hub.vue') },
       { path: 'crm/marketing/v3-direct-kpi', meta: { title: '直营过程督导' }, component: () => import('@/views/crm/marketing/DirectKpiSupervision.vue') },
       { path: 'crm/marketing/promoter', meta: { title: '伙伴管理' }, component: () => import('@/views/crm/marketing/Promoter.vue') },
+      { path: 'crm/marketing/direct-mgmt', meta: { title: '直营管理' }, component: () => import('@/views/crm/marketing/DirectManagement.vue') },
       { path: 'crm/marketing/position', meta: { title: '角色与称号' }, component: () => import('@/views/crm/marketing/Position.vue') },
       { path: 'crm/marketing/grade', meta: { title: '客户评级' }, component: () => import('@/views/crm/marketing/Grade.vue') },
       { path: 'crm/marketing/customer', meta: { title: '客户管理' }, component: () => import('@/views/crm/marketing/Customer.vue') },

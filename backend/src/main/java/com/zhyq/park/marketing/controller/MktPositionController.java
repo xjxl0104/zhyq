@@ -71,6 +71,30 @@ public class MktPositionController {
             if (p.getLockCap() != null) cur.setLockCap(p.getLockCap());
             if (p.getPromoteAmount() != null) cur.setPromoteAmount(p.getPromoteAmount());
             if (p.getPromoteOrders() != null) cur.setPromoteOrders(p.getPromoteOrders());
+            if (p.getPromoteClients() != null) {
+                if (p.getPromoteClients() < 0) throw new BizException(cur.getCode() + " 自动升级在履约客户数门槛不能为负数");
+                cur.setPromoteClients(p.getPromoteClients());
+            }
+            if (p.getPromoteOrders90d() != null) {
+                if (p.getPromoteOrders90d() < 0) throw new BizException(cur.getCode() + " 自动升级近90天单量门槛不能为负数");
+                cur.setPromoteOrders90d(p.getPromoteOrders90d());
+            }
+            if (p.getAutoPromoteEnabled() != null) {
+                cur.setAutoPromoteEnabled(p.getAutoPromoteEnabled() == 0 ? 0 : 1);
+            }
+            if (p.getDefaultCommissionRate() != null) {
+                if (p.getDefaultCommissionRate().signum() < 0
+                        || p.getDefaultCommissionRate().compareTo(new java.math.BigDecimal("100")) > 0) {
+                    throw new BizException(cur.getCode() + " 分佣标准比例须在 0 ~ 100 之间");
+                }
+                cur.setDefaultCommissionRate(p.getDefaultCommissionRate());
+            }
+            if (p.getDefaultPerOrderAmount() != null) {
+                if (p.getDefaultPerOrderAmount().signum() < 0) {
+                    throw new BizException(cur.getCode() + " 每单参考标准不能为负数");
+                }
+                cur.setDefaultPerOrderAmount(p.getDefaultPerOrderAmount());
+            }
             if (p.getTeamCounted() != null) cur.setTeamCounted(p.getTeamCounted());
             if (p.getDemoteEnabled() != null) cur.setDemoteEnabled(p.getDemoteEnabled());
         }
@@ -82,6 +106,11 @@ public class MktPositionController {
                     .set(MktPosition::getLockCap, cur.getLockCap())
                     .set(MktPosition::getPromoteAmount, cur.getPromoteAmount())
                     .set(MktPosition::getPromoteOrders, cur.getPromoteOrders())
+                    .set(MktPosition::getPromoteClients, cur.getPromoteClients())
+                    .set(MktPosition::getPromoteOrders90d, cur.getPromoteOrders90d())
+                    .set(MktPosition::getAutoPromoteEnabled, cur.getAutoPromoteEnabled())
+                    .set(MktPosition::getDefaultCommissionRate, cur.getDefaultCommissionRate())
+                    .set(MktPosition::getDefaultPerOrderAmount, cur.getDefaultPerOrderAmount())
                     .set(MktPosition::getTeamCounted, cur.getTeamCounted())
                     .set(MktPosition::getDemoteEnabled, cur.getDemoteEnabled()));
             auditService.log("position.config", "position", cur.getId(), null, beforeById.get(cur.getId()), cur);

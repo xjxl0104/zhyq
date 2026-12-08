@@ -44,7 +44,11 @@ function configPage(component) {
 beforeEach(() => {
   vi.clearAllMocks()
   mktCustomerApi.pricing.mockResolvedValue(configured)
-  mktPositionApi.list.mockResolvedValue([{ id: 1, code: 'P1', name: '园区伙伴', sharePct: 50, shareMinPct: 30, lockCap: 5, promoteAmount: 1000, promoteOrders: 10, teamCounted: 1, demoteEnabled: 1 }])
+  mktPositionApi.list.mockResolvedValue([{
+    id: 1, code: 'P1', name: '招商专员', sharePct: 50, shareMinPct: 30, lockCap: 5,
+    promoteAmount: 1000, promoteOrders: 10, promoteClients: 0, promoteOrders90d: 0,
+    autoPromoteEnabled: 0, defaultCommissionRate: 50, teamCounted: 1, demoteEnabled: 1
+  }])
   mktGradeApi.list.mockResolvedValue([{ id: 1, code: 'A', name: '重点客户', leaseCommissionMonths: 1, erpTotalRate: 50, contractBonus: 100, autoMinOrders: 1000 }])
 })
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
@@ -120,25 +124,35 @@ describe('管理端查看 P4 按单绩效', () => {
   })
 })
 
-describe('称号和评级不提交固定分成', () => {
-  it('保存称号与锁定参数时不提交旧份额', async () => {
+describe('称号、自动升级条件与评级配置', () => {
+  it('保存称号、自动升级门槛、默认分润标准与锁定参数时不提交旧 sharePct 字段', async () => {
     const wrapper = configPage(Position)
     await flushPromises()
-    wrapper.vm.list[0].name = ' 新称号 '
+    wrapper.vm.list[0].name = ' 招商专员 '
     await wrapper.findAll('button').find(button => button.text() === '保存设置').trigger('click')
     await flushPromises()
-    expect(mktPositionApi.update).toHaveBeenCalledWith([{ id: 1, name: '新称号', lockCap: 5 }])
+    expect(mktPositionApi.update).toHaveBeenCalledWith([{
+      id: 1,
+      name: '招商专员',
+      lockCap: 5,
+      promoteClients: 0,
+      promoteOrders90d: 0,
+      autoPromoteEnabled: 0,
+      defaultCommissionRate: 50
+    }])
+    expect(mktPositionApi.update.mock.calls[0][0][0]).not.toHaveProperty('sharePct')
   })
 
-  it('不提供已停用的晋降控件，明确由 P4 手动管理角色', async () => {
+  it('展示 P1/P2/P3 自动升级条件、默认分润标准与立即检测自动升级按钮', async () => {
+    mktPositionApi.reviewNow.mockResolvedValue(2)
     const wrapper = configPage(Position)
     await flushPromises()
-    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['保存设置'])
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['立即检测自动升级', '保存设置'])
     expect(wrapper.findAllComponents({ name: 'ElTableColumn' }).map(column => column.props('label')))
-      .toEqual(['角色', '称号', '按单定价权限', '锁定客户上限'])
-    expect(wrapper.text()).toContain('自动晋升与降级已停用')
-    expect(wrapper.text()).toContain('P4 可在小程序中手动设置邀请体系内成员')
-    expect(mktPositionApi.reviewNow).not.toHaveBeenCalled()
+      .toEqual(['角色', '称号', '自动升级', '升级条件：在履约客户(户)', '升级条件：近90天有效单量', '默认分润标准(%)', '按单定价权限', '锁定客户上限'])
+    await wrapper.findAll('button').find(button => button.text() === '立即检测自动升级').trigger('click')
+    await flushPromises()
+    expect(mktPositionApi.reviewNow).toHaveBeenCalledTimes(1)
   })
 
   it('锁定客户上限拒绝小数、负数和空值，不发送无效设置', async () => {
@@ -153,7 +167,7 @@ describe('称号和评级不提交固定分成', () => {
     wrapper.vm.list[0].lockCap = 0
     await wrapper.findAll('button').find(button => button.text() === '保存设置').trigger('click')
     await flushPromises()
-    expect(mktPositionApi.update).toHaveBeenCalledWith([{ id: 1, name: '园区伙伴', lockCap: 0 }])
+    expect(mktPositionApi.update).toHaveBeenCalledWith([expect.objectContaining({ id: 1, name: '招商专员', lockCap: 0 })])
   })
 
   it('保存评级保留租赁及签约奖业务，但不提交 ERP 固定比例', async () => {

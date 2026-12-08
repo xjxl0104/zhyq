@@ -4,21 +4,29 @@
       <el-radio-group v-model="view">
         <el-radio-button value="list">伙伴列表</el-radio-button>
         <el-radio-button value="org">组织架构</el-radio-button>
+        <el-radio-button value="direct">直营管理</el-radio-button>
       </el-radio-group>
     </div>
     <OrgTree v-if="view === 'org'" />
+    <DirectManagement v-else-if="view === 'direct'" @changed="onDirectChanged" />
     <div v-show="view === 'list'" class="search-bar">
       <el-form :inline="true" :model="query">
         <el-form-item label="姓名/手机">
           <el-input v-model="query.keyword" placeholder="姓名或手机号" clearable style="width: 180px" />
         </el-form-item>
         <el-form-item label="角色 / 称号">
-          <el-select v-model="query.positionCode" placeholder="全部" clearable style="width: 130px">
-            <el-option v-for="p in positions" :key="p.code" :label="p.name" :value="p.code" />
+          <el-select v-model="query.positionCode" placeholder="全部" clearable style="width: 150px">
+            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="归口直营">
+          <el-select v-model="directFilter" placeholder="全部" clearable style="width: 190px" @change="onDirectFilterChange">
+            <el-option label="仅看未绑定直营（P1–P4）" value="UNBOUND" />
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="String(o.promoterId)" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="query.status" placeholder="全部" clearable style="width: 120px">
+          <el-select v-model="query.status" placeholder="全部" clearable style="width: 110px">
             <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
@@ -32,28 +40,48 @@
     <div v-show="view === 'list'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
-        <el-button type="success" plain @click="$router.push('/crm/marketing/v3-direct-kpi')">🎯 直营D/M过程督导与知人同步 ›</el-button>
-        <span class="hint">双轨体系：P0 为云仓业务员（固定 0.02 元/单）；外部 P1–P4 必绑园区内部 M/D 归口管家并由 P4 按每单具体金额分配；自聘 D1–D5/M1–M5 季度双指标定档。</span>
+        <el-button type="primary" plain @click="view = 'direct'">直营管理（M1–M5 / D1–D5）</el-button>
+        <el-button type="success" plain @click="$router.push('/crm/marketing/v3-direct-kpi')">直营过程督导与知人同步 ›</el-button>
+        <span class="hint">双轨体系：P0 为驻仓客户经理（固定 0.02 元/单）；每位外部 P1–P4 均须绑定一名直营管理（M1–M5 / D1–D5），达到条件后 P1/P2/P3 自动升级，升级前合同标准不变、升级后新合同按新标准执行。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="name" label="姓名" min-width="150"><template #default="{ row }"><div>{{ row.name }}</div><div class="project-note">{{ projectLabel(row.projectId) }}</div></template></el-table-column>
-        <el-table-column prop="parentId" label="上级 ID" width="90" align="center" />
+        <el-table-column prop="parentId" label="上级 ID" width="85" align="center" />
         <el-table-column label="手机" width="190">
           <template #default="{ row }">{{ maskPhone(row.phone) }}<el-tag size="small" :type="row.loginable === false ? 'warning' : 'success'" style="margin-left:6px">{{ row.loginable === false ? '不可登录' : '可登录' }}</el-tag></template>
         </el-table-column>
-        <el-table-column prop="inviteCode" label="邀请码" width="110" />
-        <el-table-column label="角色 / 称号" width="160">
-          <template #default="{ row }"><el-tag :type="row.positionCode === 'P0' ? 'warning' : ''">{{ row.positionCode }} · {{ positionName(row.positionCode) }}</el-tag></template>
+        <el-table-column prop="inviteCode" label="邀请码" width="105" />
+        <el-table-column label="角色 / 称号" width="180">
+          <template #default="{ row }">
+            <el-tag v-if="row.staffTrack === 'INT_M' || row.staffTrack === 'INT_D'" :type="row.staffTrack === 'INT_M' ? 'primary' : 'success'">
+              {{ row.directGrade }} · {{ row.staffTrack === 'INT_M' ? '直营经理' : '直营业务' }}
+            </el-tag>
+            <el-tag v-else :type="row.positionCode === 'P0' ? 'warning' : ''">{{ row.positionCode }} · {{ positionName(row.positionCode) }}</el-tag>
+          </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="归口直营管理" min-width="180">
+          <template #default="{ row }">
+            <template v-if="isExternalP(row.positionCode)">
+              <div v-if="row.internalOwnerId" class="owner-cell">
+                <el-tag size="small" :type="row.internalOwnerTrack === 'INT_M' ? 'primary' : 'success'">
+                  {{ row.internalOwnerGrade || '直营' }} · {{ row.internalOwnerName || ('#' + row.internalOwnerId) }}
+                </el-tag>
+              </div>
+              <div v-else class="owner-cell">
+                <el-tag size="small" type="danger">未绑定直营</el-tag>
+                <el-button link type="primary" size="small" @click="openDirectOwner(row)">立即绑定</el-button>
+              </div>
+            </template>
+            <span v-else-if="row.staffTrack === 'INT_M' || row.staffTrack === 'INT_D'" class="hint">直营体系成员</span>
+            <span v-else class="hint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="85">
           <template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template>
         </el-table-column>
-        <el-table-column label="内部" width="70" align="center">
-          <template #default="{ row }"><el-tag v-if="row.isInternal === 1" type="warning" size="small">内部</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="source" label="来源" width="80" />
-        <el-table-column prop="createTime" label="注册时间" width="160" />
+        <el-table-column prop="source" label="来源" width="75" />
+        <el-table-column prop="createTime" label="注册时间" width="155" />
         <el-table-column label="操作" :width="canDelete ? 250 : 200" :fixed="isMobile ? false : 'right'">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
@@ -62,7 +90,14 @@
             <el-button v-else-if="row.status === 3" link type="primary" @click="audit(row, true)">审核通过</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
               <el-button link type="primary" class="more-action">更多</el-button>
-              <template #dropdown><el-dropdown-menu><el-dropdown-item v-if="canReviewAccount" command="account">收款资料</el-dropdown-item><el-dropdown-item command="position">调岗</el-dropdown-item><el-dropdown-item command="parent">改上级</el-dropdown-item></el-dropdown-menu></template>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="isExternalP(row.positionCode)" command="directOwner">绑定/更换直营管理</el-dropdown-item>
+                  <el-dropdown-item v-if="canReviewAccount" command="account">收款资料</el-dropdown-item>
+                  <el-dropdown-item command="position">调岗</el-dropdown-item>
+                  <el-dropdown-item command="parent">改上级</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
             </el-dropdown>
             <el-button v-if="canDelete" link type="danger" :disabled="removal.busy" @click="openDelete(row)">删除</el-button>
           </template>
@@ -107,8 +142,14 @@
         </el-form-item>
         <el-form-item label="岗位">
           <el-select v-model="manual.form.positionCode" style="width: 100%">
-            <el-option v-for="p in positions" :key="p.code" :label="p.name" :value="p.code" />
+            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
+        </el-form-item>
+        <el-form-item v-if="isExternalP(manual.form.positionCode)" label="归口直营管理" prop="internalOwnerId" required>
+          <el-select v-model="manual.form.internalOwnerId" filterable style="width: 100%" placeholder="必选：直营经理（M1–M5）或直营业务（D1–D5）">
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+          </el-select>
+          <div class="hint" v-if="!directOptions.length">暂无在职直营人员，请先切换到「直营管理」新增并指定 M1–M5 / D1–D5 等级。</div>
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="manual.form.remark" type="textarea" /></el-form-item>
       </el-form>
@@ -118,16 +159,21 @@
       </template>
     </el-dialog>
 
-    <!-- 调岗 / 改上级 / 冻结:统一的带原因弹窗 -->
+    <!-- 调岗 / 改上级 / 冻结 / 绑定直营:统一的带原因弹窗 -->
     <el-dialog v-model="act.visible" :title="act.title" width="460px">
-      <el-form label-width="90px">
+      <el-form label-width="100px">
         <el-form-item v-if="act.type === 'position'" label="新岗位">
           <el-select v-model="act.value" style="width: 100%">
-            <el-option v-for="p in positions" :key="p.code" :label="p.name" :value="p.code" />
+            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="act.type === 'parent'" label="新上级伙伴">
           <PromoterSelect v-model="act.value" :exclude-id="act.row?.id" clearable placeholder="搜索姓名、手机号或邀请码（留空设为根节点）" />
+        </el-form-item>
+        <el-form-item v-if="act.type === 'directOwner'" label="归口直营管理" required>
+          <el-select v-model="act.value" filterable style="width: 100%" placeholder="选择在职直营经理（M1–M5）或直营业务（D1–D5）">
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+          </el-select>
         </el-form-item>
         <el-form-item label="原因" required>
           <el-input v-model="act.reason" type="textarea" placeholder="必填,写入审计" />
@@ -169,7 +215,11 @@
             <el-descriptions-item label="手机">{{ maskPhone(detail.row.phone) }}</el-descriptions-item>
             <el-descriptions-item label="邀请码">{{ detail.row.inviteCode }}</el-descriptions-item>
             <el-descriptions-item label="角色 / 称号">{{ detail.row.positionCode }} · {{ positionName(detail.row.positionCode) }}</el-descriptions-item>
-            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '云仓业务员，固定按 0.02 元/单计佣' : detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置' }}</el-descriptions-item>
+            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '驻仓客户经理，固定按 0.02 元/单核算绩效' : detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置，升级前老合同标准不变' }}</el-descriptions-item>
+            <el-descriptions-item v-if="isExternalP(detail.row.positionCode)" label="归口直营管理" :span="2">
+              <span v-if="detail.row.internalOwnerId">{{ detail.row.internalOwnerGrade || '直营' }} · {{ detail.row.internalOwnerName || ('#' + detail.row.internalOwnerId) }}</span>
+              <el-tag v-else size="small" type="danger">尚未绑定直营管理</el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="上级 ID">{{ detail.row.parentId || '—(根节点)' }}</el-descriptions-item>
             <el-descriptions-item label="路径">{{ detail.row.path }}</el-descriptions-item>
             <el-descriptions-item label="状态">{{ statusText(detail.row.status) }}</el-descriptions-item>
@@ -215,17 +265,28 @@
 <script setup>
 import { reactive, ref, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { mktPromoterApi, mktPositionApi } from '@/api/marketing'
+import { mktPromoterApi, mktPositionApi, mktDirectStaffApi } from '@/api/marketing'
 import { money } from '@/utils/format'
 import { hasPermission } from '@/utils/permission'
 import { useProjectStore } from '@/stores/project'
 import { useResponsive } from '@/composables/useResponsive'
 import CommissionBasis from './CommissionBasis.vue'
 import OrgTree from './OrgTree.vue'
+import DirectManagement from './DirectManagement.vue'
 import PromoterSelect from './PromoterSelect.vue'
 
-// list = 伙伴列表；org = 组织架构（P4 → P3 → P2 层级与各层推荐的已签约客户）
+// list = 伙伴列表；org = 组织架构；direct = 直营管理（M1–M5 / D1–D5）
 const view = ref('list')
+const directOptions = ref([])
+const directFilter = ref('')
+const DEFAULT_ROLE_TITLES = {
+  P4: '招商事业部总监',
+  P3: '资深招商经理',
+  P2: '高级招商主管',
+  P1: '招商专员',
+  P0: '驻仓客户经理'
+}
+const isExternalP = (code) => ['P1', 'P2', 'P3', 'P4'].includes(code)
 const projectStore = useProjectStore()
 const { isMobile } = useResponsive()
 const projectLabel = id => id == null ? '待分配园区' : (projectStore.projects.find(p => String(p.id) === String(id))?.name || `园区 #${id}`)
@@ -279,12 +340,38 @@ async function reviewAccount(pass) {
   } finally { accountReview.busy = false }
 }
 const positions = ref([])
-const positionName = (code) => positions.value.find(p => p.code === code)?.name || code
+const positionName = (code) => positions.value.find(p => p.code === code)?.name || DEFAULT_ROLE_TITLES[code] || code
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
-const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', positionCode: null, status: null })
+const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', positionCode: null, status: null, internalOwnerId: null, unboundOnly: null })
+
+async function loadDirectOptions() {
+  try {
+    if (typeof mktDirectStaffApi?.options !== 'function') return
+    directOptions.value = (await mktDirectStaffApi.options()) || []
+  } catch {
+    directOptions.value = []
+  }
+}
+function onDirectFilterChange(val) {
+  if (val === 'UNBOUND') {
+    query.internalOwnerId = null
+    query.unboundOnly = true
+  } else if (val) {
+    query.internalOwnerId = Number(val)
+    query.unboundOnly = null
+  } else {
+    query.internalOwnerId = null
+    query.unboundOnly = null
+  }
+  search()
+}
+function onDirectChanged() {
+  loadDirectOptions()
+  load()
+}
 
 async function load() {
   loading.value = true
@@ -296,39 +383,60 @@ async function load() {
 }
 function search() { query.pageNo = 1; load() }
 function reset() {
-  Object.assign(query, { pageNo: 1, keyword: '', positionCode: null, status: null })
+  directFilter.value = ''
+  Object.assign(query, { pageNo: 1, keyword: '', positionCode: null, status: null, internalOwnerId: null, unboundOnly: null })
   load()
 }
 
 // ---- 录入 ----
 const manualRef = ref()
 const manual = reactive({ visible: false, form: emptyManual() })
-function emptyManual() { return { memberType: 'login', name: '', phone: '', parentInviteCode: '', positionCode: 'P1', remark: '' } }
+function emptyManual() { return { memberType: 'login', name: '', phone: '', parentInviteCode: '', positionCode: 'P1', internalOwnerId: null, remark: '' } }
 const manualRules = {
   name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
-  phone: [{ required: true, pattern: /^1\d{10}$/, message: '请输入 11 位手机号', trigger: 'blur' }]
+  phone: [{ required: true, pattern: /^1\d{10}$/, message: '请输入 11 位手机号', trigger: 'blur' }],
+  internalOwnerId: [{
+    validator: (_rule, val, cb) => {
+      if (isExternalP(manual.form.positionCode) && !val) cb(new Error('P1–P4 伙伴必须选择归口直营管理'))
+      else cb()
+    },
+    trigger: 'change'
+  }]
 }
-function openManual() { Object.assign(manual.form, emptyManual()); manual.visible = true }
+async function openManual() {
+  await loadDirectOptions()
+  Object.assign(manual.form, emptyManual())
+  manual.visible = true
+}
 async function submitManual() {
   await manualRef.value.validate()
   const { memberType, ...payload } = manual.form
   if (memberType !== 'login') payload.phone = ''
+  if (!isExternalP(payload.positionCode)) delete payload.internalOwnerId
   await mktPromoterApi.manual(payload)
   ElMessage.success('已新增')
   manual.visible = false
   load()
 }
 
-// ---- 调岗 / 改上级 / 冻结 ----
+// ---- 调岗 / 改上级 / 冻结 / 绑定直营 ----
 const act = reactive({ visible: false, type: '', title: '', row: null, value: null, reason: '' })
 function openPosition(row) { Object.assign(act, { visible: true, type: 'position', title: '手动调岗', row, value: row.positionCode, reason: '' }) }
 function openParent(row) { Object.assign(act, { visible: true, type: 'parent', title: '改上级(终身绑定,仅运营可改)', row, value: row.parentId, reason: '' }) }
+async function openDirectOwner(row) {
+  await loadDirectOptions()
+  Object.assign(act, { visible: true, type: 'directOwner', title: '绑定 / 更换归口直营管理', row, value: row.internalOwnerId || null, reason: '后台指定直营归口' })
+}
 function freeze(row) { Object.assign(act, { visible: true, type: 'freeze', title: '冻结伙伴', row, value: null, reason: '' }) }
 async function submitAct() {
   if (!act.reason.trim()) return ElMessage.error('请填写原因')
   const id = act.row.id
   if (act.type === 'position') await mktPromoterApi.position(id, { code: act.value, reason: act.reason })
   else if (act.type === 'parent') await mktPromoterApi.parent(id, { parentId: act.value, reason: act.reason })
+  else if (act.type === 'directOwner') {
+    if (!act.value) return ElMessage.error('请选择归口直营管理人员')
+    await mktPromoterApi.bindDirectOwner(id, { directOwnerId: act.value, reason: act.reason })
+  }
   else if (act.type === 'freeze') await mktPromoterApi.freeze(id, { reason: act.reason })
   ElMessage.success('已处理')
   act.visible = false
@@ -339,7 +447,12 @@ async function audit(row, pass) { await mktPromoterApi.audit(row.id, { pass, rea
 
 // ---- 详情 ----
 const detail = reactive({ visible: false, tab: 'info', row: null, team: [], commissions: [], commissionTotal: 0, commissionPage: 1, history: [] })
-const MORE_ACTIONS = { account: (row) => openAccount(row), position: (row) => openPosition(row), parent: (row) => openParent(row) }
+const MORE_ACTIONS = {
+  directOwner: (row) => openDirectOwner(row),
+  account: (row) => openAccount(row),
+  position: (row) => openPosition(row),
+  parent: (row) => openParent(row)
+}
 function handleMore(command, row) { MORE_ACTIONS[command]?.(row) }
 
 async function openDetail(row) {
@@ -361,11 +474,13 @@ async function loadCommissions() {
 
 onMounted(async () => {
   positions.value = await mktPositionApi.list()
+  loadDirectOptions()
   load()
 })
 </script>
 
 <style scoped>
+.owner-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .delete-target { margin: 0 0 12px; overflow-wrap: anywhere; color: var(--el-text-color-primary); }
 .delete-note { margin: 0 0 20px; line-height: 1.7; color: var(--el-text-color-regular); }
 .project-note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; margin-top: 4px; overflow-wrap: anywhere; }

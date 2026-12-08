@@ -2,26 +2,108 @@
   <div class="page-container mkt-page">
     <div class="table-card">
       <div class="toolbar">
-        <span class="title">角色称号与锁定上限</span>
-        <el-button type="primary" @click="save" :loading="saving">保存设置</el-button>
+        <span class="title">角色称号、自动升级条件与分润标准</span>
+        <el-button type="success" plain :loading="reviewing" @click="reviewNow">立即检测自动升级</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
       </div>
-      <p class="rule-note">P0 为各云仓商家业务员，固定绩效 0.02 元/单；P4 拥有定价权，P1–P4 的按单金额均由 P4 或后台超级管理员按每单具体金额设定。</p>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 14px"
+        title="P0 为驻仓客户经理（固定绩效 0.02 元/单）；达到设定条件后 P1/P2/P3 将自动升级（P1→P2→P3→P4）。升级前已签合同永久锁定原职级与原分润标准不变，升级后新签合同按新职级标准执行。"
+      />
       <el-table :data="list" v-loading="loading" border>
-        <el-table-column prop="code" label="角色" width="80" />
-        <el-table-column label="称号" min-width="140">
-          <template #default="{ row }"><el-input v-model="row.name" :aria-label="`${row.code} 称号`" size="small" /></template>
-        </el-table-column>
-        <el-table-column label="按单定价权限" width="180">
+        <el-table-column prop="code" label="角色" width="75" align="center" />
+        <el-table-column label="称号" min-width="155">
           <template #default="{ row }">
-            <el-tag v-if="row.code === 'P0'" type="warning">固定 0.02 元/单</el-tag>
-            <el-tag v-else :type="row.code === 'P4' ? 'success' : 'info'">{{ row.code === 'P4' ? '可自定义金额' : '由 P4 设置金额' }}</el-tag>
+            <el-input v-model="row.name" :aria-label="`${row.code} 称号`" size="small" />
           </template>
         </el-table-column>
-        <el-table-column label="锁定客户上限" width="220">
-          <template #default="{ row }"><el-input-number v-model="row.lockCap" :min="0" :max="2147483647" :step="1" :precision="0" :aria-label="`${row.code} 锁定客户上限`" size="small" controls-position="right" /></template>
+        <el-table-column label="自动升级" width="110" align="center">
+          <template #default="{ row }">
+            <el-switch
+              v-if="['P2', 'P3', 'P4'].includes(row.code)"
+              v-model="row.autoPromoteEnabled"
+              :active-value="1"
+              :inactive-value="0"
+              :aria-label="`${row.code} 开启自动升级`"
+            />
+            <span v-else class="hint">{{ row.code === 'P0' ? '不适用' : '初始职级' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="升级条件：在履约客户(户)" width="170" align="center">
+          <template #default="{ row }">
+            <el-input-number
+              v-if="['P2', 'P3', 'P4'].includes(row.code)"
+              v-model="row.promoteClients"
+              :min="0"
+              :max="99999"
+              :step="1"
+              :precision="0"
+              size="small"
+              controls-position="right"
+              :aria-label="`${row.code} 履约客户门槛`"
+            />
+            <span v-else class="hint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="升级条件：近90天有效单量" width="195" align="center">
+          <template #default="{ row }">
+            <el-input-number
+              v-if="['P2', 'P3', 'P4'].includes(row.code)"
+              v-model="row.promoteOrders90d"
+              :min="0"
+              :max="999999999"
+              :step="10000"
+              :precision="0"
+              size="small"
+              controls-position="right"
+              :aria-label="`${row.code} 90天单量门槛`"
+            />
+            <span v-else class="hint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="默认分润标准(%)" width="155" align="center">
+          <template #default="{ row }">
+            <el-input-number
+              v-model="row.defaultCommissionRate"
+              :min="0"
+              :max="100"
+              :step="5"
+              :precision="2"
+              size="small"
+              controls-position="right"
+              :aria-label="`${row.code} 分润标准比例`"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="按单定价权限" width="155" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.code === 'P0'" type="warning">固定 0.02 元/单</el-tag>
+            <el-tag v-else :type="row.code === 'P4' ? 'success' : 'info'">
+              {{ row.code === 'P4' ? '可自定义金额' : '由 P4 设置金额' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="锁定客户上限" width="165" align="center">
+          <template #default="{ row }">
+            <el-input-number
+              v-model="row.lockCap"
+              :min="0"
+              :max="2147483647"
+              :step="1"
+              :precision="0"
+              :aria-label="`${row.code} 锁定客户上限`"
+              size="small"
+              controls-position="right"
+            />
+          </template>
         </el-table-column>
       </el-table>
-      <p class="hint">自动晋升与降级已停用。P4 可在小程序中手动设置邀请体系内成员的 P1–P4 角色称号；设为 P4 将授予对应客户的定价权。实际每单金额在「客户管理 › 按单绩效」查看。</p>
+      <p class="hint">
+        系统每日凌晨 02:30 自动复核全量在职 P1/P2/P3 业绩达标情况，也可点击右上角「立即检测自动升级」立即执行。升级时系统自动将升级前既有合同锁定为原职级分润快照，升级后新签合同按新职级标准核算。
+      </p>
     </div>
   </div>
 </template>
@@ -33,12 +115,20 @@ import { mktPositionApi } from '@/api/marketing'
 
 const loading = ref(false)
 const saving = ref(false)
+const reviewing = ref(false)
 const list = ref([])
 
 async function load() {
   loading.value = true
   try {
-    list.value = await mktPositionApi.list()
+    const rows = await mktPositionApi.list()
+    list.value = (rows || []).map(p => ({
+      ...p,
+      promoteClients: p.promoteClients ?? 0,
+      promoteOrders90d: p.promoteOrders90d ?? 0,
+      autoPromoteEnabled: p.autoPromoteEnabled ?? (['P2', 'P3', 'P4'].includes(p.code) ? 1 : 0),
+      defaultCommissionRate: p.defaultCommissionRate ?? p.sharePct ?? 0
+    }))
   } finally {
     loading.value = false
   }
@@ -47,7 +137,19 @@ async function load() {
 function validate() {
   for (const p of list.value) {
     if (!p.name?.trim()) return `请填写 ${p.code} 的称号`
-    if (!Number.isInteger(p.lockCap) || p.lockCap < 0 || p.lockCap > 2147483647) return `${p.code} 的锁定客户上限须为有效的非负整数`
+    if (!Number.isInteger(p.lockCap) || p.lockCap < 0 || p.lockCap > 2147483647) {
+      return `${p.code} 的锁定客户上限须为有效的非负整数`
+    }
+    if (p.promoteClients != null && (!Number.isInteger(p.promoteClients) || p.promoteClients < 0)) {
+      return `${p.code} 的履约客户数门槛须为非负整数`
+    }
+    if (p.promoteOrders90d != null && (!Number.isInteger(p.promoteOrders90d) || p.promoteOrders90d < 0)) {
+      return `${p.code} 的近90天有效单量门槛须为非负整数`
+    }
+    const rate = Number(p.defaultCommissionRate)
+    if (Number.isNaN(rate) || rate < 0 || rate > 100) {
+      return `${p.code} 的默认分润标准比例须在 0 ~ 100 之间`
+    }
   }
   return null
 }
@@ -57,11 +159,31 @@ async function save() {
   if (err) return ElMessage.error(err)
   saving.value = true
   try {
-    await mktPositionApi.update(list.value.map(({ id, name, lockCap }) => ({ id, name: name.trim(), lockCap })))
+    await mktPositionApi.update(list.value.map(({
+      id, name, lockCap, promoteClients, promoteOrders90d, autoPromoteEnabled, defaultCommissionRate
+    }) => ({
+      id,
+      name: name.trim(),
+      lockCap,
+      promoteClients,
+      promoteOrders90d,
+      autoPromoteEnabled,
+      defaultCommissionRate
+    })))
     ElMessage.success('已保存')
-    load()
+    await load()
   } finally {
     saving.value = false
+  }
+}
+
+async function reviewNow() {
+  reviewing.value = true
+  try {
+    const changed = await mktPositionApi.reviewNow()
+    ElMessage.success(changed > 0 ? `自动升级检测完成，共升级 ${changed} 人（老合同分润标准已锁定不变）` : '自动升级检测完成，当前无新增达标升级人员')
+  } finally {
+    reviewing.value = false
   }
 }
 
@@ -69,8 +191,7 @@ onMounted(load)
 </script>
 
 <style scoped>
-.toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .title { font-weight: 600; margin-right: auto; }
-.rule-note { margin: 0 0 16px; color: var(--el-text-color-regular); font-size: 13px; line-height: 1.7; }
 .hint { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 12px; }
 </style>
