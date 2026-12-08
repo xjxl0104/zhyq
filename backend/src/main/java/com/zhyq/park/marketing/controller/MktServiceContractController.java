@@ -231,6 +231,9 @@ public class MktServiceContractController {
         m.put("signedAt", c.getSignedAt()); m.put("effectiveAt", c.getEffectiveAt()); m.put("contractVersion", c.getContractVersion());
         m.put("templateId", c.getTemplateId()); m.put("files", c.getFiles()); m.put("auditReason", c.getAuditReason());
         m.put("terminateReason", c.getTerminateReason()); m.put("remark", c.getRemark()); m.put("createTime", c.getCreateTime());
+        m.put("partnerPositionSnapshot", c.getPartnerPositionSnapshot());
+        m.put("commissionRateSnapshot", c.getCommissionRateSnapshot());
+        m.put("commissionStandardLockedAt", c.getCommissionStandardLockedAt());
         Customer cu = c.getCustomerId() == null ? null : customerMapper.selectById(c.getCustomerId());
         m.put("customerName", cu == null ? null : cu.getName());
         MktWarehouse w = c.getWarehouseId() == null ? null : warehouseMapper.selectById(c.getWarehouseId());

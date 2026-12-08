@@ -79,6 +79,16 @@ public class MktCommissionService {
     @lombok.Setter
     private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3DailyAccrualService;
 
+    /** 非构造注入：读取合同签约时锁定的职级与分佣标准快照（升级前合同不变，升级后新合同按新标准）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.mapper.MktServiceContractMapper contractMapper;
+
+    /** 非构造注入：出库单计佣落库后即时检测 P1/P2/P3 自动升级条件。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private MktPositionReviewService positionReviewService;
+
     /** 计佣事件的输入。poolFactor:租赁 = 佣金月数;入仓/直签 = 总比例%。 */
     public record CommissionEvent(int sourceType, String sourceNo, Long sourceId, Long customerId,
                                   Long sellerPromoterId, String grade, BigDecimal poolFactor,
@@ -181,13 +191,20 @@ public class MktCommissionService {
                 count++;
             }
         } else {
-            List<Split> splits = CommissionEngine.split(new SplitRequest(
-                    ev.poolAmount(), ladderResolver.chainOf(seller), ladderResolver.resolve(seller)));
+            SplitRequest splitReq = resolveContractSplitRequest(ev, seller);
+            List<Split> splits = CommissionEngine.split(splitReq);
             for (Split s : splits) commissionMapper.insert(newCommission(order, ev, s));
             count = splits.size();
         }
         auditService.log("commission.create", "referral_order", order.getId(),
                 "生成 " + count + " 行佣金,池 " + ev.poolAmount());
+        if (positionReviewService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sellerPromoterId() != null) {
+            try {
+                positionReviewService.reviewPromoter(ev.sellerPromoterId());
+            } catch (Exception ex) {
+                log.debug("[mkt] 出库单计佣后自动升级检测跳过: {}", ex.getMessage());
+            }
+        }
         if (v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
             try {
                 java.time.LocalDate bizDay = ev.eventTime() != null ? ev.eventTime().toLocalDate() : java.time.LocalDate.now();
@@ -381,6 +398,45 @@ public class MktCommissionService {
     }
 
     // ---------------- 内部 ----------------
+
+    /**
+     * 解析计佣分润的链路与阶梯标准：
+     * 若计佣来源关联了一份已锁定分佣标准快照的服务合同（升级前老合同），则严格使用该合同签约时冻结的职级链与分佣阶梯，
+     * 不受成交伙伴后续升级影响；升级后新签的合同使用新合同快照（新职级标准）。
+     */
+    private SplitRequest resolveContractSplitRequest(CommissionEvent ev, MktPromoter seller) {
+        if (contractMapper != null && ev.sourceId() != null
+                && (ev.sourceType() == SOURCE_PLATFORM_FEE || ev.sourceType() == SOURCE_CONTRACT_BONUS)) {
+            com.zhyq.park.marketing.entity.MktServiceContract contract = contractMapper.selectById(ev.sourceId());
+            if (contract != null && (ev.customerId() == null || java.util.Objects.equals(contract.getCustomerId(), ev.customerId()))) {
+                var snap = MktContractCommissionSnapshotHelper.fromJson(contract.getCommissionChainSnapshot());
+                if (snap != null && snap.chain() != null && !snap.chain().isEmpty()
+                        && snap.ladder() != null && !snap.ladder().isEmpty()) {
+                    return new SplitRequest(ev.poolAmount(), snap.chain(), snap.ladder());
+                }
+                if (contract.getPartnerPositionSnapshot() != null && !contract.getPartnerPositionSnapshot().isBlank()) {
+                    String frozenPos = contract.getPartnerPositionSnapshot().trim().toUpperCase();
+                    List<com.zhyq.park.marketing.engine.ChainNode> liveChain = ladderResolver.chainOf(seller);
+                    java.util.List<com.zhyq.park.marketing.engine.ChainNode> frozenChain = new java.util.ArrayList<>(liveChain.size());
+                    for (int i = 0; i < liveChain.size(); i++) {
+                        var node = liveChain.get(i);
+                        if (i == 0 && java.util.Objects.equals(node.promoterId(), seller.getId())) {
+                            frozenChain.add(new com.zhyq.park.marketing.engine.ChainNode(
+                                    node.promoterId(), frozenPos, node.status(), node.internal()));
+                        } else {
+                            frozenChain.add(node);
+                        }
+                    }
+                    java.util.Map<String, Integer> ladder = new java.util.LinkedHashMap<>(ladderResolver.resolve(seller));
+                    if (contract.getCommissionRateSnapshot() != null && contract.getCommissionRateSnapshot().signum() > 0) {
+                        ladder.put(frozenPos, Math.min(100, contract.getCommissionRateSnapshot().intValue()));
+                    }
+                    return new SplitRequest(ev.poolAmount(), frozenChain, ladder);
+                }
+            }
+        }
+        return new SplitRequest(ev.poolAmount(), ladderResolver.chainOf(seller), ladderResolver.resolve(seller));
+    }
 
     private MktReferralOrder findOrder(int sourceType, String sourceNo, Long warehouseId) {
         return orderMapper.selectOne(new LambdaQueryWrapper<MktReferralOrder>()

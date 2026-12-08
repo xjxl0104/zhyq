@@ -33,7 +33,22 @@ export const mktPromoterApi = {
   freeze: (id, data) => request.post(`${BASE}/promoter/${id}/freeze`, data),
   unfreeze: (id) => request.post(`${BASE}/promoter/${id}/unfreeze`),
   remove: (id, data) => request.delete(`${BASE}/promoter/${id}`, { data }),
-  resetInvite: (id) => request.post(`${BASE}/promoter/${id}/reset-invite`)
+  resetInvite: (id) => request.post(`${BASE}/promoter/${id}/reset-invite`),
+  bindDirectOwner: (id, data) => request.post(`${BASE}/promoter/${id}/direct-owner`, data)
+}
+
+// 直营管理（直营经理 M1-M5 / 直营业务 D1-D5）及 P1-P4 强制归口绑定
+export const mktDirectStaffApi = {
+  list: (params) => request.get(`${BASE}/direct-staff/list`, { params }),
+  options: () => request.get(`${BASE}/direct-staff/options`),
+  gradeRules: () => request.get(`${BASE}/direct-staff/grade-rules`),
+  unboundPartners: () => request.get(`${BASE}/direct-staff/unbound-partners`),
+  boundPartners: (promoterId) => request.get(`${BASE}/direct-staff/${promoterId}/bound-partners`),
+  create: (data) => request.post(`${BASE}/direct-staff`, data),
+  updateGrade: (promoterId, data) => request.put(`${BASE}/direct-staff/${promoterId}/grade`, data),
+  updateStatus: (promoterId, data) => request.post(`${BASE}/direct-staff/${promoterId}/status`, data),
+  bind: (data) => request.post(`${BASE}/direct-staff/bind`, data),
+  batchBind: (data) => request.post(`${BASE}/direct-staff/batch-bind`, data)
 }
 
 // 营销组织架构：P4 → P3 → P2 的邀请层级、各层级推荐的已签约客户，P4 调整成员层级

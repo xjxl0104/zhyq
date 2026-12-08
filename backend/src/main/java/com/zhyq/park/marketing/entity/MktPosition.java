@@ -27,6 +27,16 @@ public class MktPosition extends BaseEntity {
     private BigDecimal promoteAmount;
     /** 晋升门槛:近12月成交单数 */
     private Integer promoteOrders;
+    /** 自动升级门槛:在履约客户数 */
+    private Integer promoteClients;
+    /** 自动升级门槛:近90天有效出库单量 */
+    private Long promoteOrders90d;
+    /** 是否开启达标自动升级(1开启 0关闭) */
+    private Integer autoPromoteEnabled;
+    /** 该职级默认分佣标准比例%(新签合同自动继承快照) */
+    private BigDecimal defaultCommissionRate;
+    /** 该职级默认每单分佣标准(元/单,可选参考) */
+    private BigDecimal defaultPerOrderAmount;
     /** 门槛是否计直属团队成交 */
     private Integer teamCounted;
     /** 是否允许自动降级 */

@@ -206,11 +206,22 @@ public class DingTalkInvoiceNotifyService {
                     title, categoryLabel, noticeNo, period, tenantName, unitName,
                     totalDue, receivedAmount, contract, cfg.getRemark(), mobiles, atAll);
 
-            String resp = StringUtils.hasText(uploadUrl)
-                    ? dispatchActionCardWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown,
-                            "📤 点此传发票", uploadUrl, mobiles, atAll)
-                    : dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown, mobiles, atAll);
-            verifyDingTalkResponse(resp);
+            if (StringUtils.hasText(uploadUrl)) {
+                try {
+                    String resp = dispatchActionCardWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown,
+                            "📤 点此传发票", uploadUrl, mobiles, atAll);
+                    verifyDingTalkResponse(resp);
+                } catch (Exception cardEx) {
+                    log.warn("DingTalk actionCard failed for tenant={} noticeNo={}, falling back to markdown: {}",
+                            tenantName, noticeNo, cardEx.getMessage());
+                    String fallbackMd = markdown + "\n\n[📤 点此一键上传发票（免登录）](" + uploadUrl + ")\n";
+                    String fbResp = dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, fallbackMd, mobiles, atAll);
+                    verifyDingTalkResponse(fbResp);
+                }
+            } else {
+                String resp = dispatchWebhook(cfg.getWebhookUrl(), cfg.getSecret(), title, markdown, mobiles, atAll);
+                verifyDingTalkResponse(resp);
+            }
             log.info("DingTalk invoice notification sent: tenant={}, category={}, noticeNo={}, hasUploadBtn={}",
                     tenantName, categoryLabel, noticeNo, StringUtils.hasText(uploadUrl));
             return true;

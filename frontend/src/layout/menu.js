@@ -37,6 +37,7 @@ export const menuTree = [
           { title: '营销看板', path: '/crm/marketing/dashboard', group: '看板' },
           { title: '全国调度总控', path: '/crm/marketing/v3-dispatch', group: '看板' },
           { title: '伙伴管理', path: '/crm/marketing/promoter', group: '伙伴' },
+          { title: '直营管理', path: '/crm/marketing/direct-mgmt', group: '伙伴' },
           { title: '直营过程督导', path: '/crm/marketing/v3-direct-kpi', group: '伙伴' },
           { title: '客户管理', path: '/crm/marketing/customer', group: '客户' },
           { title: '公海线索池', path: '/crm/marketing/public-sea', group: '客户' },

@@ -54,6 +54,14 @@ public final class BusinessRouteAccess {
             return grants.contains("crm:marketing:public-sea:edit")
                     || grants.contains("crm:marketing:customer:edit");
         }
+        if (path.equals("/crm/marketing/direct-staff") || path.startsWith("/crm/marketing/direct-staff/")) {
+            if ("GET".equals(method)) {
+                return grants.contains("crm:marketing:promoter:query")
+                        || anyMenu(grants, "/crm/marketing/promoter", "/crm/marketing/direct-mgmt",
+                                "/crm/marketing/v3-direct-kpi");
+            }
+            return grants.contains("crm:marketing:promoter:edit");
+        }
         if (path.equals("/crm/marketing/v3") || path.startsWith("/crm/marketing/v3/")) {
             if ("GET".equals(method)) {
                 return grants.contains("crm:marketing:dashboard:query")

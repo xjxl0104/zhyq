@@ -58,4 +58,12 @@ public class MktServiceContract extends BaseEntity {
     private String rebatePolicyType;
     /** 合同快照的云仓确认返点单价(元/单)，锁定为总计佣单价 */
     private BigDecimal rebateUnitPrice;
+    /** 签约时成交伙伴职级快照(P0~P4)，伙伴升级后本合同保持原标准不变 */
+    private String partnerPositionSnapshot;
+    /** 签约时成交伙伴职级分佣标准比例快照(%) */
+    private BigDecimal commissionRateSnapshot;
+    /** 签约时分佣链路与阶梯不可变 JSON 快照 */
+    private String commissionChainSnapshot;
+    /** 合同分佣标准快照锁定时间 */
+    private LocalDateTime commissionStandardLockedAt;
 }

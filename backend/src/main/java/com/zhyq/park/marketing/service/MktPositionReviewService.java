@@ -49,50 +49,80 @@ public class MktPositionReviewService {
     @lombok.Setter
     private com.zhyq.park.marketing.v3.persistence.V3Mappers.PromoterTrackExtMapper trackExtMapper;
 
-    /** V3.0 第三章标准外部晋升阶梯常量（仅与个人/项目组客观履约户数及90天滚动有效单量挂钩，零拉人头）。 */
+    /** 非构造注入：伙伴升级前锁定既有老合同的分佣标准快照（升级前合同不变，升级后新合同按新标准）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.mapper.MktServiceContractMapper contractMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.mapper.MktCustomerPricingMapper pricingMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.engine.LadderResolver ladderResolver;
+
+    /** V3.0 第三章标准外部晋升阶梯默认常量（后台 crm_position 可动态覆盖配置；仅与客观履约户数及90天有效单量挂钩）。 */
     public static final int STEADY_POST_PROTECT_DAYS = 180;
+    public static final int P2_MIN_CLIENTS = 1;
     public static final long P2_MIN_90D_ORDERS = 30_000L;
     public static final int P3_MIN_CLIENTS = 3;
     public static final long P3_MIN_90D_ORDERS = 150_000L;
     public static final int P4_MIN_CLIENTS = 6;
     public static final long P4_MIN_90D_ORDERS = 450_000L;
 
-    /** 遍历正常外部伙伴复核 P1→P2→P3 自动晋升（P4 须满足门槛后由后台独立建制授牌）。返回变更人数。 */
+    /** 遍历正常外部伙伴复核 P1→P2→P3→P4 自动晋升。返回变更人数。 */
     @Transactional
     public int reviewAll() {
         List<MktPromoter> active = promoterMapper.selectList(
                 new LambdaQueryWrapper<MktPromoter>().eq(MktPromoter::getStatus, 1));
         int changed = 0;
-        LocalDateTime since90d = LocalDateTime.now().minusDays(90);
         for (MktPromoter p : active) {
-            if (!StringUtils.hasText(p.getPositionCode()) || !p.getPositionCode().startsWith("P")) {
-                continue;
-            }
-            if ("P0".equals(p.getPositionCode()) || "P4".equals(p.getPositionCode())) {
-                continue;
-            }
-            List<MktReferralOrder> recentOrders = orderMapper.selectList(
-                    new LambdaQueryWrapper<MktReferralOrder>()
-                            .eq(MktReferralOrder::getPromoterId, p.getId())
-                            .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
-                            .ge(MktReferralOrder::getEventTime, since90d));
-            long orders90d = recentOrders.stream()
-                    .mapToLong(o -> o.getQty() != null && o.getQty() > 0 ? o.getQty() : 1L)
-                    .sum();
-            int distinctClients = (int) recentOrders.stream()
-                    .map(MktReferralOrder::getCustomerId)
-                    .filter(java.util.Objects::nonNull)
-                    .distinct()
-                    .count();
-            if (evaluateAndPromoteV3(p, distinctClients, orders90d)) {
+            if (reviewPromoterEntity(p)) {
                 changed++;
             }
         }
         return changed;
     }
 
+    /** 对单个伙伴执行即时自动升级检测（出库单计佣/回款后可自动触发）。 */
+    @Transactional
+    public boolean reviewPromoter(Long promoterId) {
+        if (promoterId == null) return false;
+        MktPromoter p = promoterMapper.selectById(promoterId);
+        if (p == null || !Integer.valueOf(1).equals(p.getStatus())) return false;
+        return reviewPromoterEntity(p);
+    }
+
+    private boolean reviewPromoterEntity(MktPromoter p) {
+        if (p == null || !StringUtils.hasText(p.getPositionCode()) || !p.getPositionCode().startsWith("P")) {
+            return false;
+        }
+        if ("P0".equals(p.getPositionCode()) || "P4".equals(p.getPositionCode())) {
+            return false;
+        }
+        LocalDateTime since90d = LocalDateTime.now().minusDays(90);
+        List<MktReferralOrder> recentOrders = orderMapper.selectList(
+                new LambdaQueryWrapper<MktReferralOrder>()
+                        .eq(MktReferralOrder::getPromoterId, p.getId())
+                        .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
+                        .ge(MktReferralOrder::getEventTime, since90d));
+        long orders90d = recentOrders.stream()
+                .mapToLong(o -> o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0
+                        ? o.getCommissionOrderCount()
+                        : (o.getQty() != null && o.getQty() > 0 ? o.getQty() : 1L))
+                .sum();
+        int distinctClients = (int) recentOrders.stream()
+                .map(MktReferralOrder::getCustomerId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .count();
+        return evaluateAndPromoteV3(p, distinctClients, orders90d);
+    }
+
     /**
-     * V3.0 第三章 3.1/3.2 节：评估单个外部伙伴 P1→P2 / P2→P3 自动晋升，含 180 天稳岗保护期。
+     * 评估单个外部伙伴 P1→P2 / P2→P3 / P3→P4 自动升级（支持后台 crm_position 动态阈值，含 180 天稳岗保护期）：
+     * 升级前老合同永久锁定原职级分佣标准不变，升级后新合同按新职级标准分佣。
      */
     @Transactional
     public boolean evaluateAndPromoteV3(MktPromoter p, int performingClients, long rolling90dOrders) {
@@ -100,20 +130,97 @@ public class MktPositionReviewService {
         if ("P0".equals(cur) || "P4".equals(cur)) {
             return false;
         }
+        java.util.Map<String, MktPosition> posMap = loadPositionMap();
+        boolean p4Auto = isAutoEnabled(posMap.get("P4"), true);
+        boolean p3Auto = isAutoEnabled(posMap.get("P3"), true);
+        boolean p2Auto = isAutoEnabled(posMap.get("P2"), true);
+
+        int p4Clients = thresholdClients(posMap.get("P4"), P4_MIN_CLIENTS);
+        long p4Orders = thresholdOrders(posMap.get("P4"), P4_MIN_90D_ORDERS);
+        int p3Clients = thresholdClients(posMap.get("P3"), P3_MIN_CLIENTS);
+        long p3Orders = thresholdOrders(posMap.get("P3"), P3_MIN_90D_ORDERS);
+        int p2Clients = thresholdClients(posMap.get("P2"), P2_MIN_CLIENTS);
+        long p2Orders = thresholdOrders(posMap.get("P2"), P2_MIN_90D_ORDERS);
+
         String target = cur;
-        if (performingClients >= P3_MIN_CLIENTS && rolling90dOrders >= P3_MIN_90D_ORDERS) {
+        if (p4Auto && performingClients >= p4Clients && rolling90dOrders >= p4Orders) {
+            target = "P4";
+        } else if (p3Auto && performingClients >= p3Clients && rolling90dOrders >= p3Orders) {
             target = "P3";
-        } else if ("P1".equals(cur) && (performingClients >= 1 || rolling90dOrders >= P2_MIN_90D_ORDERS)) {
+        } else if (p2Auto && "P1".equals(cur) && ((p2Clients > 0 && performingClients >= p2Clients)
+                || (p2Orders > 0 && rolling90dOrders >= p2Orders))) {
             target = "P2";
         } else if (within180dSteadyPostGuard(p)) {
             return false;
         }
         if (rankOfP(target) > rankOfP(cur)) {
             change(p, target, REASON_AUTO,
-                    String.format("V3客观业绩达标自动晋升(在履约%d户,90天%d单)", performingClients, rolling90dOrders));
+                    String.format("达标自动升级 %s→%s(在履约%d户,近90天%d单；升级前合同分佣标准保持不变)",
+                            cur, target, performingClients, rolling90dOrders));
+            if ("P4".equals(target) && trackExtMapper != null) {
+                preserveDirectOwnerAndMentorOnAutoP4(p);
+            }
             return true;
         }
         return false;
+    }
+
+    private java.util.Map<String, MktPosition> loadPositionMap() {
+        java.util.Map<String, MktPosition> map = new java.util.HashMap<>();
+        try {
+            List<MktPosition> all = positionMapper.selectList(null);
+            if (all != null) {
+                for (MktPosition pos : all) {
+                    if (pos.getCode() != null) {
+                        map.put(pos.getCode().trim().toUpperCase(), pos);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 单元测试未 stub positionMapper 时安全回退常量
+        }
+        return map;
+    }
+
+    private static boolean isAutoEnabled(MktPosition pos, boolean fallback) {
+        if (pos == null || pos.getAutoPromoteEnabled() == null) return fallback;
+        return pos.getAutoPromoteEnabled() != 0;
+    }
+
+    private static int thresholdClients(MktPosition pos, int fallback) {
+        if (pos == null || pos.getPromoteClients() == null || pos.getPromoteClients() <= 0) return fallback;
+        return pos.getPromoteClients();
+    }
+
+    private static long thresholdOrders(MktPosition pos, long fallback) {
+        if (pos == null || pos.getPromoteOrders90d() == null || pos.getPromoteOrders90d() <= 0) return fallback;
+        return pos.getPromoteOrders90d();
+    }
+
+    private void preserveDirectOwnerAndMentorOnAutoP4(MktPromoter p) {
+        try {
+            var ext = trackExtMapper.selectById(p.getId());
+            Long mentorP4 = findNearestUpstreamP4(p);
+            if (ext != null && ext.getMentorP4Id() == null && mentorP4 != null) {
+                ext.setMentorP4Id(mentorP4);
+                ext.setUpdatedAt(LocalDateTime.now());
+                trackExtMapper.updateById(ext);
+            }
+        } catch (Exception ignored) {
+            // 不阻断升级主事务
+        }
+    }
+
+    private Long findNearestUpstreamP4(MktPromoter p) {
+        Long curId = p.getParentId();
+        int guard = 0;
+        while (curId != null && guard++ < 64) {
+            MktPromoter up = promoterMapper.selectById(curId);
+            if (up == null) return null;
+            if ("P4".equalsIgnoreCase(up.getPositionCode())) return up.getId();
+            curId = up.getParentId();
+        }
+        return null;
     }
 
     /**
@@ -226,6 +333,8 @@ public class MktPositionReviewService {
         if (toCode.equals(from)) {
             return;
         }
+        // 核心红线：升级前已存在的合同永久保持原职级与原分佣标准不变；升级后新签合同按新标准执行。
+        freezePreUpgradeContracts(p, from);
         int updated = promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>()
                 .eq(MktPromoter::getId, p.getId())
                 .eq(MktPromoter::getPositionCode, from)
@@ -234,6 +343,7 @@ public class MktPositionReviewService {
         if (updated == 0) {
             throw new BizException("伙伴 " + p.getId() + " 岗位已被修改,请刷新");
         }
+        p.setPositionCode(toCode);
         MktPositionHistory h = new MktPositionHistory();
         h.setPromoterId(p.getId());
         h.setFromCode(from);
@@ -245,5 +355,69 @@ public class MktPositionReviewService {
         historyMapper.insert(h);
         auditService.log("position.change", "promoter", p.getId(), note, from, toCode);
         eventPublisher.publishEvent(new DomainEvent.PositionChanged(p.getId(), from, toCode, reason, LocalDateTime.now()));
+    }
+
+    /**
+     * 在伙伴岗位变更（升级）写入数据库之前，将该伙伴升级前的所有存量合同锁定为原职级分佣标准快照：
+     * 1) 未写入分佣链路快照的老合同立即以旧职级 {@code oldCode} 生成并冻结不可变快照；
+     * 2) 若老合同尚未配置合同专属每单分配、但其客户已有客户级每单分配，则自动物化一份合同专属快照，
+     *    确保升级前老合同永远保持原标准不变，升级后新签合同才按新职级标准计佣。
+     */
+    private void freezePreUpgradeContracts(MktPromoter p, String oldCode) {
+        if (contractMapper == null || p == null || p.getId() == null) {
+            return;
+        }
+        List<com.zhyq.park.marketing.entity.MktServiceContract> contracts = contractMapper.selectList(
+                new LambdaQueryWrapper<com.zhyq.park.marketing.entity.MktServiceContract>()
+                        .eq(com.zhyq.park.marketing.entity.MktServiceContract::getPartnerId, p.getId())
+                        .in(com.zhyq.park.marketing.entity.MktServiceContract::getStatus, List.of(1, 2, 3, 4, 5, 6, 7)));
+        if (contracts == null || contracts.isEmpty()) {
+            return;
+        }
+        List<MktPosition> allPositions = null;
+        try {
+            allPositions = positionMapper.selectList(null);
+        } catch (Exception ignored) {
+            allPositions = List.of();
+        }
+        for (com.zhyq.park.marketing.entity.MktServiceContract c : contracts) {
+            if (!StringUtils.hasText(c.getCommissionChainSnapshot()) || !StringUtils.hasText(c.getPartnerPositionSnapshot())) {
+                String freezeCode = StringUtils.hasText(c.getPartnerPositionSnapshot()) ? c.getPartnerPositionSnapshot() : oldCode;
+                var snap = MktContractCommissionSnapshotHelper.buildSnapshot(p, freezeCode, allPositions, ladderResolver);
+                contractMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.entity.MktServiceContract>()
+                        .eq(com.zhyq.park.marketing.entity.MktServiceContract::getId, c.getId())
+                        .set(com.zhyq.park.marketing.entity.MktServiceContract::getPartnerPositionSnapshot, snap.partnerPosition())
+                        .set(com.zhyq.park.marketing.entity.MktServiceContract::getCommissionRateSnapshot, snap.commissionRate())
+                        .set(com.zhyq.park.marketing.entity.MktServiceContract::getCommissionChainSnapshot,
+                                MktContractCommissionSnapshotHelper.toJson(snap))
+                        .set(com.zhyq.park.marketing.entity.MktServiceContract::getCommissionStandardLockedAt,
+                                c.getCommissionStandardLockedAt() != null ? c.getCommissionStandardLockedAt() : LocalDateTime.now()));
+            }
+            if (pricingMapper != null && c.getCustomerId() != null) {
+                long contractPricingCnt = pricingMapper.selectCount(
+                        new LambdaQueryWrapper<com.zhyq.park.marketing.entity.MktCustomerPricing>()
+                                .eq(com.zhyq.park.marketing.entity.MktCustomerPricing::getContractId, c.getId()));
+                if (contractPricingCnt == 0) {
+                    com.zhyq.park.marketing.entity.MktCustomerPricing custPricing = pricingMapper.selectOne(
+                            new LambdaQueryWrapper<com.zhyq.park.marketing.entity.MktCustomerPricing>()
+                                    .eq(com.zhyq.park.marketing.entity.MktCustomerPricing::getCustomerId, c.getCustomerId())
+                                    .isNull(com.zhyq.park.marketing.entity.MktCustomerPricing::getContractId)
+                                    .orderByDesc(com.zhyq.park.marketing.entity.MktCustomerPricing::getId)
+                                    .last("limit 1"));
+                    if (custPricing != null) {
+                        com.zhyq.park.marketing.entity.MktCustomerPricing frozen = new com.zhyq.park.marketing.entity.MktCustomerPricing();
+                        frozen.setContractId(c.getId());
+                        frozen.setCustomerId(c.getCustomerId());
+                        frozen.setOwnerPromoterId(custPricing.getOwnerPromoterId());
+                        frozen.setTotalPerOrder(custPricing.getTotalPerOrder());
+                        frozen.setOwnerPerOrder(custPricing.getOwnerPerOrder());
+                        frozen.setSalespersonPerOrder(custPricing.getSalespersonPerOrder());
+                        frozen.setBeneficiariesJson(custPricing.getBeneficiariesJson());
+                        frozen.setProjectId(c.getProjectId() != null ? c.getProjectId() : custPricing.getProjectId());
+                        pricingMapper.insert(frozen);
+                    }
+                }
+            }
+        }
     }
 }
