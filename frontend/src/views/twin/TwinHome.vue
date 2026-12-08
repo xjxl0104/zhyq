@@ -250,9 +250,8 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
                 <button class="dock-zoom" aria-label="放大模型" title="放大" @click="scene?.zoom(1.18)"><TwinIcon name="plus" :size="15" /></button><button class="dock-zoom" aria-label="缩小模型" title="缩小" @click="scene?.zoom(1 / 1.18)"><TwinIcon name="minus" :size="15" /></button><button aria-label="复位视角" title="复位视角" @click="scene?.reset()"><TwinIcon name="reset" :size="15" /></button><button aria-label="自动环绕" title="自动环绕" :class="{ active: rotating }" :aria-pressed="rotating" @click="rotating = !rotating"><TwinIcon name="rotate" :size="15" /></button><i class="dock-sep" />
                 <button data-testid="view-entrance" aria-label="入口视角" title="入口视角" :class="{ active: viewpoint === 'entrance' }" :aria-pressed="viewpoint === 'entrance'" @click="viewEntrance"><TwinIcon name="gate" :size="15" /></button><button class="dock-focus" :aria-label="modelFocus ? '恢复运营看板' : '专注查看模型'" :title="modelFocus ? '返回看板' : '专注模型'" :class="{ active: modelFocus }" :aria-pressed="modelFocus" @click="toggleModelFocus"><TwinIcon :name="modelFocus ? 'grid' : 'eye'" :size="15" /><span class="label-long">{{ modelFocus ? '返回看板' : '专注模型' }}</span></button><button aria-label="全屏查看" title="全屏查看" @click="fullScreen"><TwinIcon name="expand" :size="15" /></button>
               </div>
-              <div class="dock-group dock-layers"><button data-testid="layers-toggle" aria-label="业务图层" :class="{ active: layersOpen }" :aria-expanded="layersOpen" @click="layersOpen = !layersOpen"><TwinIcon name="layers" :size="15" /><strong>业务图层</strong><span class="dock-count">{{ layers.length }}/{{ MODULES.length }}</span></button></div>
+              <div class="dock-group dock-layers"><button data-testid="layers-toggle" aria-label="业务图层" :class="{ active: layersOpen }" :aria-expanded="layersOpen" @click="layersOpen = !layersOpen"><TwinIcon name="layers" :size="15" /><strong>业务图层</strong><span class="dock-count">{{ layers.length }}/{{ MODULES.length }}</span></button><Transition name="layer-panel"><section v-if="layersOpen" class="layer-panel" aria-label="业务图层"><header><strong>图层</strong><button type="button" class="layer-all" @click="toggleAllLayers">{{ layers.length === MODULES.length ? '全部隐藏' : '全部显示' }}</button><button type="button" class="icon-button" aria-label="业务图层说明" @click="help = true"><TwinIcon name="help" :size="15" /></button></header><ul><li v-for="module in MODULES" :key="module.id"><button type="button" class="layer-row" :class="{ hidden: !layers.includes(module.id) }" :data-testid="'layer-' + module.id" :aria-pressed="layers.includes(module.id)" :style="{ '--layer-color': module.color }" @click="toggleLayer(module.id)"><span class="layer-eye"><TwinIcon name="eye" :size="15" /></span><span class="layer-swatch"><TwinIcon :name="module.icon" :size="14" /></span><span class="layer-name">{{ module.name }}</span><small>{{ module.id === 'property' ? (dockAvailable ? orderSummary.active + ' 单' : '') : '演示' }}</small></button></li></ul></section></Transition></div>
             </nav>
-            <Transition name="layer-panel"><section v-if="layersOpen" class="layer-panel" aria-label="业务图层"><header><strong>图层</strong><button type="button" class="layer-all" @click="toggleAllLayers">{{ layers.length === MODULES.length ? '全部隐藏' : '全部显示' }}</button><button type="button" class="icon-button" aria-label="业务图层说明" @click="help = true"><TwinIcon name="help" :size="15" /></button></header><ul><li v-for="module in MODULES" :key="module.id"><button type="button" class="layer-row" :class="{ hidden: !layers.includes(module.id) }" :data-testid="'layer-' + module.id" :aria-pressed="layers.includes(module.id)" :style="{ '--layer-color': module.color }" @click="toggleLayer(module.id)"><span class="layer-eye"><TwinIcon name="eye" :size="15" /></span><span class="layer-swatch"><TwinIcon :name="module.icon" :size="14" /></span><span class="layer-name">{{ module.name }}</span><small>{{ module.id === 'property' ? (dockAvailable ? orderSummary.active + ' 单' : '') : '演示' }}</small></button></li></ul></section></Transition>
             <div v-if="!sceneReady || sceneFailed" class="viewport-bottom"><span><i />{{ sceneFailed ? '渲染不可用' : '正在加载场景' }}</span></div>
             <div v-if="!preview && hasSession" v-show="!ordersHidden" class="spatial-orders-host"><Teleport defer :to="railOrdersSlot || 'body'" :disabled="modelFocus || !railsBeside || !railOrdersSlot"><SpatialWorkOrders ref="orderDock" :floor="floor" :requested-order-id="route.query.workOrderId" :selected-order-id="selectedPoint?.orderId" :plan-open="planOpen && mode === 'interior'" @available="dockAvailable = $event" @summary="orderSummary = $event" @points="updateOrders" @locate="selectPoint" @toggle-plan="planOpen = !planOpen" @open-order="openPointModule" /></Teleport></div>
 
@@ -295,33 +294,32 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
 .twin-workspace-v2 .viewport-bottom { bottom: calc(var(--dock-reserve) + 4px); }
 .kpi-urgent { color: #b34134; font-weight: 700; }
 
-/* Model dock: one bar along the bottom of the scene. */
-.scene-dock { position: absolute; z-index: 9; left: 0; right: 0; bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
+/* Model dock: one compact centred bar along the bottom of the scene. */
+.scene-dock { position: absolute; z-index: 9; left: 0; right: 0; bottom: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none; }
 .twin-workspace-v2 .is-focused .scene-dock { left: 18px; right: 18px; }
 .dock-group { display: flex; align-items: center; gap: 1px; height: 34px; padding: 0 3px; box-sizing: border-box; border: 1px solid var(--scene-line); border-radius: 9px; background: var(--scene-ui-bg); box-shadow: 0 6px 18px #18405a1c; backdrop-filter: blur(14px); pointer-events: auto; }
-.dock-group button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--scene-ui); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
-.dock-group button:hover:not(:disabled) { background: #4dacc01f; }
-.dock-group button.active { color: #fff; background: #337f92; }
-.dock-group button:focus-visible { outline: 2px solid #287c76; outline-offset: 1px; }
-.dock-group button:disabled { opacity: .35; cursor: default; }
-.dock-views button { padding: 0 8px; color: var(--scene-ui-muted); }
-.dock-views button.active { color: #fff; }
+.dock-group > button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--scene-ui); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
+.dock-group > button:hover:not(:disabled) { background: #4dacc01f; }
+.dock-group > button.active { color: #fff; background: #337f92; }
+.dock-group > button:focus-visible { outline: 2px solid #287c76; outline-offset: 1px; }
+.dock-group > button:disabled { opacity: .35; cursor: default; }
+.dock-views > button { padding: 0 8px; color: var(--scene-ui-muted); }
+.dock-views > button.active { color: #fff; }
 .dock-tools { justify-content: center; }
 .dock-text { font-weight: 600; }
 .dock-floor { min-width: 26px; text-align: center; font-size: 12px; font-weight: 700; color: var(--scene-ui); }
 .dock-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--scene-line); }
 .scene-dock .icon-up { transform: rotate(180deg); }
 .label-short { display: none; }
-/* Business layers: its own labelled block at the right end of the dock. */
-.dock-layers { border-color: color-mix(in srgb, #337f92 40%, var(--scene-line)); }
-.dock-layers button { padding: 0 8px; font-size: 12px; }
+/* Business layers: its own labelled block at the end of the dock; its panel opens above it. */
+.dock-layers { position: relative; border-color: color-mix(in srgb, #337f92 40%, var(--scene-line)); }
+.dock-layers > button { padding: 0 8px; font-size: 12px; }
 .dock-layers strong { font-weight: 700; }
 .dock-count { padding: 0 5px; border-radius: 7px; background: #337f9222; font-size: 10px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.dock-layers button.active .dock-count { background: #ffffff33; }
+.dock-layers > button.active .dock-count { background: #ffffff33; }
 
 /* Photoshop-style layer list, opening above the 业务图层 block. */
-.layer-panel { position: absolute; z-index: 10; right: 0; bottom: calc(var(--dock-reserve) + 4px); width: 240px; padding: 8px; border: 1px solid var(--scene-line); border-radius: 10px; background: rgba(250, 253, 255, .97); color: var(--scene-ui); box-shadow: 0 10px 30px #18405a2e; backdrop-filter: blur(14px); }
-.twin-workspace-v2 .is-focused .layer-panel { right: 18px; }
+.layer-panel { position: absolute; z-index: 10; right: -1px; bottom: calc(100% + 8px); pointer-events: auto; width: 240px; padding: 8px; border: 1px solid var(--scene-line); border-radius: 10px; background: rgba(250, 253, 255, .97); color: var(--scene-ui); box-shadow: 0 10px 30px #18405a2e; backdrop-filter: blur(14px); }
 .layer-panel header { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px; border-bottom: 1px solid var(--scene-line); }
 .layer-panel header strong { margin-right: auto; font-size: 13px; }
 .layer-panel .layer-all { padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: #2a7f93; font-size: 11px; cursor: pointer; }
@@ -361,13 +359,13 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
 @container twin-viewport (max-width: 979px) {
   .dock-views .label-long, .dock-focus .label-long { display: none; }
   .dock-views .label-short { display: inline; }
-  .is-interior .scene-dock { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "views layers" "interior tools"; gap: 6px; }
+  .is-interior .scene-dock { display: grid; grid-template-columns: auto auto; justify-content: center; grid-template-areas: "views layers" "interior tools"; gap: 6px 8px; }
   .is-interior .dock-interior { justify-self: start; }
   .is-interior .dock-tools { justify-self: end; }
   .is-interior > * { --dock-reserve: 88px; }
 }
 @container twin-viewport (max-width: 599px) {
-  .scene-dock { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "views layers" "tools tools"; gap: 6px; }
+  .scene-dock { display: grid; grid-template-columns: auto auto; justify-content: center; grid-template-areas: "views layers" "tools tools"; gap: 6px 8px; }
   .twin-viewport > * { --dock-reserve: 88px; }
   .is-interior .scene-dock { grid-template-areas: "views layers" "interior interior" "tools tools"; }
   .is-interior .dock-interior, .is-interior .dock-tools { justify-self: center; }
@@ -375,7 +373,7 @@ onBeforeUnmount(() => { window.removeEventListener('pointerdown', closeLayersOnO
 }
 @container twin-viewport (max-width: 459px) {
   .dock-zoom { display: none; }
-  .dock-group button { min-width: 26px; padding: 0 5px; }
+  .dock-group > button { min-width: 26px; padding: 0 5px; }
 }
 /* The 业务图层 name always stays; only its count gives way on the narrowest screens. */
 @container twin-viewport (max-width: 359px) { .dock-count { display: none; } }
