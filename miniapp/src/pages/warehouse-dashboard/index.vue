@@ -1,5 +1,6 @@
 <template>
   <view class="page-wrap">
+    <view class="wh-topbar"><button class="switch-role pressable" @click="switchRole">切换身份 ›</button></view>
     <WarehouseDashboard :profile="profile" :stats="stats" :loading="loading" :error="error" @open="go" @refresh="load" />
     <button class="wh-secondary sign-out" @click="logout">退出登录</button>
   </view>
@@ -39,15 +40,29 @@ function go(page) {
   uni.navigateTo({ url: '/pages/' + page + '/index' + (page === 'account-security' ? '?role=wh' : '') })
 }
 
+// 看板由 reLaunch 打开，左上角只有微信的「首页」按钮；它会回到入口页，
+// 入口页见到云仓登录态又跳回看板，形成死循环。隐藏该按钮，改用显式的「切换身份」。
+function hideHomeButton() {
+  try { uni.hideHomeButton?.() } catch (e) { /* 低版本基础库不支持时忽略 */ }
+}
+
+// 只回到身份选择页，不清除云仓登录态；再点「云仓商家」可直接回到看板
+function switchRole() {
+  uni.reLaunch({ url: '/pages/entry/index?select=1' })
+}
+
 function logout() {
   warehouseToken.clear()
   uni.reLaunch({ url: '/pages/entry/index?select=1' })
 }
 
-onShow(load)
+onShow(() => { hideHomeButton(); load() })
 </script>
 
 <style scoped>
 @import '../../styles/warehouse.css';
 .sign-out { margin:32rpx 24rpx; }
+.wh-topbar { display:flex; justify-content:flex-end; padding:0 24rpx 12rpx; }
+.switch-role { margin:0; padding:10rpx 24rpx; font-size:24rpx; line-height:1.4; color:var(--park-blue); background:var(--glass-bg-strong); border:1rpx solid var(--glass-border); border-radius:999rpx; }
+.switch-role::after { border:none; }
 </style>
