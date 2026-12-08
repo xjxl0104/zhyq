@@ -48,6 +48,8 @@ public class FileController {
     private final FeeNoticePaymentService feeNoticePayments;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LeaseFeePaymentService leaseFeePayments;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.energy.service.PaymentSummaryAndCarryoverService carryoverService;
 
     @Operation(summary = "上传单文件")
     @PostMapping("/upload")
@@ -100,6 +102,9 @@ public class FileController {
                 fileMapper.deleteById(id);          // 逻辑删除
             }
             storageService.deletePhysical(f.getStorePath());
+            if (carryoverService != null) {
+                carryoverService.onReceiptFileDeleted(f);
+            }
         }
         return Result.ok();
     }

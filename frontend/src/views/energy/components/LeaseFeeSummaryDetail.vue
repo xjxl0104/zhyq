@@ -759,7 +759,7 @@ function payStatusMeta(row) {
   if (!row) return { code: 0, label: '未缴费', shortLabel: '未缴', type: 'info' }
   const rec = row.receivedAmount != null ? Number(row.receivedAmount) : null
   const due = row.totalDue != null ? Number(row.totalDue) : null
-  if (rec != null && rec > 0 && due != null && Math.abs(rec - due) >= 0.01) {
+  if (rec != null && rec > 0 && due != null && (due - rec) >= 0.01) {
     return { code: 2, label: '部分缴费', shortLabel: '部分缴', type: 'warning' }
   }
   const st = Number(row.paymentStatus)

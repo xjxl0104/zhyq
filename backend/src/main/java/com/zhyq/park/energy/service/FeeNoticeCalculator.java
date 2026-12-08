@@ -269,7 +269,9 @@ public final class FeeNoticeCalculator {
             FeeNotice prev = previous == null ? null : previous.get(noticeKey(n));
             n.setPaidAmount(prev == null ? BigDecimal.ZERO : nz(prev.getPaidAmount()));
             n.setReceivedAmount(prev == null ? null : prev.getReceivedAmount());
-            n.setPaymentStatus(prev != null && Integer.valueOf(1).equals(prev.getPaymentStatus()) ? 1 : 0);
+            if (prev != null && n.getHeaderOverrideJson() == null && prev.getHeaderOverrideJson() != null) {
+                n.setHeaderOverrideJson(prev.getHeaderOverrideJson());
+            }
             n.setInvoiceStatus(prev != null && Integer.valueOf(1).equals(prev.getInvoiceStatus()) ? 1 : 0);
             n.setPriorArrears(prev == null ? BigDecimal.ZERO : nz(prev.getPriorArrears()));
             n.setRemark(prev == null ? null : prev.getRemark());
@@ -290,6 +292,8 @@ public final class FeeNoticeCalculator {
             }
             n.setItems(items);
             recalcTotals(n);
+            Integer prevSt = prev == null ? 0 : prev.getPaymentStatus();
+            n.setPaymentStatus(FeeNoticePaymentService.resolvePaymentStatus(n.getTotalDue(), n.getReceivedAmount(), prevSt));
             if (n.getTenantRefId() == null) {
                 warnings.add("「" + n.getUnitName() + " " + n.getTenantName() + "」没有关联到在租合同,通知单可打印但确认出账时会跳过");
             }
@@ -328,7 +332,8 @@ public final class FeeNoticeCalculator {
                 head.setTenantName(old.getTenantName());
                 head.setPaidAmount(nz(old.getPaidAmount()));
                 head.setReceivedAmount(old.getReceivedAmount());
-                head.setPaymentStatus(Integer.valueOf(1).equals(old.getPaymentStatus()) ? 1 : 0);
+                head.setPaymentStatus(old.getPaymentStatus() == null ? 0 : old.getPaymentStatus());
+                head.setHeaderOverrideJson(old.getHeaderOverrideJson());
                 head.setInvoiceStatus(Integer.valueOf(1).equals(old.getInvoiceStatus()) ? 1 : 0);
                 head.setPriorArrears(nz(old.getPriorArrears()));
                 head.setOtherFee(nz(old.getOtherFee()));

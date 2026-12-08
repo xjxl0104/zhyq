@@ -1268,6 +1268,10 @@ public class LeaseFeeService {
                 }
             }
             LeaseFeeCalculator.recalcNoticeTotals(n, mergedItems);
+            if (old != null) {
+                n.setPaymentStatus(FeeNoticePaymentService.resolvePaymentStatus(
+                        n.getTotalDue(), n.getReceivedAmount(), old.getPaymentStatus()));
+            }
             noticeMapper.insert(n);
             for (LeaseFeeNoticeItem it : mergedItems) {
                 it.setNoticeId(n.getId());
@@ -1429,6 +1433,9 @@ public class LeaseFeeService {
         }
         itemMapper.delete(new LambdaQueryWrapper<LeaseFeeNoticeItem>().in(LeaseFeeNoticeItem::getNoticeId, noticeIds));
         noticeMapper.deleteBatchIds(noticeIds);
+        if (paymentSummaryService != null) {
+            paymentSummaryService.onNoticesDeleted(PaymentSummaryAndCarryoverService.MODE_LEASE, noticeIds);
+        }
         refreshPeriodTotals(periodId);
         if (noticeMapper.selectCount(new LambdaQueryWrapper<LeaseFeeNotice>().eq(LeaseFeeNotice::getLeasePeriodId, periodId)) == 0
                 && LeaseFeePeriod.ST_CONFIRMED.equals(p.getStatus())) {

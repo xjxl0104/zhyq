@@ -28,6 +28,12 @@ export const feePeriodApi = {
   editNotice: (data) => request.post('/energy/fee-period/notice/edit', data),
   confirm: (id) => request.post(`/energy/fee-period/${id}/confirm`),
   revoke: (id) => request.post(`/energy/fee-period/${id}/revoke`),
+  parseCalibrationExcel: (id, formData) =>
+    request.post(`/energy/fee-period/${id}/calibrate-parse-excel`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
+    }),
+  calibrate: (id, data) => request.post(`/energy/fee-period/${id}/calibrate`, data),
   export: (id) => request.get(`/energy/fee-period/${id}/export`, { responseType: 'blob' })
 }
 
@@ -80,6 +86,16 @@ export const noticeAiApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 120000
     }),
+  inspectReceipt: (formData) =>
+    request.post('/energy/notice-ai/inspect-receipt', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
+    }),
+  reconcileExistingReceipts: (mode, periodId) =>
+    request.post('/energy/notice-ai/reconcile-existing-receipts', null, {
+      params: periodId ? { mode, periodId } : { mode },
+      timeout: 180000
+    }),
   verifyDepositUpload: (formData) =>
     request.post('/energy/notice-ai/deposit/verify-upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -117,5 +133,6 @@ export const paymentSummaryApi = {
       timeout: 120000
     }),
   applyCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/apply`),
-  voidCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/void`)
+  voidCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/void`),
+  noticeState: (mode, noticeId) => request.get('/energy/payment-summary/notice-state', { params: { mode, noticeId } })
 }

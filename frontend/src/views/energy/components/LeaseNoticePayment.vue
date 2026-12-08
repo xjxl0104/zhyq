@@ -113,11 +113,16 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { leaseFeeApi, paymentSummaryApi } from '@/api/energy'
+import * as energyApi from '@/api/energy'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
 import { renameUploadFile } from '../feePeriod'
 import FilePreviewDialog from './FilePreviewDialog.vue'
+
+const { leaseFeeApi } = energyApi
+const optionalExport = (key) => {
+  try { return Object.keys(energyApi).includes(key) ? energyApi[key] : null } catch { return null }
+}
 
 const props = defineProps({ modelValue: Boolean, notice: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue', 'saved'])
@@ -244,12 +249,38 @@ async function upload({ file }) {
   error.value = ''
   try {
     const cat = props.notice?.feeCategory === 'RENT' ? '租金' : '物业管理费'
+    let detectedAmt = null
+    const aiApi = optionalExport('noticeAiApi')
+    if (aiApi && typeof aiApi.inspectReceipt === 'function' && /\.(jpg|jpeg|png|webp|bmp|pdf|ofd)$/i.test(file?.name || '')) {
+      try {
+        const inspectFd = new FormData()
+        inspectFd.append('file', file)
+        inspectFd.append('mode', 'lease')
+        inspectFd.append('noticeId', String(id))
+        const info = await aiApi.inspectReceipt(inspectFd)
+        if (active(current) && info?.amount != null && Number(info.amount) > 0) {
+          detectedAmt = Number(info.amount)
+          if (receivedAmount.value == null || Number(receivedAmount.value) === 0) {
+            receivedAmount.value = detectedAmt
+            onReceivedChange()
+            ElMessage.success(`已自动从回执识别实收金额 ¥${detectedAmt.toFixed(2)}`)
+          } else if (files.value.length > 0 && Math.abs(Number(receivedAmount.value) - detectedAmt) >= 0.01) {
+            receivedAmount.value = Math.round((Number(receivedAmount.value) + detectedAmt) * 100) / 100
+            onReceivedChange()
+            ElMessage.success(`已识别本张回执 ¥${detectedAmt.toFixed(2)}，实收自动叠加为 ¥${receivedAmount.value.toFixed(2)}`)
+          }
+        }
+      } catch {
+        // 识别失败不阻断附件上传
+      }
+    }
+    if (!active(current)) return
     const uploadFile = renameUploadFile(file, {
       period: props.notice?.period || '',
       tenantName: props.notice?.tenantName || '',
       categoryLabel: cat,
       docLabel: '回执',
-      amount: receivedAmount.value ?? props.notice?.receivedAmount ?? props.notice?.totalDue
+      amount: detectedAmt ?? receivedAmount.value ?? props.notice?.receivedAmount ?? props.notice?.totalDue
     })
     const data = new FormData()
     data.append('file', uploadFile)
@@ -277,7 +308,21 @@ async function remove(file) {
     await fileApi.remove(file.id)
     if (active(current)) {
       files.value = files.value.filter(item => String(item.id) !== String(file.id))
-      ElMessage.success('已删除')
+      const summaryApi = optionalExport('paymentSummaryApi')
+      if (summaryApi && typeof summaryApi.noticeState === 'function' && props.notice?.id) {
+        try {
+          const st = await summaryApi.noticeState('lease', props.notice.id)
+          if (active(current) && st) {
+            receivedAmount.value = st.receivedAmount != null ? Number(st.receivedAmount) : null
+            paymentStatus.value = Number(st.paymentStatus ?? 0)
+            receivedDirty.value = false
+            emit('saved', { id: props.notice.id, paymentStatus: paymentStatus.value, receivedAmount: st.receivedAmount })
+          }
+        } catch {
+          // 忽略状态刷新异常
+        }
+      }
+      ElMessage.success('已删除并同步更新缴费状态')
     }
   } finally {
     if (active(current)) removingId.value = null

@@ -197,6 +197,47 @@ class PaymentSummaryAndCarryoverTest {
         assertEquals(new BigDecimal("120000.00"), creditCap.getValue().getOriginalReceiptAmount());
     }
 
+    @Test
+    void deletingExcessReceiptVoidsCreditPoolAndUpdatesNoticeAndOverviewReturnsUnpaidBreakdown() {
+        LeaseFeeNotice origin = makeLeaseNotice(301L, 11L, "2026-11", "RENT", "鑫晨", "117000.00", "117000.00", 1);
+        when(leaseNoticeMapper.selectById(301L)).thenReturn(origin);
+
+        SysFile remainingFile = new SysFile();
+        remainingFile.setId(501L);
+        remainingFile.setBizType(LeaseFeePaymentService.BIZ_TYPE);
+        remainingFile.setBizId(301L);
+        remainingFile.setOriginalName("2026-11_鑫晨_租金_回执_117000.00元.jpg");
+        when(sysFileMapper.selectList(any())).thenReturn(List.of(remainingFile));
+
+        EngPaymentCredit credit = new EngPaymentCredit();
+        credit.setId(901L);
+        credit.setMode("lease");
+        credit.setFeeCategory("RENT");
+        credit.setTenantName("鑫晨");
+        credit.setSourceNoticeId(301L);
+        credit.setOriginalReceiptAmount(new BigDecimal("120000.00"));
+        credit.setCreditAmount(new BigDecimal("3000.00"));
+        credit.setRemainingAmount(new BigDecimal("3000.00"));
+        credit.setStatus(EngPaymentCredit.STATUS_AVAILABLE);
+        when(creditMapper.selectList(any())).thenReturn(List.of(credit));
+
+        SysFile deleted = new SysFile();
+        deleted.setId(502L);
+        deleted.setBizType(LeaseFeePaymentService.BIZ_TYPE);
+        deleted.setBizId(301L);
+        deleted.setOriginalName("2026-11_鑫晨_租金_回执_120000.00元.jpg");
+        service.onReceiptFileDeleted(deleted);
+
+        assertEquals(EngPaymentCredit.STATUS_VOID, credit.getStatus());
+        assertEquals(new BigDecimal("0.00"), credit.getRemainingAmount());
+        verify(creditMapper).updateById(credit);
+
+        // If all receipts are deleted, notice resets to UNPAID / null receivedAmount
+        when(sysFileMapper.selectList(any())).thenReturn(List.of());
+        service.onReceiptFileDeleted(remainingFile);
+        verify(leasePayments).updateStatusAndReceived(301L, FeeNoticePaymentService.STATUS_UNPAID, null);
+    }
+
     private static LeaseFeeNotice makeLeaseNotice(Long id, Long periodId, String period, String cat,
                                                   String tenant, String due, String rec, int st) {
         LeaseFeeNotice n = new LeaseFeeNotice();

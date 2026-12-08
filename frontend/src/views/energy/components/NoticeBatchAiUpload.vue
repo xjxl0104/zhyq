@@ -3,6 +3,16 @@
     <div class="ai-head">
       <strong>租户缴费回执与发票批量上传（PaddleOCR + DeepSeek 自动识别核准）</strong>
       <span>支持点击或直接拖拽多个文件（JPG / PNG / PDF / OFD）到下方对应区域；核对完全一致将自动归入对应通知单并更新状态，存在差异时将拦截并支持一键手动绑定。</span>
+      <el-button
+        v-if="notices.length"
+        size="small"
+        type="warning"
+        plain
+        :loading="reconciling"
+        :disabled="!periodId || busy"
+        style="margin-left: auto"
+        @click="reconcileExisting"
+      >🔍 批量识别已有回执金额并规范改名</el-button>
     </div>
 
     <div class="ai-grid">
@@ -158,6 +168,42 @@
         </div>
       </div>
     </div>
+    <!-- 批量回执补识别与改名结果弹窗 -->
+    <el-dialog v-model="reconcileDialog.visible" title="已有回执金额识别与规范改名结果" width="760px" destroy-on-close append-to-body>
+      <template v-if="reconcileDialog.data">
+        <el-alert
+          :type="reconcileDialog.data.unrecognizedFiles > 0 ? 'warning' : 'success'"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="`共扫描 ${reconcileDialog.data.scannedNotices} 户已有回执：回填/更新实收 ${reconcileDialog.data.updatedNotices} 户，规范改名 ${reconcileDialog.data.renamedFiles} 份文件${reconcileDialog.data.unrecognizedFiles ? `，另有 ${reconcileDialog.data.unrecognizedFiles} 份未能从图面自动读出金额（可在对应通知单「缴费」中手动填实收）` : ''}。`"
+        />
+        <el-table v-if="reconcileDialog.data.details?.length" :data="reconcileDialog.data.details" size="small" border max-height="360">
+          <el-table-column prop="noticeNo" label="通知单号" width="165" />
+          <el-table-column prop="tenantName" label="租户/公司名称" min-width="175" show-overflow-tooltip />
+          <el-table-column label="应收" width="95" align="right">
+            <template #default="{ row }">¥{{ money(row.totalDue) }}</template>
+          </el-table-column>
+          <el-table-column label="识别实收" width="102" align="right">
+            <template #default="{ row }">
+              <strong v-if="row.recognizedReceived != null" style="color: #15803d">¥{{ money(row.recognizedReceived) }}</strong>
+              <span v-else style="color: #dc2626">未识别</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="文件名/状态说明" min-width="200">
+            <template #default="{ row }">
+              <div v-for="(n, ni) in (row.fileNotes || [])" :key="ni" style="font-size: 12px; line-height: 1.5">{{ n }}</div>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else style="text-align: center; padding: 18px 0; color: #64748b; font-size: 13px">
+          本期所有已上传回执均已完成金额识别并按规范命名，无需调整。
+        </div>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="reconcileDialog.visible = false">知道了</el-button>
+      </template>
+    </el-dialog>
     <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
   </div>
 </template>
@@ -182,8 +228,10 @@ const emit = defineEmits(['matched'])
 const draggingType = ref('')
 const uploadingType = ref('')
 const pendingCount = ref(0)
+const reconciling = ref(false)
 const results = ref([])
 const previewState = reactive({ visible: false, file: null })
+const reconcileDialog = reactive({ visible: false, data: null })
 
 function previewResult(r) {
   if (r.fileId) {
@@ -260,10 +308,19 @@ async function handleOne(docType, file, emitNow = true) {
     fd.append('docType', docType)
     fd.append('periodId', props.periodId)
     const res = await noticeAiApi.verifyUpload(fd)
+    // 若识别出付款方/买方名称并能唯一命中当期通知单，自动预选到手动绑定下拉框减少操作步数
+    let suggestedNoticeId = null
+    if (res.status !== 'AUTO_APPROVED') {
+      const targetName = String(docType === 'RECEIPT' ? (res?.extracted?.payerName || '') : (res?.extracted?.buyerName || '')).replace(/\s+/g, '')
+      if (targetName.length >= 4) {
+        const hits = (props.notices || []).filter((n) => String(n.tenantName || '').replace(/\s+/g, '') === targetName)
+        if (hits.length === 1) suggestedNoticeId = hits[0].id
+      }
+    }
     const item = {
       ...res,
       _rawFile: res.status === 'AUTO_APPROVED' ? null : file,
-      _selectedNoticeId: null,
+      _selectedNoticeId: suggestedNoticeId,
       _receivedAmount: res?.extracted?.amount != null ? Number(res.extracted.amount) : null,
       _binding: false
     }
@@ -294,6 +351,23 @@ async function handleOne(docType, file, emitNow = true) {
     if (pendingCount.value === 0) {
       uploadingType.value = ''
     }
+  }
+}
+
+async function reconcileExisting() {
+  if (!props.periodId) return
+  reconciling.value = true
+  try {
+    const data = await noticeAiApi.reconcileExistingReceipts(props.mode, props.periodId)
+    reconcileDialog.data = data
+    reconcileDialog.visible = true
+    if ((data?.updatedNotices || 0) > 0 || (data?.renamedFiles || 0) > 0) {
+      emit('matched')
+    }
+  } catch (e) {
+    ElMessage.error(e?.message || '批量识别回执失败，请重试')
+  } finally {
+    reconciling.value = false
   }
 }
 

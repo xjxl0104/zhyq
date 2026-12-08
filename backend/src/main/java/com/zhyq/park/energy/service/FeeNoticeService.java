@@ -1077,6 +1077,9 @@ public class FeeNoticeService {
         }
         itemMapper.delete(new LambdaQueryWrapper<FeeNoticeItem>().in(FeeNoticeItem::getNoticeId, noticeIds));
         noticeMapper.deleteBatchIds(noticeIds);
+        if (paymentSummaryService != null) {
+            paymentSummaryService.onNoticesDeleted(PaymentSummaryAndCarryoverService.MODE_UTILITY, noticeIds);
+        }
 
         List<FeeNotice> left = noticeMapper.selectList(new LambdaQueryWrapper<FeeNotice>().eq(FeeNotice::getFeePeriodId, periodId));
         BigDecimal due = BigDecimal.ZERO;
@@ -1093,6 +1096,370 @@ public class FeeNoticeService {
         m.put("deleted", noticeIds.size());
         m.put("bills", bills);
         return m;
+    }
+
+    // ------------------------------------------------------------------ 应收金额校准（核对原导入表格 / 尾差）
+
+    public record CalibrateNoticeInput(Long noticeId, BigDecimal targetTotalDue, String remark) {}
+
+    private static final String CALIBRATE_ITEM_NAME = "系统与原表核算差异校准";
+
+    /** 解析用户上传的原 Excel 对账表（支持「应收收费明细表」横向矩阵及常规纵表），返回逐户比对建议 */
+    public Map<String, Object> parseCalibrationExcel(Long periodId, org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new BizException("请上传有效的水电费 Excel 文件（.xlsx / .xls）");
+        }
+        require(periodId);
+        List<FeeNotice> curNotices = notices(periodId);
+        Map<String, BigDecimal> parsedByCompany = new LinkedHashMap<>();
+
+        try (var is = file.getInputStream();
+             org.apache.poi.ss.usermodel.Workbook wb = org.apache.poi.ss.usermodel.WorkbookFactory.create(is)) {
+            org.apache.poi.ss.usermodel.DataFormatter fmt = new org.apache.poi.ss.usermodel.DataFormatter();
+            org.apache.poi.ss.usermodel.FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
+
+            // 按名称优先级扫描所有 sheet：优先「应收收费明细表 / 明细 / 汇总」
+            List<org.apache.poi.ss.usermodel.Sheet> sheets = new ArrayList<>();
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                sheets.add(wb.getSheetAt(i));
+            }
+            sheets.sort((a, b) -> {
+                int sa = scoreSheetName(a.getSheetName());
+                int sb = scoreSheetName(b.getSheetName());
+                return Integer.compare(sb, sa);
+            });
+
+            for (org.apache.poi.ss.usermodel.Sheet sh : sheets) {
+                extractMatrixFromSheet(sh, fmt, eval, parsedByCompany);
+                if (parsedByCompany.isEmpty()) {
+                    extractVerticalTableFromSheet(sh, fmt, eval, parsedByCompany);
+                }
+                if (!parsedByCompany.isEmpty()) break;
+            }
+            // 若仍为空，尝试从逐户分 sheet 中抽取
+            if (parsedByCompany.isEmpty()) {
+                for (org.apache.poi.ss.usermodel.Sheet sh : sheets) {
+                    extractSingleNoticeSheet(sh, fmt, eval, parsedByCompany);
+                }
+            }
+        } catch (BizException be) {
+            throw be;
+        } catch (Exception e) {
+            throw new BizException("解析 Excel 失败，请确认文件格式为 .xlsx / .xls：" + e.getMessage());
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int matchedCount = 0;
+        int diffCount = 0;
+        for (FeeNotice n : curNotices) {
+            BigDecimal excelDue = findMatchedExcelAmount(n, parsedByCompany);
+            if (excelDue != null) matchedCount++;
+            BigDecimal curDue = nz(n.getTotalDue()).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal diff = excelDue != null ? excelDue.subtract(curDue).setScale(2, RoundingMode.HALF_UP) : null;
+            if (diff != null && diff.abs().compareTo(new BigDecimal("0.01")) >= 0) diffCount++;
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("noticeId", n.getId());
+            row.put("noticeNo", n.getNoticeNo());
+            row.put("tenantName", n.getTenantName());
+            row.put("unitName", n.getUnitName());
+            row.put("currentTotalDue", curDue);
+            row.put("receivedAmount", n.getReceivedAmount());
+            row.put("excelTotalDue", excelDue);
+            row.put("targetTotalDue", excelDue != null ? excelDue : curDue);
+            row.put("diff", diff);
+            rows.add(row);
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("parsedEntryCount", parsedByCompany.size());
+        res.put("matchedCount", matchedCount);
+        res.put("diffCount", diffCount);
+        res.put("rows", rows);
+        return res;
+    }
+
+    /**
+     * 按校准后的应收合计逐户精准调平通知单（支持已确认出账与草稿账期）：
+     * - 通过「系统与原表核算差异校准」手工收费行记录差额，完整保留水/电/垃圾分项明细与所有已传回执/发票；
+     * - 同步重算费用小计、本期应收合计、通知单缴费状态（已缴/部分缴）、账期总应收及未收款财务账单金额。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> calibrateNotices(Long periodId, List<CalibrateNoticeInput> inputs) {
+        payments.lockPeriod(periodId);
+        FeePeriod p = require(periodId);
+        if (inputs == null || inputs.isEmpty()) {
+            return Map.of("updatedNotices", 0, "syncedBills", 0, "skippedPaidBills", 0,
+                    "periodTotalAmount", nz(p.getTotalAmount()));
+        }
+        int updatedNotices = 0;
+        int syncedBills = 0;
+        int skippedPaidBills = 0;
+
+        for (CalibrateNoticeInput in : inputs) {
+            if (in == null || in.noticeId() == null || in.targetTotalDue() == null) continue;
+            if (in.targetTotalDue().signum() < 0) {
+                throw new BizException("目标应收金额不能为负数");
+            }
+            FeeNotice n = noticeMapper.selectById(in.noticeId());
+            if (n == null || !java.util.Objects.equals(n.getFeePeriodId(), periodId)) continue;
+
+            BigDecimal target = FeeNoticeCalculator.money(in.targetTotalDue());
+            BigDecimal current = FeeNoticeCalculator.money(nz(n.getTotalDue()));
+            BigDecimal diff = target.subtract(current).setScale(2, RoundingMode.HALF_UP);
+            if (diff.abs().compareTo(new BigDecimal("0.01")) < 0) continue;
+
+            List<FeeNoticeItem> curItems = itemMapper.selectList(
+                    new LambdaQueryWrapper<FeeNoticeItem>()
+                            .eq(FeeNoticeItem::getNoticeId, n.getId())
+                            .orderByAsc(FeeNoticeItem::getSort));
+            FeeNoticeItem calItem = curItems.stream()
+                    .filter(it -> it.isManualItem() && CALIBRATE_ITEM_NAME.equals(it.getFeeItem()))
+                    .findFirst()
+                    .orElse(null);
+
+            String note = StringUtils.hasText(in.remark()) ? in.remark().trim() : "按原导入表/实收核对校准应收";
+            if (calItem != null) {
+                BigDecimal nextAmt = FeeNoticeCalculator.money(nz(calItem.getAmount()).add(diff));
+                if (nextAmt.abs().compareTo(new BigDecimal("0.01")) < 0) {
+                    itemMapper.deleteById(calItem.getId());
+                } else {
+                    calItem.setAmount(nextAmt);
+                    calItem.setRemark(note);
+                    itemMapper.updateById(calItem);
+                }
+            } else {
+                long top = curItems.stream().filter(i -> !i.isManualItem() && !i.isDetail()).count();
+                FeeNoticeItem item = new FeeNoticeItem();
+                item.setNoticeId(n.getId());
+                item.setFeePeriodId(periodId);
+                item.setItemType(FeeNoticeItem.T_CUSTOM);
+                item.setManual(1);
+                item.setSeq(String.valueOf(top + curItems.stream().filter(FeeNoticeItem::isManualItem).count() + 1));
+                item.setFeeItem(CALIBRATE_ITEM_NAME);
+                item.setUnit("元");
+                item.setAmount(diff);
+                item.setRemark(note);
+                item.setSort(990);
+                itemMapper.insert(item);
+            }
+
+            List<FeeNoticeItem> after = itemMapper.selectList(
+                    new LambdaQueryWrapper<FeeNoticeItem>()
+                            .eq(FeeNoticeItem::getNoticeId, n.getId())
+                            .orderByAsc(FeeNoticeItem::getSort));
+            FeeNoticeCalculator.applyOtherFee(n, after);
+            FeeNoticeCalculator.recalcTotals(n);
+            n.setPaymentStatus(FeeNoticePaymentService.resolvePaymentStatus(
+                    n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus()));
+            noticeMapper.updateById(n);
+            updatedNotices++;
+
+            if (n.getBillId() != null) {
+                Bill bill = billMapper.lockActive(n.getBillId());
+                if (bill != null) {
+                    if (bill.getPaidAmount() == null || bill.getPaidAmount().signum() == 0) {
+                        billMapper.update(null, new LambdaUpdateWrapper<Bill>()
+                                .eq(Bill::getId, bill.getId())
+                                .set(Bill::getAmount, FeeNoticeCalculator.money(nz(n.getSubtotal()))));
+                        syncedBills++;
+                    } else {
+                        skippedPaidBills++;
+                    }
+                }
+            }
+        }
+
+        List<FeeNotice> allLeft = noticeMapper.selectList(
+                new LambdaQueryWrapper<FeeNotice>().eq(FeeNotice::getFeePeriodId, periodId));
+        BigDecimal totalDueSum = allLeft.stream().map(n -> nz(n.getTotalDue())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        periodMapper.update(null, new LambdaUpdateWrapper<FeePeriod>()
+                .eq(FeePeriod::getId, periodId)
+                .set(FeePeriod::getTotalAmount, FeeNoticeCalculator.money(totalDueSum)));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("updatedNotices", updatedNotices);
+        out.put("syncedBills", syncedBills);
+        out.put("skippedPaidBills", skippedPaidBills);
+        out.put("periodTotalAmount", FeeNoticeCalculator.money(totalDueSum));
+        return out;
+    }
+
+    private static int scoreSheetName(String name) {
+        if (!StringUtils.hasText(name)) return 0;
+        if (name.contains("应收收费明细")) return 10;
+        if (name.contains("明细") || name.contains("汇总")) return 6;
+        return 1;
+    }
+
+    private void extractMatrixFromSheet(org.apache.poi.ss.usermodel.Sheet sh,
+                                        org.apache.poi.ss.usermodel.DataFormatter fmt,
+                                        org.apache.poi.ss.usermodel.FormulaEvaluator eval,
+                                        Map<String, BigDecimal> out) {
+        int maxRow = Math.min(sh.getLastRowNum(), 45);
+        int headerRowIdx = -1;
+        Map<Integer, String> colNames = new LinkedHashMap<>();
+        for (int r = 0; r <= maxRow; r++) {
+            org.apache.poi.ss.usermodel.Row row = sh.getRow(r);
+            if (row == null) continue;
+            String label0 = cellStr(row.getCell(0), fmt, eval);
+            String label1 = cellStr(row.getCell(1), fmt, eval);
+            if (label0.contains("序号") || label1.contains("费用项目")) {
+                for (int c = 2; c < row.getLastCellNum(); c++) {
+                    String h = cellStr(row.getCell(c), fmt, eval);
+                    if (!StringUtils.hasText(h) || h.contains("计费期间") || h.contains("合计") || h.contains("金额/元")) continue;
+                    String company = h.split("[\\r\\n（(]")[0].trim();
+                    if (StringUtils.hasText(company) && company.length() >= 2) {
+                        colNames.put(c, company);
+                    }
+                }
+                if (!colNames.isEmpty()) {
+                    headerRowIdx = r;
+                    break;
+                }
+            }
+        }
+        if (headerRowIdx < 0 || colNames.isEmpty()) return;
+
+        int targetRow = -1;
+        for (int r = headerRowIdx + 1; r <= maxRow; r++) {
+            org.apache.poi.ss.usermodel.Row row = sh.getRow(r);
+            if (row == null) continue;
+            String lbl = cellStr(row.getCell(1), fmt, eval) + " " + cellStr(row.getCell(0), fmt, eval);
+            if (lbl.contains("本期应收合计") || lbl.contains("应收合计") || lbl.contains("本期应收")) {
+                targetRow = r;
+                break;
+            }
+        }
+        if (targetRow < 0) return;
+
+        org.apache.poi.ss.usermodel.Row dataRow = sh.getRow(targetRow);
+        for (Map.Entry<Integer, String> e : colNames.entrySet()) {
+            BigDecimal val = cellMoney(dataRow.getCell(e.getKey()), fmt, eval);
+            if (val != null) {
+                out.put(e.getValue(), val);
+            }
+        }
+    }
+
+    private void extractVerticalTableFromSheet(org.apache.poi.ss.usermodel.Sheet sh,
+                                               org.apache.poi.ss.usermodel.DataFormatter fmt,
+                                               org.apache.poi.ss.usermodel.FormulaEvaluator eval,
+                                               Map<String, BigDecimal> out) {
+        int maxRow = Math.min(sh.getLastRowNum(), 200);
+        int nameCol = -1, amtCol = -1, headerRow = -1;
+        for (int r = 0; r <= Math.min(maxRow, 15); r++) {
+            org.apache.poi.ss.usermodel.Row row = sh.getRow(r);
+            if (row == null) continue;
+            int candName = -1, candAmt = -1, amtPriority = 0;
+            for (int c = 0; c < row.getLastCellNum(); c++) {
+                String txt = cellStr(row.getCell(c), fmt, eval);
+                if (!StringUtils.hasText(txt)) continue;
+                if (txt.contains("租户") || txt.contains("公司") || txt.contains("单位名称") || "单位".equals(txt)) {
+                    if (candName < 0) candName = c;
+                }
+                int p = txt.contains("本期应收合计") ? 4 : (txt.contains("应收合计") ? 3 : (txt.contains("应收金额") ? 2 : (txt.contains("应收") ? 1 : 0)));
+                if (p > amtPriority) {
+                    amtPriority = p;
+                    candAmt = c;
+                }
+            }
+            if (candName >= 0 && candAmt >= 0) {
+                nameCol = candName;
+                amtCol = candAmt;
+                headerRow = r;
+                break;
+            }
+        }
+        if (headerRow < 0) return;
+        for (int r = headerRow + 1; r <= maxRow; r++) {
+            org.apache.poi.ss.usermodel.Row row = sh.getRow(r);
+            if (row == null) continue;
+            String name = cellStr(row.getCell(nameCol), fmt, eval);
+            if (!StringUtils.hasText(name) || name.contains("合计") || name.contains("总计")) continue;
+            BigDecimal val = cellMoney(row.getCell(amtCol), fmt, eval);
+            if (val != null) out.put(name.trim(), val);
+        }
+    }
+
+    private void extractSingleNoticeSheet(org.apache.poi.ss.usermodel.Sheet sh,
+                                          org.apache.poi.ss.usermodel.DataFormatter fmt,
+                                          org.apache.poi.ss.usermodel.FormulaEvaluator eval,
+                                          Map<String, BigDecimal> out) {
+        String sname = sh.getSheetName();
+        if (!StringUtils.hasText(sname) || sname.contains("汇总") || sname.contains("分摊")) return;
+        for (int r = 0; r <= Math.min(sh.getLastRowNum(), 60); r++) {
+            org.apache.poi.ss.usermodel.Row row = sh.getRow(r);
+            if (row == null) continue;
+            String line = "";
+            for (int c = 0; c < Math.min(row.getLastCellNum(), 12); c++) {
+                line += cellStr(row.getCell(c), fmt, eval) + " ";
+            }
+            if (line.contains("本期应收合计") || line.contains("应收合计")) {
+                for (int c = row.getLastCellNum() - 1; c >= 0; c--) {
+                    BigDecimal val = cellMoney(row.getCell(c), fmt, eval);
+                    if (val != null) {
+                        out.put(sname.trim(), val);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static BigDecimal findMatchedExcelAmount(FeeNotice n, Map<String, BigDecimal> parsed) {
+        if (parsed.isEmpty() || !StringUtils.hasText(n.getTenantName())) return null;
+        String full = normCorp(n.getTenantName());
+        String shortForm = normCorp(n.getTenantName()
+                .replaceAll("(?:有限责任公司|股份有限公司|有限公司|公司)$", "")
+                .replaceAll("^(?:广州|广东|深圳|佛山|中国)", ""));
+        for (Map.Entry<String, BigDecimal> e : parsed.entrySet()) {
+            String k = normCorp(e.getKey());
+            if (k.isEmpty()) continue;
+            if (k.equals(full) || (!shortForm.isEmpty() && (k.equals(shortForm) || full.contains(k) || k.contains(shortForm)))) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static String normCorp(String s) {
+        if (!StringUtils.hasText(s)) return "";
+        return s.trim().replace('（', '(').replace('）', ')').replaceAll("[\\s　]+", "");
+    }
+
+    private static String cellStr(org.apache.poi.ss.usermodel.Cell cell,
+                                  org.apache.poi.ss.usermodel.DataFormatter fmt,
+                                  org.apache.poi.ss.usermodel.FormulaEvaluator eval) {
+        if (cell == null) return "";
+        try {
+            return fmt.formatCellValue(cell, eval).trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static BigDecimal cellMoney(org.apache.poi.ss.usermodel.Cell cell,
+                                        org.apache.poi.ss.usermodel.DataFormatter fmt,
+                                        org.apache.poi.ss.usermodel.FormulaEvaluator eval) {
+        if (cell == null) return null;
+        try {
+            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                return BigDecimal.valueOf(cell.getNumericCellValue()).setScale(2, RoundingMode.HALF_UP);
+            }
+            if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.FORMULA && eval != null) {
+                var cv = eval.evaluate(cell);
+                if (cv != null && cv.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC) {
+                    return BigDecimal.valueOf(cv.getNumberValue()).setScale(2, RoundingMode.HALF_UP);
+                }
+            }
+            String txt = fmt.formatCellValue(cell, eval).replace(",", "").replace("¥", "").replace("￥", "").replace("元", "").trim();
+            if (txt.matches("-?\\d+(?:\\.\\d+)?")) {
+                return new BigDecimal(txt).setScale(2, RoundingMode.HALF_UP);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ 增减区域 / 用户(表计)
