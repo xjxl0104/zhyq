@@ -267,6 +267,9 @@ public class PaymentSummaryAndCarryoverService {
         overallBlock.put("creditCount", creditViews.size());
         overallBlock.put("totalCreditRemaining", scale2(totalCreditRemaining));
 
+        List<Map<String, Object>> monthlyUnpaidNotices = toUnpaidNoticeViews(monthlyNotices);
+        List<Map<String, Object>> overallUnpaidNotices = toUnpaidNoticeViews(all);
+
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("selectedMonth", selectedMonth);
         resp.put("availableMonths", availableMonths);
@@ -274,7 +277,51 @@ public class PaymentSummaryAndCarryoverService {
         resp.put("overall", overallBlock);
         resp.put("arrearsByTenant", arrearsByTenant);
         resp.put("credits", creditViews);
+        resp.put("monthlyUnpaidNotices", monthlyUnpaidNotices);
+        resp.put("overallUnpaidNotices", overallUnpaidNotices);
         return resp;
+    }
+
+    private List<Map<String, Object>> toUnpaidNoticeViews(List<UnifiedNotice> source) {
+        return source.stream()
+                .filter(n -> n.arrears().compareTo(EPS) > 0)
+                .sorted(Comparator.comparing(UnifiedNotice::arrears).reversed()
+                        .thenComparing(UnifiedNotice::period)
+                        .thenComparing(UnifiedNotice::id))
+                .map(n -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("mode", n.mode());
+                    item.put("id", n.id());
+                    item.put("period", n.period());
+                    item.put("noticeNo", safe(n.noticeNo()));
+                    item.put("tenantName", n.tenantName());
+                    item.put("unitName", safe(n.unitName()));
+                    item.put("feeCategory", n.feeCategory());
+                    item.put("categoryLabel", n.categoryLabel());
+                    item.put("totalDue", n.dueSafe());
+                    item.put("receivedAmount", n.effectiveReceived());
+                    item.put("arrearsAmount", n.arrears());
+                    int effStatus = Integer.valueOf(FeeNoticePaymentService.STATUS_PARTIAL).equals(n.paymentStatus())
+                            || n.effectiveReceived().compareTo(EPS) > 0
+                            ? FeeNoticePaymentService.STATUS_PARTIAL
+                            : FeeNoticePaymentService.STATUS_UNPAID;
+                    item.put("paymentStatus", effStatus);
+                    item.put("paymentStatusLabel", payStatusLabel(effStatus));
+                    return item;
+                })
+                .toList();
+    }
+
+    public Map<String, Object> getNoticeState(String mode, Long noticeId) {
+        UnifiedNotice n = loadSingleNotice(normalizeMode(mode), noticeId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("mode", n.mode());
+        out.put("id", n.id());
+        out.put("totalDue", n.dueSafe());
+        out.put("receivedAmount", n.receivedAmount());
+        out.put("paymentStatus", n.paymentStatus() == null ? 0 : n.paymentStatus());
+        out.put("invoiceStatus", n.invoiceStatus() == null ? 0 : n.invoiceStatus());
+        return out;
     }
 
     // =========================================================================
@@ -501,6 +548,183 @@ public class PaymentSummaryAndCarryoverService {
         credit.setStatus(EngPaymentCredit.STATUS_VOID);
         credit.setRemainingAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         creditMapper.updateById(credit);
+    }
+
+    /**
+     * 当缴费回执或预收结余池原件被删除时，自动同步对应通知单实收金额/缴费状态，并作废不再成立的可用预收结余。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void onReceiptFileDeleted(SysFile deletedFile) {
+        if (deletedFile == null || !StringUtils.hasText(deletedFile.getBizType()) || deletedFile.getBizId() == null) {
+            return;
+        }
+        String bizType = deletedFile.getBizType().trim();
+        if (BIZ_TYPE_CREDIT_RECEIPT.equals(bizType)) {
+            List<EngPaymentCredit> linked = creditMapper.selectList(
+                    new LambdaQueryWrapper<EngPaymentCredit>()
+                            .eq(EngPaymentCredit::getStatus, EngPaymentCredit.STATUS_AVAILABLE)
+                            .and(w -> w.eq(EngPaymentCredit::getId, deletedFile.getBizId())
+                                    .or()
+                                    .eq(deletedFile.getId() != null, EngPaymentCredit::getSourceFileId, deletedFile.getId())));
+            for (EngPaymentCredit c : linked) {
+                markCreditVoid(c, "预收结余回执附件已删除，结余自动作废");
+            }
+            return;
+        }
+        boolean isLease = LeaseFeePaymentService.BIZ_TYPE.equals(bizType);
+        boolean isUtility = FeeNoticePaymentService.BIZ_TYPE.equals(bizType);
+        if (!isLease && !isUtility) return;
+
+        String normMode = isLease ? MODE_LEASE : MODE_UTILITY;
+        Long noticeId = deletedFile.getBizId();
+
+        List<SysFile> remaining = sysFileMapper.selectList(
+                new LambdaQueryWrapper<SysFile>()
+                        .eq(SysFile::getBizType, bizType)
+                        .eq(SysFile::getBizId, noticeId)
+                        .orderByAsc(SysFile::getId));
+
+        BigDecimal due = BigDecimal.ZERO;
+        BigDecimal curReceived = null;
+        boolean noticeExists = false;
+        if (isLease) {
+            LeaseFeeNotice n = leaseNoticeMapper.selectById(noticeId);
+            if (n != null) {
+                noticeExists = true;
+                due = scale2(n.getTotalDue());
+                curReceived = n.getReceivedAmount() == null ? null : scale2(n.getReceivedAmount());
+            }
+        } else {
+            FeeNotice n = feeNoticeMapper.selectById(noticeId);
+            if (n != null) {
+                noticeExists = true;
+                due = scale2(n.getTotalDue());
+                curReceived = n.getReceivedAmount() == null ? null : scale2(n.getReceivedAmount());
+            }
+        }
+
+        // 解析剩余回执中的金额
+        boolean allRemParseable = !remaining.isEmpty();
+        BigDecimal remAppliedSum = BigDecimal.ZERO;
+        BigDecimal remOrigMax = BigDecimal.ZERO;
+        Set<BigDecimal> remOrigAmounts = new HashSet<>();
+        for (SysFile sf : remaining) {
+            BigDecimal app = NoticeDocumentAiService.parseReceiptAmountFromFileName(sf.getOriginalName());
+            BigDecimal orig = parseOriginalReceiptAmount(sf.getOriginalName());
+            if (app == null) {
+                allRemParseable = false;
+            } else {
+                remAppliedSum = remAppliedSum.add(app);
+            }
+            BigDecimal effOrig = orig != null ? orig : app;
+            if (effOrig != null) {
+                remOrigAmounts.add(effOrig);
+                if (effOrig.compareTo(remOrigMax) > 0) remOrigMax = effOrig;
+            }
+        }
+        remAppliedSum = scale2(remAppliedSum);
+
+        // 1) 同步作废不再有回执支撑的可用预收结余
+        BigDecimal deletedAppAmt = NoticeDocumentAiService.parseReceiptAmountFromFileName(deletedFile.getOriginalName());
+        BigDecimal deletedOrigAmt = parseOriginalReceiptAmount(deletedFile.getOriginalName());
+        BigDecimal deletedEffOrig = deletedOrigAmt != null ? deletedOrigAmt : deletedAppAmt;
+        List<EngPaymentCredit> candidateCredits = creditMapper.selectList(
+                new LambdaQueryWrapper<EngPaymentCredit>()
+                        .eq(EngPaymentCredit::getStatus, EngPaymentCredit.STATUS_AVAILABLE)
+                        .and(w -> w.eq(deletedFile.getId() != null, EngPaymentCredit::getSourceFileId, deletedFile.getId())
+                                .or()
+                                .eq(EngPaymentCredit::getMode, normMode)
+                                .eq(EngPaymentCredit::getSourceNoticeId, noticeId)));
+        for (EngPaymentCredit c : candidateCredits) {
+            boolean directFile = deletedFile.getId() != null && Objects.equals(deletedFile.getId(), c.getSourceFileId());
+            boolean noReceiptsLeft = remaining.isEmpty();
+            boolean deletedMatchedOrig = deletedEffOrig != null && c.getOriginalReceiptAmount() != null
+                    && deletedEffOrig.subtract(scale2(c.getOriginalReceiptAmount())).abs().compareTo(EPS) <= 0
+                    && remOrigAmounts.stream().noneMatch(r -> r.subtract(scale2(c.getOriginalReceiptAmount())).abs().compareTo(EPS) <= 0);
+            boolean remWithinDue = allRemParseable && noticeExists
+                    && remAppliedSum.compareTo(due.add(EPS)) <= 0
+                    && remOrigMax.compareTo(due.add(EPS)) <= 0;
+            if (directFile || noReceiptsLeft || deletedMatchedOrig || remWithinDue || !noticeExists) {
+                markCreditVoid(c, "来源回执「" + safe(deletedFile.getOriginalName()) + "」已删除，预收结余自动作废");
+            }
+        }
+
+        // 2) 同步通知单实收金额与缴费状态
+        if (!noticeExists) return;
+        if (remaining.isEmpty()) {
+            if (isLease) {
+                leasePayments.updateStatusAndReceived(noticeId, FeeNoticePaymentService.STATUS_UNPAID, null);
+            } else {
+                feePayments.updateStatusAndReceived(noticeId, FeeNoticePaymentService.STATUS_UNPAID, null);
+            }
+        } else if (allRemParseable && curReceived != null && curReceived.compareTo(remAppliedSum.add(EPS)) > 0) {
+            BigDecimal nextRec = scale2(remAppliedSum);
+            int nextSt = FeeNoticePaymentService.resolvePaymentStatus(due, nextRec, FeeNoticePaymentService.STATUS_UNPAID);
+            if (isLease) {
+                leasePayments.updateStatusAndReceived(noticeId, nextSt, nextRec);
+            } else {
+                feePayments.updateStatusAndReceived(noticeId, nextSt, nextRec);
+            }
+        }
+    }
+
+    /** 人工将来源通知单改回「未缴费」或调低实收金额低于应收时，同步作废对应可用预收结余 */
+    @Transactional(rollbackFor = Exception.class)
+    public void onNoticePaymentChanged(String mode, Long noticeId, BigDecimal due, BigDecimal newReceivedAmount, Integer newStatus) {
+        if (noticeId == null) return;
+        String normMode = normalizeMode(mode);
+        boolean resetToUnpaid = Integer.valueOf(FeeNoticePaymentService.STATUS_UNPAID).equals(newStatus);
+        boolean belowDue = newReceivedAmount != null && due != null
+                && due.subtract(newReceivedAmount).compareTo(new BigDecimal("0.01")) >= 0;
+        if (!resetToUnpaid && !belowDue) return;
+
+        List<EngPaymentCredit> active = creditMapper.selectList(
+                new LambdaQueryWrapper<EngPaymentCredit>()
+                        .eq(EngPaymentCredit::getStatus, EngPaymentCredit.STATUS_AVAILABLE)
+                        .eq(EngPaymentCredit::getMode, normMode)
+                        .eq(EngPaymentCredit::getSourceNoticeId, noticeId));
+        for (EngPaymentCredit c : active) {
+            markCreditVoid(c, "原账单实收状态已调低或重置为未缴费，预收结余自动作废");
+        }
+    }
+
+    /** 通知单被删除时同步作废其产生的可用预收结余 */
+    @Transactional(rollbackFor = Exception.class)
+    public void onNoticesDeleted(String mode, List<Long> noticeIds) {
+        if (noticeIds == null || noticeIds.isEmpty()) return;
+        String normMode = normalizeMode(mode);
+        List<EngPaymentCredit> active = creditMapper.selectList(
+                new LambdaQueryWrapper<EngPaymentCredit>()
+                        .eq(EngPaymentCredit::getStatus, EngPaymentCredit.STATUS_AVAILABLE)
+                        .eq(EngPaymentCredit::getMode, normMode)
+                        .in(EngPaymentCredit::getSourceNoticeId, noticeIds));
+        for (EngPaymentCredit c : active) {
+            markCreditVoid(c, "来源通知单已删除，预收结余自动作废");
+        }
+    }
+
+    private void markCreditVoid(EngPaymentCredit c, String reason) {
+        if (c == null) return;
+        c.setStatus(EngPaymentCredit.STATUS_VOID);
+        c.setRemainingAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        if (StringUtils.hasText(reason)) {
+            String prev = safe(c.getRemark());
+            String next = StringUtils.hasText(prev) ? prev + " | " + reason : reason;
+            c.setRemark(next.length() > 480 ? next.substring(0, 480) : next);
+        }
+        creditMapper.updateById(c);
+    }
+
+    private static BigDecimal parseOriginalReceiptAmount(String name) {
+        if (!StringUtils.hasText(name)) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("原回执\\s*([0-9]+(?:\\.[0-9]{1,2})?)\\s*元").matcher(name);
+        if (m.find()) {
+            try {
+                return new BigDecimal(m.group(1)).setScale(2, RoundingMode.HALF_UP);
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
     }
 
     /**
@@ -1025,7 +1249,8 @@ public class PaymentSummaryAndCarryoverService {
     }
 
     private static String tenantCatKey(String mode, String feeCategory, String tenantName) {
-        return safe(mode).toLowerCase(Locale.ROOT) + "|" + safe(feeCategory).toUpperCase(Locale.ROOT) + "|" + safe(tenantName);
+        String normTenant = safe(tenantName).replace('（', '(').replace('）', ')').replaceAll("\\s+", "");
+        return safe(mode).toLowerCase(Locale.ROOT) + "|" + safe(feeCategory).toUpperCase(Locale.ROOT) + "|" + normTenant;
     }
 
     private static String extractExt(String name) {

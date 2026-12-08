@@ -45,6 +45,8 @@ public class FeePeriodController {
     private final FeeNoticeService service;
     private final FeeNoticeExportService exportService;
     private final FeeNoticePaymentService payments;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.energy.service.PaymentSummaryAndCarryoverService carryoverService;
 
     @Data
     public static class OpenRequest {
@@ -191,10 +193,32 @@ public class FeePeriodController {
     public Result<FeeNotice> payment(@PathVariable Long id, @RequestBody PaymentRequest request) {
         if (request == null || !(request.paymentStatus() instanceof Integer status))
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
-        if (Boolean.TRUE.equals(request.updateReceivedAmount()) || request.receivedAmount() != null) {
-            return Result.ok(payments.updateStatusAndReceived(id, status, request.receivedAmount()));
+        FeeNotice updated = (Boolean.TRUE.equals(request.updateReceivedAmount()) || request.receivedAmount() != null)
+                ? payments.updateStatusAndReceived(id, status, request.receivedAmount())
+                : payments.updateStatus(id, status);
+        if (carryoverService != null && updated != null) {
+            carryoverService.onNoticePaymentChanged(
+                    com.zhyq.park.energy.service.PaymentSummaryAndCarryoverService.MODE_UTILITY,
+                    updated.getId(), updated.getTotalDue(), updated.getReceivedAmount(), updated.getPaymentStatus());
         }
-        return Result.ok(payments.updateStatus(id, status));
+        return Result.ok(updated);
+    }
+
+    @Operation(summary = "上传原始水电费 Excel（应收收费明细表等），解析并逐户比对当前通知单应收金额")
+    @PostMapping(value = "/{id}/calibrate-parse-excel", consumes = "multipart/form-data")
+    public Result<Map<String, Object>> parseCalibrationExcel(
+            @PathVariable Long id,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        return Result.ok(service.parseCalibrationExcel(id, file));
+    }
+
+    @Operation(summary = "批量校准本期通知单应收金额（核对原导入表格/抹平分摊尾差，支持已出账月份）")
+    @OperationLog(module = "缴费账期", action = "校准应收金额")
+    @PostMapping("/{id}/calibrate")
+    public Result<Map<String, Object>> calibrateNotices(
+            @PathVariable Long id,
+            @RequestBody List<FeeNoticeService.CalibrateNoticeInput> inputs) {
+        return Result.ok(service.calibrateNotices(id, inputs));
     }
 
     @Operation(summary = "记录通知单开票状态，不修改账单金额")

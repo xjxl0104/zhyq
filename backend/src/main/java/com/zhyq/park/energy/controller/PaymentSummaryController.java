@@ -51,6 +51,14 @@ public class PaymentSummaryController {
         return Result.ok(service.applyCredit(id));
     }
 
+    @Operation(summary = "查询单张通知单最新实收、缴费与开票状态")
+    @GetMapping("/notice-state")
+    public Result<Map<String, Object>> noticeState(
+            @RequestParam("mode") String mode,
+            @RequestParam("noticeId") Long noticeId) {
+        return Result.ok(service.getNoticeState(mode, noticeId));
+    }
+
     @Operation(summary = "作废预收结余记录")
     @PostMapping("/credits/{id}/void")
     public Result<Void> voidCredit(@PathVariable("id") Long id) {

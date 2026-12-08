@@ -100,6 +100,9 @@
           <el-button type="danger" plain :disabled="!notices.length" @click="deleteAll">一键删除全部</el-button>
           <el-button v-if="!locked" type="success" :disabled="!notices.length || period?.noticeStale" @click="confirm">确认出账</el-button>
           <el-button v-else type="warning" @click="revoke">撤销确认</el-button>
+          <el-button v-if="notices.length" type="warning" plain @click="openCalibrateDialog">
+            校准应收（核对原表/尾差）
+          </el-button>
         </div>
         <div class="toolbar-tip">先在「电费 / 水费 / 垃圾处理费」填好总量与读数，这里按租户生成通知单（一个租户一张，名下各区域的水电垃圾费按区域分行列在同一张单上）、核对、打印；确认出账后每个租户生成一张能源费账单，可在财务收款。删掉的通知单重新生成时会按读数重新出现，要永久去掉某个区域/用户请到电费、水费页删除对应区域。</div>
         <el-alert v-for="(w, i) in warnings" :key="i" :title="w" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
@@ -358,6 +361,82 @@
       @open-config="openDingTalkConfig('stream')"
       @changed="onInboxChanged"
     />
+
+    <!-- 应收金额校准弹窗（核对原导入表格 / 一键按实收抹平微差，支持已出账月份） -->
+    <el-dialog
+      v-model="calibrateDialog.visible"
+      :title="`${monthLabel} 水电/垃圾费应收金额校准（核对原表/尾差）`"
+      width="960px"
+      top="5vh"
+      destroy-on-close
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        title="说明：若早期按原表导入或系统公摊四舍五入后与原表/实收存在差异，可直接修改右侧「正确应收金额」，或上传当时原 Excel 表自动比对填入，也可以一键将 10 元以内小额尾差按已识别回执实收校准。保存后仅通过「核算差异校准」行调平，保留全部水电明细、回执与发票；未在财务收款的能源账单将同步更新。"
+      />
+      <div class="cal-toolbar">
+        <el-upload
+          :show-file-list="false"
+          accept=".xlsx,.xls"
+          :http-request="handleCalibrationExcel"
+          :disabled="calibrateDialog.parsing || calibrateDialog.saving"
+        >
+          <el-button size="small" type="primary" plain :loading="calibrateDialog.parsing">上传原 Excel 自动比对</el-button>
+        </el-upload>
+        <el-button size="small" type="success" plain :disabled="calibrateDialog.saving" @click="calibrateSmallDiffsToReceived">
+          微差行按回执实收抹平（≤ ¥10）
+        </el-button>
+        <span class="cal-summary">
+          本次待调整 <strong>{{ calibrateChangedRows.length }}</strong> 户 ·
+          调整后合计 <strong>¥{{ money(calibrateTotalAfter) }}</strong>
+          <template v-if="Math.abs(calibrateTotalAfter - allTotals.totalDue) >= 0.01">
+            （差额 {{ calibrateTotalAfter - allTotals.totalDue >= 0 ? '+' : '' }}{{ money(calibrateTotalAfter - allTotals.totalDue) }}）
+          </template>
+        </span>
+      </div>
+      <el-table :data="calibrateDialog.rows" size="small" border stripe max-height="420">
+        <el-table-column prop="noticeNo" label="单据编号" width="160" />
+        <el-table-column prop="tenantName" label="租户/公司名称" min-width="180" show-overflow-tooltip />
+        <el-table-column label="当前系统应收" width="115" align="right">
+          <template #default="{ row }">¥{{ money(row.currentTotalDue) }}</template>
+        </el-table-column>
+        <el-table-column label="已识别回执实收" width="120" align="right">
+          <template #default="{ row }">
+            <span v-if="row.receivedAmount != null">¥{{ money(row.receivedAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="原表识别值" width="110" align="right">
+          <template #default="{ row }">
+            <span v-if="row.excelTotalDue != null" style="color: #2563eb; font-weight: 600">¥{{ money(row.excelTotalDue) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="正确应收金额（可修改）" width="155" align="right">
+          <template #default="{ row }">
+            <el-input-number v-model="row.targetTotalDue" :min="0" :precision="2" :controls="false" size="small" style="width: 130px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="校准差额" width="95" align="right">
+          <template #default="{ row }">
+            <span v-if="Math.abs(Number(row.targetTotalDue || 0) - Number(row.currentTotalDue || 0)) >= 0.01"
+                  :style="{ color: Number(row.targetTotalDue) > Number(row.currentTotalDue) ? '#15803d' : '#dc2626', fontWeight: 600 }">
+              {{ Number(row.targetTotalDue) >= Number(row.currentTotalDue) ? '+' : '' }}{{ money(Number(row.targetTotalDue) - Number(row.currentTotalDue)) }}
+            </span>
+            <span v-else class="muted">0.00</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button :disabled="calibrateDialog.saving" @click="calibrateDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="calibrateDialog.saving" :disabled="!calibrateChangedRows.length" @click="submitCalibration">
+          确认校准应收（{{ calibrateChangedRows.length }} 户）
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -519,11 +598,100 @@ const viewNotices = computed(() => applyFilter(notices.value, filter, companyOf,
 const bandClass = computed(() => floorBandClass(notices.value, (n) => n.noticeNo))
 const paymentDialog = reactive({ visible: false, notice: null })
 const invoiceDialog = reactive({ visible: false, notice: null })
+const calibrateDialog = reactive({ visible: false, parsing: false, saving: false, rows: [] })
+
+const calibrateChangedRows = computed(() =>
+  (calibrateDialog.rows || []).filter(
+    (r) => r.targetTotalDue != null && Math.abs(Number(r.targetTotalDue) - Number(r.currentTotalDue || 0)) >= 0.01
+  )
+)
+const calibrateTotalAfter = computed(() =>
+  (calibrateDialog.rows || []).reduce((s, r) => s + Math.round(Number(r.targetTotalDue || 0) * 100), 0) / 100
+)
+
+function openCalibrateDialog() {
+  calibrateDialog.rows = (notices.value || []).map((n) => ({
+    noticeId: n.id,
+    noticeNo: n.noticeNo,
+    tenantName: n.tenantName,
+    unitName: n.unitName,
+    currentTotalDue: Number(n.totalDue || 0),
+    receivedAmount: n.receivedAmount != null ? Number(n.receivedAmount) : null,
+    excelTotalDue: null,
+    targetTotalDue: Number(n.totalDue || 0)
+  }))
+  calibrateDialog.visible = true
+}
+
+async function handleCalibrationExcel({ file }) {
+  if (!period.value?.id || !file) return
+  calibrateDialog.parsing = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await feePeriodApi.parseCalibrationExcel(period.value.id, fd)
+    calibrateDialog.rows = (res?.rows || []).map((r) => ({
+      ...r,
+      currentTotalDue: Number(r.currentTotalDue || 0),
+      receivedAmount: r.receivedAmount != null ? Number(r.receivedAmount) : null,
+      excelTotalDue: r.excelTotalDue != null ? Number(r.excelTotalDue) : null,
+      targetTotalDue: Number(r.targetTotalDue ?? r.currentTotalDue ?? 0)
+    }))
+    ElMessage.success(`已解析原表 ${res?.parsedEntryCount || 0} 户，匹配 ${res?.matchedCount || 0} 户（存在差异 ${res?.diffCount || 0} 户）`)
+  } catch (e) {
+    ElMessage.error(e?.message || 'Excel 解析失败')
+  } finally {
+    calibrateDialog.parsing = false
+  }
+}
+
+function calibrateSmallDiffsToReceived() {
+  let hit = 0
+  for (const r of calibrateDialog.rows) {
+    if (r.receivedAmount == null || !(Number(r.receivedAmount) > 0)) continue
+    const diff = Math.abs(Number(r.receivedAmount) - Number(r.currentTotalDue || 0))
+    if (diff >= 0.01 && diff <= 10) {
+      r.targetTotalDue = Number(r.receivedAmount)
+      hit++
+    }
+  }
+  if (!hit) {
+    ElMessage.info('当前没有 10 元以内可按回执实收自动抹平的尾差行，您可直接修改「正确应收金额」列')
+  } else {
+    ElMessage.success(`已按回执实收填充 ${hit} 户尾差行，请核对后点击「确认校准应收」`)
+  }
+}
+
+async function submitCalibration() {
+  const changed = calibrateChangedRows.value
+  if (!period.value?.id || !changed.length) return
+  calibrateDialog.saving = true
+  try {
+    const payload = changed.map((r) => ({
+      noticeId: r.noticeId,
+      targetTotalDue: Number(r.targetTotalDue),
+      remark: r.excelTotalDue != null ? '核对原导入Excel应收表校准' : '核对实收/人工校准应收差异'
+    }))
+    const res = await feePeriodApi.calibrate(period.value.id, payload)
+    ElMessage.success(
+      `已校准 ${res?.updatedNotices || changed.length} 户应收金额`
+      + (res?.syncedBills ? `，同步更新 ${res.syncedBills} 张财务账单` : '')
+      + (res?.skippedPaidBills ? `（${res.skippedPaidBills} 张已财务收款账单未改财务模块）` : '')
+    )
+    calibrateDialog.visible = false
+    await reload()
+    await loadNotices()
+  } catch (e) {
+    ElMessage.error(e?.message || '校准失败')
+  } finally {
+    calibrateDialog.saving = false
+  }
+}
 function payStatusMeta(row) {
   if (!row) return { code: 0, label: '未缴费', type: 'info' }
   const rec = row.receivedAmount != null ? Number(row.receivedAmount) : null
   const due = row.totalDue != null ? Number(row.totalDue) : null
-  if (rec != null && rec > 0 && due != null && Math.abs(rec - due) >= 0.01) {
+  if (rec != null && rec > 0 && due != null && (due - rec) >= 0.01) {
     return { code: 2, label: '部分缴费', type: 'warning' }
   }
   const st = Number(row.paymentStatus)
@@ -998,4 +1166,6 @@ async function revoke() {
 }
 .dt-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .dt-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.cal-summary { margin-left: auto; font-size: 12.5px; color: var(--el-text-color-secondary); }
 </style>

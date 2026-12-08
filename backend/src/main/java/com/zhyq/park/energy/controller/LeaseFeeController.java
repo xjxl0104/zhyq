@@ -35,6 +35,8 @@ public class LeaseFeeController {
     private final LeaseFeeService service;
     private final LeaseFeePaymentService payments;
     private final LeaseFeeExportService exportService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.energy.service.PaymentSummaryAndCarryoverService carryoverService;
 
     @Data
     public static class OpenRequest {
@@ -185,10 +187,15 @@ public class LeaseFeeController {
         if (req == null || !(req.paymentStatus() instanceof Integer status)) {
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         }
-        if (Boolean.TRUE.equals(req.updateReceivedAmount()) || req.receivedAmount() != null) {
-            return Result.ok(payments.updateStatusAndReceived(id, status, req.receivedAmount()));
+        LeaseFeeNotice updated = (Boolean.TRUE.equals(req.updateReceivedAmount()) || req.receivedAmount() != null)
+                ? payments.updateStatusAndReceived(id, status, req.receivedAmount())
+                : payments.updateStatus(id, status);
+        if (carryoverService != null && updated != null) {
+            carryoverService.onNoticePaymentChanged(
+                    com.zhyq.park.energy.service.PaymentSummaryAndCarryoverService.MODE_LEASE,
+                    updated.getId(), updated.getTotalDue(), updated.getReceivedAmount(), updated.getPaymentStatus());
         }
-        return Result.ok(payments.updateStatus(id, status));
+        return Result.ok(updated);
     }
 
     @Operation(summary = "记录通知单开票状态")

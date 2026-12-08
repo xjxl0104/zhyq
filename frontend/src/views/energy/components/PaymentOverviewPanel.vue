@@ -34,10 +34,19 @@
             <strong class="kpi-val">¥{{ money(monthlyTotal.receivedAmount) }}</strong>
             <span class="kpi-meta">已缴 {{ monthlyTotal.paidCount || 0 }} · 部分 {{ monthlyTotal.partialCount || 0 }}</span>
           </div>
-          <div class="kpi-item warn">
-            <span class="kpi-lb">本月未收</span>
+          <div
+            class="kpi-item warn kpi-clickable"
+            role="button"
+            tabindex="0"
+            title="点击查看本月未缴费/部分缴费单位明细"
+            @click="openUnpaidDialog('monthly', 'ALL')"
+            @keydown.enter="openUnpaidDialog('monthly', 'ALL')"
+          >
+            <span class="kpi-lb">本月未收 <em class="kpi-click-hint">点击查看明细 ›</em></span>
             <strong class="kpi-val">¥{{ money(monthlyTotal.arrearsAmount) }}</strong>
-            <span class="kpi-meta">未缴 {{ monthlyTotal.unpaidCount || 0 }} 张</span>
+            <span class="kpi-meta">
+              未缴 {{ monthlyTotal.unpaidCount || 0 }} 张<template v-if="monthlyTotal.partialCount"> · 部分 {{ monthlyTotal.partialCount }} 张</template>
+            </span>
           </div>
         </div>
 
@@ -61,7 +70,13 @@
           </el-table-column>
           <el-table-column label="未收" align="right" min-width="92">
             <template #default="{ row }">
-              <span :class="Number(row.arrearsAmount) > 0 ? 'txt-danger' : 'txt-muted'">¥{{ money(row.arrearsAmount) }}</span>
+              <span
+                v-if="Number(row.arrearsAmount) > 0"
+                class="txt-danger clickable-amt"
+                title="点击查看该费用类型本月未缴费明细"
+                @click="openUnpaidDialog('monthly', row.key)"
+              >¥{{ money(row.arrearsAmount) }}</span>
+              <span v-else class="txt-muted">¥{{ money(row.arrearsAmount) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="收缴率" align="right" width="72">
@@ -95,10 +110,17 @@
             <strong class="kpi-val">¥{{ money(overallTotal.receivedAmount) }}</strong>
             <span class="kpi-meta">已缴 {{ overallTotal.paidCount || 0 }} · 部分 {{ overallTotal.partialCount || 0 }}</span>
           </div>
-          <div class="kpi-item warn">
-            <span class="kpi-lb">累计总欠费</span>
+          <div
+            class="kpi-item warn kpi-clickable"
+            role="button"
+            tabindex="0"
+            title="点击查看全部账期未结清单位与通知单明细"
+            @click="openUnpaidDialog('overall', 'ALL')"
+            @keydown.enter="openUnpaidDialog('overall', 'ALL')"
+          >
+            <span class="kpi-lb">累计总欠费 <em class="kpi-click-hint">点击查看明细 ›</em></span>
             <strong class="kpi-val">¥{{ money(overallTotal.arrearsAmount) }}</strong>
-            <span class="kpi-meta">待结清 {{ arrearsByTenant.length }} 项</span>
+            <span class="kpi-meta">待结清 {{ arrearsByTenant.length }} 项（{{ overallUnpaidNotices.length }} 张）</span>
           </div>
         </div>
 
@@ -122,7 +144,13 @@
           </el-table-column>
           <el-table-column label="累计欠费" align="right" min-width="92">
             <template #default="{ row }">
-              <span :class="Number(row.arrearsAmount) > 0 ? 'txt-danger' : 'txt-muted'">¥{{ money(row.arrearsAmount) }}</span>
+              <span
+                v-if="Number(row.arrearsAmount) > 0"
+                class="txt-danger clickable-amt"
+                title="点击查看该费用类型累计未缴费明细"
+                @click="openUnpaidDialog('overall', row.key)"
+              >¥{{ money(row.arrearsAmount) }}</span>
+              <span v-else class="txt-muted">¥{{ money(row.arrearsAmount) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="收缴率" align="right" width="72">
@@ -384,6 +412,79 @@
       </template>
     </el-dialog>
 
+    <!-- 未缴费 / 欠费单位具体明细弹窗（点击本月未收 / 累计总欠费打开） -->
+    <el-dialog
+      v-model="unpaidDialog.visible"
+      :title="unpaidDialog.scope === 'monthly' ? `${selectedMonth || '本月'} 未缴费通知单明细` : '账期内累计未缴费单位明细'"
+      width="980px"
+      top="5vh"
+      destroy-on-close
+      append-to-body
+    >
+      <div class="filter-bar" style="margin-bottom: 10px">
+        <el-radio-group v-model="unpaidDialog.scope" size="small">
+          <el-radio-button value="monthly">本月（{{ selectedMonth || '当前' }}）</el-radio-button>
+          <el-radio-button value="overall">全部已出账期累计</el-radio-button>
+        </el-radio-group>
+        <el-radio-group v-model="unpaidDialog.category" size="small">
+          <el-radio-button value="ALL">全部费种</el-radio-button>
+          <el-radio-button value="UTILITY">水电及垃圾费</el-radio-button>
+          <el-radio-button value="RENT">租金</el-radio-button>
+          <el-radio-button value="PROPERTY">物业管理费</el-radio-button>
+        </el-radio-group>
+        <el-input
+          v-model.trim="unpaidDialog.keyword"
+          size="small"
+          clearable
+          placeholder="搜索租户/公司、单元或单号"
+          style="width: 210px"
+        />
+        <span class="unpaid-summary-pill">
+          共 <strong>{{ filteredUnpaidNotices.length }}</strong> 张未结清 · 未缴合计
+          <strong class="txt-danger">¥{{ money(filteredUnpaidTotal) }}</strong>
+        </span>
+      </div>
+
+      <el-table :data="filteredUnpaidNotices" size="small" border stripe max-height="460">
+        <el-table-column prop="period" label="账期" width="84" align="center" />
+        <el-table-column prop="tenantName" label="租户/公司名称" min-width="180" show-overflow-tooltip />
+        <el-table-column label="费用类别" width="102" align="center">
+          <template #default="{ row }">
+            <el-tag :type="catTagType(row.feeCategory)" size="small" effect="plain">{{ row.categoryLabel }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="unitName" label="厂房/区域" min-width="115" show-overflow-tooltip />
+        <el-table-column prop="noticeNo" label="通知单号" width="165" show-overflow-tooltip />
+        <el-table-column label="状态" width="86" align="center">
+          <template #default="{ row }">
+            <el-tag :type="Number(row.paymentStatus) === 2 ? 'warning' : 'danger'" size="small" effect="plain">
+              {{ row.paymentStatusLabel || (Number(row.paymentStatus) === 2 ? '部分缴费' : '未缴费') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="应收" width="100" align="right">
+          <template #default="{ row }">¥{{ money(row.totalDue) }}</template>
+        </el-table-column>
+        <el-table-column label="已收" width="96" align="right">
+          <template #default="{ row }">¥{{ money(row.receivedAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="未缴欠费" width="108" align="right">
+          <template #default="{ row }"><strong class="txt-danger">¥{{ money(row.arrearsAmount) }}</strong></template>
+        </el-table-column>
+        <el-table-column label="操作" width="142" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button type="primary" link size="small" @click="jumpFromUnpaid(row)">进入该月</el-button>
+            <el-button type="success" link size="small" @click="payFromUnpaid(row)">收款/传回执</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="!filteredUnpaidNotices.length" class="empty-note">当前筛选条件下已全部结清，暂无未缴费通知单。</div>
+
+      <template #footer>
+        <el-button @click="unpaidDialog.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <FilePreviewDialog v-model="previewState.visible" :file="previewState.file" />
   </div>
 </template>
@@ -403,6 +504,14 @@ const monthly = ref({ total: {}, breakdown: [] })
 const overall = ref({ total: {}, breakdown: [], periodCount: 0, totalCreditRemaining: 0 })
 const arrearsByTenant = ref([])
 const credits = ref([])
+const monthlyUnpaidNotices = ref([])
+const overallUnpaidNotices = ref([])
+const unpaidDialog = reactive({
+  visible: false,
+  scope: 'monthly',
+  category: 'ALL',
+  keyword: ''
+})
 
 const activeTab = ref('arrears')
 const catFilter = ref('ALL')
@@ -423,6 +532,49 @@ const filteredArrears = computed(() => {
     return true
   })
 })
+
+const filteredUnpaidNotices = computed(() => {
+  const base = unpaidDialog.scope === 'monthly' ? (monthlyUnpaidNotices.value || []) : (overallUnpaidNotices.value || [])
+  const kw = unpaidDialog.keyword.toLowerCase()
+  return base.filter((row) => {
+    if (unpaidDialog.category !== 'ALL' && row.feeCategory !== unpaidDialog.category) return false
+    if (kw) {
+      const hay = `${row.tenantName || ''} ${row.unitName || ''} ${row.noticeNo || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+
+const filteredUnpaidTotal = computed(() =>
+  filteredUnpaidNotices.value.reduce((s, r) => s + Number(r.arrearsAmount || 0), 0)
+)
+
+function openUnpaidDialog(scope = 'monthly', category = 'ALL') {
+  unpaidDialog.scope = scope === 'overall' ? 'overall' : 'monthly'
+  unpaidDialog.category = category || 'ALL'
+  unpaidDialog.keyword = ''
+  unpaidDialog.visible = true
+}
+
+function jumpFromUnpaid(row) {
+  unpaidDialog.visible = false
+  jumpToNoticeMonth(row.mode, row.period)
+}
+
+function payFromUnpaid(row) {
+  const group = (arrearsByTenant.value || []).find(
+    (g) => g.mode === row.mode && g.feeCategory === row.feeCategory && g.tenantName === row.tenantName
+  )
+  unpaidDialog.visible = false
+  if (group) {
+    openCarryoverDialog(group)
+    coDialog.startNoticeId = row.id
+    refreshPreview()
+    return
+  }
+  jumpToNoticeMonth(row.mode, row.period)
+}
 
 const coFileInput = ref(null)
 const coDialog = reactive({
@@ -452,6 +604,8 @@ async function loadOverview(month) {
     overall.value = data?.overall || { total: {}, breakdown: [], periodCount: 0, totalCreditRemaining: 0 }
     arrearsByTenant.value = data?.arrearsByTenant || []
     credits.value = data?.credits || []
+    monthlyUnpaidNotices.value = data?.monthlyUnpaidNotices || []
+    overallUnpaidNotices.value = data?.overallUnpaidNotices || []
   } catch (e) {
     ElMessage.error(e?.message || '缴费情况汇总加载失败')
   } finally {
@@ -660,6 +814,44 @@ onMounted(() => loadOverview())
 .kpi-item.warn {
   background: #fef2f2;
   border-color: #fecaca;
+}
+
+.kpi-clickable {
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.kpi-clickable:hover {
+  transform: translateY(-1px);
+  border-color: #f87171;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.12);
+}
+
+.kpi-click-hint {
+  font-style: normal;
+  font-size: 11px;
+  color: #dc2626;
+  margin-left: 4px;
+  opacity: 0.85;
+}
+
+.clickable-amt {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.clickable-amt:hover {
+  opacity: 0.8;
+}
+
+.unpaid-summary-pill {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 4px 10px;
+  border-radius: 999px;
 }
 
 .kpi-lb {

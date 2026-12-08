@@ -54,6 +54,23 @@ public class NoticeDocumentAiController {
         return Result.ok(aiService.manualBind(file, mode, docType, noticeId, receivedAmount));
     }
 
+    @Operation(summary = "单张通知单上传回执时快速识别实收金额与规范文件名（不阻断手动修改）")
+    @PostMapping(value = "/inspect-receipt", consumes = "multipart/form-data")
+    public Result<Map<String, Object>> inspectReceipt(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "mode", defaultValue = "utility") String mode,
+            @RequestParam(value = "noticeId", required = false) Long noticeId) {
+        return Result.ok(aiService.inspectReceiptFile(file, mode, noticeId));
+    }
+
+    @Operation(summary = "批量识别已有回执金额、回填实收与缴费状态，并将非规范文件自动改名")
+    @PostMapping("/reconcile-existing-receipts")
+    public Result<Map<String, Object>> reconcileExistingReceipts(
+            @RequestParam(value = "mode", defaultValue = "utility") String mode,
+            @RequestParam(value = "periodId", required = false) Long periodId) {
+        return Result.ok(aiService.reconcileExistingReceipts(mode, periodId));
+    }
+
     @Operation(summary = "上传保证金回执/收据并由AI自动识别核准（RENT=租金保证金 / PROPERTY=物业保证金）")
     @PostMapping(value = "/deposit/verify-upload", consumes = "multipart/form-data")
     public Result<VerifyResult> verifyDepositUpload(

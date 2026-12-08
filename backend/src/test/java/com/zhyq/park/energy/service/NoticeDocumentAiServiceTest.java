@@ -271,4 +271,73 @@ class NoticeDocumentAiServiceTest {
                 NoticeDocumentAiService.buildStandardFileName("保证金", "广州昌泰供应链科技有限公司", "物业保证金", "回执",
                         new BigDecimal("18800"), "wechat.png"));
     }
+
+    @Test
+    void cmbMobilePaymentScreenshotAndChineseUpperAmountParseCleanly() {
+        String cmbOcr = """
+                14:09   三
+                详情   B
+                网银支付
+                ￥56,400.00
+                伍万陆仟肆佰元整
+                广东分享智联供应链管理有限公司
+                付   1209********002   Y
+                招商银行
+                广州市昌记供应链有限公司
+                收   6600********
+                中国银行股份有限公司广州花都文旅城支行
+                当前状态银行处理中   展开业务流程
+                详情
+                支付金额   人民币56,400.00
+                用途   房租
+                """;
+        ExtractedFields ex = NoticeDocumentAiService.parseReceiptText(cmbOcr, "RAPID_OCR");
+        assertEquals("广东分享智联供应链管理有限公司", ex.payerName());
+        assertEquals("广州市昌记供应链有限公司", ex.payeeName());
+        assertEquals("6600********", ex.payeeAccount());
+        assertEquals(new BigDecimal("56400.00"), ex.amount());
+
+        NoticeCandidate hit = new NoticeCandidate(
+                99L, "DIPARK-ZJ-202612-01", "广东分享智联供应链管理有限公司", "租金", "2026-12",
+                "广州市昌记供应链有限公司",
+                "户名：广州市昌记供应链有限公司\n账号：660075239348",
+                Set.of("660075239348"),
+                new BigDecimal("56400.00")
+        );
+        List<CheckItem> checks = NoticeDocumentAiService.evaluateReceipt(hit, ex);
+        assertTrue(checks.stream().allMatch(CheckItem::passed), "All 4 CMB checks should pass: " + checks);
+
+        // 大写金额兜底测试（当阿拉伯数字被遮挡或 OCR 漏识别时）
+        String upperOnly = """
+                转账详情
+                付款人名称：广东分享智联供应链管理有限公司
+                收款人名称：广州市昌记供应链有限公司
+                收款人账号：6600********
+                大写：伍万陆仟肆佰元整
+                """;
+        ExtractedFields exUpper = NoticeDocumentAiService.parseReceiptText(upperOnly, "RAPID_OCR");
+        assertEquals(new BigDecimal("56400.00"), exUpper.amount());
+    }
+
+    @Test
+    void rapidOcrInspectCmbMobilePaymentImageWhenPresent() throws Exception {
+        java.nio.file.Path sample = java.nio.file.Path.of(
+                "C:/Users/27896/.gemini/antigravity/brain/b8db1729-839e-4646-97e6-1a92bfb60dc1/.user_uploaded/media_1796713757205_df9c41e4.jpg");
+        if (!java.nio.file.Files.isRegularFile(sample)) return;
+        RapidOcrEngine engine = new RapidOcrEngine();
+        String ocrText = engine.recognize(java.nio.file.Files.readAllBytes(sample), "jpg");
+        ExtractedFields ex = NoticeDocumentAiService.parseReceiptText(ocrText, "RAPID_OCR");
+        assertEquals("广东分享智联供应链管理有限公司", ex.payerName());
+        assertEquals("广州市昌记供应链有限公司", ex.payeeName());
+        assertEquals("6600********", ex.payeeAccount());
+        assertEquals(new BigDecimal("56400.00"), ex.amount());
+        NoticeCandidate hit = new NoticeCandidate(
+                99L, "DIPARK-ZJ-202612-01", "广东分享智联供应链管理有限公司", "租金", "2026-12",
+                "广州市昌记供应链有限公司",
+                "户名：广州市昌记供应链有限公司\n账号：660075239348",
+                Set.of("660075239348"),
+                new BigDecimal("56400.00")
+        );
+        assertTrue(NoticeDocumentAiService.evaluateReceipt(hit, ex).stream().allMatch(CheckItem::passed));
+    }
 }
