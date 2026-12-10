@@ -23,18 +23,31 @@ import java.util.Map;
 public class JwtService {
     private final SecretKey key;
     private final long expireSeconds;
+    /** 小程序身份（伙伴 / 云仓）单独的有效期：每次请求仍会重新校验账号状态与凭据版本，停用、改密即时失效。 */
+    private final long miniExpireSeconds;
     private final JwtAccountService accounts;
 
     @Autowired
     public JwtService(@Value("${zhyq.jwt.secret}") String secret,
-                      @Value("${zhyq.jwt.expire-seconds:28800}") long expireSeconds, JwtAccountService accounts) {
+                      @Value("${zhyq.jwt.expire-seconds:28800}") long expireSeconds,
+                      @Value("${zhyq.jwt.mini-expire-seconds:2592000}") long miniExpireSeconds, JwtAccountService accounts) {
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expireSeconds = expireSeconds;
+        this.miniExpireSeconds = miniExpireSeconds;
         this.accounts = accounts;
     }
 
+    public JwtService(String secret, long expireSeconds, JwtAccountService accounts) {
+        this(secret, expireSeconds, expireSeconds, accounts);
+    }
+
     /** Crypto-only constructor for isolated signing tests; cannot issue a validated business login. */
-    public JwtService(String secret, long expireSeconds) { this(secret, expireSeconds, null); }
+    public JwtService(String secret, long expireSeconds) { this(secret, expireSeconds, expireSeconds, null); }
+
+    /** Backend (admin) sessions keep the short lifetime; mini-program identities stay signed in longer. */
+    long lifetimeSeconds(String subjectType) {
+        return "admin".equals(subjectType) ? expireSeconds : miniExpireSeconds;
+    }
 
     public String issueForIdentity(String type, Long id) {
         if (accounts == null) throw new IllegalStateException("Account validation is required");
@@ -49,7 +62,7 @@ public class JwtService {
                 // can exceed HTTP header limits for administrators and adds no authorization value.
                 .claims(Map.of("uid", account.id(), "subjectType", account.type(),
                         "credentialVersion", credentialVersion(account.credentialState())))
-                .issuedAt(now).expiration(new Date(now.getTime() + expireSeconds * 1000L)).signWith(key).compact();
+                .issuedAt(now).expiration(new Date(now.getTime() + lifetimeSeconds(account.type()) * 1000L)).signWith(key).compact();
     }
 
     /** Legacy signing helper always means backend identity; it cannot infer a portal role from a username. */

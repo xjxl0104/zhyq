@@ -62,6 +62,8 @@ zhyq:
     # 生产必须由环境变量提供,不留默认值(HS256 密钥,建议 >=32 字节随机串)
     secret: ${JWT_SECRET}
     expire-seconds: ${JWT_EXPIRE_SECONDS:28800}
+    # 小程序伙伴 / 云仓登录有效期(默认 30 天)；后台管理端仍按 expire-seconds(8 小时)
+    mini-expire-seconds: ${JWT_MINI_EXPIRE_SECONDS:2592000}
   encryption:
     key: ${ZHYQ_FIELD_ENCRYPTION_KEY:${APP_ENCRYPTION_KEY:}}
   ops:
