@@ -255,10 +255,15 @@ public class ParkAppController {
         var dq = new LambdaQueryWrapper<Decoration>().orderByDesc(Decoration::getId).last("limit 20");
         var pq = new LambdaQueryWrapper<Pass>().orderByDesc(Pass::getId).last("limit 20");
         if (me.staff()) { dq.eq(Decoration::getStatus, 1); pq.eq(Pass::getStatus, 1); }
-        else { dq.eq(Decoration::getTenantRefId, me.tenantId()); pq.eq(Pass::getTenantRefId, me.tenantId()); }
+        else {
+            dq.eq(Decoration::getTenantRefId, me.tenantId()); pq.eq(Pass::getTenantRefId, me.tenantId());
+            if (me.ownRecordsOnly()) { dq.eq(Decoration::getCreateBy, me.subject()); pq.eq(Pass::getCreateBy, me.subject()); }
+        }
+        boolean showDecorations = !me.staff() || me.caps().decorationAll();
+        boolean showPasses = !me.staff() || me.caps().passAll();
         List<Map<String, Object>> list = new ArrayList<>();
         String[] decorationStatus = {"", "待审批", "施工中", "已完工", "已驳回"};
-        for (Decoration d : decorations.selectList(dq)) {
+        for (Decoration d : showDecorations ? decorations.selectList(dq) : List.<Decoration>of()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("key", "d" + d.getId()); m.put("no", d.getApplyNo());
             m.put("type", "HOT_WORK".equals(d.getApplyType()) ? "动火作业" : "装修报批");
@@ -269,7 +274,7 @@ public class ParkAppController {
             list.add(m);
         }
         String[] passStatus = {"", "待核验", "已放行", "已失效"};
-        for (Pass p : passes.selectList(pq)) {
+        for (Pass p : showPasses ? passes.selectList(pq) : List.<Pass>of()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("key", "p" + p.getId()); m.put("no", p.getPassNo()); m.put("type", "物品放行");
             m.put("content", p.getItem() + (p.getQty() == null ? "" : " × " + p.getQty()));
@@ -287,7 +292,13 @@ public class ParkAppController {
     @Operation(summary = "提交装修 / 动火 / 物品放行申请")
     @PostMapping("/applications")
     public Result<Map<String, Object>> apply(@RequestBody Map<String, Object> body) {
-        return Result.ok(service.apply(context.current(), body));
+        var me = context.current();
+        if (me.staff()) {
+            // 员工代办申请须有对应审批菜单权限，与后台新建同类单据的口径一致。
+            boolean pass = "pass".equals(String.valueOf(body.get("type")));
+            if (pass ? !me.caps().passAll() : !me.caps().decorationAll()) throw forbidden();
+        }
+        return Result.ok(service.apply(me, body));
     }
 
     @Operation(summary = "账单：租户看本企业账单，员工看全园待收汇总（需账单查看权限）")
@@ -367,13 +378,13 @@ public class ParkAppController {
     private LambdaQueryWrapper<AccVisitor> visitorScope(ParkAppContext.Me me) {
         var q = new LambdaQueryWrapper<AccVisitor>();
         if (!me.staff()) q.eq(AccVisitor::getHostUser, me.tenantName());
-        else if (!me.caps().visitorsAll()) q.eq(AccVisitor::getCreateBy, "pk_staff:" + me.id());
+        else if (!me.caps().visitorsAll()) q.eq(AccVisitor::getCreateBy, me.subject());
         return q;
     }
 
     private boolean visible(ParkAppContext.Me me, AccVisitor v) {
         if (!me.staff()) return Objects.equals(v.getHostUser(), me.tenantName());
-        return me.caps().visitorsAll() || Objects.equals(v.getCreateBy(), "pk_staff:" + me.id());
+        return me.caps().visitorsAll() || Objects.equals(v.getCreateBy(), me.subject());
     }
 
     private static Map<String, Object> visitorView(ParkAppContext.Me me, AccVisitor v) {
@@ -389,14 +400,18 @@ public class ParkAppController {
 
     private LambdaQueryWrapper<WorkOrder> orderScope(ParkAppContext.Me me) {
         var q = new LambdaQueryWrapper<WorkOrder>();
-        if (!me.staff()) q.eq(WorkOrder::getTenantRefId, me.tenantId());
-        else if (!me.caps().workordersAll()) q.eq(WorkOrder::getCreateBy, "pk_staff:" + me.id());
+        if (!me.staff()) {
+            q.eq(WorkOrder::getTenantRefId, me.tenantId());
+            if (me.ownRecordsOnly()) q.eq(WorkOrder::getCreateBy, me.subject());
+        } else if (!me.caps().workordersAll()) q.eq(WorkOrder::getCreateBy, me.subject());
         return q;
     }
 
     private boolean canVerify(ParkAppContext.Me me, WorkOrder w) {
         if (!Integer.valueOf(WorkOrderService.ST_PENDING_VERIFY).equals(w.getStatus())) return false;
-        return me.staff() ? me.caps().workorderVerify() : Objects.equals(w.getTenantRefId(), me.tenantId());
+        if (me.staff()) return me.caps().workorderVerify();
+        return Objects.equals(w.getTenantRefId(), me.tenantId())
+                && (!me.ownRecordsOnly() || Objects.equals(w.getCreateBy(), me.subject()));
     }
 
     private Map<String, Object> orderView(ParkAppContext.Me me, WorkOrder w) {

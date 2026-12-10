@@ -54,15 +54,15 @@
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-check.png" mode="aspectFit" /></view>
           <text class="dock-label">极速报修</text>
         </view>
-        <view class="dock-item" @click="openApply('decoration')">
+        <view v-if="canApply('decoration')" class="dock-item" @click="openApply('decoration')">
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-building.png" mode="aspectFit" /></view>
           <text class="dock-label">装修报批</text>
         </view>
-        <view class="dock-item" @click="openApply('hotwork')">
+        <view v-if="canApply('hotwork')" class="dock-item" @click="openApply('hotwork')">
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-shield.png" mode="aspectFit" /></view>
           <text class="dock-label">动火作业</text>
         </view>
-        <view class="dock-item" @click="openApply('pass')">
+        <view v-if="canApply('pass')" class="dock-item" @click="openApply('pass')">
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-card.png" mode="aspectFit" /></view>
           <text class="dock-label">物品放行</text>
         </view>
@@ -243,6 +243,8 @@ const openOrders = computed(() => orders.value.filter(o => o.status >= 1 && o.st
 const unpaidBills = computed(() => (bill.value.bills || []).filter(b => [3, 4, 6].includes(b.status)))
 const countStatus = s => orders.value.filter(o => o.status === s).length
 const step = wo => Math.min(4, Math.max(0, (wo.status || 1) - 1))
+// 租户都可申请；员工须有后台对应审批菜单权限（与接口口径一致）。
+const canApply = type => me.value?.kind === 'tenant' || (type === 'pass' ? caps.value.passAll : caps.value.decorationAll)
 
 const repairOpen = ref(false)
 const billOpen = ref(false)
@@ -269,7 +271,7 @@ async function load() {
     orders.value = wo; applications.value = ap; bill.value = b
     if (pendingModal === 'repair') repairOpen.value = true
     if (pendingModal === 'bill' && caps.value.bills) billOpen.value = true
-    if (pendingModal === 'apply') openApply('decoration')
+    if (pendingModal === 'apply' && canApply('decoration')) openApply('decoration')
     pendingModal = ''
   } catch (_) { /* 提示已由请求层弹出 */ }
   finally { loaded.value = true; uni.stopPullDownRefresh() }

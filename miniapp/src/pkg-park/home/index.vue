@@ -43,8 +43,8 @@
           <view class="hero-k"><view class="dot teal" />物联在线</view>
           <view class="hero-v">{{ ov.onlineRate == null ? '—' : ov.onlineRate + '%' }}</view>
         </view>
-        <view v-else @click="jump('property', { modal: 'apply' })">
-          <view class="hero-k"><view class="dot teal" />我的申请</view>
+        <view v-else @click="jump('vehicle', { sub: 'visitor' })">
+          <view class="hero-k"><view class="dot teal" />访客预约</view>
           <view class="hero-v">办理 ›</view>
         </view>
         <view @click="goTab('property')">
@@ -87,7 +87,7 @@
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-shield.png" mode="aspectFit" /></view>
           <text class="dock-label">物联告警</text>
         </view>
-        <view v-else class="dock-item" @click="jump('property', { modal: 'apply' })">
+        <view v-else-if="canApply" class="dock-item" @click="jump('property', { modal: 'apply' })">
           <view class="dock-ico-wrap"><image class="dock-img" src="/static/icons/list-shield.png" mode="aspectFit" /></view>
           <text class="dock-label">装修放行</text>
         </view>
@@ -164,6 +164,7 @@ const me = computed(() => park.me)
 const ov = ref({})
 const orders = ref([])
 const loaded = ref(false)
+const canApply = computed(() => me.value?.kind === 'tenant' || caps.value.decorationAll)
 const pendingAlarms = computed(() => Number(ov.value.pendingAlarms || 0))
 const isEmpty = computed(() => !(ov.value.alarms || []).length && !(ov.value.vehicles || []).length && !orders.value.length)
 const ratios = computed(() => {
