@@ -164,7 +164,7 @@ const me = computed(() => park.me)
 const ov = ref({})
 const orders = ref([])
 const loaded = ref(false)
-const canApply = computed(() => me.value?.kind === 'tenant' || caps.value.decorationAll)
+const canApply = computed(() => me.value?.kind === 'tenant')
 const pendingAlarms = computed(() => Number(ov.value.pendingAlarms || 0))
 const isEmpty = computed(() => !(ov.value.alarms || []).length && !(ov.value.vehicles || []).length && !orders.value.length)
 const ratios = computed(() => {
@@ -185,12 +185,16 @@ async function load() {
 onShow(load)
 onPullDownRefresh(load)
 
+let dispatching = false
 async function dispatch(alarm) {
+  if (dispatching) return
+  dispatching = true
   try {
     const r = await api.post(`/alarms/${alarm.id}/dispatch`)
     uni.showToast({ title: r.created ? '已确认告警并生成工单' : '该告警已派过单', icon: 'none' })
     load()
   } catch (_) { /* 提示已由请求层弹出 */ }
+  finally { dispatching = false }
 }
 
 function confirmLogout() {

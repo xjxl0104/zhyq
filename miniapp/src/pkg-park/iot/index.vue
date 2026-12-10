@@ -123,12 +123,16 @@ onPullDownRefresh(load)
 
 function select(name) { active.value = active.value === name ? 'all' : name }
 
+let dispatching = false
 async function dispatch(alarm) {
+  if (dispatching) return
+  dispatching = true
   try {
     const r = await api.post(`/alarms/${alarm.id}/dispatch`)
     uni.showToast({ title: r.created ? '已确认告警并生成工单' : '该告警已派过单', icon: 'none' })
     load()
   } catch (_) { /* 提示已由请求层弹出 */ }
+  finally { dispatching = false }
 }
 </script>
 

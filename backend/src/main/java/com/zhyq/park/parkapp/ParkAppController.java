@@ -194,7 +194,7 @@ public class ParkAppController {
         if (v.getVisitTime() != null && v.getVisitTime().isBefore(LocalDate.now().atStartOfDay()))
             throw new BizException("预约时间不能早于今天");
         // 租户只能以本企业名义预约，不能替其他企业登记访客。
-        v.setHostUser(me.staff() ? Objects.requireNonNullElse(ParkAppService.text(body, "host", 64), "园区物业") : me.tenantName());
+        v.setHostUser(me.staff() ? Objects.requireNonNullElse(ParkAppService.text(body, "host", 64), "园区物业") : hostName(me));
         Long id = visitorService.reserve(v);
         return Result.ok(visitorView(me, visitors.selectById(id)));
     }
@@ -295,8 +295,7 @@ public class ParkAppController {
         var me = context.current();
         if (me.staff()) {
             // 员工代办申请须有对应审批菜单权限，与后台新建同类单据的口径一致。
-            boolean pass = "pass".equals(String.valueOf(body.get("type")));
-            if (pass ? !me.caps().passAll() : !me.caps().decorationAll()) throw forbidden();
+            if (!"pass".equals(String.valueOf(body.get("type"))) || !me.caps().passAll()) throw forbidden();
         }
         return Result.ok(service.apply(me, body));
     }
@@ -306,21 +305,26 @@ public class ParkAppController {
     public Result<Map<String, Object>> bills() {
         var me = context.current();
         if (!me.caps().bills()) throw forbidden();
-        var q = new LambdaQueryWrapper<Bill>().eq(Bill::getDirection, 1).in(Bill::getStatus, BILL_VISIBLE);
+        // 汇总用 SQL 聚合，不受列表条数限制。
+        var sum = new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Bill>()
+                .select("coalesce(sum(greatest(coalesce(amount,0) + coalesce(late_fee,0) - coalesce(paid_amount,0), 0)), 0) as unpaid",
+                        "count(*) as cnt", "coalesce(sum(case when status = 6 then 1 else 0 end), 0) as overdue")
+                .eq("direction", 1).in("status", BILL_UNPAID)
+                .eq(!me.staff(), "tenant_ref_id", me.tenantId());
+        Map<String, Object> agg = bills.selectMaps(sum).stream().findFirst().orElse(Map.of());
+        var q = new LambdaQueryWrapper<Bill>().eq(Bill::getDirection, 1);
+        // 员工看待收账单（按到期日）；租户看本企业已出账账单，未结清的排在前面。
         if (me.staff()) q.in(Bill::getStatus, BILL_UNPAID).orderByAsc(Bill::getDueDate);
-        else q.eq(Bill::getTenantRefId, me.tenantId()).orderByDesc(Bill::getPeriodStart).orderByDesc(Bill::getId);
-        List<Bill> list = bills.selectList(q.last("limit 200"));
-        BigDecimal unpaid = BigDecimal.ZERO;
-        int overdue = 0;
-        for (Bill b : list) {
-            if (BILL_UNPAID.contains(b.getStatus())) unpaid = unpaid.add(outstanding(b));
-            if (Integer.valueOf(6).equals(b.getStatus())) overdue++;
-        }
+        else q.in(Bill::getStatus, BILL_VISIBLE).eq(Bill::getTenantRefId, me.tenantId())
+                .last("order by (status = 5), period_start desc, id desc limit 50");
+        if (me.staff()) q.last("limit 50");
+        List<Bill> list = bills.selectList(q);
         String[] statusLabel = {"", "草稿", "待审核", "待缴", "部分缴纳", "已结清", "逾期"};
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("unpaid", unpaid);
-        m.put("overdue", overdue);
-        m.put("bills", list.stream().limit(30).map(b -> {
+        m.put("unpaid", agg.getOrDefault("unpaid", BigDecimal.ZERO));
+        m.put("unpaidCount", agg.getOrDefault("cnt", 0));
+        m.put("overdue", agg.getOrDefault("overdue", 0));
+        m.put("bills", list.stream().map(b -> {
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("id", b.getId()); v.put("code", b.getCode()); v.put("tenantName", b.getTenantName());
             v.put("feeType", b.getFeeType()); v.put("periodStart", b.getPeriodStart()); v.put("periodEnd", b.getPeriodEnd());
@@ -377,14 +381,20 @@ public class ParkAppController {
 
     private LambdaQueryWrapper<AccVisitor> visitorScope(ParkAppContext.Me me) {
         var q = new LambdaQueryWrapper<AccVisitor>();
-        if (!me.staff()) q.eq(AccVisitor::getHostUser, me.tenantName());
+        if (!me.staff()) q.eq(AccVisitor::getHostUser, hostName(me));
         else if (!me.caps().visitorsAll()) q.eq(AccVisitor::getCreateBy, me.subject());
         return q;
     }
 
     private boolean visible(ParkAppContext.Me me, AccVisitor v) {
-        if (!me.staff()) return Objects.equals(v.getHostUser(), me.tenantName());
+        if (!me.staff()) return Objects.equals(v.getHostUser(), hostName(me));
         return me.caps().visitorsAll() || Objects.equals(v.getCreateBy(), me.subject());
+    }
+
+    /** acc_visitor.host_user 为 VARCHAR(64)：租户预约以企业名称（截到 64 字）作为被访方。 */
+    private static String hostName(ParkAppContext.Me me) {
+        String n = me.tenantName() == null ? "" : me.tenantName().trim();
+        return n.length() > 64 ? n.substring(0, 64) : n;
     }
 
     private static Map<String, Object> visitorView(ParkAppContext.Me me, AccVisitor v) {

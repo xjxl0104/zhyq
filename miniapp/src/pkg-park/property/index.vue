@@ -20,7 +20,7 @@
       <view class="hero-metrics">
         <view>
           <view class="hero-k"><view class="dot white" />待缴账单</view>
-          <view class="hero-v">{{ unpaidBills.length }}</view>
+          <view class="hero-v">{{ bill.unpaidCount || 0 }}</view>
         </view>
         <view>
           <view class="hero-k"><view class="dot teal" />逾期</view>
@@ -240,11 +240,10 @@ const bill = ref({})
 const loaded = ref(false)
 const busy = ref(false)
 const openOrders = computed(() => orders.value.filter(o => o.status >= 1 && o.status <= 4).length)
-const unpaidBills = computed(() => (bill.value.bills || []).filter(b => [3, 4, 6].includes(b.status)))
 const countStatus = s => orders.value.filter(o => o.status === s).length
 const step = wo => Math.min(4, Math.max(0, (wo.status || 1) - 1))
-// 租户都可申请；员工须有后台对应审批菜单权限（与接口口径一致）。
-const canApply = type => me.value?.kind === 'tenant' || (type === 'pass' ? caps.value.passAll : caps.value.decorationAll)
+// 租户都可申请；员工只能代办物品放行（需放行权限），装修/动火须由租户提交或在后台录入。
+const canApply = type => me.value?.kind === 'tenant' || (type === 'pass' && caps.value.passAll)
 
 const repairOpen = ref(false)
 const billOpen = ref(false)

@@ -72,7 +72,8 @@ public class ParkAppService {
     /** 告警一键派单：新建告警先确认，再生成待派单工单；同一告警只建一张单。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> dispatchAlarm(ParkAppContext.Me me, Long alarmId) {
-        Alarm alarm = alarms.selectById(alarmId);
+        // 锁住告警行，避免连点或多人同时派单时重复建单（pm_work_order 无唯一约束兜底）。
+        Alarm alarm = alarms.selectOne(new LambdaQueryWrapper<Alarm>().eq(Alarm::getId, alarmId).last("for update"));
         if (alarm == null) throw new BizException(404, "告警不存在");
         WorkOrder existing = workOrders.selectOne(new LambdaQueryWrapper<WorkOrder>()
                 .eq(WorkOrder::getSourceAlarmId, alarmId).last("limit 1"));
@@ -113,7 +114,7 @@ public class ParkAppService {
         if ("pass".equals(type)) {
             Pass pass = new Pass();
             pass.setPassNo("FX" + System.currentTimeMillis() + ThreadLocalRandom.current().nextInt(10, 100));
-            pass.setItem(content);
+            pass.setItem(clip(content, 255)); // srv_pass.item VARCHAR(255)
             Object qty = body.get("qty");
             try { pass.setQty(qty == null || String.valueOf(qty).isBlank() ? null : Integer.valueOf(String.valueOf(qty))); }
             catch (NumberFormatException e) { throw new BizException("数量请填写整数"); }
@@ -128,6 +129,8 @@ public class ParkAppService {
             return Map.of("id", pass.getId(), "no", pass.getPassNo());
         }
         if (!"decoration".equals(type) && !"hotwork".equals(type)) throw new BizException("申请类型不正确");
+        // srv_decoration.tenant_ref_id 非空：装修/动火只能由租户提交，员工代办请在后台选择租户后录入。
+        if (me.tenantId() == null) throw new BizException(403, "装修、动火申请需由入驻企业提交，员工代办请在后台录入");
         Decoration d = new Decoration();
         d.setApplyType("hotwork".equals(type) ? "HOT_WORK" : "DECORATION");
         d.setApplyDate(LocalDate.now());
