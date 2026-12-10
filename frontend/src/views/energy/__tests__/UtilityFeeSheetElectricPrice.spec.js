@@ -94,4 +94,65 @@ describe('UtilityFeeSheet 南网/光伏分单价与综合单价公式', () => {
     }))
     wrapper.unmount()
   })
+
+  it('水费页签支持上期总表读数与本期总表读数，自动计算总表用水量（本期 − 上期）并随单价一起保存', async () => {
+    feePeriodApi.open.mockResolvedValue({
+      id: 12,
+      period: '2026-11',
+      status: 'DRAFT',
+      waterMainPrevReading: 12000,
+      waterMainCurrReading: 13081,
+      waterTotalUsage: 1081,
+      waterPrice: 5.51,
+      waterPublicManual: null
+    })
+    feePeriodApi.sheet.mockResolvedValue({
+      total: 1081,
+      totalSource: '总表上下期读数',
+      submeterUsage: 702,
+      publicUsage: 379,
+      shareBase: 702,
+      price: 5.51,
+      totalFee: 5956.33,
+      rows: [],
+      warnings: []
+    })
+
+    const wrapper = mount(UtilityFeeSheet, {
+      props: { embedded: true, embeddedMonth: '2026-11', embeddedEnergyType: '水' },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          FeeMonthPicker: true,
+          FeeCharts: true,
+          FeeMeterDialog: true,
+          MeterReadingSheetDialog: true
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('上期总表读数(m³)')
+    expect(wrapper.text()).toContain('本期总表读数(m³)')
+    expect(wrapper.text()).toContain('总表用水量(m³)')
+    expect(wrapper.text()).toContain('单价(元/m³)')
+    expect(wrapper.text()).toContain('1,081')
+
+    // 修改本期总表读数为 13200 -> 自动算出总表用水量 = 1200
+    wrapper.vm.form.waterMainCurrReading = 13200
+    await flushPromises()
+    expect(wrapper.text()).toContain('1,200')
+
+    const saveBtn = wrapper.findAll('button').find(b => b.text().includes('保存总量'))
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(feePeriodApi.update).toHaveBeenCalledWith(expect.objectContaining({
+      waterMainPrevReading: 12000,
+      waterMainCurrReading: 13200,
+      waterTotalUsage: 1200,
+      waterPrice: 5.51
+    }))
+    wrapper.unmount()
+  })
 })

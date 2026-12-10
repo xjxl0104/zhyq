@@ -123,6 +123,7 @@ public class FeeNoticeService {
             p.setElectricGridPrice(latest.getElectricGridPrice() != null ? latest.getElectricGridPrice() : latest.getElectricPrice());
             p.setElectricSolarPrice(latest.getElectricSolarPrice() != null ? latest.getElectricSolarPrice() : latest.getElectricPrice());
             p.setElectricPrice(latest.getElectricPrice());
+            p.setWaterMainPrevReading(latest.getWaterMainCurrReading());
             p.setWaterPrice(latest.getWaterPrice());
             p.setDomesticGarbageNote(latest.getDomesticGarbageNote());
             p.setIndustrialGarbageNote(latest.getIndustrialGarbageNote());
@@ -199,10 +200,21 @@ public class FeeNoticeService {
         p.setPaymentAccount(input.getPaymentAccount());
         p.setRemark(input.getRemark());
         periodMapper.updateById(p);
-        // 水总表度数允许清空(清空 = 回到按总表抄表取),updateById 跳过 null,单独写
+        // 水总表上下期读数与总用水量允许清空;当上下期总表读数均填写时,自动计算 总表用水量 = 本期 − 上期
+        BigDecimal waterPrev = input.getWaterMainPrevReading();
+        BigDecimal waterCurr = input.getWaterMainCurrReading();
+        BigDecimal resolvedWaterTotal = input.getWaterTotalUsage();
+        if (waterPrev != null && waterCurr != null) {
+            if (waterCurr.compareTo(waterPrev) < 0) {
+                throw new BizException("水表本期总表读数不能小于上期总表读数");
+            }
+            resolvedWaterTotal = waterCurr.subtract(waterPrev).setScale(2, RoundingMode.HALF_UP);
+        }
         periodMapper.update(null, new LambdaUpdateWrapper<FeePeriod>()
                 .eq(FeePeriod::getId, existed.getId())
-                .set(FeePeriod::getWaterTotalUsage, input.getWaterTotalUsage()));
+                .set(FeePeriod::getWaterMainPrevReading, waterPrev)
+                .set(FeePeriod::getWaterMainCurrReading, waterCurr)
+                .set(FeePeriod::getWaterTotalUsage, resolvedWaterTotal));
         // 公摊度数手工值允许清空(清空 = 回到自动算),updateById 跳过 null,单独写
         periodMapper.update(null, new LambdaUpdateWrapper<FeePeriod>()
                 .eq(FeePeriod::getId, existed.getId())
@@ -215,6 +227,7 @@ public class FeeNoticeService {
     private static void validate(FeePeriod p) {
         for (BigDecimal v : new BigDecimal[]{p.getElectricGridUsage(), p.getElectricGridPrice(),
                 p.getElectricSolarUsage(), p.getElectricSolarPrice(), p.getElectricPrice(),
+                p.getWaterMainPrevReading(), p.getWaterMainCurrReading(),
                 p.getWaterTotalUsage(), p.getWaterPrice(), p.getElectricPublicManual(), p.getWaterPublicManual(),
                 p.getDomesticGarbageAmount(), p.getIndustrialGarbageAmount()}) {
             if (v != null && v.signum() < 0) {
@@ -265,7 +278,12 @@ public class FeeNoticeService {
             price = p.getWaterPrice();
             if (p.getWaterTotalUsage() != null) {
                 total = p.getWaterTotalUsage();
-                source = "手工填写";
+                source = (p.getWaterMainPrevReading() != null && p.getWaterMainCurrReading() != null)
+                        ? "总表上下期读数" : "手工填写";
+            } else if (p.getWaterMainPrevReading() != null && p.getWaterMainCurrReading() != null) {
+                total = p.getWaterMainCurrReading().subtract(p.getWaterMainPrevReading())
+                        .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                source = "总表上下期读数";
             } else {
                 total = mainMeterUsage(p, energyType);
                 source = total == null ? "无总表读数" : "总表抄表";

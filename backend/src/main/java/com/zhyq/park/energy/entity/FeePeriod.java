@@ -44,7 +44,11 @@ public class FeePeriod extends BaseEntity {
     private BigDecimal electricSolarPrice;
     /** 综合电费单价 元/度（综合单价 = (南网用电×南网单价 + 光伏用电×光伏单价) / (南网用电 + 光伏用电)） */
     private BigDecimal electricPrice;
-    /** 水总表度数;为空时按发票总表(MAIN)当月抄表取 */
+    /** 水表上期总表读数(m³) */
+    private BigDecimal waterMainPrevReading;
+    /** 水表本期总表读数(m³) */
+    private BigDecimal waterMainCurrReading;
+    /** 水总表度数(本期总用水量);填写了上下期总表读数时自动按 本期−上期 计算;为空时按发票总表(MAIN)当月抄表取 */
     private BigDecimal waterTotalUsage;
     private BigDecimal waterPrice;
     /** 电公摊度数手工填写;为空按「总度数 − 参与公摊租户用量」自动算 */
