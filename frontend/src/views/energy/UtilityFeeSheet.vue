@@ -50,9 +50,22 @@
             </el-form-item>
           </template>
           <template v-else>
-            <el-form-item label="总表度数(m³)">
-              <el-input-number v-model="form.waterTotalUsage" :min="0" :precision="2" :controls="false"
-                               :disabled="locked" placeholder="空=按总表抄表" style="width: 150px" />
+            <el-form-item label="上期总表读数(m³)">
+              <el-input-number v-model="form.waterMainPrevReading" :min="0" :precision="2" :controls="false"
+                               :disabled="locked" placeholder="上期读数" style="width: 132px" />
+            </el-form-item>
+            <el-form-item label="本期总表读数(m³)">
+              <el-input-number v-model="form.waterMainCurrReading" :min="0" :precision="2" :controls="false"
+                               :disabled="locked" placeholder="本期读数" style="width: 132px" />
+            </el-form-item>
+            <el-form-item label="总表用水量(m³)">
+              <div v-if="hasWaterMainReadings" class="calc-pill accent"
+                   :title="`总表用水量 = 本期总表读数 ${num(form.waterMainCurrReading, 2)} − 上期总表读数 ${num(form.waterMainPrevReading, 2)}`">
+                <strong>{{ num(liveWaterTotalUsage, 2) }}</strong>
+                <span class="calc-pill-sub">总费用 ¥{{ money(liveWaterTotalCost) }}</span>
+              </div>
+              <el-input-number v-else v-model="form.waterTotalUsage" :min="0" :precision="2" :controls="false"
+                               :disabled="locked" placeholder="填上下期自动算" style="width: 140px" />
             </el-form-item>
             <el-form-item label="单价(元/m³)">
               <el-input-number v-model="form.waterPrice" :min="0" :precision="4" :controls="false"
@@ -60,7 +73,7 @@
             </el-form-item>
             <el-form-item label="公摊度数">
               <el-input-number v-model="form.waterPublicManual" :min="0" :precision="2" :controls="false"
-                               :disabled="locked" placeholder="空=自动算" style="width: 130px" />
+                               :disabled="locked" placeholder="空=自动算" style="width: 122px" />
             </el-form-item>
           </template>
           <el-form-item>
@@ -69,6 +82,14 @@
         </el-form>
         <div v-if="isElectric" class="formula-note">
           公式：总用电度数 = 南网用电 + 光伏用电；总费用 = 南网用电 × 南网单价（¥{{ money(liveGridCost) }}）+ 光伏用电 × 光伏单价（¥{{ money(liveSolarCost) }}）= ¥{{ money(liveElectricTotalCost) }}；综合单价 = 总费用 ÷ 总用电度数 = <strong>¥{{ liveElectricCompositePriceText }} 元/度</strong>（点击「保存总量」后，下表电费与公摊费将按综合单价实时重算）。
+        </div>
+        <div v-else class="formula-note">
+          <template v-if="hasWaterMainReadings">
+            公式：总表用水量 = 本期总表读数（{{ num(form.waterMainCurrReading, 2) }}）− 上期总表读数（{{ num(form.waterMainPrevReading, 2) }}）= <strong>{{ num(liveWaterTotalUsage, 2) }} m³</strong>；总水费成本 = 总表用水量 × 单价（¥{{ num(form.waterPrice, 4) }}）= <strong>¥{{ money(liveWaterTotalCost) }}</strong>（下月新建账期将自动沿用本期总表读数作为上期读数）。
+          </template>
+          <template v-else>
+            提示：填写「上期总表读数」和「本期总表读数」后，系统将自动计算总表用水量（本期 − 上期）；历史已填的总表用水量（如 1081 m³）在未补录上下期读数前仍保持原值不变。
+          </template>
         </div>
       </div>
 
@@ -239,6 +260,8 @@ const form = reactive({
   electricSolarPrice: 0,
   electricPrice: 0,
   electricPublicManual: null,
+  waterMainPrevReading: null,
+  waterMainCurrReading: null,
   waterTotalUsage: null,
   waterPrice: 0,
   waterPublicManual: null
@@ -253,11 +276,22 @@ const { month, period, loading, state, save, reload, back } = useFeePeriod(async
     electricPrice: fallbackElecPrice,
     electricPublicManual: p.electricPublicManual,
     waterPublicManual: p.waterPublicManual,
-    waterTotalUsage: p.waterTotalUsage,
+    waterMainPrevReading: p.waterMainPrevReading != null ? Number(p.waterMainPrevReading) : null,
+    waterMainCurrReading: p.waterMainCurrReading != null ? Number(p.waterMainCurrReading) : null,
+    waterTotalUsage: p.waterTotalUsage != null ? Number(p.waterTotalUsage) : null,
     waterPrice: p.waterPrice
   })
   await loadSheet()
 })
+
+// 水费总表上下期读数公式：总表用水量 = 本期总表读数 − 上期总表读数
+const hasWaterMainReadings = computed(() => form.waterMainPrevReading != null && form.waterMainCurrReading != null)
+const liveWaterTotalUsage = computed(() => {
+  if (!hasWaterMainReadings.value) return Number(form.waterTotalUsage || 0)
+  const diff = Number(form.waterMainCurrReading) - Number(form.waterMainPrevReading)
+  return diff < 0 ? 0 : Math.round(diff * 100) / 100
+})
+const liveWaterTotalCost = computed(() => liveWaterTotalUsage.value * Number(form.waterPrice || 0))
 
 // 实时公式：总用电度数 = 南网用电 + 光伏用电；总费用 = 南网用电×南网单价 + 光伏用电×光伏单价；综合单价 = 总费用 / 总度数
 const liveElectricTotalUsage = computed(() => {
@@ -341,18 +375,27 @@ function rowClass({ row }) {
 }
 
 async function saveHeader() {
+  if (!isElectric.value && hasWaterMainReadings.value
+      && Number(form.waterMainCurrReading) < Number(form.waterMainPrevReading)) {
+    return ElMessage.error('本期总表读数不能小于上期总表读数')
+  }
   const payload = isElectric.value
     ? { ...form, electricPrice: liveElectricCompositePrice.value }
-    : { ...form }
+    : { ...form, waterTotalUsage: hasWaterMainReadings.value ? liveWaterTotalUsage.value : form.waterTotalUsage }
   await save(payload)
   if (period.value) {
     form.electricPrice = Number(period.value.electricPrice ?? liveElectricCompositePrice.value)
     if (period.value.electricGridPrice != null) form.electricGridPrice = Number(period.value.electricGridPrice)
     if (period.value.electricSolarPrice != null) form.electricSolarPrice = Number(period.value.electricSolarPrice)
+    form.waterMainPrevReading = period.value.waterMainPrevReading != null ? Number(period.value.waterMainPrevReading) : null
+    form.waterMainCurrReading = period.value.waterMainCurrReading != null ? Number(period.value.waterMainCurrReading) : null
+    form.waterTotalUsage = period.value.waterTotalUsage != null ? Number(period.value.waterTotalUsage) : null
   }
   ElMessage.success(isElectric.value
     ? `已保存，综合单价 ¥${Number(form.electricPrice || 0).toFixed(4)} 元/度，公摊与电费已重算`
-    : '已保存，公摊已按新总量重算')
+    : (hasWaterMainReadings.value
+      ? `已保存，总表用水量 ${num(form.waterTotalUsage, 2)} m³（本期 − 上期），公摊与水费已重算`
+      : '已保存，公摊已按新总量重算'))
   await loadSheet()
 }
 

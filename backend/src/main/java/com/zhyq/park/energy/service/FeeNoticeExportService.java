@@ -170,7 +170,10 @@ public class FeeNoticeExportService {
             r = kv(sheet, st, r, "总用电度数(南网+光伏)", nz(data.total()), "总电费成本(元)", totalCost);
             r = kv(sheet, st, r, "全部分表用量", data.submeterUsage(), "综合单价(元/度)", data.price());
         } else {
-            r = kv(sheet, st, r, "总表度数(" + data.totalSource() + ")", nz(data.total()), "全部分表用量", data.submeterUsage());
+            if (p.getWaterMainPrevReading() != null || p.getWaterMainCurrReading() != null) {
+                r = kv(sheet, st, r, "上期总表读数(m³)", nz(p.getWaterMainPrevReading()), "本期总表读数(m³)", nz(p.getWaterMainCurrReading()));
+            }
+            r = kv(sheet, st, r, "总表用水量(" + data.totalSource() + ")", nz(data.total()), "全部分表用量", data.submeterUsage());
         }
         r = kv(sheet, st, r, "公摊度数", data.publicUsage(), "参与公摊租户用量", data.shareBase());
         r = kv(sheet, st, r, "电表".equals(meterLabel) ? "综合单价(元/" + unit + ")" : "单价(元/" + unit + ")", data.price(), "租户应收合计(元)", data.totalFee());
