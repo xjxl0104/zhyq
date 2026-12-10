@@ -48,7 +48,10 @@
       <NoticeBatchAiUpload v-if="period" :period-id="period.id" :notices="notices" mode="utility" @matched="loadNotices" />
 
       <div v-if="period" class="summary-grid">
-        <div class="summary-item"><span>电:南网 + 光伏</span><strong>{{ num(Number(period.electricGridUsage || 0) + Number(period.electricSolarUsage || 0)) }} 度</strong></div>
+        <div class="summary-item">
+          <span>电:南网 + 光伏（综合单价）</span>
+          <strong>{{ num(Number(period.electricGridUsage || 0) + Number(period.electricSolarUsage || 0)) }} 度 · ¥{{ num(period.electricPrice, 4) }}</strong>
+        </div>
         <div class="summary-item"><span>电:公摊度数</span><strong>{{ num(period.electricPublicUsage) }}</strong></div>
         <div class="summary-item"><span>水:总表 / 公摊</span><strong>{{ num(period.waterUsedTotal) }} / {{ num(period.waterPublicUsage) }}</strong></div>
         <div class="summary-item"><span>垃圾:生活 / 工业</span><strong>¥{{ money(period.domesticGarbageAmount) }} / ¥{{ money(period.industrialGarbageAmount) }}</strong></div>

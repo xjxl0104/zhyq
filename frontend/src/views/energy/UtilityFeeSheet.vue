@@ -13,25 +13,40 @@
         <el-tag v-else-if="period?.noticeStale" type="warning">读数或总量有改动，通知单需重新生成</el-tag>
       </div>
 
-      <!-- 账期与总量:对应线下表的「10月总度数 / 光伏 / 单价」几个格子 -->
+      <!-- 账期与总量:南网/光伏分单价 + 总用电度数 + 综合单价自动核算 -->
       <div v-if="period" class="search-bar">
-        <el-form :inline="true">
+        <el-form :inline="true" class="electric-header-form">
           <template v-if="isElectric">
             <el-form-item label="南网用电(度)">
               <el-input-number v-model="form.electricGridUsage" :min="0" :precision="2" :controls="false"
-                               :disabled="locked" style="width: 140px" />
+                               :disabled="locked" style="width: 128px" />
+            </el-form-item>
+            <el-form-item label="南网单价(元/度)">
+              <el-input-number v-model="form.electricGridPrice" :min="0" :precision="4" :controls="false"
+                               :disabled="locked" style="width: 108px" />
             </el-form-item>
             <el-form-item label="光伏用电(度)">
               <el-input-number v-model="form.electricSolarUsage" :min="0" :precision="2" :controls="false"
-                               :disabled="locked" style="width: 130px" />
+                               :disabled="locked" style="width: 122px" />
             </el-form-item>
-            <el-form-item label="单价(元/度)">
-              <el-input-number v-model="form.electricPrice" :min="0" :precision="4" :controls="false"
-                               :disabled="locked" style="width: 110px" />
+            <el-form-item label="光伏单价(元/度)">
+              <el-input-number v-model="form.electricSolarPrice" :min="0" :precision="4" :controls="false"
+                               :disabled="locked" style="width: 108px" />
+            </el-form-item>
+            <el-form-item label="总用电度数(度)">
+              <div class="calc-pill" :title="`南网 ${num(form.electricGridUsage, 2)} + 光伏 ${num(form.electricSolarUsage, 2)}`">
+                <strong>{{ num(liveElectricTotalUsage, 2) }}</strong>
+              </div>
+            </el-form-item>
+            <el-form-item label="综合单价(元/度)">
+              <div class="calc-pill accent" :title="`综合单价 = 总费用 ¥${money(liveElectricTotalCost)} ÷ 总度数 ${num(liveElectricTotalUsage, 2)} 度`">
+                <strong>¥{{ liveElectricCompositePriceText }}</strong>
+                <span class="calc-pill-sub">总费用 ¥{{ money(liveElectricTotalCost) }}</span>
+              </div>
             </el-form-item>
             <el-form-item label="公摊度数">
               <el-input-number v-model="form.electricPublicManual" :min="0" :precision="2" :controls="false"
-                               :disabled="locked" placeholder="空=自动算" style="width: 130px" />
+                               :disabled="locked" placeholder="空=自动算" style="width: 118px" />
             </el-form-item>
           </template>
           <template v-else>
@@ -52,14 +67,23 @@
             <el-button type="primary" :disabled="locked" :loading="state.saving" @click="saveHeader">保存总量</el-button>
           </el-form-item>
         </el-form>
+        <div v-if="isElectric" class="formula-note">
+          公式：总用电度数 = 南网用电 + 光伏用电；总费用 = 南网用电 × 南网单价（¥{{ money(liveGridCost) }}）+ 光伏用电 × 光伏单价（¥{{ money(liveSolarCost) }}）= ¥{{ money(liveElectricTotalCost) }}；综合单价 = 总费用 ÷ 总用电度数 = <strong>¥{{ liveElectricCompositePriceText }} 元/度</strong>（点击「保存总量」后，下表电费与公摊费将按综合单价实时重算）。
+        </div>
       </div>
 
       <div v-if="sheet" class="summary-grid">
-        <div class="summary-item"><span>{{ isElectric ? '总度数(南网+光伏)' : `总表度数(${sheet.totalSource})` }}</span><strong>{{ num(sheet.total) }}</strong></div>
+        <div class="summary-item">
+          <span>{{ isElectric ? '总用电度数(南网+光伏)' : `总表度数(${sheet.totalSource})` }}</span>
+          <strong>{{ num(sheet.total) }}</strong>
+        </div>
         <div class="summary-item"><span>扣除用量(参与公摊租户+物业表)</span><strong>{{ num(sheet.submeterUsage) }}</strong></div>
         <div class="summary-item hl"><span>公摊度数</span><strong>{{ num(sheet.publicUsage) }}</strong></div>
         <div class="summary-item"><span>参与公摊租户用量</span><strong>{{ num(sheet.shareBase) }}</strong></div>
-        <div class="summary-item"><span>单价</span><strong>¥{{ num(sheet.price, 4) }}</strong></div>
+        <div class="summary-item">
+          <span>{{ isElectric ? '综合单价(总费用/总度数)' : '单价' }}</span>
+          <strong>¥{{ num(sheet.price, 4) }}</strong>
+        </div>
         <div class="summary-item total"><span>租户应收合计</span><strong>¥{{ money(sheet.totalFee) }}</strong></div>
       </div>
       <el-alert v-for="(w, i) in (sheet?.warnings || [])" :key="i" :title="w" type="warning" :closable="false" show-icon
@@ -208,15 +232,52 @@ const chartYear = ref(new Date().getFullYear())
 const dirty = reactive(new Set())
 const dirtyCount = computed(() => dirty.size)
 
-const form = reactive({ electricGridUsage: 0, electricSolarUsage: 0, electricPrice: 0, electricPublicManual: null, waterTotalUsage: null, waterPrice: 0, waterPublicManual: null })
+const form = reactive({
+  electricGridUsage: 0,
+  electricGridPrice: 0,
+  electricSolarUsage: 0,
+  electricSolarPrice: 0,
+  electricPrice: 0,
+  electricPublicManual: null,
+  waterTotalUsage: null,
+  waterPrice: 0,
+  waterPublicManual: null
+})
 const { month, period, loading, state, save, reload, back } = useFeePeriod(async (p) => {
+  const fallbackElecPrice = Number(p.electricPrice ?? 0)
   Object.assign(form, {
-    electricGridUsage: p.electricGridUsage, electricSolarUsage: p.electricSolarUsage, electricPrice: p.electricPrice,
-    electricPublicManual: p.electricPublicManual, waterPublicManual: p.waterPublicManual,
-    waterTotalUsage: p.waterTotalUsage, waterPrice: p.waterPrice
+    electricGridUsage: Number(p.electricGridUsage ?? 0),
+    electricGridPrice: p.electricGridPrice != null ? Number(p.electricGridPrice) : fallbackElecPrice,
+    electricSolarUsage: Number(p.electricSolarUsage ?? 0),
+    electricSolarPrice: p.electricSolarPrice != null ? Number(p.electricSolarPrice) : fallbackElecPrice,
+    electricPrice: fallbackElecPrice,
+    electricPublicManual: p.electricPublicManual,
+    waterPublicManual: p.waterPublicManual,
+    waterTotalUsage: p.waterTotalUsage,
+    waterPrice: p.waterPrice
   })
   await loadSheet()
 })
+
+// 实时公式：总用电度数 = 南网用电 + 光伏用电；总费用 = 南网用电×南网单价 + 光伏用电×光伏单价；综合单价 = 总费用 / 总度数
+const liveElectricTotalUsage = computed(() => {
+  const gu = Number(form.electricGridUsage || 0)
+  const su = Number(form.electricSolarUsage || 0)
+  return Math.round((gu + su) * 100) / 100
+})
+const liveGridCost = computed(() => Number(form.electricGridUsage || 0) * Number(form.electricGridPrice || 0))
+const liveSolarCost = computed(() => Number(form.electricSolarUsage || 0) * Number(form.electricSolarPrice || 0))
+const liveElectricTotalCost = computed(() => liveGridCost.value + liveSolarCost.value)
+const liveElectricCompositePrice = computed(() => {
+  const totalU = liveElectricTotalUsage.value
+  if (totalU > 0) {
+    return Math.round((liveElectricTotalCost.value / totalU) * 10000) / 10000
+  }
+  if (Number(form.electricGridPrice || 0) > 0) return Number(form.electricGridPrice)
+  if (Number(form.electricSolarPrice || 0) > 0) return Number(form.electricSolarPrice)
+  return Number(form.electricPrice || 0)
+})
+const liveElectricCompositePriceText = computed(() => Number(liveElectricCompositePrice.value || 0).toFixed(4))
 const locked = computed(() => period.value?.status === 'CONFIRMED')
 const monthLabel = computed(() => (month.value ? `${month.value.slice(0, 4)}年${Number(month.value.slice(5))}月` : ''))
 
@@ -280,8 +341,18 @@ function rowClass({ row }) {
 }
 
 async function saveHeader() {
-  await save(form)
-  ElMessage.success('已保存，公摊已按新总量重算')
+  const payload = isElectric.value
+    ? { ...form, electricPrice: liveElectricCompositePrice.value }
+    : { ...form }
+  await save(payload)
+  if (period.value) {
+    form.electricPrice = Number(period.value.electricPrice ?? liveElectricCompositePrice.value)
+    if (period.value.electricGridPrice != null) form.electricGridPrice = Number(period.value.electricGridPrice)
+    if (period.value.electricSolarPrice != null) form.electricSolarPrice = Number(period.value.electricSolarPrice)
+  }
+  ElMessage.success(isElectric.value
+    ? `已保存，综合单价 ¥${Number(form.electricPrice || 0).toFixed(4)} 元/度，公摊与电费已重算`
+    : '已保存，公摊已按新总量重算')
   await loadSheet()
 }
 
@@ -352,6 +423,36 @@ function summary({ columns, data }) {
 <style scoped>
 .detail-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .detail-head h3 { margin: 0; font-size: 16px; }
+.electric-header-form :deep(.el-form-item) { margin-bottom: 8px; margin-right: 12px; }
+.calc-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 12px;
+  height: 32px;
+  line-height: 32px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-lighter);
+  font-variant-numeric: tabular-nums;
+}
+.calc-pill.accent {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+  color: var(--el-color-primary);
+}
+.calc-pill strong { font-size: 14px; font-weight: 700; }
+.calc-pill-sub { font-size: 12px; color: var(--el-text-color-secondary); font-weight: 400; }
+.formula-note {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+}
+.formula-note strong { color: var(--el-color-primary); }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .toolbar-tip { font-size: 12px; color: var(--el-text-color-secondary); }
 .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }

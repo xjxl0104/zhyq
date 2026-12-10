@@ -426,4 +426,37 @@ class FeeNoticeCalculatorTest {
         assertThat(FeeNoticeCalculator.unitName("5", new java.util.LinkedHashSet<>(List.of("5层A区", "5层C区"))))
                 .isEqualTo("5层A、C区");
     }
+
+    @Test
+    @DisplayName("南网与光伏单价不一致时，自动按 综合单价=总费用/总度数 核算")
+    void compositeElectricPriceFormula() {
+        // 例：南网 110600 度 × 1.00 元 + 光伏 38228 度 × 0.76 元 = 110600 + 29053.28 = 139653.28 元
+        // 总度数 = 148828 度，综合单价 = 139653.28 / 148828 = 0.9383535... -> 0.9384 元/度
+        BigDecimal gridUsage = new BigDecimal("110600.00");
+        BigDecimal gridPrice = new BigDecimal("1.0000");
+        BigDecimal solarUsage = new BigDecimal("38228.00");
+        BigDecimal solarPrice = new BigDecimal("0.7600");
+
+        BigDecimal totalCost = FeeNoticeCalculator.computeElectricTotalCost(gridUsage, gridPrice, solarUsage, solarPrice);
+        assertThat(totalCost).isEqualByComparingTo("139653.28");
+
+        BigDecimal composite = FeeNoticeCalculator.computeElectricCompositePrice(
+                gridUsage, gridPrice, solarUsage, solarPrice, new BigDecimal("0.9400"));
+        assertThat(composite).isEqualByComparingTo("0.9384");
+
+        // 同单价时完全兼容历史单价
+        BigDecimal same = FeeNoticeCalculator.computeElectricCompositePrice(
+                gridUsage, new BigDecimal("0.9400"), solarUsage, new BigDecimal("0.9400"), new BigDecimal("0.9400"));
+        assertThat(same).isEqualByComparingTo("0.9400");
+
+        // 总度数为 0 时安全回退不除零
+        BigDecimal zeroFallback = FeeNoticeCalculator.computeElectricCompositePrice(
+                BigDecimal.ZERO, gridPrice, BigDecimal.ZERO, solarPrice, new BigDecimal("0.9400"));
+        assertThat(zeroFallback).isEqualByComparingTo("1.0000");
+
+        // 历史接口未传分项单价时保持原 electricPrice
+        BigDecimal legacy = FeeNoticeCalculator.computeElectricCompositePrice(
+                gridUsage, null, solarUsage, null, new BigDecimal("0.9400"));
+        assertThat(legacy).isEqualByComparingTo("0.9400");
+    }
 }
