@@ -120,6 +120,8 @@ public class FeeNoticeService {
         if (latest != null) {
             p.setParkName(latest.getParkName());
             p.setNoticePrefix(latest.getNoticePrefix());
+            p.setElectricGridPrice(latest.getElectricGridPrice() != null ? latest.getElectricGridPrice() : latest.getElectricPrice());
+            p.setElectricSolarPrice(latest.getElectricSolarPrice() != null ? latest.getElectricSolarPrice() : latest.getElectricPrice());
             p.setElectricPrice(latest.getElectricPrice());
             p.setWaterPrice(latest.getWaterPrice());
             p.setDomesticGarbageNote(latest.getDomesticGarbageNote());
@@ -130,6 +132,8 @@ public class FeeNoticeService {
         } else {
             p.setParkName(DEFAULT_PARK);
             p.setNoticePrefix("DIPARK");
+            p.setElectricGridPrice(new BigDecimal("1.03"));
+            p.setElectricSolarPrice(new BigDecimal("1.03"));
             p.setElectricPrice(new BigDecimal("1.03"));
             p.setWaterPrice(new BigDecimal("5.51"));
         }
@@ -169,9 +173,20 @@ public class FeeNoticeService {
         p.setPeriodEnd(input.getPeriodEnd());
         p.setParkName(input.getParkName());
         p.setNoticePrefix(input.getNoticePrefix());
-        p.setElectricGridUsage(nz(input.getElectricGridUsage()));
-        p.setElectricSolarUsage(nz(input.getElectricSolarUsage()));
-        p.setElectricPrice(nz(input.getElectricPrice()));
+        BigDecimal gridUsage = nz(input.getElectricGridUsage());
+        BigDecimal solarUsage = nz(input.getElectricSolarUsage());
+        BigDecimal gridPrice = input.getElectricGridPrice();
+        BigDecimal solarPrice = input.getElectricSolarPrice();
+        p.setElectricGridUsage(gridUsage);
+        p.setElectricSolarUsage(solarUsage);
+        if (gridPrice != null || solarPrice != null) {
+            p.setElectricGridPrice(gridPrice);
+            p.setElectricSolarPrice(solarPrice);
+            p.setElectricPrice(FeeNoticeCalculator.computeElectricCompositePrice(
+                    gridUsage, gridPrice, solarUsage, solarPrice, input.getElectricPrice()));
+        } else {
+            p.setElectricPrice(nz(input.getElectricPrice()));
+        }
         p.setWaterPrice(nz(input.getWaterPrice()));
         p.setDomesticGarbageAmount(nz(input.getDomesticGarbageAmount()));
         p.setDomesticGarbageNote(input.getDomesticGarbageNote());
@@ -198,7 +213,8 @@ public class FeeNoticeService {
     }
 
     private static void validate(FeePeriod p) {
-        for (BigDecimal v : new BigDecimal[]{p.getElectricGridUsage(), p.getElectricSolarUsage(), p.getElectricPrice(),
+        for (BigDecimal v : new BigDecimal[]{p.getElectricGridUsage(), p.getElectricGridPrice(),
+                p.getElectricSolarUsage(), p.getElectricSolarPrice(), p.getElectricPrice(),
                 p.getWaterTotalUsage(), p.getWaterPrice(), p.getElectricPublicManual(), p.getWaterPublicManual(),
                 p.getDomesticGarbageAmount(), p.getIndustrialGarbageAmount()}) {
             if (v != null && v.signum() < 0) {

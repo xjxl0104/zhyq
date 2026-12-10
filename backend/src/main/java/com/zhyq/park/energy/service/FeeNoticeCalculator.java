@@ -37,7 +37,44 @@ public final class FeeNoticeCalculator {
     public static final String TYPE_WATER = "水";
     static final int COEF_SCALE = 8;
     static final int USAGE_SCALE = 4;
+    static final int PRICE_SCALE = 4;
     static final int MONEY_SCALE = 2;
+
+    /**
+     * 电费总费用 = 南网用电 × 南网单价 + 光伏用电 × 光伏单价（保留 2 位小数展示；计算综合单价时保留原始高精度避免中间舍入误差）。
+     */
+    public static BigDecimal computeElectricTotalCost(BigDecimal gridUsage, BigDecimal gridPrice,
+                                                      BigDecimal solarUsage, BigDecimal solarPrice) {
+        BigDecimal gu = nz(gridUsage);
+        BigDecimal gp = nz(gridPrice);
+        BigDecimal su = nz(solarUsage);
+        BigDecimal sp = nz(solarPrice);
+        return gu.multiply(gp).add(su.multiply(sp)).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 综合电费单价 = 总费用 / 总度数 = (南网用电×南网单价 + 光伏用电×光伏单价) ÷ (南网用电 + 光伏用电)，保留 4 位小数。
+     * 若总度数为 0，则依次回退南网单价 / 光伏单价 / 原单价，避免除零。
+     */
+    public static BigDecimal computeElectricCompositePrice(BigDecimal gridUsage, BigDecimal gridPrice,
+                                                           BigDecimal solarUsage, BigDecimal solarPrice,
+                                                           BigDecimal fallbackPrice) {
+        if (gridPrice == null && solarPrice == null) {
+            return nz(fallbackPrice);
+        }
+        BigDecimal gu = nz(gridUsage);
+        BigDecimal su = nz(solarUsage);
+        BigDecimal totalUsage = gu.add(su);
+        BigDecimal gp = gridPrice != null ? gridPrice : nz(fallbackPrice);
+        BigDecimal sp = solarPrice != null ? solarPrice : nz(fallbackPrice);
+        if (totalUsage.signum() <= 0) {
+            if (gridPrice != null && gridPrice.signum() > 0) return gridPrice.setScale(PRICE_SCALE, RoundingMode.HALF_UP);
+            if (solarPrice != null && solarPrice.signum() > 0) return solarPrice.setScale(PRICE_SCALE, RoundingMode.HALF_UP);
+            return nz(fallbackPrice);
+        }
+        BigDecimal exactCost = gu.multiply(gp).add(su.multiply(sp));
+        return exactCost.divide(totalUsage, PRICE_SCALE, RoundingMode.HALF_UP);
+    }
 
     private static final Pattern FLOOR = Pattern.compile("^\\s*(\\d+|[一二三四五六七八九十]+)\\s*[层楼Ff]");
     private static final Pattern ZONE = Pattern.compile("[层楼Ff]\\s*([A-Za-z])\\s*区?\\s*$");
