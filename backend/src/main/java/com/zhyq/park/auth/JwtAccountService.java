@@ -20,7 +20,7 @@ import java.util.Locale;
 
 /** Current database identity is authoritative; JWT roles are never used as an authorization snapshot. */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
 public class JwtAccountService {
     private final SysUserMapper users;
     private final AuthQueryMapper permissions;
@@ -29,6 +29,16 @@ public class JwtAccountService {
     private final MktCredentialMapper credentials;
     private final com.zhyq.park.marketing.admin.MktAccountControl accountControl;
     private final com.zhyq.park.marketing.mapper.MktWarehouseContactMapper warehouseContacts;
+    private final com.zhyq.park.tenant.mapper.BizTenantMapper tenants;
+    private final com.zhyq.park.tenant.mapper.TenantStaffMapper tenantStaff;
+
+    /** 只涉及后台/营销身份的旧调用方（含单元测试）沿用的构造方式；园区身份不可用。 */
+    public JwtAccountService(SysUserMapper users, AuthQueryMapper permissions, MktPromoterMapper promoters,
+                             MktWarehouseMapper warehouses, MktCredentialMapper credentials,
+                             com.zhyq.park.marketing.admin.MktAccountControl accountControl,
+                             com.zhyq.park.marketing.mapper.MktWarehouseContactMapper warehouseContacts) {
+        this(users, permissions, promoters, warehouses, credentials, accountControl, warehouseContacts, null, null);
+    }
 
     public record Account(String type, Long id, String subject, List<String> authorities, String credentialState) {
         @Override public String toString() { return "Account[type=" + type + ", id=" + id + "]"; }
@@ -54,6 +64,7 @@ public class JwtAccountService {
             return new Account(type, id, subject, List.of("ROLE_WH",
                     "owner".equals(contact.getRole()) ? "ROLE_WH_OWNER" : "ROLE_WH_MEMBER"), state);
         }
+        if (type != null && type.startsWith("pk_")) return loadPark(type, id);
         if ("admin".equals(type)) {
             SysUser u = users.selectById(id);
             if (u == null || !Integer.valueOf(1).equals(u.getStatus()) || reservedUsername(u.getUsername())) throw unavailable();
@@ -87,6 +98,43 @@ public class JwtAccountService {
         if (control.revision() > 0) state += ":control:" + control.revision();
         return new Account(type, id, subject, List.of("mp".equals(type) ? "ROLE_MP" : "ROLE_WH"), type + ":" + id + ":" + state);
     }
+
+    /**
+     * 园区服务小程序身份：物业员工(pk_staff = sys_user)、租户主联系人(pk_tenant = biz_tenant)、
+     * 租户员工(pk_tstaff = biz_tenant_staff)。登录时用微信授权手机号匹配后台档案；
+     * 档案停用、离职、手机号变更或员工密码变更后旧令牌立即失效。
+     */
+    private Account loadPark(String type, Long id) {
+        if (tenants == null || tenantStaff == null) throw unavailable();
+        switch (type) {
+            case "pk_staff" -> {
+                Account admin = load("admin", id);
+                SysUser u = users.selectById(id);
+                if (!validPhone(u.getPhone())) throw unavailable();
+                return new Account(type, id, "pk_staff:" + id, List.of("ROLE_PK", "ROLE_PK_STAFF"),
+                        "pk:" + admin.credentialState() + ":" + u.getPhone());
+            }
+            case "pk_tenant" -> {
+                var t = tenants.selectById(id);
+                if (t == null || !Integer.valueOf(1).equals(t.getStatus()) || !validPhone(t.getPhone())) throw unavailable();
+                return new Account(type, id, "pk_tenant:" + id, List.of("ROLE_PK", "ROLE_PK_TENANT"),
+                        "pk_tenant:" + id + ":" + t.getPhone());
+            }
+            case "pk_tstaff" -> {
+                var st = tenantStaff.selectById(id);
+                if (st == null || !Integer.valueOf(1).equals(st.getStatus()) || !validPhone(st.getPhone())
+                        || st.getTenantRefId() == null
+                        || (st.getValidEnd() != null && st.getValidEnd().isBefore(java.time.LocalDate.now()))) throw unavailable();
+                var t = tenants.selectById(st.getTenantRefId());
+                if (t == null || !Integer.valueOf(1).equals(t.getStatus())) throw unavailable();
+                return new Account(type, id, "pk_tstaff:" + id, List.of("ROLE_PK", "ROLE_PK_TENANT"),
+                        "pk_tstaff:" + id + ":" + st.getTenantRefId() + ":" + st.getPhone());
+            }
+            default -> throw unavailable();
+        }
+    }
+
+    private static boolean validPhone(String phone) { return phone != null && phone.matches("^1\\d{10}$"); }
 
     public static boolean reservedUsername(String username) {
         if (username == null || username.isBlank()) return true;

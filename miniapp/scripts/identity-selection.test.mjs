@@ -93,10 +93,25 @@ test('服务号菜单按 role 参数直达入口：park 进园区服务，partne
   assert.deepEqual(unknown.routes, [])
 })
 
-test('园区服务分包注册 5 个页面，入口页提供园区服务卡片', () => {
+test('园区服务分包注册 6 个页面（含登录页），入口页提供园区服务卡片', () => {
   const pages = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'))
   const park = pages.subPackages.find(item => item.root === 'pkg-park')
-  assert.deepEqual(park.pages.map(page => page.path), ['home/index', 'vehicle/index', 'iot/index', 'property/index', 'twin/index'])
+  assert.deepEqual(park.pages.map(page => page.path), ['home/index', 'vehicle/index', 'iot/index', 'property/index', 'twin/index', 'login/index'])
   const template = readFileSync(new URL('../src/pages/entry/index.vue', import.meta.url), 'utf8')
   assert.match(template, /@click="goPark"[\s\S]*园区服务/)
+})
+
+test('园区服务页面走真实接口并要求园区登录，不再内置演示数据', () => {
+  const read = path => readFileSync(new URL(`../src/pkg-park/${path}`, import.meta.url), 'utf8')
+  const store = read('store.js')
+  assert.match(store, /parkRequest/)
+  assert.doesNotMatch(store, /粤A·86K29挂|ALM-032|WO-1209/)
+  for (const page of ['home', 'vehicle', 'iot', 'property']) {
+    const source = read(`${page}/index.vue`)
+    assert.match(source, /ensureLogin\(\)/, page)
+    assert.match(source, /api\.(get|post)\(/, page)
+  }
+  const request = readFileSync(new URL('../src/utils/request.js', import.meta.url), 'utf8')
+  assert.match(request, /'pk_token'/)
+  assert.match(request, /\/pkg-park\/login\/index/)
 })

@@ -18,7 +18,7 @@
 import { PARK_TABS, goTab } from '../store'
 
 const props = defineProps({ current: { type: String, default: 'home' }, badge: { type: Number, default: 0 } })
-const tabs = PARK_TABS
+const tabs = PARK_TABS // 按当前身份权限过滤（无物联权限时不显示“物联”）
 function go(key) { if (key !== props.current) goTab(key) }
 </script>
 

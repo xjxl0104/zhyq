@@ -36,7 +36,9 @@ class JwtLiveIdentityTest {
     MktCredentialMapper credentials = mock(MktCredentialMapper.class);
     com.zhyq.park.marketing.admin.MktAccountControl control = mock(com.zhyq.park.marketing.admin.MktAccountControl.class);
     MktWarehouseContactMapper warehouseContacts = mock(MktWarehouseContactMapper.class);
-    JwtAccountService accounts = new JwtAccountService(users, permissions, promoters, warehouses, credentials, control, warehouseContacts);
+    com.zhyq.park.tenant.mapper.BizTenantMapper tenants = mock(com.zhyq.park.tenant.mapper.BizTenantMapper.class);
+    com.zhyq.park.tenant.mapper.TenantStaffMapper tenantStaff = mock(com.zhyq.park.tenant.mapper.TenantStaffMapper.class);
+    JwtAccountService accounts = new JwtAccountService(users, permissions, promoters, warehouses, credentials, control, warehouseContacts, tenants, tenantStaff);
     JwtService jwt = new JwtService(SECRET, 3600, accounts);
     SysUser user;
 
@@ -63,6 +65,38 @@ class JwtLiveIdentityTest {
         assertThat(authenticate(jwt.issueForIdentity("wh_contact",5L),"/wh/v1/dashboard")).isNotNull();
         assertThat(authenticate(jwt.issueForIdentity("wh",11L),"/wh/v1/dashboard")).isNull();
         String current=jwt.issueForIdentity("wh_contact",5L);contact.setPhone("13700137000");assertThat(authenticate(current,"/wh/v1/dashboard")).isNull();
+    }
+
+    @Test void parkIdentitiesOnlyReachParkApiAndFollowArchiveChanges() throws Exception {
+        var tenant = new com.zhyq.park.tenant.entity.BizTenant(); tenant.setId(21L); tenant.setName("星辰云仓"); tenant.setStatus(1); tenant.setPhone("13800138021");
+        when(tenants.selectById(21L)).thenReturn(tenant);
+        var staff = new com.zhyq.park.tenant.entity.TenantStaff(); staff.setId(31L); staff.setTenantRefId(21L); staff.setName("李四"); staff.setPhone("13900139031"); staff.setStatus(1);
+        when(tenantStaff.selectById(31L)).thenReturn(staff);
+
+        String contactToken = jwt.issueForIdentity("pk_tenant", 21L);
+        assertThat(authenticate(contactToken, "/pk/v1/overview").getAuthorities()).extracting(Object::toString).contains("ROLE_PK", "ROLE_PK_TENANT");
+        assertThat(authenticate(contactToken, "/iot/alarm/page")).isNull();
+        assertThat(authenticate(contactToken, "/mp/v1/me")).isNull();
+        tenant.setPhone("13800138099");
+        assertThat(authenticate(contactToken, "/pk/v1/overview")).isNull();
+
+        String staffToken = jwt.issueForIdentity("pk_tstaff", 31L);
+        assertThat(authenticate(staffToken, "/pk/v1/overview").getName()).isEqualTo("pk_tstaff:31");
+        staff.setStatus(0);
+        assertThat(authenticate(staffToken, "/pk/v1/overview")).isNull();
+        staff.setStatus(1); staff.setValidEnd(java.time.LocalDate.now().minusDays(1));
+        assertThatThrownBy(() -> jwt.issueForIdentity("pk_tstaff", 31L)).isInstanceOf(BizException.class);
+        staff.setValidEnd(null); tenant.setStatus(2);
+        assertThatThrownBy(() -> jwt.issueForIdentity("pk_tstaff", 31L)).isInstanceOf(BizException.class);
+
+        user.setPhone("13700137001");
+        String employee = jwt.issueForIdentity("pk_staff", 1L);
+        assertThat(authenticate(employee, "/pk/v1/iot").getAuthorities()).extracting(Object::toString)
+                .contains("ROLE_PK_STAFF").doesNotContain("ROLE_admin", "system:user:edit");
+        assertThat(authenticate(employee, "/system/user/page")).isNull();
+        user.setPassword("hash-after-reset");
+        assertThat(authenticate(employee, "/pk/v1/iot")).isNull();
+        assertThat(authenticate(jwt.issueForIdentity("admin", 1L), "/pk/v1/iot")).isNull();
     }
 
     @Test void marketingDisableAndRestoreNeverReviveOldTokens() {

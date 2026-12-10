@@ -1,0 +1,104 @@
+package com.zhyq.park.parkapp;
+
+import com.zhyq.park.auth.BusinessRouteAccess;
+import com.zhyq.park.auth.JwtAccountService;
+import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.system.entity.SysUser;
+import com.zhyq.park.system.mapper.SysUserMapper;
+import com.zhyq.park.tenant.entity.BizTenant;
+import com.zhyq.park.tenant.entity.TenantStaff;
+import com.zhyq.park.tenant.mapper.BizTenantMapper;
+import com.zhyq.park.tenant.mapper.TenantStaffMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 园区服务小程序的当前身份。
+ * 物业员工沿用后台账号现有的菜单/按钮授权决定能看、能做什么；租户只看到本企业的数据。
+ */
+@Component
+@RequiredArgsConstructor
+public class ParkAppContext {
+    private final JwtAccountService accounts;
+    private final SysUserMapper users;
+    private final BizTenantMapper tenants;
+    private final TenantStaffMapper tenantStaff;
+
+    public record Caps(boolean iot, boolean dispatch, boolean vehicles, boolean vehicleEnter, boolean vehicleLeave,
+                       boolean visitorsAll, boolean visitorReserve, boolean visitorOps, boolean workordersAll,
+                       boolean workorderVerify, boolean bills, boolean applicationsAll) {
+        static final Caps TENANT = new Caps(false, false, false, false, false, false, true, false, false, false, true, false);
+    }
+
+    public record Me(String type, Long id, boolean staff, Long tenantId, String tenantName, String name,
+                     String phone, Caps caps) {
+        public Map<String, Object> view() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("kind", staff ? "staff" : "tenant");
+            m.put("name", name);
+            m.put("org", staff ? "园区物业" : tenantName);
+            m.put("phone", phone == null || phone.length() != 11 ? "" : phone.substring(0, 3) + "****" + phone.substring(7));
+            m.put("caps", caps);
+            return m;
+        }
+    }
+
+    public Me current() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String subject = auth == null ? null : auth.getName();
+        if (subject == null || !subject.startsWith("pk_") || subject.indexOf(':') < 0) throw new BizException(401, "请先登录园区服务");
+        String type = subject.substring(0, subject.indexOf(':'));
+        long id;
+        try { id = Long.parseLong(subject.substring(subject.indexOf(':') + 1)); }
+        catch (NumberFormatException e) { throw new BizException(401, "请先登录园区服务"); }
+        return switch (type) {
+            case "pk_staff" -> staff(id);
+            case "pk_tenant" -> {
+                BizTenant t = tenants.selectById(id);
+                if (t == null) throw new BizException(401, "请先登录园区服务");
+                yield new Me(type, id, false, t.getId(), t.getName(),
+                        StringUtils.hasText(t.getContact()) ? t.getContact() : t.getName(), t.getPhone(), Caps.TENANT);
+            }
+            case "pk_tstaff" -> {
+                TenantStaff st = tenantStaff.selectById(id);
+                BizTenant t = st == null ? null : tenants.selectById(st.getTenantRefId());
+                if (t == null) throw new BizException(401, "请先登录园区服务");
+                yield new Me(type, id, false, t.getId(), t.getName(), st.getName(), st.getPhone(), Caps.TENANT);
+            }
+            default -> throw new BizException(401, "请先登录园区服务");
+        };
+    }
+
+    private Me staff(long id) {
+        SysUser u = users.selectById(id);
+        if (u == null) throw new BizException(401, "请先登录园区服务");
+        Set<String> g = Set.copyOf(accounts.load("admin", id).authorities());
+        Caps caps = new Caps(
+                can(g, "/iot/alarm/page", "GET"),
+                can(g, "/iot/alarm/1/confirm", "POST") && can(g, "/property/workorder", "POST"),
+                can(g, "/acc/parking/page", "GET"),
+                can(g, "/acc/parking/enter", "POST"),
+                can(g, "/acc/parking/1/leave", "POST"),
+                can(g, "/acc/visitor/page", "GET"),
+                can(g, "/acc/visitor/reserve", "POST"),
+                can(g, "/acc/visitor/1/checkin", "POST"),
+                can(g, "/property/workorder/page", "GET"),
+                can(g, "/property/workorder/1/verify", "POST"),
+                // 后台账单接口另有方法级授权，这里取同一口径。
+                g.contains("ROLE_admin") || (can(g, "/finance/bill/page", "GET") && g.contains("finance:bill:query")),
+                can(g, "/service/decoration/page", "GET") || can(g, "/service/pass/page", "GET"));
+        String name = StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername();
+        return new Me("pk_staff", id, true, null, null, name, u.getPhone(), caps);
+    }
+
+    private static boolean can(Set<String> grants, String path, String method) {
+        return BusinessRouteAccess.allowed(path, method, grants);
+    }
+}

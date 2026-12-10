@@ -43,13 +43,16 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 String path = request.getRequestURI().substring(context == null ? 0 : context.length());
                 boolean mpPath = path.equals("/mp/v1") || path.startsWith("/mp/v1/");
                 boolean whPath = path.equals("/wh/v1") || path.startsWith("/wh/v1/");
+                boolean pkPath = path.equals("/pk/v1") || path.startsWith("/pk/v1/");
                 boolean allowed = switch (account.type()) {
                     case "mp" -> mpPath;
                     // Old tokens represented only a warehouse, so a former member could
                     // otherwise retain owner access. All portal sessions now identify a contact.
                     case "wh_contact" -> whPath;
                     case "wh" -> false;
-                    case "admin" -> !mpPath && !whPath;
+                    // 园区服务小程序身份只能访问 /pk/v1，后台管理接口一律不放行。
+                    case "pk_staff", "pk_tenant", "pk_tstaff" -> pkPath;
+                    case "admin" -> !mpPath && !whPath && !pkPath;
                     default -> false;
                 };
                 if (allowed) {

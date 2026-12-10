@@ -4,6 +4,8 @@ const injectedBase = typeof __ZHYQ_MP_API_BASE__ === 'string' ? __ZHYQ_MP_API_BA
 const injectedWhBase = typeof __ZHYQ_WH_API_BASE__ === 'string' ? __ZHYQ_WH_API_BASE__ : ''
 const BASE = injectedBase || import.meta.env.VITE_API_BASE || '/api/mp/v1'
 const WH_BASE = injectedWhBase || import.meta.env.VITE_WH_API_BASE || '/api/wh/v1'
+const injectedPkBase = typeof __ZHYQ_PK_API_BASE__ === 'string' ? __ZHYQ_PK_API_BASE__ : ''
+const PK_BASE = injectedPkBase || import.meta.env.VITE_PK_API_BASE || '/api/pk/v1'
 
 export const token = {
   get: () => uni.getStorageSync('mp_token') || '',
@@ -15,6 +17,13 @@ export const warehouseToken = {
   get: () => uni.getStorageSync('wh_token') || '',
   set: (t) => uni.setStorageSync('wh_token', t),
   clear: () => uni.removeStorageSync('wh_token')
+}
+
+// 园区服务（物业员工 / 租户）登录令牌，与全民营销、云仓的令牌互不影响。
+export const parkToken = {
+  get: () => uni.getStorageSync('pk_token') || '',
+  set: (t) => uni.setStorageSync('pk_token', t),
+  clear: () => uni.removeStorageSync('pk_token')
 }
 
 function sessionError(auth, sentToken, loginPath, statusCode, bodyCode) {
@@ -72,6 +81,9 @@ export function publicCalcRequest(path, data = {}) {
 }
 export function warehouseRequest(method, url, data = {}) {
   return requestWith(WH_BASE, warehouseToken, '/pages/warehouse-login/index', method, url, data)
+}
+export function parkRequest(method, url, data = {}) {
+  return requestWith(PK_BASE, parkToken, '/pkg-park/login/index', method, url, data)
 }
 export const get = (url, params) => request('GET', url, params)
 export const post = (url, data) => request('POST', url, data)
