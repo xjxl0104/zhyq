@@ -3,10 +3,21 @@
     <view class="entry-header">
       <image class="entry-logo" src="/static/icons/dipark-logo.png" mode="aspectFit" />
       <view class="entry-title">选择你的身份</view>
-      <view class="entry-sub">数智云仓全民营销助手</view>
+      <view class="entry-sub">数智云仓 · 园区服务与全民营销</view>
     </view>
 
     <view class="role-list">
+      <view class="role-card pressable" @click="goPark">
+        <view class="role-icon">
+          <image class="role-svg" src="/static/icons/list-building.png" mode="aspectFit" />
+        </view>
+        <view class="role-main">
+          <view class="role-title">园区服务</view>
+          <view class="role-desc">车辆通行、物业报修、物联监控与账单查询</view>
+        </view>
+        <text class="role-arrow">›</text>
+      </view>
+
       <view class="role-card pressable" @click="goPartner">
         <view class="role-icon">
           <image class="role-svg" src="/static/icons/role-partner.png" mode="aspectFit" />
@@ -58,13 +69,21 @@ import { demoEntryEnabled } from '@/utils/demo-entry-env'
 
 const showDemo = typeof demoEntryEnabled === 'boolean' ? demoEntryEnabled : true
 
-// 已登录直接进对应工作台;未登录停留在此页让用户选身份
+// 服务号菜单 / 外部链接用 role 指定入口：park=园区服务，partner=全民营销，warehouse=云仓商家。
+// 其次，已登录直接进对应工作台；未登录停留在此页让用户选身份。
+const ROLE_ENTRIES = { park: () => goPark(), partner: () => goPartner(), warehouse: () => goWarehouse() }
+
 onLoad(q => {
+  const role = ROLE_ENTRIES[q?.role]
+  if (role) return role()
   if (q?.select === '1') return
   if (token.get()) return uni.switchTab({ url: '/pages/home/index' })
   if (warehouseToken.get()) return uni.reLaunch({ url: '/pages/warehouse-dashboard/index' })
 })
 
+function goPark() {
+  uni.reLaunch({ url: '/pkg-park/home/index' })
+}
 function goPartner() {
   if (token.get()) return uni.switchTab({ url: '/pages/home/index' })
   uni.reLaunch({ url: '/pages/login/index' })

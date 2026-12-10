@@ -74,3 +74,29 @@ test('云仓看板可直接切换身份且不保留会回跳的首页按钮，�
   assert.equal(cleared, 0)
   assert.match(readFileSync(new URL('../src/pages/warehouse-dashboard/index.vue', import.meta.url), 'utf8'), /@click="switchRole"/)
 })
+
+test('服务号菜单按 role 参数直达入口：park 进园区服务，partner/warehouse 进对应身份，优先于已登录自动跳转', () => {
+  for (const [role, expected] of [
+    ['park', [['launch', '/pkg-park/home/index']]],
+    ['partner', [['tab', '/pages/home/index']]],
+    ['warehouse', [['launch', '/pages/warehouse-dashboard/index']]],
+  ]) {
+    const { routes, load } = entry()
+    load({ role })
+    assert.deepEqual(routes, expected, role)
+  }
+  const anon = entry({ mp: false, wh: false })
+  anon.load({ role: 'partner' })
+  assert.deepEqual(anon.routes, [['launch', '/pages/login/index']])
+  const unknown = entry({ mp: false, wh: false })
+  unknown.load({ role: 'other' })
+  assert.deepEqual(unknown.routes, [])
+})
+
+test('园区服务分包注册 5 个页面，入口页提供园区服务卡片', () => {
+  const pages = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'))
+  const park = pages.subPackages.find(item => item.root === 'pkg-park')
+  assert.deepEqual(park.pages.map(page => page.path), ['home/index', 'vehicle/index', 'iot/index', 'property/index', 'twin/index'])
+  const template = readFileSync(new URL('../src/pages/entry/index.vue', import.meta.url), 'utf8')
+  assert.match(template, /@click="goPark"[\s\S]*园区服务/)
+})
