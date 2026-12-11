@@ -50,6 +50,10 @@ public class MktV3CalendarAndTaxOrchestrator {
     private final V3Mappers.SettlementDisputeMapper disputeMapper;
     private final V3Mappers.CommissionV3LedgerMapper ledgerMapper;
 
+    /** V3.1 阶段2：持久化知人 Outbox 表（可选注入以保持既有单测构造兼容）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
+
     /**
      * 第八章图 8-1 节点①：每月 1 日 00:01 自动切换当月预约工分方案并输出日历批次执据。
      */
@@ -303,5 +307,83 @@ public class MktV3CalendarAndTaxOrchestrator {
         out.put("carryOverDeficitNextMonth", paused ? net : new BigDecimal("0.00"));
         out.put("payoutStatus", paused ? "PAUSED_NEGATIVE_CARRYOVER" : "READY_TO_TRANSFER_25_30");
         return out;
+    }
+
+    /**
+     * V3.1 阶段2：写入持久化 {@code crm_zhiren_outbox} 发件箱（按 messageId 幂等防重，支持 5 日动作账单与 16 日双池提成推送）。
+     */
+    @Transactional
+    public boolean enqueueZhirenOutboxBill(String messageId, String billType, String endpoint, Map<String, Object> payload) {
+        if (zhirenOutboxMapper == null || !StringUtils.hasText(messageId)) {
+            return false;
+        }
+        Long dup = zhirenOutboxMapper.selectCount(new LambdaQueryWrapper<V3Entities.ZhirenOutbox>()
+                .eq(V3Entities.ZhirenOutbox::getMessageId, messageId));
+        if (dup != null && dup > 0) {
+            return false;
+        }
+        String json = MktV3PersistenceService.toJson(payload);
+        V3Entities.ZhirenOutbox row = new V3Entities.ZhirenOutbox();
+        row.setTenantId(1L);
+        row.setMessageId(messageId);
+        row.setBillType(billType);
+        row.setEndpoint(endpoint);
+        row.setPayloadJson(json);
+        row.setHmacSignature(hmacSha256Hex(json, "zhyq-v31-zhiren-outbox"));
+        row.setRetryCount(0);
+        row.setSyncStatus("QUEUED_RETRY");
+        row.setCreatedAt(LocalDateTime.now());
+        row.setUpdatedAt(LocalDateTime.now());
+        zhirenOutboxMapper.insert(row);
+        return true;
+    }
+
+    /**
+     * V3.1 第八章节点⑤：每月 16 日将自聘直营员工（DIRECT_D / DIRECT_M / INTERNAL_BUTLER）
+     * 上月已实收解冻（CUSTOMER_PAID）的双池提成按人汇总并幂等写入 {@code crm_zhiren_outbox} 待推「知人」并表发薪。
+     */
+    @Transactional
+    public Map<String, Object> enqueueDay16DirectCommissionBillsToOutbox(String settleMonth) {
+        List<V3Entities.CommissionV3Ledger> rows = ledgerMapper.selectList(
+                new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
+                        .eq(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
+                        .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID")
+                        .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER"));
+        Map<Long, BigDecimal> byPayee = new LinkedHashMap<>();
+        if (rows != null) {
+            for (V3Entities.CommissionV3Ledger r : rows) {
+                if (r.getPayeeId() == null || r.getPayeeId() <= 0 || r.getAmount() == null) continue;
+                byPayee.merge(r.getPayeeId(), r.getAmount(), BigDecimal::add);
+            }
+        }
+        int enqueued = 0;
+        for (Map.Entry<Long, BigDecimal> e : byPayee.entrySet()) {
+            if (e.getValue().signum() <= 0) continue;
+            String msgId = "ZHIREN-COMM-" + settleMonth + "-" + e.getKey();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("settleMonth", settleMonth);
+            payload.put("promoterId", e.getKey());
+            payload.put("commissionAmount", e.getValue().setScale(2, RoundingMode.HALF_UP));
+            payload.put("taxType", "PAYROLL_SALARY");
+            if (enqueueZhirenOutboxBill(msgId, "commission-bill", "/api/zhiren/v1/payroll/commission-bill", payload)) {
+                enqueued++;
+            }
+        }
+        return Map.of(
+                "calendarNode", "DAY_16_ZHIREN_COMMISSION_OUTBOX",
+                "settleMonth", settleMonth,
+                "directStaffCount", byPayee.size(),
+                "outboxEnqueued", enqueued
+        );
+    }
+
+    private static String hmacSha256Hex(String payload, String secret) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            return java.util.HexFormat.of().formatHex(mac.doFinal(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

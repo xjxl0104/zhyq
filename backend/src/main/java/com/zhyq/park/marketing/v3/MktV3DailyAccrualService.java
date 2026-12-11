@@ -3,11 +3,18 @@ package com.zhyq.park.marketing.v3;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.marketing.entity.MktPromoter;
+import com.zhyq.park.marketing.entity.MktReferralOrder;
+import com.zhyq.park.marketing.entity.MktServiceContract;
+import com.zhyq.park.marketing.mapper.MktPromoterMapper;
+import com.zhyq.park.marketing.mapper.MktReferralOrderMapper;
+import com.zhyq.park.marketing.mapper.MktServiceContractMapper;
 import com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService;
 import com.zhyq.park.marketing.v3.persistence.V3Entities;
 import com.zhyq.park.marketing.v3.persistence.V3Mappers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -39,6 +46,19 @@ public class MktV3DailyAccrualService {
     private final V3Mappers.ContractSubWarehouseMapper subWhMapper;
     private final V3Mappers.CommissionV3LedgerMapper ledgerMapper;
     private final MktV3PersistenceService persistenceService;
+
+    /** V3.1 阶段2 可选注入（保持存量 4 参单测兼容）：生产态解析真实 P1~P4 / D / M 收款人 ID 与聚合出库单。 */
+    @Autowired(required = false)
+    private MktServiceContractMapper serviceContractMapper;
+
+    @Autowired(required = false)
+    private MktPromoterMapper promoterMapper;
+
+    @Autowired(required = false)
+    private MktReferralOrderMapper referralOrderMapper;
+
+    @Autowired(required = false)
+    private V3Mappers.PromoterTrackExtMapper trackExtMapper;
 
     public record WarehouseDailyShipments(
             Long warehouseId,
@@ -117,8 +137,10 @@ public class MktV3DailyAccrualService {
         // 3. 合并全国全仓总标单计算 5,000 单超额累进总池一，再按各分仓占比分摊（尾差归最大仓）
         Map<Long, BigDecimal> whPool1Map = V3DualPoolEngine.allocateMultiWarehousePool1(whStdOrders);
         String bizMonth = YearMonth.from(bizDate).toString();
-        Map<String, BigDecimal> teamWeights = persistenceService.resolveWeightsForContractAndMonth(
-                contractId, bizMonth, topology);
+        boolean isDirectOrScatter = isDirectOrScatterTopology(topology);
+        Map<String, BigDecimal> teamWeights = isDirectOrScatter
+                ? Map.of("topology", BigDecimal.ONE)
+                : persistenceService.resolveWeightsForContractAndMonth(contractId, bizMonth, topology);
 
         List<V3Entities.ContractSubWarehouse> subConfigs = subWhMapper.selectList(
                 new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
@@ -129,8 +151,11 @@ public class MktV3DailyAccrualService {
         BigDecimal sumPool1 = BigDecimal.ZERO;
         BigDecimal sumPool2 = BigDecimal.ZERO;
         int inserted = 0;
-        boolean isPublicSea = "PUBLIC_SEA_AD".equalsIgnoreCase(leadSource);
+        boolean isPublicSea = "PUBLIC_SEA_AD".equalsIgnoreCase(leadSource)
+                || "SYSTEM_LEAD".equalsIgnoreCase(leadSource)
+                || "DIRECT_PUBLIC_SEA".equalsIgnoreCase(topology);
         BigDecimal kSrc = isPublicSea ? new BigDecimal("0.50") : BigDecimal.ONE;
+        Map<String, Long> chainPayees = resolveChainPayees(contractId, internalOwnerId);
 
         for (Map.Entry<Long, Integer> entry : whStdOrders.entrySet()) {
             Long whId = entry.getKey();
@@ -151,46 +176,308 @@ public class MktV3DailyAccrualService {
             BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vRawWh)));
             sumPool2 = sumPool2.add(exWh);
 
-            // 分仓池一精确切分（与 V3DualPoolEngine 同构分位守恒）
-            BigDecimal p0Pool1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.15")));
-            BigDecimal teamRate = spinOffNewP4 ? new BigDecimal("0.65") : new BigDecimal("0.70");
-            BigDecimal extTeam1 = V3DualPoolEngine.round2(bWh.multiply(teamRate).multiply(kSrc));
-            BigDecimal mentor1 = (spinOffNewP4 && mentorSideActiveThisMonth)
-                    ? V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.08")).multiply(kSrc)) : BigDecimal.ZERO;
-            BigDecimal butler1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.02")).multiply(kSrc));
-            BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(extTeam1).subtract(mentor1).subtract(butler1));
+            if (isDirectOrScatter) {
+                inserted += accrueDirectOrScatterForWarehouse(
+                        bizDate, bizMonth, contractId, whId, p0Id, topology, kSrc, bWh, exWh, chainPayees, teamWeights);
+            } else {
+                // 外部 8 种形态：分仓池一精确切分（与 V3DualPoolEngine 同构分位守恒）
+                BigDecimal p0Pool1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.15")));
+                BigDecimal teamRate = spinOffNewP4 ? new BigDecimal("0.65") : new BigDecimal("0.70");
+                BigDecimal extTeam1 = V3DualPoolEngine.round2(bWh.multiply(teamRate).multiply(kSrc));
+                BigDecimal mentor1 = (spinOffNewP4 && mentorSideActiveThisMonth)
+                        ? V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.08")).multiply(kSrc)) : BigDecimal.ZERO;
+                BigDecimal butler1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.02")).multiply(kSrc));
+                BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(extTeam1).subtract(mentor1).subtract(butler1));
 
-            inserted += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BASE_POOL1", p0Pool1, teamWeights);
-            inserted += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_TEAM", 0L, "BASE_POOL1", extTeam1, teamWeights);
-            if (mentor1.signum() > 0 && ext != null && ext.getMentorP4Id() != null) {
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "MENTOR_P4", ext.getMentorP4Id(), "BASE_POOL1", mentor1, teamWeights);
-            }
-            inserted += insertLedger(bizDate, bizMonth, contractId, whId, "INTERNAL_BUTLER", internalOwnerId, "BASE_POOL1", butler1, teamWeights);
-            inserted += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
-
-            if (exWh.signum() > 0) {
-                BigDecimal whBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
-                BigDecimal p0Bonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05")));
-                BigDecimal directBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.35")));
-                boolean hasUpper = !"P4_SOLO".equalsIgnoreCase(topology);
-                BigDecimal upperBonus = hasUpper ? V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.10"))) : BigDecimal.ZERO;
-                BigDecimal butlerBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.02")));
-                BigDecimal platBonus = V3DualPoolEngine.round2(exWh.subtract(whBonus).subtract(p0Bonus).subtract(directBonus).subtract(upperBonus).subtract(butlerBonus));
-
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "WAREHOUSE", whId, "BONUS_POOL2", whBonus, teamWeights);
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BONUS_POOL2", p0Bonus, teamWeights);
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_DIRECT", 0L, "BONUS_POOL2", directBonus, teamWeights);
-                if (upperBonus.signum() > 0) {
-                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_SUPERVISOR", 0L, "BONUS_POOL2", upperBonus, teamWeights);
+                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BASE_POOL1", p0Pool1, teamWeights);
+                inserted += insertExternalTeamPool1Split(bizDate, bizMonth, contractId, whId, extTeam1, teamWeights, chainPayees);
+                if (mentor1.signum() > 0 && ext != null && ext.getMentorP4Id() != null) {
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "MENTOR_P4", ext.getMentorP4Id(), "BASE_POOL1", mentor1, teamWeights);
                 }
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "INTERNAL_BUTLER", internalOwnerId, "BONUS_POOL2", butlerBonus, teamWeights);
-                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", platBonus, teamWeights);
+                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "INTERNAL_BUTLER", internalOwnerId, "BASE_POOL1", butler1, teamWeights);
+                inserted += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
+
+                if (exWh.signum() > 0) {
+                    BigDecimal whBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
+                    BigDecimal p0Bonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05")));
+                    BigDecimal directBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.35")));
+                    String supervisorRole = V3DualPoolEngine.resolvePool2SupervisorRole(topology);
+                    boolean hasUpper = supervisorRole != null && !"PLATFORM".equals(supervisorRole);
+                    BigDecimal upperBonus = hasUpper ? V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.10"))) : BigDecimal.ZERO;
+                    BigDecimal butlerBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.02")));
+                    BigDecimal platBonus = V3DualPoolEngine.round2(exWh.subtract(whBonus).subtract(p0Bonus).subtract(directBonus).subtract(upperBonus).subtract(butlerBonus));
+
+                    Long directPayeeId = chainPayees.getOrDefault("PARTNER", 0L);
+                    Long supervisorPayeeId = hasUpper ? chainPayees.getOrDefault(supervisorRole, 0L) : 0L;
+
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "WAREHOUSE", whId, "BONUS_POOL2", whBonus, teamWeights);
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BONUS_POOL2", p0Bonus, teamWeights);
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_DIRECT", directPayeeId, "BONUS_POOL2", directBonus, teamWeights);
+                    if (upperBonus.signum() > 0) {
+                        inserted += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_SUPERVISOR", supervisorPayeeId, "BONUS_POOL2", upperBonus, teamWeights);
+                    }
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "INTERNAL_BUTLER", internalOwnerId, "BONUS_POOL2", butlerBonus, teamWeights);
+                    inserted += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", platBonus, teamWeights);
+                }
             }
         }
         return new DailyAccrualSummary(contractId, bizDate, totalStd,
                 sumPool1.setScale(2, RoundingMode.HALF_UP),
                 sumPool2.setScale(2, RoundingMode.HALF_UP),
                 inserted, whPool1Map);
+    }
+
+    /**
+     * V3.1 阶段2：生产级每日双池日结批处理入口。
+     * 聚合 bizDate 当日所有有效出库计佣单（sourceType=2, status IN (1,2)），按 (contractId, warehouseId) 分组执行双池落账。
+     */
+    @Transactional
+    public Map<String, Object> runDailyAccrualBatch(LocalDate bizDate) {
+        if (referralOrderMapper == null || bizDate == null) {
+            return Map.of("bizDate", String.valueOf(bizDate), "contractsProcessed", 0, "totalLedgerRows", 0);
+        }
+        LocalDateTime start = bizDate.atStartOfDay();
+        LocalDateTime end = bizDate.plusDays(1).atStartOfDay();
+        List<MktReferralOrder> orders = referralOrderMapper.selectList(
+                new LambdaQueryWrapper<MktReferralOrder>()
+                        .eq(MktReferralOrder::getSourceType, 2)
+                        .in(MktReferralOrder::getStatus, 1, 2)
+                        .ge(MktReferralOrder::getEventTime, start)
+                        .lt(MktReferralOrder::getEventTime, end));
+        if (orders == null || orders.isEmpty()) {
+            return Map.of("bizDate", bizDate.toString(), "contractsProcessed", 0, "totalLedgerRows", 0);
+        }
+
+        // 按 (contractId -> (warehouseId -> validRawOrders)) 聚合
+        Map<Long, Map<Long, Integer>> byContractWh = new LinkedHashMap<>();
+        for (MktReferralOrder o : orders) {
+            if (o.getSourceId() == null || o.getWarehouseId() == null) continue;
+            int qty = (o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0)
+                    ? o.getCommissionOrderCount()
+                    : (o.getQty() != null && o.getQty() > 0 ? o.getQty() : 1);
+            byContractWh.computeIfAbsent(o.getSourceId(), k -> new LinkedHashMap<>())
+                    .merge(o.getWarehouseId(), qty, Integer::sum);
+        }
+
+        int processed = 0;
+        int totalRows = 0;
+        int skipped = 0;
+        for (Map.Entry<Long, Map<Long, Integer>> ce : byContractWh.entrySet()) {
+            Long contractId = ce.getKey();
+            List<WarehouseDailyShipments> list = new ArrayList<>();
+            for (Map.Entry<Long, Integer> we : ce.getValue().entrySet()) {
+                list.add(new WarehouseDailyShipments(we.getKey(), we.getValue(), 0, 0, false));
+            }
+            boolean mentorActive = isMentorP4ActiveInMonth(contractId, bizDate);
+            try {
+                DailyAccrualSummary summary = accrueContractDailyShipments(contractId, bizDate, list, mentorActive);
+                processed++;
+                totalRows += summary.ledgerRowsInserted();
+            } catch (BizException ex) {
+                // 已锁单/已解冻的合同跳过不阻断其他合同日结
+                skipped++;
+                log.warn("[mkt-v3-daily] 合同 {} 日结 {} 跳过: {}", contractId, bizDate, ex.getMessage());
+            }
+        }
+        return Map.of(
+                "bizDate", bizDate.toString(),
+                "contractsProcessed", processed,
+                "contractsSkipped", skipped,
+                "totalLedgerRows", totalRows
+        );
+    }
+
+    private boolean isMentorP4ActiveInMonth(Long contractId, LocalDate bizDate) {
+        V3Entities.ContractV3Ext ext = contractExtMapper.selectById(contractId);
+        if (ext == null || ext.getMentorP4Id() == null || ext.getMentorP4Id() <= 0 || referralOrderMapper == null) {
+            return true;
+        }
+        YearMonth ym = YearMonth.from(bizDate);
+        Long cnt = referralOrderMapper.selectCount(new LambdaQueryWrapper<MktReferralOrder>()
+                .eq(MktReferralOrder::getPromoterId, ext.getMentorP4Id())
+                .eq(MktReferralOrder::getSourceType, 2)
+                .in(MktReferralOrder::getStatus, 1, 2)
+                .ge(MktReferralOrder::getEventTime, ym.atDay(1).atStartOfDay())
+                .lt(MktReferralOrder::getEventTime, ym.plusMonths(1).atDay(1).atStartOfDay()));
+        return cnt != null && cnt > 0;
+    }
+
+    private static boolean isDirectOrScatterTopology(String topology) {
+        if (!StringUtils.hasText(topology)) return false;
+        String t = topology.trim().toUpperCase(Locale.ROOT);
+        return t.startsWith("DIRECT_") || "SCATTER_P1".equals(t);
+    }
+
+    /**
+     * V3.1 第十二章：直营 4 种拓客场景双池分账落库（全部写实收款人 payeeId，分位守恒）。
+     * 1) DIRECT_SOLO: 池一 D40% + M10% + P0 15% + 园区35%；池二 云仓25% + 园区45% + P0 5% + D20% + M5%
+     * 2) DIRECT_M_SOLO: 池一 M50% + P0 15% + 园区35%；池二 云仓25% + 园区45% + P0 5% + M25%
+     * 3) DIRECT_PUBLIC_SEA: 池一按 kSrc=0.5 减半（D20% + M5% + P0 15% + 园区60%）；池二同 DIRECT_SOLO
+     * 4) SCATTER_P1: 池一 散客P1 49% + D6% + M2% + P0 15% + 园区28%（乘 kSrc）；池二 云仓25% + 园区25% + P0 5% + 散客P1 35% + D8% + M2%
+     */
+    private int accrueDirectOrScatterForWarehouse(
+            LocalDate bizDate, String bizMonth, Long contractId, Long whId, Long p0Id,
+            String topology, BigDecimal kSrc, BigDecimal bWh, BigDecimal exWh,
+            Map<String, Long> chainPayees, Map<String, BigDecimal> teamWeights
+    ) {
+        String t = topology.trim().toUpperCase(Locale.ROOT);
+        Long partnerId = chainPayees.getOrDefault("PARTNER", 0L);
+        Long directDId = chainPayees.getOrDefault("DIRECT_D", partnerId);
+        Long directMId = chainPayees.getOrDefault("DIRECT_M", 0L);
+        int rows = 0;
+
+        BigDecimal p0Pool1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.15")));
+        rows += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BASE_POOL1", p0Pool1, teamWeights);
+
+        if ("DIRECT_M_SOLO".equals(t)) {
+            BigDecimal m1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.50")).multiply(kSrc));
+            BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(m1));
+            Long mPayee = directMId > 0 ? directMId : partnerId;
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", mPayee, "BASE_POOL1", m1, teamWeights);
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
+            if (exWh.signum() > 0) {
+                BigDecimal wh2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
+                BigDecimal p02 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05")));
+                BigDecimal m2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
+                BigDecimal plat2 = V3DualPoolEngine.round2(exWh.subtract(wh2).subtract(p02).subtract(m2));
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "WAREHOUSE", whId, "BONUS_POOL2", wh2, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BONUS_POOL2", p02, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", mPayee, "BONUS_POOL2", m2, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", plat2, teamWeights);
+            }
+        } else if ("SCATTER_P1".equals(t)) {
+            BigDecimal p1Amt = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.49")).multiply(kSrc));
+            BigDecimal d1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.06")).multiply(kSrc));
+            BigDecimal m1 = directMId > 0 ? V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.02")).multiply(kSrc)) : BigDecimal.ZERO;
+            BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(p1Amt).subtract(d1).subtract(m1));
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "SCATTER_P1", partnerId, "BASE_POOL1", p1Amt, teamWeights);
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_D", directDId, "BASE_POOL1", d1, teamWeights);
+            if (m1.signum() > 0) {
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", directMId, "BASE_POOL1", m1, teamWeights);
+            }
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
+            if (exWh.signum() > 0) {
+                BigDecimal wh2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
+                BigDecimal p02 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05")));
+                BigDecimal p12 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.35")));
+                BigDecimal d2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.08")));
+                BigDecimal m2 = directMId > 0 ? V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.02"))) : BigDecimal.ZERO;
+                BigDecimal plat2 = V3DualPoolEngine.round2(exWh.subtract(wh2).subtract(p02).subtract(p12).subtract(d2).subtract(m2));
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "WAREHOUSE", whId, "BONUS_POOL2", wh2, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BONUS_POOL2", p02, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "SCATTER_P1", partnerId, "BONUS_POOL2", p12, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_D", directDId, "BONUS_POOL2", d2, teamWeights);
+                if (m2.signum() > 0) {
+                    rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", directMId, "BONUS_POOL2", m2, teamWeights);
+                }
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", plat2, teamWeights);
+            }
+        } else {
+            // DIRECT_SOLO / DIRECT_PUBLIC_SEA
+            BigDecimal d1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.40")).multiply(kSrc));
+            BigDecimal m1 = directMId > 0 ? V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.10")).multiply(kSrc)) : BigDecimal.ZERO;
+            BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(d1).subtract(m1));
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_D", directDId, "BASE_POOL1", d1, teamWeights);
+            if (m1.signum() > 0) {
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", directMId, "BASE_POOL1", m1, teamWeights);
+            }
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
+            if (exWh.signum() > 0) {
+                BigDecimal wh2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.25")));
+                BigDecimal p02 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05")));
+                BigDecimal d2 = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.20")));
+                BigDecimal m2 = directMId > 0 ? V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.05"))) : BigDecimal.ZERO;
+                BigDecimal plat2 = V3DualPoolEngine.round2(exWh.subtract(wh2).subtract(p02).subtract(d2).subtract(m2));
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "WAREHOUSE", whId, "BONUS_POOL2", wh2, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "P0", p0Id, "BONUS_POOL2", p02, teamWeights);
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_D", directDId, "BONUS_POOL2", d2, teamWeights);
+                if (m2.signum() > 0) {
+                    rows += insertLedger(bizDate, bizMonth, contractId, whId, "DIRECT_M", directMId, "BONUS_POOL2", m2, teamWeights);
+                }
+                rows += insertLedger(bizDate, bizMonth, contractId, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", plat2, teamWeights);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 生产态按 teamWeights 将外部团队池一精准拆账至真实 P1~P4 个人账户（尾差归最后一个角色，保证分位守恒）；
+     * 未注入合同/伙伴表（如存量隔离单测）时安全回退为 EXT_TEAM 汇总行。
+     */
+    private int insertExternalTeamPool1Split(
+            LocalDate bizDate, String bizMonth, Long contractId, Long whId,
+            BigDecimal extTeam1, Map<String, BigDecimal> teamWeights, Map<String, Long> chainPayees
+    ) {
+        if (extTeam1 == null || extTeam1.signum() == 0) return 0;
+        if (chainPayees.isEmpty() || teamWeights == null || teamWeights.isEmpty()) {
+            return insertLedger(bizDate, bizMonth, contractId, whId, "EXT_TEAM", 0L, "BASE_POOL1", extTeam1, teamWeights);
+        }
+        BigDecimal totalWeight = teamWeights.values().stream()
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalWeight.signum() <= 0) {
+            return insertLedger(bizDate, bizMonth, contractId, whId, "EXT_TEAM", 0L, "BASE_POOL1", extTeam1, teamWeights);
+        }
+        List<Map.Entry<String, BigDecimal>> entries = new ArrayList<>(teamWeights.entrySet());
+        BigDecimal remaining = extTeam1;
+        int rows = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            Map.Entry<String, BigDecimal> e = entries.get(i);
+            String role = e.getKey();
+            BigDecimal w = e.getValue() == null ? BigDecimal.ZERO : e.getValue();
+            BigDecimal amt = (i == entries.size() - 1)
+                    ? remaining
+                    : V3DualPoolEngine.round2(extTeam1.multiply(w).divide(totalWeight, 6, RoundingMode.HALF_UP));
+            remaining = remaining.subtract(amt);
+            Long payeeId = chainPayees.getOrDefault(role.toUpperCase(Locale.ROOT), 0L);
+            rows += insertLedger(bizDate, bizMonth, contractId, whId, "EXT_" + role.toUpperCase(Locale.ROOT), payeeId, "BASE_POOL1", amt, teamWeights);
+        }
+        return rows;
+    }
+
+    /** 从主合同成交伙伴向上遍历上级链，解析真实 P1~P4 / DIRECT_D / DIRECT_M 收款人 ID。 */
+    private Map<String, Long> resolveChainPayees(Long contractId, Long internalOwnerId) {
+        Map<String, Long> map = new LinkedHashMap<>();
+        if (internalOwnerId != null && internalOwnerId > 0) {
+            map.put("DIRECT_D", internalOwnerId);
+        }
+        if (serviceContractMapper == null || promoterMapper == null || contractId == null) {
+            return map;
+        }
+        MktServiceContract c = serviceContractMapper.selectById(contractId);
+        if (c == null || c.getPartnerId() == null) {
+            return map;
+        }
+        map.put("PARTNER", c.getPartnerId());
+        Long curId = c.getPartnerId();
+        int guard = 0;
+        while (curId != null && guard++ < 16) {
+            MktPromoter p = promoterMapper.selectById(curId);
+            if (p == null) break;
+            if (StringUtils.hasText(p.getPositionCode())) {
+                map.putIfAbsent(p.getPositionCode().trim().toUpperCase(Locale.ROOT), p.getId());
+            }
+            if (trackExtMapper != null) {
+                V3Entities.PromoterTrackExt tExt = trackExtMapper.selectById(p.getId());
+                if (tExt != null) {
+                    if ("INT_D".equals(tExt.getStaffTrack())) map.putIfAbsent("DIRECT_D", p.getId());
+                    if ("INT_M".equals(tExt.getStaffTrack())) map.putIfAbsent("DIRECT_M", p.getId());
+                    if (tExt.getInternalOwnerId() != null && tExt.getInternalOwnerId() > 0) {
+                        map.putIfAbsent("DIRECT_D", tExt.getInternalOwnerId());
+                    }
+                }
+            }
+            curId = p.getParentId();
+        }
+        // 若已知直营 D，再向上查其直属经理 M
+        Long dId = map.get("DIRECT_D");
+        if (dId != null && !map.containsKey("DIRECT_M")) {
+            MktPromoter dProm = promoterMapper.selectById(dId);
+            if (dProm != null && dProm.getParentId() != null) {
+                map.put("DIRECT_M", dProm.getParentId());
+            }
+        }
+        return map;
     }
 
     /** 第七、八章：15 号 24:00 确认终端货主实收到账后，将该合同当月 HOLD_UNPAID 流水批量穿透解冻为 CUSTOMER_PAID。 */

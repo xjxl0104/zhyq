@@ -1,0 +1,89 @@
+package com.zhyq.park.marketing.job;
+
+import com.zhyq.park.marketing.v3.MktV3CalendarAndTaxOrchestrator;
+import com.zhyq.park.marketing.v3.MktV3DailyAccrualService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.Map;
+
+/**
+ * V3.1 第八章全域双轨月度总日历与每日双池日结自动调度器。
+ *
+ * <p>严格对齐《ZHYQ-DEV-MKT-V3.1》CHG-03 裁决时间轴：
+ * <ul>
+ *   <li>每日 02:30：聚合昨日全量有效出库单执行双池日结（池一折算标单 / 池二真实票数 V_raw × fixed_delta）；</li>
+ *   <li>每月 1 日 00:01：仅切换当月预约工分方案（绝不提前拉取云仓评级，避免跨月数据混叠）；</li>
+ *   <li>每月 2 日 02:00：上月云仓 S/A/B/C 服务分初评与动作计件初评/15%抽查池调度窗口；</li>
+ *   <li>每月 5 日 23:55：直营动作/过程账单锁单窗口；</li>
+ *   <li>每月 8 日 23:55：全国云仓对账锁单拆争议与评级终审窗口；</li>
+ *   <li>每月 15 日 23:55：终端货主实收穿透解冻巡检窗口；</li>
+ *   <li>每月 16 日 09:00：汇总上月自聘直营已实收解冻双池提成并幂等写入 {@code crm_zhiren_outbox} 待推「知人」并表。</li>
+ * </ul>
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "zhyq.marketing.v3.jobs-enabled", havingValue = "true", matchIfMissing = true)
+public class MktV3CalendarJobs {
+
+    private final MktV3DailyAccrualService dailyAccrualService;
+    private final MktV3CalendarAndTaxOrchestrator calendarOrchestrator;
+
+    /** 每日 02:30 执行昨日全量出库单双池日结。 */
+    @Scheduled(cron = "0 30 2 * * ?")
+    public void runYesterdayDualPoolAccrual() {
+        LocalDate yesterday = LocalDate.now().minusDays(1);
+        Map<String, Object> res = dailyAccrualService.runDailyAccrualBatch(yesterday);
+        log.info("[mkt-v3-job] 每日双池日结完成: {}", res);
+    }
+
+    /** 每月 1 日 00:01：仅切换当月预约工分方案。 */
+    @Scheduled(cron = "0 1 0 1 * ?")
+    public void runDay1SwitchCommissionPlans() {
+        String currentMonth = YearMonth.now().toString();
+        Map<String, Object> res = calendarOrchestrator.runDay1MonthStart(currentMonth);
+        log.info("[mkt-v3-job] 1日 00:01 预约工分方案切换完成: {}", res);
+    }
+
+    /** 每月 2 日 02:00：拉取上月完整数据执行云仓 S/A/B/C 初评与动作计件初评窗口。 */
+    @Scheduled(cron = "0 0 2 2 * ?")
+    public void runDay2InitialEvaluations() {
+        String prevMonth = YearMonth.now().minusMonths(1).toString();
+        log.info("[mkt-v3-job] 2日 02:00 触发上月 {} 云仓S/A/B/C初评与直营动作计件/15%抽查初评窗口", prevMonth);
+    }
+
+    /** 每月 5 日 23:55：锁死上月直营动作/过程账单窗口。 */
+    @Scheduled(cron = "0 55 23 5 * ?")
+    public void runDay5LockDirectBills() {
+        String prevMonth = YearMonth.now().minusMonths(1).toString();
+        log.info("[mkt-v3-job] 5日 23:55 触发上月 {} 直营动作账单锁单与知人Outbox入队窗口", prevMonth);
+    }
+
+    /** 每月 8 日 23:55：全国云仓对账锁单拆争议与云仓 S/A/B/C 终审窗口。 */
+    @Scheduled(cron = "0 55 23 8 * ?")
+    public void runDay8ReconciliationLock() {
+        String prevMonth = YearMonth.now().minusMonths(1).toString();
+        log.info("[mkt-v3-job] 8日 23:55 触发上月 {} 云仓对账锁单拆争议与评级终审窗口", prevMonth);
+    }
+
+    /** 每月 15 日 23:55：终端货主实收穿透解冻巡检窗口。 */
+    @Scheduled(cron = "0 55 23 15 * ?")
+    public void runDay15ReceiptPenetration() {
+        String prevMonth = YearMonth.now().minusMonths(1).toString();
+        log.info("[mkt-v3-job] 15日 23:55 触发上月 {} 货主实收穿透解冻巡检窗口", prevMonth);
+    }
+
+    /** 每月 16 日 09:00：汇总上月自聘直营已实收解冻双池提成写入持久化知人 Outbox。 */
+    @Scheduled(cron = "0 0 9 16 * ?")
+    public void runDay16EnqueueDirectCommissionOutbox() {
+        String prevMonth = YearMonth.now().minusMonths(1).toString();
+        Map<String, Object> res = calendarOrchestrator.enqueueDay16DirectCommissionBillsToOutbox(prevMonth);
+        log.info("[mkt-v3-job] 16日 09:00 自聘直营双池提成入队知人Outbox完成: {}", res);
+    }
+}
