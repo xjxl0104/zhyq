@@ -72,10 +72,10 @@
       </view>
     </view>
 
-    <!-- Tab 2: LBS 500m 外勤打卡与经理陪访 -->
+    <!-- Tab 2: LBS 500m 零底薪 S1~S5 动作计件打卡 -->
     <view v-if="activeSubTab === 'checkin'" class="card">
-      <view class="sec-title">LBS 500m 电子围栏外勤打卡与师徒联合陪访</view>
-      <view class="sec-note">距离目标企业 ≤ 500m 且附实时拍摄水印门头照方计入月度 20% 过程绩效分</view>
+      <view class="sec-title">今日动作赚钱台 · LBS 500m 电子围栏打卡</view>
+      <view class="sec-note">V3.1 零底薪计件（小单先行 3/7/12/8/70 元，不限户数，无陪访费；S6 首月达标自动定级补差）</view>
 
       <view class="field-row">
         <text class="field-lbl">当前距客户定位距离（米）</text>
@@ -89,14 +89,7 @@
         </button>
       </view>
 
-      <view class="field-row switch-inline">
-        <text class="field-lbl">邀请直营经理 M 联合陪访</text>
-        <button class="seg-btn" :class="{ on: checkinForm.withManager }" @click="checkinForm.withManager = !checkinForm.withManager">
-          {{ checkinForm.withManager ? '双人同框陪访 ✓' : '单兵拜访' }}
-        </button>
-      </view>
-
-      <button class="primary-btn" @click="handleSubmitCheckin">提交外勤围栏打卡</button>
+      <button class="primary-btn" @click="handleSubmitCheckin">提交 S3 有效现场拜访打卡（+12元小单先行）</button>
 
       <view v-if="checkinResult" class="alert-box" :class="checkinResult.validForKpi ? 'alert-ok' : 'alert-warn'">
         {{ checkinResult.verdictText }}

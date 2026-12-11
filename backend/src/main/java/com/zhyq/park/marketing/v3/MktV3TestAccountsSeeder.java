@@ -1,0 +1,205 @@
+package com.zhyq.park.marketing.v3;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhyq.park.marketing.entity.MktCredential;
+import com.zhyq.park.marketing.entity.MktPromoter;
+import com.zhyq.park.marketing.entity.MktWarehouse;
+import com.zhyq.park.marketing.mapper.MktCredentialMapper;
+import com.zhyq.park.marketing.mapper.MktPromoterMapper;
+import com.zhyq.park.marketing.mapper.MktWarehouseMapper;
+import com.zhyq.park.marketing.v3.persistence.V3Entities;
+import com.zhyq.park.marketing.v3.persistence.V3Mappers;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * V3.1 全角色免手机密码登录测试账号群自动幂等初始化器。
+ *
+ * <p>覆盖全部 9 个业务测试角色（均使用占位手机 {@code p:test_xxx}，无需真实手机号即可用账号密码 {@code Test@2026}
+ * 在小程序伙伴端/云仓端直接登录验收）：
+ * test_m（直营经理M）、test_d（直营专员D）、test_p4（外部P4）、test_p3（外部P3）、test_p2（外部P2）、
+ * test_p1（外部P1）、test_scatter_p1（直营邀请散客P1）、test_p0（驻仓客户经理P0）、test_wh（S级加盟云仓主账号）。</p>
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(name = "zhyq.marketing.v3.seed-test-accounts", havingValue = "true", matchIfMissing = true)
+public class MktV3TestAccountsSeeder implements ApplicationRunner {
+
+    public static final String DEFAULT_TEST_PASSWORD = "Test@2026";
+
+    private final MktPromoterMapper promoterMapper;
+    private final MktCredentialMapper credentialMapper;
+    private final MktWarehouseMapper warehouseMapper;
+    private final V3Mappers.PromoterTrackExtMapper trackExtMapper;
+    private final V3Mappers.WarehouseDispatchExtMapper whExtMapper;
+    private final PasswordEncoder passwordEncoder;
+
+    @Override
+    public void run(ApplicationArguments args) {
+        try {
+            seedAllTestAccounts();
+        } catch (Exception e) {
+            log.warn("[mkt-v3-seed] 全角色测试账号群初始化跳过: {}", e.getMessage());
+        }
+    }
+
+    public void seedAllTestAccounts() {
+        String bcryptHash = passwordEncoder.encode(DEFAULT_TEST_PASSWORD);
+
+        // 1. 测试直营经理 M
+        MktPromoter testM = ensurePromoter("test_m", "测试直营经理M", "TESTM001", "P4", null, "p:test_m_001", bcryptHash);
+        ensureTrack(testM.getId(), "INT_M", "M1", null, "ZR-TEST-M01");
+
+        // 2. 测试直营专员 D（上级挂测试直营经理 M）
+        MktPromoter testD = ensurePromoter("test_d", "测试直营专员D", "TESTD001", "P3", testM, "p:test_d_001", bcryptHash);
+        ensureTrack(testD.getId(), "INT_D", "D1", null, "ZR-TEST-D01");
+
+        // 3. 测试外部 P4（归口直营 M）
+        MktPromoter testP4 = ensurePromoter("test_p4", "测试P4事业部总监", "TESTP401", "P4", null, "p:test_p4_001", bcryptHash);
+        ensureTrack(testP4.getId(), "EXT_P", null, testM.getId(), null);
+
+        // 4. 测试外部 P3（上级 P4，归口直营 D）
+        MktPromoter testP3 = ensurePromoter("test_p3", "测试P3资深招商经理", "TESTP301", "P3", testP4, "p:test_p3_001", bcryptHash);
+        ensureTrack(testP3.getId(), "EXT_P", null, testD.getId(), null);
+
+        // 5. 测试外部 P2（上级 P3，归口直营 D）
+        MktPromoter testP2 = ensurePromoter("test_p2", "测试P2高级招商主管", "TESTP201", "P2", testP3, "p:test_p2_001", bcryptHash);
+        ensureTrack(testP2.getId(), "EXT_P", null, testD.getId(), null);
+
+        // 6. 测试外部 P1（上级 P2，归口直营 D）
+        MktPromoter testP1 = ensurePromoter("test_p1", "测试P1招商专员", "TESTP101", "P1", testP2, "p:test_p1_001", bcryptHash);
+        ensureTrack(testP1.getId(), "EXT_P", null, testD.getId(), null);
+
+        // 7. 测试散客 P1（由直营 D 邀请注册的散客 P1，可用于实测拉新/晋升自动跃迁虚拟 P4 池）
+        MktPromoter testScatterP1 = ensurePromoter("test_scatter_p1", "测试散客P1", "TESTSP01", "P1", testD, "p:test_sp1_001", bcryptHash);
+        ensureTrack(testScatterP1.getId(), "EXT_SCATTER_P1", null, testD.getId(), null);
+
+        // 8. 测试 P0（驻仓客户经理）
+        MktPromoter testP0 = ensurePromoter("test_p0", "测试P0驻仓经理", "TESTP001", "P0", null, "p:test_p0_001", bcryptHash);
+        ensureTrack(testP0.getId(), "EXT_P", null, testM.getId(), null);
+
+        // 9. 测试 S 级加盟云仓 + 云仓端密码登录主账号
+        MktWarehouse testWh = ensureWarehouse("WH-TEST-01", "测试示范云仓(S级)", bcryptHash);
+        ensureWarehouseDispatchExt(testWh.getId());
+
+        log.info("[mkt-v3-seed] V3.1 全角色免手机测试账号群就绪 (M={}, D={}, P4={}, P3={}, P2={}, P1={}, ScatterP1={}, P0={}, WH={})",
+                testM.getId(), testD.getId(), testP4.getId(), testP3.getId(), testP2.getId(),
+                testP1.getId(), testScatterP1.getId(), testP0.getId(), testWh.getId());
+    }
+
+    private MktPromoter ensurePromoter(String username, String name, String inviteCode, String positionCode,
+                                       MktPromoter parent, String placeholderPhone, String bcryptHash) {
+        MktPromoter existing = promoterMapper.selectOne(new LambdaQueryWrapper<MktPromoter>()
+                .eq(MktPromoter::getInviteCode, inviteCode).last("limit 1"));
+        if (existing == null) {
+            MktPromoter p = new MktPromoter();
+            p.setTenantId(1L);
+            p.setName(name);
+            p.setPhone(placeholderPhone);
+            p.setInviteCode(inviteCode);
+            p.setPositionCode(positionCode);
+            p.setPositionSince(LocalDateTime.now());
+            p.setParentId(parent == null ? null : parent.getId());
+            p.setBindTime(parent == null ? null : LocalDateTime.now());
+            p.setStatus(1);
+            p.setIsInternal(0);
+            p.setSource("v31_test_seed");
+            p.setPath("/");
+            p.setRemark("V3.1 全角色免手机测试账号（账号:" + username + "）");
+            promoterMapper.insert(p);
+            String path = (parent == null ? "/" : parent.getPath()) + p.getId() + "/";
+            p.setPath(path);
+            promoterMapper.updateById(p);
+            existing = p;
+        }
+        ensureCredential("mp", existing.getId(), username, bcryptHash);
+        return existing;
+    }
+
+    private void ensureTrack(Long promoterId, String staffTrack, String directGrade, Long internalOwnerId, String empNo) {
+        V3Entities.PromoterTrackExt ext = trackExtMapper.selectById(promoterId);
+        if (ext == null) {
+            ext = new V3Entities.PromoterTrackExt();
+            ext.setPromoterId(promoterId);
+            ext.setTenantId(1L);
+            ext.setStaffTrack(staffTrack);
+            ext.setDirectGrade(directGrade);
+            ext.setInternalOwnerId(internalOwnerId);
+            ext.setZhirenEmpNo(empNo);
+            ext.setEmploymentStatus("ACTIVE");
+            ext.setUpdatedAt(LocalDateTime.now());
+            trackExtMapper.insert(ext);
+        }
+    }
+
+    private MktWarehouse ensureWarehouse(String code, String name, String bcryptHash) {
+        MktWarehouse wh = warehouseMapper.selectOne(new LambdaQueryWrapper<MktWarehouse>()
+                .eq(MktWarehouse::getCode, code).last("limit 1"));
+        if (wh == null) {
+            wh = new MktWarehouse();
+            wh.setTenantId(1L);
+            wh.setCode(code);
+            wh.setName(name);
+            wh.setRegion("华东区");
+            wh.setAddress("智慧园区示范仓 1 号库");
+            wh.setContact("测试仓主");
+            wh.setPhone("13900009999");
+            wh.setAreaSqm(new BigDecimal("5000.00"));
+            wh.setDailyCapacity(20000);
+            wh.setCategories("美妆个护,日用百货");
+            wh.setJoinStatus(5); // 已上线
+            wh.setErpStatus(2);  // 已联通(正式)
+            wh.setOrderMode("erp");
+            wh.setRating(new BigDecimal("5.0"));
+            wh.setSettleCycle(3);
+            wh.setFeeModel("{\"perOrder\":2.20,\"perItem\":0.10,\"storage\":2.00}");
+            wh.setRemark("V3.1 S级测试示范云仓（账号:test_wh）");
+            warehouseMapper.insert(wh);
+        }
+        ensureCredential("wh", wh.getId(), "test_wh", bcryptHash);
+        return wh;
+    }
+
+    private void ensureWarehouseDispatchExt(Long warehouseId) {
+        V3Entities.WarehouseDispatchExt ext = whExtMapper.selectById(warehouseId);
+        if (ext == null) {
+            ext = new V3Entities.WarehouseDispatchExt();
+            ext.setWarehouseId(warehouseId);
+            ext.setTenantId(1L);
+            ext.setDepositBalance(new BigDecimal("50000.00"));
+            ext.setTierGrade("S");
+            ext.setServiceScore(new BigDecimal("96.50"));
+            ext.setDispatchWeight(new BigDecimal("1.50"));
+            ext.setFreezeNewLeads(0);
+            ext.setErpPassed4gates(1);
+            ext.setUpdatedAt(LocalDateTime.now());
+            whExtMapper.insert(ext);
+        }
+    }
+
+    private void ensureCredential(String identityType, Long identityId, String username, String bcryptHash) {
+        Long cnt = credentialMapper.selectCount(new LambdaQueryWrapper<MktCredential>()
+                .eq(MktCredential::getIdentityType, identityType)
+                .eq(MktCredential::getUsername, username));
+        if (cnt == null || cnt == 0) {
+            MktCredential c = new MktCredential();
+            c.setTenantId(1L);
+            c.setIdentityType(identityType);
+            c.setIdentityId(identityId);
+            c.setUsername(username);
+            c.setPasswordHash(bcryptHash);
+            c.setStatus(1);
+            c.setAgreedAt(LocalDateTime.now());
+            credentialMapper.insert(c);
+        }
+    }
+}

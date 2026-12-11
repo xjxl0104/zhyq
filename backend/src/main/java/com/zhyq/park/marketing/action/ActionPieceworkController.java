@@ -1,0 +1,129 @@
+package com.zhyq.park.marketing.action;
+
+import com.zhyq.park.common.result.Result;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * V3.1 零底薪 S1~S6 过程动作计件引擎控制器（PC 运营控制台 + 小程序动作赚钱台共用）。
+ */
+@Tag(name = "全民营销V3.1-零底薪S1~S6过程动作计件")
+@RestController
+@RequestMapping("/crm/marketing/v3/actions")
+@RequiredArgsConstructor
+public class ActionPieceworkController {
+
+    private final ActionPieceworkService actionService;
+
+    @Operation(summary = "查询 S1~S6 独立计件单价配置表")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/rules")
+    public Result<List<ActionPieceworkEntities.ActionPieceRule>> rules() {
+        return Result.ok(actionService.listRules());
+    }
+
+    @Operation(summary = "管理员调整某阶段小/中/大单独立单价")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @PutMapping("/rules/{stageCode}")
+    public Result<ActionPieceworkEntities.ActionPieceRule> updateRule(
+            @PathVariable String stageCode,
+            @RequestBody Map<String, Object> body) {
+        BigDecimal small = new BigDecimal(String.valueOf(body.get("smallPrice")));
+        BigDecimal mid = new BigDecimal(String.valueOf(body.get("midPrice")));
+        BigDecimal large = new BigDecimal(String.valueOf(body.get("largePrice")));
+        return Result.ok(actionService.updateRule(stageCode, small, mid, large));
+    }
+
+    @Operation(summary = "直营 D/M 提交 S1~S5 过程动作（90天三要素去重 + LBS500m + P0扫码核销）")
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/submit")
+    public Result<ActionPieceworkEntities.ActionRecord> submit(@RequestBody ActionPieceworkService.SubmitActionCommand cmd) {
+        return Result.ok(actionService.submitAction(cmd));
+    }
+
+    @Operation(summary = "查询动作提报明细列表")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/records")
+    public Result<List<ActionPieceworkEntities.ActionRecord>> records(
+            @RequestParam(required = false) String bizMonth,
+            @RequestParam(required = false) Long promoterId,
+            @RequestParam(required = false) String auditStatus) {
+        return Result.ok(actionService.listRecords(bizMonth, promoterId, auditStatus));
+    }
+
+    @Operation(summary = "直营经理 M 48h 内审核动作单")
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/records/{id}/audit")
+    public Result<ActionPieceworkEntities.ActionRecord> audit(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> body) {
+        Long managerId = body.get("managerId") == null ? null : Long.valueOf(String.valueOf(body.get("managerId")));
+        boolean approve = Boolean.TRUE.equals(body.get("approve"));
+        String note = body.get("note") == null ? "" : String.valueOf(body.get("note"));
+        return Result.ok(actionService.auditByManager(id, managerId, approve, note));
+    }
+
+    @Operation(summary = "触发 S6 首月真实发货自动定级与 S1~S5 差额补发")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @PostMapping("/s6-trueup")
+    public Result<Map<String, Object>> s6TrueUp(@RequestBody Map<String, Object> body) {
+        Long customerId = Long.valueOf(String.valueOf(body.get("customerId")));
+        Long promoterId = Long.valueOf(String.valueOf(body.get("promoterId")));
+        String customerName = String.valueOf(body.getOrDefault("customerName", ""));
+        String contactPhone = String.valueOf(body.getOrDefault("contactPhone", ""));
+        int avgDaily = Integer.parseInt(String.valueOf(body.get("firstMonthAvgDailyOrders")));
+        return Result.ok(actionService.triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, avgDaily));
+    }
+
+    @Operation(summary = "抽取 15% 运营电话抽查池")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @PostMapping("/spot-checks/sample")
+    public Result<Map<String, Object>> sampleSpotChecks(@RequestParam(required = false) String bizMonth) {
+        String month = (bizMonth == null || bizMonth.isBlank()) ? YearMonth.now().toString() : bizMonth;
+        return Result.ok(actionService.generateDay2SpotCheckPool(month));
+    }
+
+    @Operation(summary = "查询 15% 运营抽查工单列表")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/spot-checks")
+    public Result<List<ActionPieceworkEntities.ActionSpotCheck>> spotChecks(@RequestParam(required = false) String bizMonth) {
+        return Result.ok(actionService.listSpotChecks(bizMonth));
+    }
+
+    @Operation(summary = "运营核定抽查结果（造假触发一票否决 + M 2倍倒扣）")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @PostMapping("/spot-checks/{id}/resolve")
+    public Result<ActionPieceworkEntities.ActionSpotCheck> resolveSpotCheck(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> body) {
+        boolean verifiedReal = Boolean.TRUE.equals(body.get("verifiedReal"));
+        String checkerName = String.valueOf(body.getOrDefault("checkerName", "运营稽核"));
+        String note = String.valueOf(body.getOrDefault("note", ""));
+        return Result.ok(actionService.resolveSpotCheck(id, verifiedReal, checkerName, note));
+    }
+
+    @Operation(summary = "5日锁单汇总直营月度动作账单（含最低工资托底）并入队知人 Outbox")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @PostMapping("/monthly-ledgers/lock")
+    public Result<Map<String, Object>> lockMonthly(
+            @RequestParam(required = false) String bizMonth,
+            @RequestParam(required = false) BigDecimal minWageFloor) {
+        String month = (bizMonth == null || bizMonth.isBlank()) ? YearMonth.now().minusMonths(1).toString() : bizMonth;
+        return Result.ok(actionService.lockDay5MonthlyActionBillsAndEnqueue(month, minWageFloor));
+    }
+
+    @Operation(summary = "查询直营月度动作计件与最低工资托底台账")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/monthly-ledgers")
+    public Result<List<ActionPieceworkEntities.ActionMonthlyLedger>> monthlyLedgers(@RequestParam(required = false) String bizMonth) {
+        return Result.ok(actionService.listMonthlyLedgers(bizMonth));
+    }
+}

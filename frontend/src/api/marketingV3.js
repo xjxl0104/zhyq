@@ -13,5 +13,16 @@ export const marketingV3Api = {
   backToBackClaim: (payload) => request.post(`${base}/warehouse/back-to-back-claim`, payload),
   releasePaidLedger: (payload) => request.post(`${base}/settlement/release-paid`, payload),
   verifyInvoiceWhitelist: (payload) => request.post(`${base}/calendar/invoice-verify`, payload),
-  simulateZhirenSync: (payload) => request.post('/open/v1/erp/zhiren/staff-sync', payload)
+  simulateZhirenSync: (payload) => request.post('/open/v1/erp/zhiren/staff-sync', payload),
+  // V3.1 零底薪 S1~S6 过程动作计件接口
+  actionRules: () => request.get(`${base}/actions/rules`),
+  updateActionRule: (stageCode, payload) => request.put(`${base}/actions/rules/${stageCode}`, payload),
+  actionRecords: (params) => request.get(`${base}/actions/records`, { params }),
+  auditAction: (id, payload) => request.post(`${base}/actions/records/${id}/audit`, payload),
+  actionSpotChecks: (params) => request.get(`${base}/actions/spot-checks`, { params }),
+  sampleSpotChecks: (bizMonth) => request.post(`${base}/actions/spot-checks/sample`, null, { params: { bizMonth } }),
+  resolveSpotCheck: (id, payload) => request.post(`${base}/actions/spot-checks/${id}/resolve`, payload),
+  actionLedgers: (params) => request.get(`${base}/actions/monthly-ledgers`, { params }),
+  lockActionLedgers: (bizMonth, minWageFloor) =>
+    request.post(`${base}/actions/monthly-ledgers/lock`, null, { params: { bizMonth, minWageFloor } })
 }

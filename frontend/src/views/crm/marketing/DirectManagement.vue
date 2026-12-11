@@ -62,7 +62,7 @@
         <el-button :type="unboundList.length > 0 ? 'warning' : 'default'" plain @click="openBatchBind">
           批量绑定 P1–P4（待绑 {{ unboundList.length }}）
         </el-button>
-        <span class="hint">规则：直营经理（M1–M5）与直营业务（D1–D5）等级由后台管理员指定；每位 P1–P4 伙伴均须绑定一名在职直营管理人员。</span>
+        <span class="hint">V3.1 零底薪方案：取消固定底薪与20%考核；直营 D/M 实行「劳动法最低工资托底冲抵 + S1~S6 过程动作计件（小单3/7/12/8/70元、S6首月自动定级补差）+ 结果双池提成」，M 另享 10%~15% 团队合格动作督导津贴（无陪访费）。</span>
       </div>
 
       <el-table :data="staffList" v-loading="loading" border stripe>
@@ -86,11 +86,11 @@
             <el-tag effect="dark" :type="row.staffTrack === 'INT_M' ? 'primary' : 'success'">{{ row.directGrade }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="月固定薪酬参考" width="170" align="right">
+        <el-table-column label="V3.1 薪酬模式（零底薪计件）" min-width="220">
           <template #default="{ row }">
-            <span v-if="row.totalFixedPay != null">¥{{ money(row.totalFixedPay) }}</span>
-            <span v-else class="sub-note">—</span>
-            <div v-if="row.basePay != null" class="sub-note">底薪 {{ money(row.basePay) }} + 考核 {{ money(row.kpiBasePay) }}</div>
+            <el-tag size="small" type="success" effect="plain">零底薪 · 动作计件 + 双池提成</el-tag>
+            <div class="sub-note" v-if="row.staffTrack === 'INT_M'">个人S1~S6计件 + 10%~15%团队督导津贴 + 双池管理提成（最低工资托底）</div>
+            <div class="sub-note" v-else>S1~S6动作计件（3/7/12/8/70+S6补差）+ 双池提成（最低工资托底）</div>
           </template>
         </el-table-column>
         <el-table-column label="名下绑定 P1–P4" width="130" align="center">
@@ -147,8 +147,8 @@
           <el-select v-model="createDlg.form.directGrade" style="width: 100%">
             <el-option v-for="g in createGradeOptions" :key="g" :label="gradeOptionLabel(g)" :value="g" />
           </el-select>
-          <div class="hint" v-if="selectedCreateRule">
-            档位参考：基本薪 ¥{{ money(selectedCreateRule.basePay) }} + 过程考核 ¥{{ money(selectedCreateRule.kpiBasePay) }} = 固定 ¥{{ money(selectedCreateRule.totalFixedPay) }}
+          <div class="hint">
+            V3.1 薪酬说明：已取消固定底薪与 20% KPI 考核，统一采用「劳动法最低工资托底冲抵 + S1~S6 过程动作计件（小单先行 3/7/12/8/70 元，S6 首月达标自动定级补差，不限户数，无陪访费）+ 结果双池提成」；经理 M 另享 10%~15% 团队合格动作督导津贴。
           </div>
         </el-form-item>
         <el-form-item label="工号（选填）">

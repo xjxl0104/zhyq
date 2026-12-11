@@ -1,9 +1,11 @@
 package com.zhyq.park.marketing.job;
 
+import com.zhyq.park.marketing.action.ActionPieceworkService;
 import com.zhyq.park.marketing.v3.MktV3CalendarAndTaxOrchestrator;
 import com.zhyq.park.marketing.v3.MktV3DailyAccrualService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -35,6 +37,9 @@ public class MktV3CalendarJobs {
     private final MktV3DailyAccrualService dailyAccrualService;
     private final MktV3CalendarAndTaxOrchestrator calendarOrchestrator;
 
+    @Autowired(required = false)
+    private ActionPieceworkService actionPieceworkService;
+
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?")
     public void runYesterdayDualPoolAccrual() {
@@ -51,18 +56,22 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 1日 00:01 预约工分方案切换完成: {}", res);
     }
 
-    /** 每月 2 日 02:00：拉取上月完整数据执行云仓 S/A/B/C 初评与动作计件初评窗口。 */
+    /** 每月 2 日 02:00：拉取上月完整数据执行云仓 S/A/B/C 初评与动作计件 15% 运营电话抽查池抽取。 */
     @Scheduled(cron = "0 0 2 2 * ?")
     public void runDay2InitialEvaluations() {
         String prevMonth = YearMonth.now().minusMonths(1).toString();
-        log.info("[mkt-v3-job] 2日 02:00 触发上月 {} 云仓S/A/B/C初评与直营动作计件/15%抽查初评窗口", prevMonth);
+        Map<String, Object> spot = actionPieceworkService == null
+                ? Map.of() : actionPieceworkService.generateDay2SpotCheckPool(prevMonth);
+        log.info("[mkt-v3-job] 2日 02:00 上月 {} 云仓初评与动作计件15%抽查池完成: {}", prevMonth, spot);
     }
 
-    /** 每月 5 日 23:55：锁死上月直营动作/过程账单窗口。 */
+    /** 每月 5 日 23:55：锁死上月直营动作计件账单（含最低工资托底）并幂等入队知人 Outbox。 */
     @Scheduled(cron = "0 55 23 5 * ?")
     public void runDay5LockDirectBills() {
         String prevMonth = YearMonth.now().minusMonths(1).toString();
-        log.info("[mkt-v3-job] 5日 23:55 触发上月 {} 直营动作账单锁单与知人Outbox入队窗口", prevMonth);
+        Map<String, Object> locked = actionPieceworkService == null
+                ? Map.of() : actionPieceworkService.lockDay5MonthlyActionBillsAndEnqueue(prevMonth, null);
+        log.info("[mkt-v3-job] 5日 23:55 上月 {} 直营动作账单锁单并入队知人Outbox完成: {}", prevMonth, locked);
     }
 
     /** 每月 8 日 23:55：全国云仓对账锁单拆争议与云仓 S/A/B/C 终审窗口。 */

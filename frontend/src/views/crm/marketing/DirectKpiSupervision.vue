@@ -3,12 +3,12 @@
     <header class="sup-hero">
       <div>
         <div class="sup-badges">
-          <span class="sup-pill sup-pill--gold">直营督导 V3.0</span>
-          <span class="sup-pill">D1~D5 (80:20) · M1~M5 (岗薪+管理绩效补)</span>
+          <span class="sup-pill sup-pill--gold">直营督导 V3.1</span>
+          <span class="sup-pill">零底薪 S1~S6 动作计件 + 劳动法最低工资托底 + 双池提成</span>
           <span class="sup-pill">HR网关：{{ hrProvider === 'zhiren' ? '集团知人(Zhiren)直连' : '本地闭环算薪(支持热切知人)' }}</span>
         </div>
-        <h1 class="sup-title">园区自聘直营过程督导、KPI申诉锁单与知人算薪中心</h1>
-        <p class="sup-sub">LBS ≤500m 同客同日去重签到 · 师徒同场陪访双计 · 48h 日报批阅督办 · 2号初评 48h 申诉 · 15号实收四项并薪</p>
+        <h1 class="sup-title">园区自聘直营过程督导、S1~S6 动作计件与知人算薪中心</h1>
+        <p class="sup-sub">小单先行(3/7/12/8/70元)· S6首月自动定级补差 · 90天三要素去重 · LBS ≤500m · M 48h审核(10%~15%督导津贴，无陪访费)· 15%抽查一票否决</p>
       </div>
       <div class="sup-actions">
         <el-select v-model="evalMonth" size="small" style="width: 128px" aria-label="督导账期">
@@ -149,14 +149,105 @@
             <el-table :data="payrollRows" border stripe size="small">
               <el-table-column prop="empName" label="员工 / 工号" min-width="140" />
               <el-table-column prop="gradeCode" label="季度核定档级" width="110" />
-              <el-table-column prop="basePay" label="① 基本底薪(保障)" width="130" align="right" />
-              <el-table-column prop="processKpiPay" label="② 过程绩效薪" width="120" align="right" />
+              <el-table-column prop="basePay" label="① 最低工资托底" width="130" align="right" />
+              <el-table-column prop="processKpiPay" label="② S1~S6 动作计件" width="130" align="right" />
               <el-table-column prop="paidPool1" label="③ 已实收池一提成" width="135" align="right" />
               <el-table-column prop="paidPool2" label="④ 已实收池二激励" width="135" align="right" />
               <el-table-column prop="unpaidHold" label="未回款挂起(次月滚动)" width="150" align="right" />
               <el-table-column prop="totalPayable" label="本月并薪应发合计" width="145" align="right" />
             </el-table>
           </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 4: V3.1 零底薪 S1~S6 动作计件实时真库控制台 -->
+      <el-tab-pane label="④ 零底薪 S1~S6 动作计件与15%抽查" name="actions">
+        <div class="sup-panel">
+          <div class="sup-panel-head">
+            <div>
+              <h3>S1~S6 独立计件单价表（不限户数 · 小单先行 · S6 首月发货自动定级补差 · 无陪访费）</h3>
+              <p>实时读写后端 `crm_action_piece_rule / crm_action_record / crm_action_spot_check / crm_action_monthly_ledger` 真库</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <el-button size="small" @click="loadActionConsole">刷新真库数据</el-button>
+              <el-button size="small" type="warning" plain @click="runSampleSpotChecks">抽取 15% 电话抽查池</el-button>
+              <el-button size="small" type="primary" @click="runLockDay5Actions">5日锁单并入队知人 Outbox</el-button>
+            </div>
+          </div>
+
+          <el-table :data="actionRules" border stripe size="small" style="margin-bottom: 16px">
+            <el-table-column prop="stageCode" label="阶段" width="75" align="center" />
+            <el-table-column prop="stageName" label="动作名称" min-width="180" />
+            <el-table-column label="小单先行(200~999单/日)" width="170" align="right">
+              <template #default="{ row }">¥{{ row.smallPrice }} 元</template>
+            </el-table-column>
+            <el-table-column label="中单定级(1000~2999单/日)" width="180" align="right">
+              <template #default="{ row }">¥{{ row.midPrice }} 元</template>
+            </el-table-column>
+            <el-table-column label="大单定级(>=3000单/日)" width="170" align="right">
+              <template #default="{ row }">¥{{ row.largePrice }} 元</template>
+            </el-table-column>
+            <el-table-column label="核验闸门" min-width="170">
+              <template #default="{ row }">
+                <el-tag v-if="row.requireLbs500m === 1" size="small" type="warning" style="margin-right:4px">LBS≤500m</el-tag>
+                <el-tag v-if="row.requireP0Scan === 1" size="small" type="danger" style="margin-right:4px">P0扫码</el-tag>
+                <el-tag v-if="row.requireMAudit === 1" size="small" type="primary">M 48h审核</el-tag>
+                <span v-else style="color:#64748b;font-size:12px">首月发货自动触发</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <h4 style="margin: 12px 0 8px">实时动作提报与 M 48h 审核记录（共 {{ actionRecords.length }} 条）</h4>
+          <el-table :data="actionRecords" border stripe size="small" style="margin-bottom: 16px">
+            <el-table-column prop="id" label="ID" width="65" />
+            <el-table-column prop="stageCode" label="阶段" width="70" align="center" />
+            <el-table-column prop="customerName" label="客户名称" min-width="150" />
+            <el-table-column prop="contactPhone" label="决策人电话" width="125" />
+            <el-table-column label="小单先行 / S6补差" width="150" align="right">
+              <template #default="{ row }">¥{{ row.basePaidAmount }} / +¥{{ row.trueupDiffAmount || 0 }}</template>
+            </el-table-column>
+            <el-table-column prop="auditStatus" label="审核状态" width="145" />
+            <el-table-column label="经理审核" width="150" fixed="right">
+              <template #default="{ row }">
+                <template v-if="row.auditStatus === 'PENDING_M_AUDIT'">
+                  <el-button link type="success" size="small" @click="doAuditAction(row, true)">通过</el-button>
+                  <el-button link type="danger" size="small" @click="doAuditAction(row, false)">驳回</el-button>
+                </template>
+                <span v-else style="color:#94a3b8;font-size:12px">已完结</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <h4 style="margin: 12px 0 8px">15% 运营抽查工单（造假一票否决 + M 2倍倒扣，共 {{ actionSpotChecks.length }} 条）</h4>
+          <el-table :data="actionSpotChecks" border stripe size="small" style="margin-bottom: 16px">
+            <el-table-column prop="id" label="工单ID" width="80" />
+            <el-table-column prop="actionRecordId" label="动作ID" width="80" />
+            <el-table-column prop="promoterId" label="提交人ID" width="90" />
+            <el-table-column prop="checkStatus" label="抽查状态" width="150" />
+            <el-table-column prop="checkNote" label="核查备注" min-width="160" />
+            <el-table-column label="定性" width="160" fixed="right">
+              <template #default="{ row }">
+                <template v-if="row.checkStatus === 'PENDING'">
+                  <el-button link type="success" size="small" @click="doResolveSpotCheck(row, true)">真实有效</el-button>
+                  <el-button link type="danger" size="small" @click="doResolveSpotCheck(row, false)">查实造假</el-button>
+                </template>
+                <span v-else style="color:#94a3b8;font-size:12px">已定性</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <h4 style="margin: 12px 0 8px">月度动作台账与最低工资托底汇总（共 {{ actionLedgers.length }} 人）</h4>
+          <el-table :data="actionLedgers" border stripe size="small">
+            <el-table-column prop="promoterId" label="人员ID" width="80" />
+            <el-table-column prop="staffTrack" label="轨道" width="85" />
+            <el-table-column prop="selfActionAmount" label="个人动作费" width="110" align="right" />
+            <el-table-column prop="s6TrueupAmount" label="S6首月补差" width="110" align="right" />
+            <el-table-column prop="mgrAllowanceAmount" label="M督导津贴" width="105" align="right" />
+            <el-table-column prop="fraudPenaltyAmount" label="造假倒扣" width="95" align="right" />
+            <el-table-column prop="floorTopupAmount" label="最低工资补足" width="115" align="right" />
+            <el-table-column prop="finalPayableAmount" label="5日锁单应发" width="115" align="right" />
+            <el-table-column prop="ledgerStatus" label="状态" width="115" />
+          </el-table>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -431,6 +522,58 @@ function exportPayrollCsv() {
   ElMessage.success(`已导出 ${evalMonth.value} 月度直营薪酬核算表`)
 }
 
+const actionRules = ref([])
+const actionRecords = ref([])
+const actionSpotChecks = ref([])
+const actionLedgers = ref([])
+
+async function loadActionConsole() {
+  try {
+    const [rulesRes, recRes, spotRes, ledRes] = await Promise.all([
+      marketingV3Api.actionRules?.(),
+      marketingV3Api.actionRecords?.({ bizMonth: evalMonth.value }),
+      marketingV3Api.actionSpotChecks?.({ bizMonth: evalMonth.value }),
+      marketingV3Api.actionLedgers?.({ bizMonth: evalMonth.value })
+    ])
+    actionRules.value = rulesRes?.data || rulesRes || []
+    actionRecords.value = recRes?.data || recRes || []
+    actionSpotChecks.value = spotRes?.data || spotRes || []
+    actionLedgers.value = ledRes?.data || ledRes || []
+  } catch (_) {
+    // 离线或独立组件单测平滑降级
+  }
+}
+
+async function doAuditAction(row, approve) {
+  await marketingV3Api.auditAction(row.id, { approve, note: approve ? '经理48h核验通过' : '证据不足驳回' })
+  ElMessage.success(approve ? '已审核通过' : '已驳回该动作')
+  await loadActionConsole()
+}
+
+async function runSampleSpotChecks() {
+  const res = await marketingV3Api.sampleSpotChecks(evalMonth.value)
+  const d = res?.data || res || {}
+  ElMessage.success(`已完成 15% 抽查池抽取：本次新增 ${d.sampledCount ?? 0} 条待抽查工单`)
+  await loadActionConsole()
+}
+
+async function doResolveSpotCheck(row, verifiedReal) {
+  await marketingV3Api.resolveSpotCheck(row.id, {
+    verifiedReal,
+    checkerName: '运营稽核',
+    note: verifiedReal ? '电话核实真实有效' : '查实虚假动作，触发一票否决与M 2倍倒扣'
+  })
+  ElMessage.success(verifiedReal ? '已核定真实有效' : '已触发造假一票否决与M 2倍倒扣')
+  await loadActionConsole()
+}
+
+async function runLockDay5Actions() {
+  const res = await marketingV3Api.lockActionLedgers(evalMonth.value)
+  const d = res?.data || res || {}
+  ElMessage.success(`已完成 ${evalMonth.value} 5日锁单并入队知人 Outbox（涉及 ${d.staffCount ?? 0} 人，新入队 ${d.enqueuedOutbox ?? 0} 条）`)
+  await loadActionConsole()
+}
+
 onMounted(async () => {
   if (typeof window !== 'undefined') window.addEventListener('resize', onResize)
   try {
@@ -440,6 +583,7 @@ onMounted(async () => {
   } catch (_) {
     // 离线或独立组件单测平滑降级默认视图
   }
+  await loadActionConsole()
 })
 
 onBeforeUnmount(() => {
