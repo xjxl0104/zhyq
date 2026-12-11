@@ -157,6 +157,10 @@ public class MktPositionReviewService {
             change(p, target, REASON_AUTO,
                     String.format("达标自动升级 %s→%s(在履约%d户,近90天%d单；升级前合同分佣标准保持不变)",
                             cur, target, performingClients, rolling90dOrders));
+            // V3.1 做法1：散客P1一旦晋升P2/P3/P4，自动划入园区直辖虚拟P4池，原D/M转为2%归口管家
+            if (trackExtMapper != null && ("P2".equals(target) || "P3".equals(target) || "P4".equals(target))) {
+                promoteScatterP1ToVirtualP4IfNeeded(p, target);
+            }
             if ("P4".equals(target) && trackExtMapper != null) {
                 preserveDirectOwnerAndMentorOnAutoP4(p);
             }
@@ -195,6 +199,24 @@ public class MktPositionReviewService {
     private static long thresholdOrders(MktPosition pos, long fallback) {
         if (pos == null || pos.getPromoteOrders90d() == null || pos.getPromoteOrders90d() <= 0) return fallback;
         return pos.getPromoteOrders90d();
+    }
+
+    private void promoteScatterP1ToVirtualP4IfNeeded(MktPromoter p, String targetCode) {
+        try {
+            var ext = trackExtMapper.selectById(p.getId());
+            if (ext != null && "EXT_SCATTER_P1".equals(ext.getStaffTrack())) {
+                ext.setStaffTrack("EXT_P");
+                if (ext.getMentorP4Id() == null) {
+                    ext.setMentorP4Id(0L); // 0 = 园区直辖虚拟P4池
+                }
+                ext.setUpdatedAt(LocalDateTime.now());
+                trackExtMapper.updateById(ext);
+                auditService.log("promoter.scatter.promote_virtual_p4", "promoter", p.getId(),
+                        "散客P1晋升" + targetCode + "，自动划入园区直辖虚拟P4池，原直营 #" + ext.getInternalOwnerId() + " 转为2%归口管家");
+            }
+        } catch (Exception ignored) {
+            // 不阻断升级主事务
+        }
     }
 
     private void preserveDirectOwnerAndMentorOnAutoP4(MktPromoter p) {

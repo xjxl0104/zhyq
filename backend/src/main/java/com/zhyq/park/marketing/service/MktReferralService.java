@@ -54,6 +54,11 @@ public class MktReferralService {
     @lombok.Setter
     private com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService v3PersistenceService;
 
+    /** V3.1 真实岗位轨道查询（防止前端伪造 staffTrack 绕过 SYSTEM_LEAD 拦截）。 */
+    @Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.PromoterTrackExtMapper trackExtMapper;
+
     /** 一次填报同步写入报价需求并触发评估（可选注入保持存量构造器单测兼容）。 */
     @Autowired(required = false)
     @lombok.Setter
@@ -105,8 +110,16 @@ public class MktReferralService {
         String phone = text(body, "phone", 32, "联系手机");
         if (phone != null && !phone.matches("^1\\d{10}$")) throw new BizException(400, "请填写正确的 11 位手机号，或留空");
         if (phone != null && phone.equals(me.getPhone())) throw new BizException(400, "不能自我推荐");
+        String resolvedStaffTrack = body.get("staffTrack") == null ? "EXT_P" : String.valueOf(body.get("staffTrack"));
+        if (trackExtMapper != null) {
+            var ext = trackExtMapper.selectById(me.getId());
+            if (ext != null && StringUtils.hasText(ext.getStaffTrack())) {
+                resolvedStaffTrack = "INT_D".equals(ext.getStaffTrack()) ? "DIRECT_D"
+                        : ("INT_M".equals(ext.getStaffTrack()) ? "DIRECT_M" : ext.getStaffTrack());
+            }
+        }
         assertV3SourceGeneAndCooldownSafe(
-                body.get("staffTrack") == null ? "EXT_P" : String.valueOf(body.get("staffTrack")),
+                resolvedStaffTrack,
                 body.get("leadSourceType") == null ? "SELF" : String.valueOf(body.get("leadSourceType")),
                 me.getPhone(),
                 body.get("idCardHash") == null ? null : String.valueOf(body.get("idCardHash")),

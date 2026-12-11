@@ -23,7 +23,6 @@
       <div class="toolbar">
         <el-button v-if="canEdit" type="primary" @click="creationVisible = true">新增客户</el-button>
         <el-button type="success" plain @click="openPrepayOverview">💧 STD-10 预付7天资金池监控</el-button>
-        <el-button type="primary" plain @click="$router.push('/crm/marketing/v3-dispatch')">🛡️ V3七阶脱敏询价与180天带看锁 ›</el-button>
         <span class="hint">七阶标准流转：0%建档防撞 → 20%选S/A仓 → 40%脱敏询价 → 60%P0核价 → 75%折价仓主审 → 85%主签收押 → 100%签约解密。</span>
         <el-button v-if="canViewProtection" type="warning" plain @click="openProtection">查看竞争保护白名单</el-button>
       </div>

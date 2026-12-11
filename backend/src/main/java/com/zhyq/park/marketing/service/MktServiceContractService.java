@@ -108,6 +108,11 @@ public class MktServiceContractService {
     @lombok.Setter
     private com.zhyq.park.marketing.engine.LadderResolver ladderResolver;
 
+    /** 非构造注入：V3.1 主合同生效后自动解除该客户对应云仓的带看脱敏保护（unmasked_after_sign=1）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.WhInquiryShowingMapper showingMapper;
+
     /** 冻结当前成交伙伴职级与分佣标准快照到合同实体（若已有锁定快照则保持不变）。 */
     private void applyCommissionStandardSnapshot(MktServiceContract c, boolean persistUpdate) {
         if (c == null || c.getPartnerId() == null || promoterMapper == null) return;
@@ -306,9 +311,12 @@ public class MktServiceContractService {
         afterEffective(c);
     }
 
-    /** 直签备案(§2.3a):云仓上传合同 → 园区审核通过 → 直接已生效。 */
+    /** 直签备案(§2.3a):云仓上传合同 → 园区审核通过 → 直接已生效。V3.1 严格云仓主签模式下彻底阻断。 */
     @Transactional
     public void effectDirect(Long id) {
+        if (strictCloudIsolation) {
+            throw new BizException(400, "V3.1 100%园区主签红线：已全面废除云仓私签直签备案模式，请走园区平台主签流程");
+        }
         MktServiceContract c = require(id);
         if (c.getSignMode() == null || c.getSignMode() != SIGN_MODE_DIRECT) {
             throw new BizException("只有云仓直签合同可以备案生效");
@@ -478,6 +486,13 @@ public class MktServiceContractService {
         // 合同生效与锁客成交必须在同一事务内完成；锁客更新失败时合同生效一起回滚。
         assignmentService.contractEffective(c);
         lockService.markDeal(c.getCustomerId(), c.getPartnerId());
+        // V3.1 阶段1：主合同正式生效后自动解除该客户对承接云仓的脱敏保护（unmasked_after_sign=1）
+        if (showingMapper != null && c.getCustomerId() != null && c.getWarehouseId() != null) {
+            showingMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing>()
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getCustomerId, c.getCustomerId())
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getWarehouseId, c.getWarehouseId())
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getUnmaskedAfterSign, 1));
+        }
         eventPublisher.publishEvent(new DomainEvent.ServiceContractEffective(
                 c.getId(), c.getCustomerId(), c.getPartnerId(), c.getSignMode(), LocalDateTime.now()));
         createBonusCommission(c);

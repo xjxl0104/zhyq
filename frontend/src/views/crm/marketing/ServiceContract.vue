@@ -23,7 +23,6 @@
     <div class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草100%平台主签合同</el-button>
-        <el-button type="warning" plain @click="$router.push('/crm/marketing/v3-dispatch')">🌐 V3双通道主签与全国多仓扩仓总控 ›</el-button>
         <span class="hint" style="margin-left: 8px">V3红线：全面废除两方直签，统一由平台主签（园区统收 SETTLE_PARK / 过渡代收一键收回），一笔共享押金支持免重签扩全国多仓。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
@@ -102,7 +101,7 @@
         <el-row :gutter="12">
           <el-col :span="12"><el-form-item label="客户" prop="customerId"><el-select v-model="form.customerId" filterable remote :remote-method="searchCustomers" :loading="customersLoading" :disabled="!!form.id" placeholder="搜索已由云仓承接的客户" @change="selectCustomer"><el-option v-for="c in customers" :key="c.id" :value="c.id" :label="c.name" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="签约方式">
-            <el-select v-model="form.signMode" :disabled="!!form.id" style="width: 100%" placeholder="签约方式"><el-option label="园区签" :value="1" /><el-option label="云仓直签" :value="2" /></el-select>
+            <el-select v-model="form.signMode" :disabled="true" style="width: 100%" placeholder="签约方式"><el-option label="园区主签（V3.1 100%强制）" :value="1" /></el-select>
           </el-form-item></el-col>
           <el-col :span="12"><el-form-item label="承接云仓" prop="warehouseId">
             <el-select v-model="form.warehouseId" disabled style="width: 100%" placeholder="按客户已承接云仓填写">
@@ -236,7 +235,7 @@ const PRICE = {storage:'仓储',perOrder:'每票',perItem:'每件',monthly:'包�
 function parseFiles(raw){try{return JSON.parse(raw||'[]').map(f=>typeof f==='number'?{id:f,name:'附件 '+f}:f).filter(f=>f.id)}catch{return []}}
 function formatPrices(raw){try{return Object.entries(JSON.parse(raw||'{}')).map(([k,v])=>(PRICE[k]||k)+' '+money(v)+'元').join('，')||'未设置'}catch{return '未设置'}}
 async function searchCustomers(keyword=''){customersLoading.value=true;try{const data=await mktCustomerApi.page({pageNo:1,pageSize:100,keyword,warehouseAssignmentStatus:2});customers.value=data.records.filter(c=>c.warehouseAssignmentStatus===2)}finally{customersLoading.value=false}}
-function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId;form.signMode=c?.signMode||1}
+function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId;form.signMode=1}
 const list = ref([])
 const total = ref(0)
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: null, signMode: null })
@@ -280,7 +279,7 @@ const formRef = ref()
 const dialog = reactive({ visible: false, title: '', amending: false })
 const effectiveDate = ref('')
 function today() { const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
-const emptyForm = () => ({ id: null, customerId: null, signMode: null, warehouseId: null, serviceType: 2, feeModel: 2, templateId: null, startDate: null, endDate: null, deposit: 0, payCycle: 3, priceTable: '{}', files:'[]', remark: '' })
+const emptyForm = () => ({ id: null, customerId: null, signMode: 1, warehouseId: null, serviceType: 2, feeModel: 2, templateId: null, startDate: null, endDate: null, deposit: 0, payCycle: 3, priceTable: '{}', files:'[]', remark: '' })
 const form = reactive(emptyForm())
 // 行数据里还带 customerName/status 等只读字段,只拷表单里有的键,避免它们跟着 PUT 回去
 const pickForm = (row) => Object.fromEntries(Object.entries(row).filter(([k]) => k in form))

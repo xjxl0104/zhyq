@@ -4,11 +4,9 @@
       <el-radio-group v-model="view">
         <el-radio-button value="list">伙伴列表</el-radio-button>
         <el-radio-button value="org">组织架构</el-radio-button>
-        <el-radio-button value="direct">直营管理</el-radio-button>
       </el-radio-group>
     </div>
     <OrgTree v-if="view === 'org'" />
-    <DirectManagement v-else-if="view === 'direct'" @changed="onDirectChanged" />
     <div v-show="view === 'list'" class="search-bar">
       <el-form :inline="true" :model="query">
         <el-form-item label="姓名/手机">
@@ -40,9 +38,7 @@
     <div v-show="view === 'list'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
-        <el-button type="primary" plain @click="view = 'direct'">直营管理（M1–M5 / D1–D5）</el-button>
-        <el-button type="success" plain @click="$router.push('/crm/marketing/v3-direct-kpi')">直营过程督导与知人同步 ›</el-button>
-        <span class="hint">双轨体系：P0 为驻仓客户经理（固定 0.02 元/单）；每位外部 P1–P4 均须绑定一名直营管理（M1–M5 / D1–D5），达到条件后 P1/P2/P3 自动升级，升级前合同标准不变、升级后新合同按新标准执行。</span>
+        <span class="hint">双轨体系：P0 为驻仓客户经理（固定 0.02 元/单）；每位外部 P1–P4 均须绑定一名归口直营管理（直营经理 M / 直营业务 D），达到条件后 P1/P2/P3 自动升级，升级前合同标准不变、升级后新合同按新标准执行。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -272,10 +268,9 @@ import { useProjectStore } from '@/stores/project'
 import { useResponsive } from '@/composables/useResponsive'
 import CommissionBasis from './CommissionBasis.vue'
 import OrgTree from './OrgTree.vue'
-import DirectManagement from './DirectManagement.vue'
 import PromoterSelect from './PromoterSelect.vue'
 
-// list = 伙伴列表；org = 组织架构；direct = 直营管理（M1–M5 / D1–D5）
+// list = 伙伴列表；org = 组织架构
 const view = ref('list')
 const directOptions = ref([])
 const directFilter = ref('')
