@@ -64,11 +64,7 @@ public class MktV3CalendarAndTaxOrchestrator {
     }
 
     /**
-     * 第十三章表 13.1 精确字节级过程 KPI 评分器（自聘业务 D1~D5）：
-     * 1. 有效客户拜访 >=20 家次（40分，同客同日仅计1次，每少1次扣2分）；
-     * 2. 系统商机 30min 首响率 100%（15分）+ 月度新建有效商机 >=10 个（20分）= 35分；
-     * 3. 精准报价/带看 >=5 家（15分）+ 实名新拓外部 P1 >=2 人（10分）= 25分；
-     * 飞单/造假一票否决直接 0 分 D 档。
+     * 统一委托 {@link V3DirectKpiAndHrEngine#calcStaffDMonthlyKpi} 核算（消除两套打架公式；百分比入参自动归一化为 0~1）。
      */
     public V3DirectKpiAndHrEngine.MonthlyKpiResult evaluateExactDirectDProcessKpi(
             int distinctValidVisits,
@@ -78,34 +74,17 @@ public class MktV3CalendarAndTaxOrchestrator {
             int monthlyVerifiedNewP1,
             boolean flyOrderOrFakeCheckinVeto
     ) {
-        if (flyOrderOrFakeCheckinVeto) {
-            return new V3DirectKpiAndHrEngine.MonthlyKpiResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "D", BigDecimal.ZERO, Map.of("veto", true));
-        }
-        int missingVisits = Math.max(0, 20 - distinctValidVisits);
-        BigDecimal s1 = BigDecimal.valueOf(Math.max(0, 40 - missingVisits * 2)).setScale(2, RoundingMode.HALF_UP);
-
-        BigDecimal respPart = firstResponse30mRatePct.min(new BigDecimal("100"))
-                .multiply(new BigDecimal("0.15")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal leadPart = BigDecimal.valueOf(Math.min(10, Math.max(0, monthlyNewValidLeads)))
-                .multiply(new BigDecimal("2.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal s2 = respPart.add(leadPart);
-
-        BigDecimal showPart = BigDecimal.valueOf(Math.min(5, Math.max(0, monthlyQuoteOrShowings)))
-                .multiply(new BigDecimal("3.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal p1Part = BigDecimal.valueOf(Math.min(2, Math.max(0, monthlyVerifiedNewP1)))
-                .multiply(new BigDecimal("5.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal s3 = showPart.add(p1Part);
-
-        BigDecimal total = s1.add(s2).add(s3);
-        return gradeProcessScore(s1, s2, s3, total);
+        BigDecimal rate = firstResponse30mRatePct == null ? BigDecimal.ZERO
+                : (firstResponse30mRatePct.compareTo(BigDecimal.ONE) > 0
+                ? firstResponse30mRatePct.divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP)
+                : firstResponse30mRatePct);
+        return V3DirectKpiAndHrEngine.calcStaffDMonthlyKpi(
+                distinctValidVisits, rate, monthlyNewValidLeads, monthlyQuoteOrShowings,
+                monthlyVerifiedNewP1, flyOrderOrFakeCheckinVeto);
     }
 
     /**
-     * 第十三章表 13.1 精确字节级过程 KPI 评分器（直营经理 M1~M5）：
-     * 1. 重点大客师徒联合陪访 >=8 次（35分）；
-     * 2. 全组商机 30min 首响率 >=95%（20分）+ 团队拜访日报 48h 内批阅率 >=90%（20分）= 40分；
-     * 3. 团队成员破零率 >=75%（15分）+ 团队零违规客诉风控（10分）= 25分。
+     * 统一委托 {@link V3DirectKpiAndHrEngine#calcManagerMMonthlyKpi} 核算（消除两套打架公式；百分比入参自动归一化为 0~1）。
      */
     public V3DirectKpiAndHrEngine.MonthlyKpiResult evaluateExactManagerMProcessKpi(
             int coVisitConfirmedCount,
@@ -115,29 +94,19 @@ public class MktV3CalendarAndTaxOrchestrator {
             int teamValidViolationCount,
             boolean flyOrderVeto
     ) {
-        if (flyOrderVeto) {
-            return new V3DirectKpiAndHrEngine.MonthlyKpiResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "D", BigDecimal.ZERO, Map.of("veto", true));
-        }
-        BigDecimal s1 = BigDecimal.valueOf(Math.min(8, Math.max(0, coVisitConfirmedCount)))
-                .multiply(new BigDecimal("4.375")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal slaRate = normalizePct(teamFirstResp30mRatePct);
+        BigDecimal revRate = normalizePct(review48hRatePct);
+        BigDecimal breakRate = normalizePct(memberNonZeroRatePct);
+        boolean veto = flyOrderVeto || teamValidViolationCount > 0;
+        return V3DirectKpiAndHrEngine.calcManagerMMonthlyKpi(
+                BigDecimal.ONE, slaRate, coVisitConfirmedCount, revRate, breakRate, veto);
+    }
 
-        BigDecimal slaPart = teamFirstResp30mRatePct.compareTo(new BigDecimal("95")) >= 0
-                ? new BigDecimal("20.00")
-                : teamFirstResp30mRatePct.multiply(new BigDecimal("20")).divide(new BigDecimal("95"), 2, RoundingMode.HALF_UP);
-        BigDecimal revPart = review48hRatePct.compareTo(new BigDecimal("90")) >= 0
-                ? new BigDecimal("20.00")
-                : review48hRatePct.multiply(new BigDecimal("15")).divide(new BigDecimal("90"), 2, RoundingMode.HALF_UP);
-        BigDecimal s2 = slaPart.add(revPart);
-
-        BigDecimal breakZeroPart = memberNonZeroRatePct.compareTo(new BigDecimal("75")) >= 0
-                ? new BigDecimal("15.00")
-                : memberNonZeroRatePct.multiply(new BigDecimal("15")).divide(new BigDecimal("75"), 2, RoundingMode.HALF_UP);
-        BigDecimal riskPart = teamValidViolationCount == 0 ? new BigDecimal("10.00") : BigDecimal.ZERO;
-        BigDecimal s3 = breakZeroPart.add(riskPart);
-
-        BigDecimal total = s1.add(s2).add(s3);
-        return gradeProcessScore(s1, s2, s3, total);
+    private static BigDecimal normalizePct(BigDecimal pct) {
+        if (pct == null) return BigDecimal.ZERO;
+        return pct.compareTo(BigDecimal.ONE) > 0
+                ? pct.divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP)
+                : pct;
     }
 
     /** 第十三章 13.2②：师徒同场 GPS 联合陪访双确认（距离差 <=500m 方可双计入业务与经理陪访）。 */
@@ -334,22 +303,5 @@ public class MktV3CalendarAndTaxOrchestrator {
         out.put("carryOverDeficitNextMonth", paused ? net : new BigDecimal("0.00"));
         out.put("payoutStatus", paused ? "PAUSED_NEGATIVE_CARRYOVER" : "READY_TO_TRANSFER_25_30");
         return out;
-    }
-
-    private static V3DirectKpiAndHrEngine.MonthlyKpiResult gradeProcessScore(
-            BigDecimal s1, BigDecimal s2, BigDecimal s3, BigDecimal total
-    ) {
-        String grade;
-        BigDecimal coeff;
-        if (total.compareTo(new BigDecimal("90")) >= 0) {
-            grade = "A"; coeff = new BigDecimal("1.00");
-        } else if (total.compareTo(new BigDecimal("75")) >= 0) {
-            grade = "B"; coeff = new BigDecimal("0.85");
-        } else if (total.compareTo(new BigDecimal("60")) >= 0) {
-            grade = "C"; coeff = new BigDecimal("0.60");
-        } else {
-            grade = "D"; coeff = BigDecimal.ZERO;
-        }
-        return new V3DirectKpiAndHrEngine.MonthlyKpiResult(s1, s2, s3, total, grade, coeff, Map.of());
     }
 }

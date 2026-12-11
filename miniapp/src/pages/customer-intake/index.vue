@@ -3,7 +3,7 @@
     <view v-if="submitted" class="card">
       <view class="title">报备已提交</view>
       <view class="muted message">感谢您的填写，园区将根据需求安排跟进。</view>
-      <view class="muted">推荐伙伴：{{ info.partnerName || '园区伙伴' }}</view>
+      <view class="muted">主拓专员：{{ info.partnerName || '招商专员' }}</view>
     </view>
     <template v-else>
       <view class="card">

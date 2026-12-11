@@ -83,6 +83,7 @@ public final class V3Entities {
         private String showingCode;
         private Long p0ScanUserId;
         private LocalDateTime p0ScannedAt;
+        private Integer p0RealConfirmed;
         private LocalDateTime protectUntil;
         private Integer unmaskedAfterSign;
         private String poachStatus;
@@ -121,6 +122,7 @@ public final class V3Entities {
         private Long p0PromoterId;
         private BigDecimal stdPriceSnapshot;
         private BigDecimal dealPrice;
+        private BigDecimal fixedDelta;
         private BigDecimal whCostFloor;
         private Integer lowPriceApproved;
         private String subStatus;
@@ -136,6 +138,7 @@ public final class V3Entities {
         private Long id;
         private Long tenantId;
         private String claimNo;
+        private Long sourceClaimOrderId;
         private Long contractId;
         private Long warehouseId;
         private String claimType;
@@ -327,6 +330,24 @@ public final class V3Entities {
         private String deviceFingerprint;
         private LocalDateTime resignedCooldownUntil;
         private Integer activeGuard;
+        private LocalDateTime updatedAt;
+    }
+
+    @Data
+    @TableName("crm_zhiren_outbox")
+    public static class ZhirenOutbox {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private String messageId;
+        private String billType;
+        private String endpoint;
+        private String payloadJson;
+        private String hmacSignature;
+        private Integer retryCount;
+        private String syncStatus;
+        private String lastError;
+        private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
     }
 }

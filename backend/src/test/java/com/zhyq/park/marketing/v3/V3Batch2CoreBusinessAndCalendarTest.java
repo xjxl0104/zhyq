@@ -233,10 +233,20 @@ class V3Batch2CoreBusinessAndCalendarTest {
         MktV3CalendarAndTaxOrchestrator cal = new MktV3CalendarAndTaxOrchestrator(
                 persistence, accrual, visitMapper, kpiMapper, appealMapper, disputeMapper, ledgerMapper);
 
-        // 表 13.1 精确算分：拜访 18 家次(少2次扣4分=36) + 首响100%(15) + 新建10个(20) + 报价5家(15) + 拓P1 2人(10) = 96 分 A 档
-        var dKpi = cal.evaluateExactDirectDProcessKpi(18, new BigDecimal("100"), 10, 5, 2, false);
+        // 统一后的唯一规则源算分：拜访 22 家次(少2次扣4分=36) + 首响100%(15) + 新建12户(20) + 报价6家(15) + 拓P1 2人(10) = 96 分 A 档
+        var dKpi = cal.evaluateExactDirectDProcessKpi(22, new BigDecimal("100"), 12, 6, 2, false);
         assertEquals(new BigDecimal("96.00"), dKpi.totalScore());
         assertEquals("A", dKpi.kpiGrade());
+
+        // V3.1 CHG-01 防穿仓断言：大件仓 factor=3.0 (100实发单=300标单)，单票溢价 Δ=1.00 元，池一按300标单算(45.00)，池二必须按100实发单算(100.00而非300.00)
+        var bulkySplit = V3DualPoolEngine.calcExternalDailySplit(new V3DualPoolEngine.ExternalSplitInput(
+                300, 100, new BigDecimal("10.00"), new BigDecimal("11.00"),
+                false, false, false, false, true, false, "P4_P1", null));
+        assertEquals(new BigDecimal("45.00"), bulkySplit.pool1Total());
+        assertEquals(new BigDecimal("100.00"), bulkySplit.pool2Total());
+        assertEquals("P4", V3DualPoolEngine.resolvePool2SupervisorRole("P4_P1"));
+        assertEquals("P2", V3DualPoolEngine.resolvePool2SupervisorRole("P4_P3_P2_P1"));
+        assertNull(V3DualPoolEngine.resolvePool2SupervisorRole("P4_SOLO"));
 
         // 48h 申诉超时拦截 vs 窗口内放行；连拿 2 月 D 档预警
         LocalDateTime draftAt = LocalDateTime.of(2026, 11, 2, 8, 0);

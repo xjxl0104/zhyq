@@ -249,6 +249,7 @@ public class MktV3PersistenceService {
         sub.setP0PromoterId(p0PromoterId == null ? warehouseId : p0PromoterId); // 无子员工时默认仓主兼任兜底
         sub.setStdPriceSnapshot(stdPrice);
         sub.setDealPrice(dealPrice);
+        sub.setFixedDelta(dealPrice.subtract(stdPrice).max(BigDecimal.ZERO));
         sub.setWhCostFloor(whCostFloor);
         sub.setLowPriceApproved(approvedFlag);
         sub.setSubStatus(approvedFlag == 1 ? "ACTIVE" : "PENDING_WH_OWNER_75PCT");

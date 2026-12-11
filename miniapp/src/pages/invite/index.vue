@@ -30,7 +30,7 @@ async function loadInfo(){
   try{info.value=await meApi.poster()}catch(e){infoError.value=e.message||'邀请码读取失败，请重试'}finally{infoLoading.value=false}
 }
 onLoad(loadInfo)
-onShareAppMessage(()=>({...createAppShare(),title:'邀请你成为园区伙伴',path:info.value.path ? '/'+info.value.path.replace(/^\//,'') : '/pages/login/index'}))
+onShareAppMessage(()=>({...createAppShare(),title:'邀请你成为招商专员',path:info.value.path ? '/'+info.value.path.replace(/^\//,'') : '/pages/login/index'}))
 const copy=()=>{if(info.value.inviteCode)uni.setClipboardData({data:info.value.inviteCode})}
 const preview=()=>uni.previewImage({urls:[poster.value]})
 async function makePoster(){
@@ -43,7 +43,7 @@ async function makePoster(){
     code=await downloadInvitationCode(env)
     const ctx=uni.createCanvasContext('invitePoster',instance.proxy)
     ctx.setFillStyle('#f4f6fb');ctx.fillRect(0,0,320,460)
-    ctx.setFillStyle('#15254a');ctx.setFontSize(28);ctx.fillText('园区伙伴',30,54)
+    ctx.setFillStyle('#15254a');ctx.setFontSize(28);ctx.fillText('招商专员',30,54)
     ctx.setFontSize(16);ctx.fillText('连接客户与园区服务',30,86)
     ctx.setFillStyle('#ffffff');ctx.fillRect(30,116,260,238)
     ctx.drawImage(code,70,132,180,180)
@@ -62,7 +62,7 @@ async function makePoster(){
 }
 async function save(){
   // #ifdef H5
-  const link=document.createElement('a');link.href=poster.value;link.download='园区伙伴邀请海报.png';link.click()
+  const link=document.createElement('a');link.href=poster.value;link.download='招商专员邀请海报.png';link.click()
   // #endif
   // #ifdef MP-WEIXIN
   try{await uni.saveImageToPhotosAlbum({filePath:poster.value});uni.showToast({title:'已保存'})}catch(e){error.value='保存未完成，请允许保存到相册，或点击海报长按保存'}

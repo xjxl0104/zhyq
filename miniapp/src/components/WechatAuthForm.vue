@@ -17,7 +17,7 @@
       <view class="agreement">
         <label class="agreement-check"><checkbox value="agree" :checked="agreed" :disabled="busy" color="#3857f5" /><text>我已阅读并同意</text></label>
         <view class="agreement-links">
-          <text class="agreement-link" @tap.stop="openAgreement(warehouse ? 'warehouse' : 'partner')">《{{ warehouse ? '云仓入驻' : '园区伙伴' }}协议》</text>
+          <text class="agreement-link" @tap.stop="openAgreement(warehouse ? 'warehouse' : 'partner')">《{{ warehouse ? '云仓入驻' : '招商合作' }}协议》</text>
           <text>与</text>
           <text class="agreement-link" @tap.stop="openPrivacy">《隐私协议》</text>
         </view>

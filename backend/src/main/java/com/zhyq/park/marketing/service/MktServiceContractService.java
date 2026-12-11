@@ -179,6 +179,9 @@ public class MktServiceContractService {
         if (draft.getSignMode() == null) {
             draft.setSignMode(customer.getSignMode() == null ? SIGN_MODE_PARK : customer.getSignMode());
         }
+        if (strictCloudIsolation && Integer.valueOf(SIGN_MODE_DIRECT).equals(draft.getSignMode())) {
+            throw new BizException(400, "V3.1 主签红线拦截：已全面废除客户与云仓两方直签，请100%使用平台主签总控合同（SETTLE_PARK / SETTLE_TRUST_WH）");
+        }
         if (draft.getAutoRenew() == null) draft.setAutoRenew(0);
         validateTerms(draft);
         assertDishonestPayCycleSafe(draft);

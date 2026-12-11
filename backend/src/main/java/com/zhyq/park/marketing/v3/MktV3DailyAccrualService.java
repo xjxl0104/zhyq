@@ -81,8 +81,9 @@ public class MktV3DailyAccrualService {
         boolean spinOffNewP4 = ext != null && ext.getMentorP4Id() != null;
         Long internalOwnerId = ext != null && ext.getInternalOwnerId() != null ? ext.getInternalOwnerId() : 0L;
 
-        // 1. 过滤发货前拦截(cancelled)，保留已发货售后退货(returned)，按大件系数折算各分仓标单
+        // 1. 过滤发货前拦截(cancelled)，保留已发货售后退货(returned)，分别累计真实票数 whRawOrders(池二) 与折算标单 whStdOrders(池一)
         Map<Long, Integer> whStdOrders = new LinkedHashMap<>();
+        Map<Long, Integer> whRawOrders = new LinkedHashMap<>();
         int totalStd = 0;
         for (WarehouseDailyShipments ws : warehouseShipments) {
             if (ws.missingTrackingNo()) {
@@ -92,6 +93,7 @@ public class MktV3DailyAccrualService {
             int validRaw = Math.max(0, ws.rawShippedOrders());
             if (validRaw == 0) continue;
             int stdCnt = V3DualPoolEngine.calcConvertedOrders(validRaw, factor);
+            whRawOrders.merge(ws.warehouseId(), validRaw, Integer::sum);
             whStdOrders.merge(ws.warehouseId(), stdCnt, Integer::sum);
             totalStd += stdCnt;
         }
@@ -141,8 +143,12 @@ public class MktV3DailyAccrualService {
             BigDecimal dealPrice = subCfg != null ? subCfg.getDealPrice() : new BigDecimal("2.50");
             Long p0Id = subCfg != null && subCfg.getP0PromoterId() != null ? subCfg.getP0PromoterId() : whId;
 
-            BigDecimal delta = dealPrice.subtract(stdPrice).max(BigDecimal.ZERO);
-            BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vWh)));
+            // V3.1 CHG-01：优先取方案 A 锁定的分仓固定溢价 fixed_delta，且池二严格按真实出库票数 vRawWh 核算（防大件穿仓）
+            BigDecimal delta = (subCfg != null && subCfg.getFixedDelta() != null && subCfg.getFixedDelta().signum() > 0)
+                    ? subCfg.getFixedDelta()
+                    : dealPrice.subtract(stdPrice).max(BigDecimal.ZERO);
+            int vRawWh = whRawOrders.getOrDefault(whId, vWh);
+            BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vRawWh)));
             sumPool2 = sumPool2.add(exWh);
 
             // 分仓池一精确切分（与 V3DualPoolEngine 同构分位守恒）

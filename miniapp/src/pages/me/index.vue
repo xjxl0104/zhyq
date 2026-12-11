@@ -11,7 +11,7 @@
           <view class="me-avatar">{{ (me.name || '伙').slice(0, 1) }}</view>
           <view class="me-info">
             <view class="me-name-row">
-              <text class="me-name">{{ me.name || '园区伙伴' }}</text>
+              <text class="me-name">{{ me.name || '招商专员' }}</text>
               <text class="me-pos">{{ me.positionName || POS[me.positionCode] || me.positionCode || 'P1' }}</text>
             </view>
             <view class="me-phone">{{ me.phone || '联系电话待补充 · 点击完善' }}</view>
@@ -169,7 +169,7 @@ import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { authApi, meApi, withdrawalApprovalApi } from '@/api'
 import { token } from '@/utils/request'
 import { shipmentNavigation } from '@/utils/shipments.mjs'
-const POS = { P1:'园区伙伴', P2:'银牌合作顾问', P3:'金牌合作顾问', P4:'钻石合作顾问' }
+const POS = { P0:'驻仓客户经理', P1:'招商专员', P2:'高级招商主管', P3:'资深招商经理', P4:'招商事业部总监' }
 const TYPES = ['微信', '银行卡', '支付宝']
 const me = ref(null), account = ref({}), loading = ref(false), busy = ref(false), error = ref(''), formError = ref(''), invite = ref(''), showAccount = ref(false)
 const shipmentEntry = computed(() => shipmentNavigation(me.value))

@@ -57,4 +57,7 @@ public final class V3Mappers {
 
     @Mapper
     public interface InternalDeviceMutexGuardMapper extends BaseMapper<V3Entities.InternalDeviceMutexGuard> {}
+
+    @Mapper
+    public interface ZhirenOutboxMapper extends BaseMapper<V3Entities.ZhirenOutbox> {}
 }
