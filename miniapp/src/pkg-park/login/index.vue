@@ -3,10 +3,30 @@
     <view class="login-hero">
       <image class="login-icon" src="/static/icons/list-building.png" mode="aspectFit" />
       <view class="login-title">园区服务</view>
-      <view class="login-subtitle">物业员工与入驻企业专用。用后台登记的手机号一键登录，查看报修、访客、账单与设备告警。</view>
+      <view class="login-subtitle">物业员工与入驻企业专用。物业员工可直接用 dipark.tech 后台账号密码登录；入驻企业用登记的手机号一键登录。</view>
     </view>
 
-    <view v-if="!choices.length" class="card login-card">
+    <view v-if="!choices.length" class="seg-control login-seg">
+      <view :class="['seg-item', method === 'password' ? 'active' : '']" @click="method = 'password'; error = ''">账号密码登录</view>
+      <view :class="['seg-item', method === 'phone' ? 'active' : '']" @click="method = 'phone'; error = ''">手机号一键登录</view>
+    </view>
+
+    <view v-if="!choices.length && method === 'password'" class="card login-card">
+      <view class="title">账号密码登录</view>
+      <view class="note">使用 dipark.tech 后台的账号和密码。</view>
+      <input class="input" v-model="username" :disabled="busy" maxlength="64" placeholder="账号" aria-label="账号" />
+      <input class="input" v-model="password" :disabled="busy" password maxlength="64" placeholder="密码" aria-label="密码" @confirm="loginWithPassword" />
+      <checkbox-group @change="agreed = $event.detail.value.includes('agree')">
+        <view class="agreement">
+          <label class="agreement-check"><checkbox value="agree" :checked="agreed" :disabled="busy" color="#3857f5" /><text>我已阅读并同意</text></label>
+          <text class="agreement-link" @tap.stop="openPrivacy">《隐私协议》</text>
+        </view>
+      </checkbox-group>
+      <view v-if="error" class="login-error" role="alert">{{ error }}</view>
+      <button class="btn" :loading="busy" :disabled="busy || !agreed" @click="loginWithPassword">登录</button>
+    </view>
+
+    <view v-else-if="!choices.length" class="card login-card">
       <view class="title">手机号一键登录</view>
       <view class="note">授权微信手机号后，系统会匹配物业后台登记的员工或租户档案。没有档案的手机号无法登录，请先联系物业登记。</view>
       <template v-if="mock">
@@ -55,6 +75,24 @@ import { api, switchIdentity } from '../store'
 const agreed = ref(false), busy = ref(false), error = ref('')
 const testCode = ref(''), testPhone = ref('')
 const choices = ref([])
+const method = ref('password')
+const username = ref(''), password = ref('')
+
+async function loginWithPassword() {
+  if (busy.value) return
+  error.value = ''
+  if (!username.value.trim() || !password.value) { error.value = '请输入账号和密码'; return }
+  if (!agreed.value) { error.value = '请先阅读并同意隐私协议'; return }
+  busy.value = true
+  try {
+    const r = await api.post('/auth/password-login', { username: username.value.trim(), password: password.value, agreed: true })
+    enter(r.token)
+  } catch (e) {
+    error.value = e.message || '登录未完成，请重试'
+  } finally {
+    busy.value = false
+  }
+}
 
 async function login(phoneAuthorization) {
   if (busy.value) return
@@ -100,6 +138,8 @@ function loginWithTestPhone() {
 .login-title { color: var(--park-ink); font-size: 48rpx; font-weight: 750; }
 .login-subtitle { max-width: 600rpx; margin-top: 12rpx; color: #58617d; font-size: 28rpx; line-height: 1.6; }
 .login-card { padding: 32rpx; }
+.login-seg { margin: 8rpx 24rpx 0; }
+.login-card .input { margin-bottom: 18rpx; }
 .note { margin: 14rpx 0 24rpx; color: #58617d; font-size: 28rpx; line-height: 1.6; }
 .agreement { display: flex; flex-wrap: wrap; align-items: center; margin: 28rpx 0; color: #58617d; font-size: 26rpx; line-height: 1.6; }
 .agreement-check { display: flex; align-items: center; gap: 10rpx; }

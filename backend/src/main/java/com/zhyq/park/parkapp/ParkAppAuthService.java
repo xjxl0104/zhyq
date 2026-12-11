@@ -14,6 +14,7 @@ import com.zhyq.park.tenant.entity.TenantStaff;
 import com.zhyq.park.tenant.mapper.BizTenantMapper;
 import com.zhyq.park.tenant.mapper.TenantStaffMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -43,6 +44,32 @@ public class ParkAppAuthService {
     private final SysUserMapper users;
     private final BizTenantMapper tenants;
     private final TenantStaffMapper tenantStaff;
+    private final PasswordEncoder passwordEncoder;
+
+    public record PasswordRequest(String username, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String password, Boolean agreed) {
+        @Override public String toString() { return "ParkPasswordLoginRequest[username=" + username + ", password=REDACTED]"; }
+    }
+
+    /** 物业员工用 dipark.tech 后台账号密码登录园区服务（与后台登录同一套账号、同一种密码校验）。 */
+    public Map<String, Object> passwordLogin(PasswordRequest request, String remoteAddress) {
+        limiter.check("pk-pwd:ip:" + remoteAddress, 30);
+        if (request == null || !Boolean.TRUE.equals(request.agreed())) throw new BizException(400, "请先同意用户协议和隐私政策");
+        String username = request.username() == null ? "" : request.username().trim();
+        if (!StringUtils.hasText(username) || !StringUtils.hasText(request.password())) throw new BizException(400, "请输入账号和密码");
+        limiter.check("pk-pwd:user:" + username.toLowerCase(java.util.Locale.ROOT), 10);
+        if (JwtAccountService.reservedUsername(username)) throw new BizException(401, "账号或密码错误");
+        SysUser u = users.selectOne(new LambdaQueryWrapper<SysUser>().eq(SysUser::getUsername, username).last("limit 1"));
+        if (u == null || !Integer.valueOf(1).equals(u.getStatus())
+                || u.getPassword() == null || !passwordEncoder.matches(request.password(), u.getPassword())) {
+            throw new BizException(401, "账号或密码错误");
+        }
+        String name = StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kind", "staff");
+        m.put("label", "园区物业 · " + name);
+        m.put("token", jwt.issueForIdentity("pk_staff", u.getId()));
+        return m;
+    }
 
     public Map<String, Object> login(Request request, String remoteAddress) {
         limiter.check("pk-login:ip:" + remoteAddress, 30);

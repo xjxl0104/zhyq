@@ -35,13 +35,17 @@ public class ParkAppContext {
                        boolean visitorsAll, boolean visitorReserve, boolean visitorOps, boolean workordersAll,
                        boolean workorderVerify, boolean bills, boolean applicationsAll,
                        boolean decorationAll, boolean passAll,
-                       boolean inspection, boolean inspectionCapture, boolean inspectionToOrder, boolean workorderHandle) {
+                       boolean inspection, boolean inspectionCapture, boolean inspectionToOrder, boolean workorderHandle,
+                       boolean readOnly) {
         /** 租户主联系人：本企业全部报修、申请、账单。 */
         static final Caps TENANT = new Caps(false, false, false, false, false, false, true, false, false, false, true, false, false, false,
-                false, false, false, false);
+                false, false, false, false, false);
         /** 租户员工（门禁花名册人员）：不看账单，报修和申请只看自己提交的。 */
         static final Caps TENANT_STAFF = new Caps(false, false, false, false, false, false, true, false, false, false, false, false, false, false,
-                false, false, false, false);
+                false, false, false, false, false);
+        /** 小程序审核演示账号：能看园区设备、车辆、访客、工单、巡检，不能做任何写操作，也不看账款。 */
+        static final Caps REVIEW = new Caps(true, false, true, false, false, true, false, false, true, false, false, false, false, false,
+                true, false, false, false, true);
     }
 
     /** username：员工的后台账号（工单派单时记录的处理人），租户为空。 */
@@ -92,6 +96,9 @@ public class ParkAppContext {
     private Me staff(long id) {
         SysUser u = users.selectById(id);
         if (u == null) throw new BizException(401, "请先登录园区服务");
+        String name = StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername();
+        if (com.zhyq.park.parkapp.ParkReviewAccounts.isReviewOnly(u.getUsername()))
+            return new Me("pk_staff", id, true, null, null, name, u.getUsername(), u.getPhone(), Caps.REVIEW);
         Set<String> g = Set.copyOf(accounts.load("admin", id).authorities());
         boolean decorationAll = can(g, "/service/decoration/page", "GET");
         boolean passAll = can(g, "/service/pass/page", "GET");
@@ -113,8 +120,8 @@ public class ParkAppContext {
                 can(g, "/property/routine/tasks", "GET"),
                 can(g, "/property/routine/tasks/1/items/1/capture", "POST"),
                 can(g, "/property/routine/items/1/to-workorder", "POST"),
-                can(g, "/property/workorder/1/accept", "POST"));
-        String name = StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername();
+                can(g, "/property/workorder/1/accept", "POST"),
+                false);
         return new Me("pk_staff", id, true, null, null, name, u.getUsername(), u.getPhone(), caps);
     }
 

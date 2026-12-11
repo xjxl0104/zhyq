@@ -100,6 +100,7 @@
 
     <!-- ================= 物业一线 ================= -->
     <template v-if="me && staff">
+      <view v-if="caps.readOnly" class="card readonly-tip">审核演示账号：可浏览园区真实数据，不能提交或修改。</view>
       <view class="hero-card">
         <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
         <view class="hero-head">
@@ -152,7 +153,7 @@
           <image class="cta-ico" src="/static/icons/cta-plus-white.png" mode="aspectFit" />
           <text>开始巡检</text>
         </view>
-        <view class="cta-secondary pressable" @click="reportRepair"><text>现场报修</text></view>
+        <view v-if="!caps.readOnly" class="cta-secondary pressable" @click="reportRepair"><text>现场报修</text></view>
       </view>
 
       <view class="card">
@@ -405,6 +406,7 @@ function confirmLogout() {
 .act-dot.blue { background: var(--park-blue); }
 .pulse-unit { margin-left: 4rpx; font-size: 22rpx; font-weight: 500; color: var(--park-muted); }
 .pulse-sub.red { color: var(--park-red); font-weight: 600; }
+.readonly-tip { padding: 18rpx 24rpx; font-size: 24rpx; color: #8a5a12; }
 .who { display: flex; justify-content: space-between; align-items: center; margin: 28rpx 32rpx 0; color: var(--park-muted); font-size: 23rpx; }
 
 /* 下一项 */

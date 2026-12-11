@@ -2,8 +2,8 @@
   "name": "招商工作台",
   "appid": "",
   "description": "全国云仓供应链调度 · 招商工作台",
-  "versionName": "2.2.0",
-  "versionCode": "230",
+  "versionName": "2.2.1",
+  "versionCode": "231",
   "vueVersion": "3",
   "mp-weixin": {
     "appid": "wxc01f4ad2297319a0",

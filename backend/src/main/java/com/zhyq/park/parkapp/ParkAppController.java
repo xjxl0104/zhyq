@@ -72,6 +72,12 @@ public class ParkAppController {
         return Result.ok(auth.login(body, clientAddresses.resolve(request)));
     }
 
+    @Operation(summary = "账号密码登录（物业员工，使用 dipark.tech 后台账号）")
+    @PostMapping("/auth/password-login")
+    public Result<Map<String, Object>> passwordLogin(@RequestBody ParkAppAuthService.PasswordRequest body, HttpServletRequest request) {
+        return Result.ok(auth.passwordLogin(body, clientAddresses.resolve(request)));
+    }
+
     @Operation(summary = "当前身份与可用功能")
     @GetMapping("/me")
     public Result<Map<String, Object>> me() {
@@ -206,6 +212,7 @@ public class ParkAppController {
         var me = context.current();
         AccVisitor v = visitors.selectById(id);
         if (v == null || !visible(me, v)) throw new BizException(404, "预约不存在");
+        if (me.caps().readOnly()) throw new BizException(403, "审核演示账号为只读");
         switch (action) {
             case "checkin" -> { if (!me.caps().visitorOps()) throw forbidden(); visitorService.checkin(id); }
             case "leave" -> { if (!me.caps().visitorOps()) throw forbidden(); visitorService.leave(id); }

@@ -110,9 +110,9 @@ public class JwtAccountService {
             case "pk_staff" -> {
                 Account admin = load("admin", id);
                 SysUser u = users.selectById(id);
-                if (!validPhone(u.getPhone())) throw unavailable();
+                // 手机号或密码任一变化都会让旧令牌失效；账号密码登录的员工可以没有手机号。
                 return new Account(type, id, "pk_staff:" + id, List.of("ROLE_PK", "ROLE_PK_STAFF"),
-                        "pk:" + admin.credentialState() + ":" + u.getPhone());
+                        "pk:" + admin.credentialState() + ":" + (u.getPhone() == null ? "" : u.getPhone()));
             }
             case "pk_tenant" -> {
                 var t = tenants.selectById(id);

@@ -22,4 +22,15 @@ class ParkAppControllerTest {
         assertThat(contact.ownRecordsOnly()).isFalse();
         assertThat(contact.caps().bills()).isTrue();
     }
+
+    @Test void reviewAccountIsParkOnlyAndReadOnly() {
+        assertThat(ParkReviewAccounts.isReviewOnly("vxreview")).isTrue();
+        assertThat(ParkReviewAccounts.isReviewOnly(" VXReview ")).isTrue();
+        assertThat(ParkReviewAccounts.isReviewOnly("admin")).isFalse();
+        var c = ParkAppContext.Caps.REVIEW;
+        assertThat(c.readOnly()).isTrue();
+        assertThat(c.bills() || c.dispatch() || c.vehicleEnter() || c.vehicleLeave() || c.visitorOps() || c.visitorReserve()
+                || c.inspectionCapture() || c.inspectionToOrder() || c.workorderHandle() || c.passAll()).isFalse();
+        assertThat(c.workordersAll() && c.inspection() && c.iot()).isTrue();
+    }
 }

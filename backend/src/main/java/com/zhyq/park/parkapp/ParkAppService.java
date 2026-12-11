@@ -43,6 +43,7 @@ public class ParkAppService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> repair(ParkAppContext.Me me, Map<String, Object> body) {
+        if (me.caps().readOnly()) throw new BizException(403, "审核演示账号为只读，不能提交报修");
         String title = text(body, "title", 100);
         if (!StringUtils.hasText(title)) throw new BizException("请填写报修内容");
         WorkOrder wo = new WorkOrder();

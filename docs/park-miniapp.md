@@ -8,7 +8,8 @@
 > - 工单：派单处理人（后台账号）是自己的，可在小程序 `POST /pk/v1/workorders/{id}/accept|arrive|finish`；完工必须带现场照片。
 > - 现场照片：`POST /pk/v1/photos`（multipart，`purpose=inspection|finish`，仅 JPG/PNG 且可解码）。打卡和完工只接受本人刚上传、未被使用的照片。
 > - 新权限都沿用员工后台账号授权：巡检菜单（`/property/routine/**`）、工单接单（`/property/workorder/{id}/accept`）。
-> - 登录方式暂未改（仍为手机号匹配档案），后续改账号密码登录。
+> - 登录：物业员工可用 dipark.tech 后台账号密码登录（`POST /pk/v1/auth/password-login`，按 IP 30 次、按账号 10 次限流）；入驻企业仍用微信手机号一键登录。
+> - 微信审核账号 `vxreview`（见 `ParkReviewAccounts`）：只能登小程序、PC 后台拒绝登录；小程序里只读（可看设备、车辆、访客、工单、巡检，不看账款，不能提交或修改）。账号直接建在生产库 sys_user，不进代码仓库。
 
 2026-12-10 起，共用小程序（AppID wxc01f4ad2297319a0）里的“园区服务”分包改为读写后台真实数据，接口前缀 `/api/pk/v1`。
 
