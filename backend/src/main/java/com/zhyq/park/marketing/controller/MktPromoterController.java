@@ -69,7 +69,6 @@ public class MktPromoterController {
                         .or().like(MktPromoter::getPhone, keyword).or().eq(MktPromoter::getInviteCode, keyword))
                 .eq(StringUtils.hasText(positionCode), MktPromoter::getPositionCode, positionCode)
                 .eq(status != null, MktPromoter::getStatus, status)
-                .and(projectId != null, q -> q.eq(MktPromoter::getProjectId, projectId).or().isNull(MktPromoter::getProjectId))
                 .orderByDesc(MktPromoter::getId);
         if (directStaffService != null) {
             if (internalOwnerId != null) {
@@ -160,11 +159,24 @@ public class MktPromoterController {
     }
 
     private java.util.List<PromoterVO> toVos(java.util.List<MktPromoter> rows) {
-        java.util.Set<Long> ids = promoterService.loginableIds(rows);
-        Map<Long, com.zhyq.park.marketing.service.MktDirectStaffService.PromoterDirectMeta> metaMap =
-                directStaffService == null ? Map.of()
-                        : directStaffService.loadDirectMetaMap(rows.stream().map(MktPromoter::getId).toList());
-        return rows.stream().map(p -> PromoterVO.of(p, ids, metaMap.get(p.getId()))).collect(java.util.stream.Collectors.toList());
+        if (rows == null || rows.isEmpty()) return List.of();
+        java.util.Set<Long> ids;
+        try {
+            ids = promoterService.loginableIds(rows);
+        } catch (Exception ignored) {
+            ids = java.util.Set.of();
+        }
+        Map<Long, com.zhyq.park.marketing.service.MktDirectStaffService.PromoterDirectMeta> metaMap = Map.of();
+        if (directStaffService != null) {
+            try {
+                metaMap = directStaffService.loadDirectMetaMap(rows.stream().map(MktPromoter::getId).toList());
+            } catch (Exception ignored) {
+                metaMap = Map.of();
+            }
+        }
+        final java.util.Set<Long> loginIds = ids;
+        final Map<Long, com.zhyq.park.marketing.service.MktDirectStaffService.PromoterDirectMeta> finalMeta = metaMap;
+        return rows.stream().map(p -> PromoterVO.of(p, loginIds, finalMeta.get(p.getId()))).collect(java.util.stream.Collectors.toList());
     }
 
     @Operation(summary = "推荐的客户")

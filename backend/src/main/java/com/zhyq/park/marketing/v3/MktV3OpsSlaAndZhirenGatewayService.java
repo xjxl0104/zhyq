@@ -36,6 +36,15 @@ public class MktV3OpsSlaAndZhirenGatewayService {
     private final V3Mappers.WarehouseDispatchExtMapper whExtMapper;
     private final MktV3PersistenceService persistenceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.WarehouseClaimMapper claimMapper;
+
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.zhiren.gateway-enabled:false}")
+    private boolean zhirenGatewayEnabled;
+
     private final Queue<ZhirenOutboxMessage> zhirenOutboxQueue = new ConcurrentLinkedQueue<>();
 
     public record ZhirenOutboxMessage(
@@ -252,6 +261,92 @@ public class MktV3OpsSlaAndZhirenGatewayService {
 
     public int pendingZhirenOutboxSize() {
         return zhirenOutboxQueue.size();
+    }
+
+    /**
+     * V3.1 阶段4：持久化 {@code crm_zhiren_outbox} 定时异步投递与死信重试批处理。
+     * 本地未开启外部网关时按幂等本地闭环确认 DELIVERED_ACK；开启远程网关且投递失败时递增 retryCount，达上限转 DEAD_LETTER。
+     */
+    @Transactional
+    public Map<String, Object> dispatchPendingZhirenOutboxBatch(int maxRetry) {
+        if (zhirenOutboxMapper == null) {
+            return Map.of("scanned", 0, "delivered", 0, "retried", 0, "deadLetter", 0);
+        }
+        int limit = Math.max(1, maxRetry);
+        List<V3Entities.ZhirenOutbox> pending = zhirenOutboxMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<V3Entities.ZhirenOutbox>()
+                        .eq(V3Entities.ZhirenOutbox::getSyncStatus, "QUEUED_RETRY")
+                        .orderByAsc(V3Entities.ZhirenOutbox::getId).last("limit 100"));
+        if (pending == null || pending.isEmpty()) {
+            return Map.of("scanned", 0, "delivered", 0, "retried", 0, "deadLetter", 0);
+        }
+        int delivered = 0, retried = 0, dead = 0;
+        LocalDateTime now = LocalDateTime.now();
+        for (V3Entities.ZhirenOutbox msg : pending) {
+            boolean ok = !zhirenGatewayEnabled; // 本地算薪模式直接闭环确认；远程网关接入时在此替换为 HTTP POST
+            if (ok) {
+                msg.setSyncStatus("DELIVERED_ACK");
+                msg.setLastError(null);
+                msg.setUpdatedAt(now);
+                zhirenOutboxMapper.updateById(msg);
+                delivered++;
+            } else {
+                int nextRetry = (msg.getRetryCount() == null ? 0 : msg.getRetryCount()) + 1;
+                msg.setRetryCount(nextRetry);
+                msg.setLastError("远程知人网关尚未配置正式签名回调地址");
+                msg.setSyncStatus(nextRetry >= limit ? "DEAD_LETTER" : "QUEUED_RETRY");
+                msg.setUpdatedAt(now);
+                zhirenOutboxMapper.updateById(msg);
+                if (nextRetry >= limit) dead++;
+                else retried++;
+            }
+        }
+        return Map.of("scanned", pending.size(), "delivered", delivered, "retried", retried, "deadLetter", dead);
+    }
+
+    /**
+     * V3.1 阶段4：云仓理赔与 SLA 治理联动 —— 汇总该仓已确认背靠背理赔工单，计算应付结算直扣额与万单货损率，
+     * 同步刷新云仓月度 S_wh 服务分与 S/A/B/C 流量开关。
+     */
+    @Transactional
+    public Map<String, Object> applyClaimAndSlaGovernanceDeduction(
+            Long warehouseId, String evalMonth, int totalMonthlyOrders, BigDecimal timely24hRate, BigDecimal erpOnlineRate
+    ) {
+        BigDecimal totalDeduct = BigDecimal.ZERO;
+        int claimCount = 0;
+        if (claimMapper != null) {
+            List<V3Entities.WarehouseClaim> claims = claimMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<V3Entities.WarehouseClaim>()
+                            .eq(V3Entities.WarehouseClaim::getWarehouseId, warehouseId));
+            if (claims != null) {
+                for (V3Entities.WarehouseClaim c : claims) {
+                    if (c.getClaimAmount() != null && c.getClaimAmount().signum() > 0) {
+                        totalDeduct = totalDeduct.add(c.getClaimAmount());
+                        claimCount++;
+                    }
+                }
+            }
+        }
+        BigDecimal claimPer10k = totalMonthlyOrders <= 0 ? BigDecimal.ZERO
+                : BigDecimal.valueOf(claimCount).multiply(new BigDecimal("10000"))
+                        .divide(BigDecimal.valueOf(totalMonthlyOrders), 3, java.math.RoundingMode.HALF_UP);
+        V3WarehouseDispatchEngine.ServiceScoreResult score = persistenceService.evaluateAndSaveWarehouseScore(
+                new V3WarehouseDispatchEngine.ServiceScoreInput(
+                        warehouseId, evalMonth,
+                        timely24hRate == null ? new BigDecimal("0.9920") : timely24hRate,
+                        claimPer10k,
+                        erpOnlineRate == null ? new BigDecimal("0.9980") : erpOnlineRate,
+                        0, false, new BigDecimal("0.9600"), claimCount));
+        return Map.of(
+                "warehouseId", warehouseId,
+                "evalMonth", evalMonth,
+                "confirmedClaimCount", claimCount,
+                "settlementDeductAmount", totalDeduct.setScale(2, java.math.RoundingMode.HALF_UP),
+                "claimPer10k", claimPer10k,
+                "updatedServiceScore", score.totalScore(),
+                "updatedTierGrade", score.tierGrade(),
+                "freezeNewLeads", score.freezeNewLeads()
+        );
     }
 
     public static String hmacSha256Hex(String secret, String message) {

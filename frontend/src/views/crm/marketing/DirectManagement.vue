@@ -335,8 +335,9 @@ const totalBoundCount = computed(() => staffList.value.reduce((sum, s) => sum + 
 
 function gradeOptionLabel(grade) {
   const prefix = grade.startsWith('M') ? '直营经理' : '直营业务'
-  const r = gradeRules.value.find(x => x.gradeCode === grade)
-  return r && r.totalFixedPay != null ? `${prefix} ${grade}（固薪 ¥${money(r.totalFixedPay)}）` : `${prefix} ${grade}`
+  return grade.startsWith('M')
+    ? `${prefix} ${grade}（零底薪 · S1~S6计件 + 10%~15%团队督导津贴 + 双池提成）`
+    : `${prefix} ${grade}（零底薪 · S1~S6计件 + 双池提成 · 最低工资托底）`
 }
 
 async function loadAll() {

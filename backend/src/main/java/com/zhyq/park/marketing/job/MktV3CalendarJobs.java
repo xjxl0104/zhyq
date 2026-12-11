@@ -3,6 +3,7 @@ package com.zhyq.park.marketing.job;
 import com.zhyq.park.marketing.action.ActionPieceworkService;
 import com.zhyq.park.marketing.v3.MktV3CalendarAndTaxOrchestrator;
 import com.zhyq.park.marketing.v3.MktV3DailyAccrualService;
+import com.zhyq.park.marketing.v3.MktV3OpsSlaAndZhirenGatewayService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,9 @@ public class MktV3CalendarJobs {
 
     @Autowired(required = false)
     private ActionPieceworkService actionPieceworkService;
+
+    @Autowired(required = false)
+    private MktV3OpsSlaAndZhirenGatewayService zhirenGatewayService;
 
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?")
@@ -94,5 +98,16 @@ public class MktV3CalendarJobs {
         String prevMonth = YearMonth.now().minusMonths(1).toString();
         Map<String, Object> res = calendarOrchestrator.enqueueDay16DirectCommissionBillsToOutbox(prevMonth);
         log.info("[mkt-v3-job] 16日 09:00 自聘直营双池提成入队知人Outbox完成: {}", res);
+    }
+
+    /** V3.1 阶段4：每 15 分钟消费持久化 {@code crm_zhiren_outbox} 待投递账单，支持幂等 ACK 与 5 次失败转死信。 */
+    @Scheduled(cron = "0 */15 * * * ?")
+    public void runZhirenOutboxDispatchRetry() {
+        if (zhirenGatewayService == null) return;
+        Map<String, Object> res = zhirenGatewayService.dispatchPendingZhirenOutboxBatch(5);
+        int scanned = Integer.parseInt(String.valueOf(res.getOrDefault("scanned", 0)));
+        if (scanned > 0) {
+            log.info("[mkt-v3-job] 知人Outbox异步投递批次完成: {}", res);
+        }
     }
 }

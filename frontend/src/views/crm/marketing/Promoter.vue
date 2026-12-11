@@ -467,8 +467,8 @@ async function loadCommissions() {
   detail.commissions = res.records; detail.commissionTotal = res.total
 }
 
-onMounted(async () => {
-  positions.value = await mktPositionApi.list()
+onMounted(() => {
+  mktPositionApi.list().then((res) => { positions.value = res || [] }).catch(() => { positions.value = [] })
   loadDirectOptions()
   load()
 })
