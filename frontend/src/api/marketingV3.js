@@ -17,6 +17,8 @@ export const marketingV3Api = {
   // V3.1 零底薪 S1~S6 过程动作计件接口
   actionRules: () => request.get(`${base}/actions/rules`),
   updateActionRule: (stageCode, payload) => request.put(`${base}/actions/rules/${stageCode}`, payload),
+  submitAction: (payload) => request.post(`${base}/actions/submit`, payload),
+  s6TrueUp: (payload) => request.post(`${base}/actions/s6-trueup`, payload),
   actionRecords: (params) => request.get(`${base}/actions/records`, { params }),
   auditAction: (id, payload) => request.post(`${base}/actions/records/${id}/audit`, payload),
   actionSpotChecks: (params) => request.get(`${base}/actions/spot-checks`, { params }),

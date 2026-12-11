@@ -170,6 +170,7 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <el-button size="small" @click="loadActionConsole">刷新真库数据</el-button>
+              <el-button size="small" type="success" plain @click="openActionSubmitDlg">+ 提报动作(S1~S5)</el-button>
               <el-button size="small" type="warning" plain @click="runSampleSpotChecks">抽取 15% 电话抽查池</el-button>
               <el-button size="small" type="primary" @click="runLockDay5Actions">5日锁单并入队知人 Outbox</el-button>
             </div>
@@ -305,6 +306,46 @@
       <template #footer>
         <el-button @click="weeklyDialog.visible = false">取消</el-button>
         <el-button type="primary" @click="saveWeeklyNote">保存周复盘存档</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 快捷提报 S1~S5 过程动作弹窗（方便后台联调与实测 90 天去重 / LBS 500m / M 48h 审核） -->
+    <el-dialog v-model="actionSubmitDlg.visible" title="提报 S1~S5 过程动作（小单先行实时入库）" width="min(520px, 92vw)">
+      <el-form label-width="110px" size="small">
+        <el-form-item label="提交人ID" required>
+          <el-input-number v-model="actionSubmitDlg.form.promoterId" :min="1" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="动作阶段" required>
+          <el-select v-model="actionSubmitDlg.form.stageCode" style="width: 100%">
+            <el-option label="S1 有效电话摸底建档（3元）" value="S1" />
+            <el-option label="S2 微信建联+10项深度画像（7元）" value="S2" />
+            <el-option label="S3 有效现场拜访（12元 · LBS≤500m）" value="S3" />
+            <el-option label="S4 定制报价与比价方案（8元）" value="S4" />
+            <el-option label="S5 有效邀约实地看仓（70元 · P0扫码）" value="S5" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="客户/公司名称" required>
+          <el-input v-model="actionSubmitDlg.form.customerName" placeholder="如：广州示范品牌有限公司" />
+        </el-form-item>
+        <el-form-item label="品牌/店铺名">
+          <el-input v-model="actionSubmitDlg.form.brandShopName" placeholder="用于90天三要素去重" />
+        </el-form-item>
+        <el-form-item label="统一信用代码">
+          <el-input v-model="actionSubmitDlg.form.creditCode" placeholder="选填，用于90天三要素去重" />
+        </el-form-item>
+        <el-form-item label="决策人电话" required>
+          <el-input v-model="actionSubmitDlg.form.contactPhone" placeholder="11位手机号" />
+        </el-form-item>
+        <el-form-item v-if="actionSubmitDlg.form.stageCode === 'S3'" label="LBS距离(米)">
+          <el-input-number v-model="actionSubmitDlg.form.gpsDistanceM" :min="0" :max="5000" style="width: 100%" />
+        </el-form-item>
+        <el-form-item v-if="actionSubmitDlg.form.stageCode === 'S5'" label="看仓核销码">
+          <el-input v-model="actionSubmitDlg.form.showingCode" placeholder="需驻仓P0已扫码确认的SHOWING_CODE" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="actionSubmitDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="actionSubmitDlg.busy" @click="confirmActionSubmit">提交并计件</el-button>
       </template>
     </el-dialog>
   </div>
@@ -522,6 +563,37 @@ const actionRules = ref([])
 const actionRecords = ref([])
 const actionSpotChecks = ref([])
 const actionLedgers = ref([])
+const actionSubmitDlg = reactive({
+  visible: false,
+  busy: false,
+  form: {
+    promoterId: 44,
+    stageCode: 'S1',
+    customerName: '',
+    brandShopName: '',
+    creditCode: '',
+    contactPhone: '',
+    gpsDistanceM: 120,
+    showingCode: ''
+  }
+})
+
+function openActionSubmitDlg() {
+  actionSubmitDlg.visible = true
+}
+
+async function confirmActionSubmit() {
+  actionSubmitDlg.busy = true
+  try {
+    const res = await marketingV3Api.submitAction({ ...actionSubmitDlg.form, evidence: { source: 'pc_console' } })
+    const rec = res?.data || res || {}
+    ElMessage.success(`提交成功（#${rec.id || ''}，小单先行 +¥${rec.basePaidAmount ?? 0} 元）`)
+    actionSubmitDlg.visible = false
+    await loadActionConsole()
+  } finally {
+    actionSubmitDlg.busy = false
+  }
+}
 
 async function loadActionConsole() {
   try {

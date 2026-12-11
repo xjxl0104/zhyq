@@ -85,5 +85,9 @@ export const publicReferralApi = {
 export const v3WorkbenchApi = {
   createMaskedInquiry: data => post('/v3/masked-inquiry', data),
   scanShowingCode: showingCode => post('/v3/showing-code/scan', { showingCode }),
-  submitVisitCheckin: data => post('/v3/visit-checkin', data)
+  submitVisitCheckin: data => post('/v3/visit-checkin', data),
+  actionRules: () => get('/actions/rules'),
+  submitAction: data => post('/actions/submit', data),
+  myActions: bizMonth => get('/actions/mine', bizMonth ? { bizMonth } : undefined),
+  auditAction: (id, data) => post(`/actions/${id}/audit`, data)
 }

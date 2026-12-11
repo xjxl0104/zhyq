@@ -300,13 +300,19 @@ async function handleSubmitCheckin() {
   checkinResult.value = localVerdict
   if (localVerdict.ok && token.get()) {
     try {
-      await v3WorkbenchApi.submitVisitCheckin({
-        lbsDistanceM: Number(checkinForm.distanceM),
-        photoWatermarkUrl: 'https://park.local/watermark-live.jpg',
-        coManagerId: checkinForm.withManager ? 2001 : null
+      const saved = await v3WorkbenchApi.submitAction({
+        stageCode: 'S3',
+        customerName: draft.companyName || '现场拜访客户',
+        contactPhone: draft.contactPhone || '13800138000',
+        gpsDistanceM: Number(checkinForm.distanceM),
+        evidence: { photoWatermarkUrl: 'https://park.local/watermark-live.jpg' }
       })
-    } catch (_) {
-      // 保留本地核验提示
+      checkinResult.value = {
+        ok: true,
+        message: `S3有效现场拜访已入库(#${saved?.id || 'OK'})，小单先行 +¥${saved?.basePaidAmount ?? 12} 元，待经理48h审核`
+      }
+    } catch (err) {
+      checkinResult.value = { ok: false, message: err?.message || '提交失败（请检查90天去重或定位围栏）' }
     }
   }
 }
