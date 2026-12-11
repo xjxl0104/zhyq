@@ -48,7 +48,7 @@
           <div class="sup-panel-head">
             <div>
               <h3>自聘团队月度过程动作红黄绿灯督办榜（同客同日拜访去重计次）</h3>
-              <p>绿灯（≥85分正常）· 黄灯（60~84分需经理陪访帮扶）· 红灯（&lt;60分或连拿2月D档触发待岗/降档约谈）</p>
+              <p>绿灯（动作合规且有转化）· 黄灯（需经理 48h 审核帮扶）· 红灯（触发 15% 抽查造假一票否决或第 3 月转化率熔断）</p>
             </div>
             <el-button size="small" type="primary" data-testid="btn-open-weekly" @click="weeklyDialog.visible = true">
               录入本周例会复盘纪要
@@ -66,7 +66,7 @@
               <el-table-column prop="gradeCode" label="当前定档" width="92" />
               <el-table-column prop="distinctVisits" label="去重有效拜访(≥20)" width="132" align="right" />
               <el-table-column prop="firstRespRate" label="30min首响率" width="105" align="right" />
-              <el-table-column prop="coVisitOrP1" label="陪访 / 实名拓P1" min-width="135" />
+              <el-table-column prop="coVisitOrP1" label="报价 / 实名拓P1" min-width="135" />
               <el-table-column label="初评过程分" width="118" align="right">
                 <template #default="{ row }">
                   <button type="button" class="sup-link-btn" @click="openRowDrilldown(row)">
@@ -93,7 +93,7 @@
           <div class="sup-panel-head">
             <div>
               <h3>每月 2 号系统初评 → 48 小时客观举证申诉 → 5 号 24:00 终审锁单</h3>
-              <p>高德定位漂移、客户临时改约或陪访漏确认须在 48h 内附现场水印照举证；超时系统自动驳回</p>
+              <p>高德定位漂移或客户临时改约须在 48h 内附现场水印照举证；超时系统自动驳回</p>
             </div>
             <el-tag type="warning">本月锁单截止：{{ evalMonth }}-05 24:00</el-tag>
           </div>
@@ -286,7 +286,7 @@
         v-model="reviewDialog.comment"
         type="textarea"
         :rows="3"
-        placeholder="请填写针对客户现仓痛点、S/A云仓匹配建议及下一步联合陪访安排..."
+        placeholder="请填写针对客户现仓痛点、S/A云仓匹配建议及下一步报价看仓推进安排..."
       />
       <template #footer>
         <el-button @click="reviewDialog.visible = false">取消</el-button>
@@ -300,7 +300,7 @@
         v-model="weeklyDialog.note"
         type="textarea"
         :rows="4"
-        placeholder="记录本周外接商机30min首响复盘、重点大客陪访推进卡点及散客P1实名招募进度..."
+        placeholder="记录本周外接商机30min首响复盘、重点大客看仓推进卡点及散客P1实名招募进度..."
       />
       <template #footer>
         <el-button @click="weeklyDialog.visible = false">取消</el-button>
@@ -315,8 +315,8 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { marketingV3Api } from '@/api/marketingV3'
 
-const evalMonth = ref('2026-11')
-const activeTab = ref('board')
+const evalMonth = ref(new Date().toISOString().slice(0, 7))
+const activeTab = ref('actions')
 const hrProvider = ref('local')
 const syncingZhiren = ref(false)
 const syncFeedback = ref('')
@@ -385,16 +385,12 @@ const appealRows = ref([
 
 const payrollRows = ref([
   {
-    empName: '陈志强 (ZR-201)', gradeCode: 'D3 (80:20)', basePay: '¥5,040.00', processKpiPay: '¥1,260.00',
-    paidPool1: '¥3,680.00', paidPool2: '¥1,420.00', unpaidHold: '¥620.00 (HOLD_UNPAID)', totalPayable: '¥11,400.00'
+    empName: '测试直营专员D (ZR-TEST-D01)', gradeCode: 'D（零底薪计件）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '按S1~S6实绩核算',
+    paidPool1: '按实收池一核算', paidPool2: '按实收池二核算', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
   },
   {
-    empName: '周晓雯 (ZR-208)', gradeCode: 'D2 (80:20)', basePay: '¥4,480.00', processKpiPay: '¥952.00',
-    paidPool1: '¥1,950.00', paidPool2: '¥480.00', unpaidHold: '¥310.00 (HOLD_UNPAID)', totalPayable: '¥7,862.00'
-  },
-  {
-    empName: '林涛 (ZR-102)', gradeCode: 'M3 (岗薪+补贴)', basePay: '¥5,000.00', processKpiPay: '¥3,000.00',
-    paidPool1: '¥4,860.00', paidPool2: '¥1,650.00', unpaidHold: '¥890.00 (HOLD_UNPAID)', totalPayable: '¥14,510.00'
+    empName: '测试直营经理M (ZR-TEST-M01)', gradeCode: 'M（零底薪+督导津贴）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '个人计件+10%~15%津贴',
+    paidPool1: '全组实收池一', paidPool2: '全组实收池二', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
   }
 ])
 

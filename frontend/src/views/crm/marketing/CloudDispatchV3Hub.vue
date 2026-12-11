@@ -213,7 +213,7 @@
           <div class="v3-panel">
             <div class="v3-panel-head">
               <div>
-                <h3 class="v3-panel-title">自聘双角色五档薪酬（业务 D 80:20 · 经理 M 岗薪+管理补贴）与知人 HR 同步演练</h3>
+                <h3 class="v3-panel-title">直营 D/M 零底薪 S1~S6 动作计件 + 最低工资托底 + 双池提成与知人 HR 同步</h3>
                 <p class="v3-panel-note">季度首月 1 日按实收折算单量与带人数自动定档（纯直营 1.5x 免带人直升）；每月 1 日自动核定过程系数 K_kpi</p>
               </div>
               <el-button size="small" type="warning" plain data-testid="btn-sim-zhiren" @click="triggerZhirenDemo">

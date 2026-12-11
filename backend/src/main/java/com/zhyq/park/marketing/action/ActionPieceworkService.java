@@ -369,6 +369,28 @@ public class ActionPieceworkService {
                     : BigDecimal.ZERO;
 
             BigDecimal netBeforeFloor = selfAmt.add(trueupAmt).add(mAllowance).subtract(mPenalty).max(BigDecimal.ZERO);
+
+            // 防刷闸4（V3.1 第十三章）：第3个月起转化率熔断 —— 连续2个月动作费>=3000且0笔S6签约自动冻结动作费（仅保留最低工资托底）
+            boolean conversionFrozen = false;
+            if (!fraudVetoed && selfAmt.compareTo(new BigDecimal("3000.00")) >= 0) {
+                String prevMonthStr = YearMonth.parse(bizMonth).minusMonths(1).toString();
+                ActionPieceworkEntities.ActionMonthlyLedger prevLedger = ledgerMapper.selectOne(
+                        new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, prevMonthStr)
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid).last("limit 1"));
+                if (prevLedger != null && prevLedger.getSelfActionAmount() != null
+                        && prevLedger.getSelfActionAmount().compareTo(new BigDecimal("3000.00")) >= 0) {
+                    Long s6Count = recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                            .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, pid)
+                            .eq(ActionPieceworkEntities.ActionRecord::getStageCode, "S6")
+                            .in(ActionPieceworkEntities.ActionRecord::getBizMonth, prevMonthStr, bizMonth));
+                    if (s6Count == null || s6Count == 0) {
+                        conversionFrozen = true;
+                        netBeforeFloor = BigDecimal.ZERO;
+                    }
+                }
+            }
+
             // 劳动法最低工资托底冲抵：若当月净动作费 < 法定最低工资且未触发造假开除，补足至法定最低工资
             BigDecimal floorTopup = (!fraudVetoed && netBeforeFloor.compareTo(floor) < 0)
                     ? floor.subtract(netBeforeFloor).setScale(2, RoundingMode.HALF_UP)
@@ -394,7 +416,7 @@ public class ActionPieceworkService {
             ledger.setFloorTopupAmount(floorTopup);
             ledger.setFinalPayableAmount(finalPay);
             ledger.setFraudVetoed(fraudVetoed ? 1 : 0);
-            ledger.setConversionFrozen(0);
+            ledger.setConversionFrozen(conversionFrozen ? 1 : 0);
             ledger.setLedgerStatus("LOCKED_DAY5");
             ledger.setLockedAt(LocalDateTime.now());
             if (existing == null) ledgerMapper.insert(ledger);

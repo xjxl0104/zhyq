@@ -147,14 +147,9 @@
     <!-- Tab 5: 经理移动督导 / P4工分锁 / 云仓75%折价审批 -->
     <view v-if="activeSubTab === 'govern'" class="card">
       <template v-if="activeRole === 'DIRECT_M'">
-        <view class="sec-title">直营经理移动督导专区（陪访确认 · 48h批阅 · 审P1）</view>
-        <view class="sec-note">手机端一键完成师徒同场 GPS 联合陪访双确认、下属日报 48h 点评与散客 P1 实名带教准入</view>
-        <view class="field-row">
-          <text class="field-lbl">师徒现场定位距离差（米，≤500m有效）</text>
-          <input v-model="mgrForm.gpsDiffM" type="number" class="mp-input" />
-        </view>
-        <button class="primary-btn" @click="handleMgrCoVisit">确认同场联合陪访双计</button>
-        <button class="outline-btn" style="width:100%" @click="handleMgrAuditP1">一键完成下属48h日报批阅与散客P1实名审核</button>
+        <view class="sec-title">直营经理移动督导专区（48h动作审核 · 10%~15%督导津贴 · 审P1）</view>
+        <view class="sec-note">V3.1 零底薪方案（无陪访费）：手机端 48h 内审核下属 S1~S5 动作单（享 10%~15% 团队督导津贴，造假 2 倍倒扣）及散客 P1 实名准入</view>
+        <button class="primary-btn" @click="handleMgrAuditP1">审核团队待审 S1~S5 动作单与散客 P1</button>
         <view v-if="governFeedback" class="alert-box alert-ok">{{ governFeedback }}</view>
       </template>
 

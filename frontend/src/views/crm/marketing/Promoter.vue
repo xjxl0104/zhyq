@@ -142,10 +142,10 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="isExternalP(manual.form.positionCode)" label="归口直营管理" prop="internalOwnerId" required>
-          <el-select v-model="manual.form.internalOwnerId" filterable style="width: 100%" placeholder="必选：直营经理（M1–M5）或直营业务（D1–D5）">
+          <el-select v-model="manual.form.internalOwnerId" filterable style="width: 100%" placeholder="必选：直营经理 M 或直营业务 D">
             <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
           </el-select>
-          <div class="hint" v-if="!directOptions.length">暂无在职直营人员，请先切换到「直营管理」新增并指定 M1–M5 / D1–D5 等级。</div>
+          <div class="hint" v-if="!directOptions.length">暂无在职直营人员，请先切换到顶部「直营管理」新增直营经理 M 或直营业务 D。</div>
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="manual.form.remark" type="textarea" /></el-form-item>
       </el-form>
@@ -167,7 +167,7 @@
           <PromoterSelect v-model="act.value" :exclude-id="act.row?.id" clearable placeholder="搜索姓名、手机号或邀请码（留空设为根节点）" />
         </el-form-item>
         <el-form-item v-if="act.type === 'directOwner'" label="归口直营管理" required>
-          <el-select v-model="act.value" filterable style="width: 100%" placeholder="选择在职直营经理（M1–M5）或直营业务（D1–D5）">
+          <el-select v-model="act.value" filterable style="width: 100%" placeholder="选择在职直营经理 M 或直营业务 D">
             <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
           </el-select>
         </el-form-item>

@@ -32,7 +32,7 @@ class MktV3ControllerTest {
         Result<Map<String, Object>> res = ctrl.overview("2026-11");
         assertEquals(0, res.getCode());
         Map<String, Object> data = res.getData();
-        assertEquals("ZHYQ-DEV-MKT-V3.0", data.get("manualVersion"));
+        assertEquals("ZHYQ-DEV-MKT-V3.1", data.get("manualVersion"));
         List<?> warehouses = (List<?>) data.get("warehouses");
         assertEquals(4, warehouses.size());
 

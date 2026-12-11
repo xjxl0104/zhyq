@@ -55,7 +55,7 @@ public class MktV3Controller {
     @GetMapping("/crm/marketing/v3/overview")
     public Result<Map<String, Object>> overview(@RequestParam(defaultValue = "2026-11") String month) {
         Map<String, Object> root = new LinkedHashMap<>();
-        root.put("manualVersion", "ZHYQ-DEV-MKT-V3.0");
+        root.put("manualVersion", "ZHYQ-DEV-MKT-V3.1");
         root.put("evalMonth", month);
         root.put("hrProvider", hrRouter.currentProvider());
 
