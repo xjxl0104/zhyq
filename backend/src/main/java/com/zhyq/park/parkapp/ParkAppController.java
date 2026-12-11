@@ -7,6 +7,7 @@ import com.zhyq.park.acc.mapper.AccParkingMapper;
 import com.zhyq.park.acc.mapper.AccVisitorMapper;
 import com.zhyq.park.acc.service.AccParkingService;
 import com.zhyq.park.acc.service.AccVisitorService;
+import com.zhyq.park.common.config.MyMetaObjectHandler;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.finance.entity.Bill;
@@ -247,6 +248,31 @@ public class ParkAppController {
         return Result.ok();
     }
 
+    public record FinishRequest(String content, List<Long> photoIds) {}
+
+    @Operation(summary = "一线员工处理派给自己的工单：接单 / 到场 / 完工（完工须带现场照片）")
+    @PostMapping("/workorders/{id}/{action:accept|arrive|finish}")
+    public Result<Map<String, Object>> handle(@PathVariable Long id, @PathVariable String action,
+                                              @RequestBody(required = false) FinishRequest body) {
+        var me = context.current();
+        if (!me.caps().workorderHandle()) throw forbidden();
+        WorkOrder wo = workOrders.selectOne(orderScope(me).eq(WorkOrder::getId, id));
+        if (wo == null) throw new BizException(404, "工单不存在");
+        if (!isAssignee(me, wo)) throw new BizException(403, "只能处理派给自己的工单");
+        switch (action) {
+            case "accept" -> workOrderService.accept(id, me.name());
+            case "arrive" -> workOrderService.arrive(id, me.name());
+            default -> {
+                String content = body == null || body.content() == null ? null
+                        : ParkAppService.text(Map.of("content", body.content()), "content", 500);
+                // 照片由当前登录主体上传（create_by = pk_staff:id），完工时按同一主体校验并关联。
+                workOrderService.finish(id, MyMetaObjectHandler.currentOperator(), content, null,
+                        body == null ? null : body.photoIds());
+            }
+        }
+        return Result.ok(orderView(me, workOrders.selectById(id)));
+    }
+
     @Operation(summary = "装修 / 动火 / 物品放行申请记录")
     @GetMapping("/applications")
     public Result<List<Map<String, Object>>> applications() {
@@ -408,12 +434,16 @@ public class ParkAppController {
         return m;
     }
 
-    private LambdaQueryWrapper<WorkOrder> orderScope(ParkAppContext.Me me) {
+    LambdaQueryWrapper<WorkOrder> orderScope(ParkAppContext.Me me) {
         var q = new LambdaQueryWrapper<WorkOrder>();
         if (!me.staff()) {
             q.eq(WorkOrder::getTenantRefId, me.tenantId());
             if (me.ownRecordsOnly()) q.eq(WorkOrder::getCreateBy, me.subject());
-        } else if (!me.caps().workordersAll()) q.eq(WorkOrder::getCreateBy, me.subject());
+        } else if (!me.caps().workordersAll()) {
+            // 没有全部工单查看权限的一线员工：看自己提交的和派给自己的。
+            q.and(w -> w.eq(WorkOrder::getCreateBy, me.subject())
+                    .or(StringUtils.hasText(me.username()), x -> x.eq(WorkOrder::getAssignee, me.username())));
+        }
         return q;
     }
 
@@ -424,7 +454,7 @@ public class ParkAppController {
                 && (!me.ownRecordsOnly() || Objects.equals(w.getCreateBy(), me.subject()));
     }
 
-    private Map<String, Object> orderView(ParkAppContext.Me me, WorkOrder w) {
+    Map<String, Object> orderView(ParkAppContext.Me me, WorkOrder w) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", w.getId()); m.put("code", w.getCode()); m.put("title", w.getTitle());
         m.put("location", w.getLocation()); m.put("status", w.getStatus()); m.put("urgency", w.getUrgency());
@@ -432,7 +462,19 @@ public class ParkAppController {
         m.put("reporter", StringUtils.hasText(w.getTenantName()) ? w.getTenantName() : w.getContact());
         m.put("createTime", w.getCreateTime()); m.put("finishTime", w.getFinishTime());
         m.put("canVerify", canVerify(me, w));
+        boolean mine = isAssignee(me, w);
+        boolean handle = mine && me.caps().workorderHandle();
+        m.put("mine", mine);
+        m.put("arrived", w.getArriveTime() != null);
+        m.put("canAccept", handle && Integer.valueOf(WorkOrderService.ST_PENDING_ACCEPT).equals(w.getStatus()));
+        m.put("canArrive", handle && Integer.valueOf(WorkOrderService.ST_PROCESSING).equals(w.getStatus()) && w.getArriveTime() == null);
+        m.put("canFinish", handle && Integer.valueOf(WorkOrderService.ST_PROCESSING).equals(w.getStatus()));
         return m;
+    }
+
+    /** 工单处理人存的是后台账号（派单时选的 username）。 */
+    static boolean isAssignee(ParkAppContext.Me me, WorkOrder w) {
+        return me.staff() && StringUtils.hasText(me.username()) && me.username().equals(w.getAssignee());
     }
 
     private static BigDecimal outstanding(Bill b) {
@@ -461,5 +503,5 @@ public class ParkAppController {
         return status != null && status > 0 && status < labels.length ? labels[status] : "";
     }
 
-    private static BizException forbidden() { return new BizException(403, "当前账号没有该功能的权限，请联系物业管理员在后台开通"); }
+    static BizException forbidden() { return new BizException(403, "当前账号没有该功能的权限，请联系物业管理员在后台开通"); }
 }

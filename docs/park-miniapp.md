@@ -1,5 +1,15 @@
 # 园区服务小程序（pkg-park）接入说明
 
+> 2026-12-11 改版：小程序只面向两类人——**客户（入驻企业）来办事**，**物业一线来干活**。原来的管理看板（入园车次、物联在线率、设备分类态势）和 3D 孪生已从小程序移除，留在 PC 后台。
+>
+> - 客户底部导航：服务（常用服务宫格 + 待我处理 + 最近办理）/ 报修申请 / 访客。
+> - 物业一线底部导航：今日（我的工单、巡检未完成、待签到访客、待处理告警）/ 巡检 / 工单 / 门岗。
+> - 巡检接后台「统一巡检」：`GET /pk/v1/inspections`、`GET /pk/v1/inspections/{taskId}`、`POST /pk/v1/inspections/{taskId}/items/{itemId}`（逐项拍照打卡）、`POST /pk/v1/inspections/items/{itemId}/to-workorder`。员工手机号对上「巡检人」档案才算“派给我的班次”，否则显示全部班次。
+> - 工单：派单处理人（后台账号）是自己的，可在小程序 `POST /pk/v1/workorders/{id}/accept|arrive|finish`；完工必须带现场照片。
+> - 现场照片：`POST /pk/v1/photos`（multipart，`purpose=inspection|finish`，仅 JPG/PNG 且可解码）。打卡和完工只接受本人刚上传、未被使用的照片。
+> - 新权限都沿用员工后台账号授权：巡检菜单（`/property/routine/**`）、工单接单（`/property/workorder/{id}/accept`）。
+> - 登录方式暂未改（仍为手机号匹配档案），后续改账号密码登录。
+
 2026-12-10 起，共用小程序（AppID wxc01f4ad2297319a0）里的“园区服务”分包改为读写后台真实数据，接口前缀 `/api/pk/v1`。
 
 ## 登录

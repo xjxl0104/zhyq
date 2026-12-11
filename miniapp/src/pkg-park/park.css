@@ -449,3 +449,8 @@ button::after {
   background: #d3d8e0;
   margin: 0 auto 20rpx;
 }
+
+/* 选项小标签（报修分类、巡检异常分类共用） */
+.quick-cats { display: flex; flex-wrap: wrap; gap: 12rpx; margin-bottom: 18rpx; }
+.cat-chip.cat-on { background: var(--park-blue); color: #ffffff; }
+.cat-chip { padding: 10rpx 20rpx; border-radius: 999rpx; background: var(--park-blue-soft); color: var(--park-blue); font-size: 22rpx; font-weight: 600; }

@@ -14,8 +14,8 @@ class ParkAppControllerTest {
     }
 
     @Test void tenantRosterStaffSeeOnlyTheirOwnRecordsAndNoBills() {
-        var staff = new ParkAppContext.Me("pk_tstaff", 31L, false, 21L, "星辰云仓", "李四", "13900139031", ParkAppContext.Caps.TENANT_STAFF);
-        var contact = new ParkAppContext.Me("pk_tenant", 21L, false, 21L, "星辰云仓", "王五", "13800138021", ParkAppContext.Caps.TENANT);
+        var staff = new ParkAppContext.Me("pk_tstaff", 31L, false, 21L, "星辰云仓", "李四", null, "13900139031", ParkAppContext.Caps.TENANT_STAFF);
+        var contact = new ParkAppContext.Me("pk_tenant", 21L, false, 21L, "星辰云仓", "王五", null, "13800138021", ParkAppContext.Caps.TENANT);
         assertThat(staff.ownRecordsOnly()).isTrue();
         assertThat(staff.subject()).isEqualTo("pk_tstaff:31");
         assertThat(staff.caps().bills()).isFalse();

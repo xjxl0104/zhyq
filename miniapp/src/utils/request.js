@@ -92,6 +92,27 @@ export const whGet = (url, params) => warehouseRequest('GET', url, params)
 export const whPost = (url, data) => warehouseRequest('POST', url, data)
 export const whPut = (url, data) => warehouseRequest('PUT', url, data)
 
+// 园区服务现场照片（巡检打卡 / 工单完工），返回 { id }。
+export function uploadParkPhoto(filePath, purpose) {
+  const sentToken = parkToken.get()
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: PK_BASE + '/photos', filePath, name: 'file', formData: { purpose },
+      header: { Authorization: 'Bearer ' + sentToken },
+      success: ({ statusCode, data }) => {
+        let body
+        try { body = typeof data === 'string' ? JSON.parse(data) : data } catch (_) { /* handled below */ }
+        const authError = sessionError(parkToken, sentToken, '/pkg-park/login/index', statusCode, body?.code)
+        if (authError) return reject(authError)
+        if (statusCode === 200 && body?.code === 0) return resolve(body.data)
+        const message = body?.message || '照片上传失败，请重试'
+        uni.showToast({ title: message, icon: 'none' }); reject(new Error(message))
+      },
+      fail: e => { const error = createNetworkError(e); uni.showToast({ title: error.message, icon: 'none' }); reject(error) }
+    })
+  })
+}
+
 export function uploadWarehouseFile(filePath, name) {
   const sentToken = warehouseToken.get()
   return new Promise((resolve, reject) => {

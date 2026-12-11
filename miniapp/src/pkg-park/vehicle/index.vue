@@ -2,10 +2,10 @@
   <view class="page-wrap">
     <view class="top-strip">
       <view class="top-left">
-        <text class="top-title">车辆通行</text>
-        <text class="pos-pill">{{ caps.vehicles ? '门岗与登记' : '访客预约' }}</text>
+        <text class="top-title">{{ isStaff ? '门岗' : '访客与车辆' }}</text>
+        <text v-if="me" class="pos-pill">{{ me.org }}</text>
       </view>
-      <text class="tag">在场 {{ ov.inPark ?? '—' }} 辆</text>
+      <text v-if="caps.vehicles" class="tag">在场 {{ ov.inPark ?? '—' }} 辆</text>
     </view>
 
     <view class="seg-control">
@@ -142,7 +142,7 @@
       </view>
     </template>
 
-    <ParkTabs current="vehicle" :badge="Number(ov.pendingAlarms || 0)" />
+    <ParkTabs current="vehicle" />
   </view>
 </template>
 
@@ -156,7 +156,7 @@ export default { mixins: [appShareMixin] }
 import { computed, ref } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import ParkTabs from '../components/ParkTabs.vue'
-import { park, api, caps, ensureLogin, consumeIntent, fmtTime, today, VISITOR_STATUS } from '../store'
+import { park, api, caps, isStaff, ensureLogin, consumeIntent, fmtTime, today, VISITOR_STATUS } from '../store'
 
 const OWNER = { temp: '临时车辆', visitor: '访客车辆', staff: '员工车辆' }
 const ownerKeys = Object.keys(OWNER)
@@ -200,7 +200,7 @@ async function load() {
     else if (!keys.includes(sub.value)) sub.value = keys[0]
     wanted = ''
     const [o, vs, vh] = await Promise.all([
-      api.get('/overview'),
+      caps.value.vehicles ? api.get('/overview') : Promise.resolve({}),
       api.get('/visitors'),
       caps.value.vehicles ? api.get('/vehicles') : Promise.resolve([]),
     ])

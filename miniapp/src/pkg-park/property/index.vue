@@ -8,43 +8,14 @@
       <view class="pill-btn" @click="openRepair">+ 极速报修</view>
     </view>
 
-    <view v-if="caps.bills" class="hero-card">
-      <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
-      <view class="hero-head">
-        <view>
-          <view class="hero-tag">{{ me && me.kind === 'staff' ? '全园待收账款' : '本企业待缴' }} · 元</view>
-          <view class="hero-number">{{ fmtMoney(bill.unpaid) }}</view>
-        </view>
-        <view class="hero-pill" @click="billOpen = true">查看明细 ›</view>
+    <view v-if="caps.bills" class="card bill-card" @click="billOpen = true">
+      <view>
+        <view class="row-s">{{ me && me.kind === 'staff' ? '全园待收' : '本企业待缴' }}</view>
+        <view class="bill-sum">¥ {{ fmtMoney(bill.unpaid) }}</view>
       </view>
-      <view class="hero-metrics">
-        <view>
-          <view class="hero-k"><view class="dot white" />待缴账单</view>
-          <view class="hero-v">{{ bill.unpaidCount || 0 }}</view>
-        </view>
-        <view>
-          <view class="hero-k"><view class="dot teal" />逾期</view>
-          <view class="hero-v">{{ bill.overdue || 0 }}</view>
-        </view>
-        <view>
-          <view class="hero-k"><view class="dot dim" />进行中工单</view>
-          <view class="hero-v">{{ openOrders }}</view>
-        </view>
-      </view>
-    </view>
-    <view v-else class="hero-card">
-      <image class="hero-mark" src="/static/icons/hero-di.png" mode="aspectFit" />
-      <view class="hero-head">
-        <view>
-          <view class="hero-tag">进行中工单 · 单</view>
-          <view class="hero-number">{{ openOrders }}</view>
-        </view>
-        <view class="hero-pill" @click="openRepair">新增报修 ›</view>
-      </view>
-      <view class="hero-metrics">
-        <view><view class="hero-k"><view class="dot white" />待派单</view><view class="hero-v">{{ countStatus(1) }}</view></view>
-        <view><view class="hero-k"><view class="dot teal" />处理中</view><view class="hero-v">{{ countStatus(2) + countStatus(3) }}</view></view>
-        <view><view class="hero-k"><view class="dot dim" />待验收</view><view class="hero-v">{{ countStatus(4) }}</view></view>
+      <view class="bill-right">
+        <text class="row-s">{{ bill.unpaidCount || 0 }} 笔待缴{{ bill.overdue ? ' · ' + bill.overdue + ' 笔逾期' : '' }}</text>
+        <text class="section-link">查看明细 ›</text>
       </view>
     </view>
 
@@ -200,7 +171,7 @@
       </view>
     </view>
 
-    <ParkTabs current="property" />
+    <ParkTabs v-if="!isStaff" current="property" />
   </view>
 </template>
 
@@ -214,7 +185,7 @@ export default { mixins: [appShareMixin] }
 import { computed, ref } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import ParkTabs from '../components/ParkTabs.vue'
-import { park, api, caps, ensureLogin, consumeIntent, fmtTime, fmtMoney, today, ORDER_STATUS } from '../store'
+import { park, api, caps, isStaff, ensureLogin, consumeIntent, fmtTime, fmtMoney, today, ORDER_STATUS } from '../store'
 
 const stepLabels = ['已报修', '已派单', '维修中', '待验收', '已完成']
 const CATS = ['照明电路', '货梯月台', '给排水', '门禁消防', '其他']
@@ -239,8 +210,6 @@ const applications = ref([])
 const bill = ref({})
 const loaded = ref(false)
 const busy = ref(false)
-const openOrders = computed(() => orders.value.filter(o => o.status >= 1 && o.status <= 4).length)
-const countStatus = s => orders.value.filter(o => o.status === s).length
 const step = wo => Math.min(4, Math.max(0, (wo.status || 1) - 1))
 // 租户都可申请；员工只能代办物品放行（需放行权限），装修/动火须由租户提交或在后台录入。
 const canApply = type => me.value?.kind === 'tenant' || (type === 'pass' && caps.value.passAll)
@@ -271,6 +240,7 @@ async function load() {
     if (pendingModal === 'repair') repairOpen.value = true
     if (pendingModal === 'bill' && caps.value.bills) billOpen.value = true
     if (pendingModal === 'apply' && canApply('decoration')) openApply('decoration')
+    if (['decoration', 'hotwork', 'pass'].includes(pendingModal) && canApply(pendingModal)) openApply(pendingModal)
     pendingModal = ''
   } catch (_) { /* 提示已由请求层弹出 */ }
   finally { loaded.value = true; uni.stopPullDownRefresh() }
@@ -333,6 +303,10 @@ async function submitApply() {
 <style>
 @import '../park.css';
 
+.bill-card { display: flex; justify-content: space-between; align-items: center; }
+.bill-sum { margin-top: 6rpx; font-size: 40rpx; font-weight: 700; color: var(--park-ink); }
+.bill-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8rpx; }
+
 .list-card { padding: 16rpx 26rpx; }
 .card-hd.tight { margin-bottom: 8rpx; }
 .row-t { font-size: 27rpx; font-weight: 700; color: var(--park-ink); }
@@ -368,15 +342,12 @@ async function submitApply() {
 }
 .wo-eta { font-size: 23rpx; color: var(--park-muted); }
 
-.quick-cats { display: flex; flex-wrap: wrap; gap: 12rpx; margin-bottom: 18rpx; }
-.cat-on { background: var(--park-blue); color: #ffffff; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
 .picker-val { line-height: 78rpx; }
 .urgent-row { display: flex; align-items: center; justify-content: space-between; }
 .empty { padding: 28rpx; text-align: center; color: #8a94aa; font-size: 26rpx; }
 .bill-scroll { max-height: 760rpx; }
 .bill-sub { display: flex; align-items: center; gap: 12rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--park-muted); }
-.cat-chip { padding: 10rpx 20rpx; border-radius: 999rpx; background: var(--park-blue-soft); color: var(--park-blue); font-size: 22rpx; font-weight: 600; }
 
 .bill-item { padding: 16rpx 0; border-bottom: 1rpx solid var(--park-line); }
 .bill-item-top { display: flex; justify-content: space-between; margin-bottom: 10rpx; }

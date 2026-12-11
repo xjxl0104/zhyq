@@ -54,10 +54,11 @@
       "root": "pkg-park",
       "pages": [
         { "path": "home/index", "style": { "navigationBarTitleText": "数智云仓 · 园区服务", "enablePullDownRefresh": true } },
-        { "path": "vehicle/index", "style": { "navigationBarTitleText": "车辆通行", "enablePullDownRefresh": true } },
-        { "path": "iot/index", "style": { "navigationBarTitleText": "物联监控", "enablePullDownRefresh": true } },
-        { "path": "property/index", "style": { "navigationBarTitleText": "物业服务", "enablePullDownRefresh": true } },
-        { "path": "twin/index", "style": { "navigationBarTitleText": "3D 实景孪生" } },
+        { "path": "property/index", "style": { "navigationBarTitleText": "报修与申请", "enablePullDownRefresh": true } },
+        { "path": "vehicle/index", "style": { "navigationBarTitleText": "访客与车辆", "enablePullDownRefresh": true } },
+        { "path": "patrol/index", "style": { "navigationBarTitleText": "今日巡检", "enablePullDownRefresh": true } },
+        { "path": "patrol/task", "style": { "navigationBarTitleText": "巡检打卡" } },
+        { "path": "orders/index", "style": { "navigationBarTitleText": "我的工单", "enablePullDownRefresh": true } },
         { "path": "login/index", "style": { "navigationBarTitleText": "园区服务登录" } }
       ]
     }

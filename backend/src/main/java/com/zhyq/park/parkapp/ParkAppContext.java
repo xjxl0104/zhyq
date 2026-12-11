@@ -34,15 +34,19 @@ public class ParkAppContext {
     public record Caps(boolean iot, boolean dispatch, boolean vehicles, boolean vehicleEnter, boolean vehicleLeave,
                        boolean visitorsAll, boolean visitorReserve, boolean visitorOps, boolean workordersAll,
                        boolean workorderVerify, boolean bills, boolean applicationsAll,
-                       boolean decorationAll, boolean passAll) {
+                       boolean decorationAll, boolean passAll,
+                       boolean inspection, boolean inspectionCapture, boolean inspectionToOrder, boolean workorderHandle) {
         /** 租户主联系人：本企业全部报修、申请、账单。 */
-        static final Caps TENANT = new Caps(false, false, false, false, false, false, true, false, false, false, true, false, false, false);
+        static final Caps TENANT = new Caps(false, false, false, false, false, false, true, false, false, false, true, false, false, false,
+                false, false, false, false);
         /** 租户员工（门禁花名册人员）：不看账单，报修和申请只看自己提交的。 */
-        static final Caps TENANT_STAFF = new Caps(false, false, false, false, false, false, true, false, false, false, false, false, false, false);
+        static final Caps TENANT_STAFF = new Caps(false, false, false, false, false, false, true, false, false, false, false, false, false, false,
+                false, false, false, false);
     }
 
+    /** username：员工的后台账号（工单派单时记录的处理人），租户为空。 */
     public record Me(String type, Long id, boolean staff, Long tenantId, String tenantName, String name,
-                     String phone, Caps caps) {
+                     String username, String phone, Caps caps) {
         /** 只能看到自己提交的记录（租户员工）；记录的 create_by 即当前登录主体。 */
         public boolean ownRecordsOnly() { return "pk_tstaff".equals(type); }
         public String subject() { return type + ":" + id; }
@@ -50,6 +54,7 @@ public class ParkAppContext {
         public Map<String, Object> view() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("kind", staff ? "staff" : "tenant");
+            m.put("role", switch (type) { case "pk_staff" -> "staff"; case "pk_tenant" -> "tenant"; default -> "tenantStaff"; });
             m.put("name", name);
             m.put("org", staff ? "园区物业" : tenantName);
             m.put("phone", phone == null || phone.length() != 11 ? "" : phone.substring(0, 3) + "****" + phone.substring(7));
@@ -72,13 +77,13 @@ public class ParkAppContext {
                 BizTenant t = tenants.selectById(id);
                 if (t == null) throw new BizException(401, "请先登录园区服务");
                 yield new Me(type, id, false, t.getId(), t.getName(),
-                        StringUtils.hasText(t.getContact()) ? t.getContact() : t.getName(), t.getPhone(), Caps.TENANT);
+                        StringUtils.hasText(t.getContact()) ? t.getContact() : t.getName(), null, t.getPhone(), Caps.TENANT);
             }
             case "pk_tstaff" -> {
                 TenantStaff st = tenantStaff.selectById(id);
                 BizTenant t = st == null ? null : tenants.selectById(st.getTenantRefId());
                 if (t == null) throw new BizException(401, "请先登录园区服务");
-                yield new Me(type, id, false, t.getId(), t.getName(), st.getName(), st.getPhone(), Caps.TENANT_STAFF);
+                yield new Me(type, id, false, t.getId(), t.getName(), st.getName(), null, st.getPhone(), Caps.TENANT_STAFF);
             }
             default -> throw new BizException(401, "请先登录园区服务");
         };
@@ -103,9 +108,14 @@ public class ParkAppContext {
                 can(g, "/property/workorder/1/verify", "POST"),
                 // 后台账单接口另有方法级授权，这里取同一口径。
                 g.contains("ROLE_admin") || (can(g, "/finance/bill/page", "GET") && g.contains("finance:bill:query")),
-                decorationAll || passAll, decorationAll, passAll);
+                decorationAll || passAll, decorationAll, passAll,
+                // 日常巡检（设备/巡更/保洁/绿化）沿用后台巡检菜单授权。
+                can(g, "/property/routine/tasks", "GET"),
+                can(g, "/property/routine/tasks/1/items/1/capture", "POST"),
+                can(g, "/property/routine/items/1/to-workorder", "POST"),
+                can(g, "/property/workorder/1/accept", "POST"));
         String name = StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername();
-        return new Me("pk_staff", id, true, null, null, name, u.getPhone(), caps);
+        return new Me("pk_staff", id, true, null, null, name, u.getUsername(), u.getPhone(), caps);
     }
 
     private static boolean can(Set<String> grants, String path, String method) {
