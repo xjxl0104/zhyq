@@ -13,7 +13,7 @@
         </view>
         <view class="role-main">
           <view class="role-title">园区服务</view>
-          <view class="role-desc">车辆通行、物业报修、物联监控与账单查询</view>
+          <view class="role-desc">报修、访客预约、物品放行与账单；物业巡检与工单</view>
         </view>
         <text class="role-arrow">›</text>
       </view>
