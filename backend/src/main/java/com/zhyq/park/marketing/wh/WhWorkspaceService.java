@@ -217,12 +217,13 @@ public class WhWorkspaceService {
     public Map<String,Object> detail(Long id) {
         Customer customer = requireCustomer(id,false);
         Map<String,Object> out = customerView(customer);
-        if (List.of(1,2).contains(Objects.requireNonNullElse(customer.getWarehouseAssignmentStatus(),0)))
+        boolean disclosed = Boolean.TRUE.equals(out.get("identityDisclosed"));
+        if (disclosed)
             out.put("quoteIntake",quoteIntake.submittedDetails(id,customer.getTenantId(),customer.getProjectId()));
-        if (Integer.valueOf(2).equals(customer.getWarehouseAssignmentStatus())) out.put("phone",customer.getPhone());
+        if (disclosed) out.put("phone",customer.getPhone());
         var who = current();
         out.put("isOwner","owner".equals(who.contact().getRole()));
-        out.put("salesProgressHistory",jdbc.queryForList("SELECT id, stage, summary, actor_name AS actorName, create_time AS createTime FROM crm_warehouse_customer_progress WHERE warehouse_id=? AND customer_id=? AND tenant_id=? ORDER BY id DESC LIMIT 200",who.warehouse().getId(),id,tenant(who)));
+        if (disclosed) out.put("salesProgressHistory",jdbc.queryForList("SELECT id, stage, summary, actor_name AS actorName, create_time AS createTime FROM crm_warehouse_customer_progress WHERE warehouse_id=? AND customer_id=? AND tenant_id=? ORDER BY id DESC LIMIT 200",who.warehouse().getId(),id,tenant(who)));
         return out;
     }
 

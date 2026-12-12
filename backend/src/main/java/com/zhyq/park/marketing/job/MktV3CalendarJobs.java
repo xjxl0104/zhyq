@@ -32,7 +32,7 @@ import java.util.Map;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "zhyq.marketing.v3.jobs-enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "zhyq.marketing.v3.jobs-enabled", havingValue = "true")
 public class MktV3CalendarJobs {
 
     private final MktV3DailyAccrualService dailyAccrualService;

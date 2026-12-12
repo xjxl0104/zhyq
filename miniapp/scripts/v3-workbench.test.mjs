@@ -86,3 +86,17 @@ test('4. 多角色过程分下钻（含直营经理M）、陪访GPS双计、P4�
     }
   }
 })
+
+test('核对期无模拟写入、无个人支取入口，保留历史结算查询', () => {
+  const read = path => readFileSync(join(root, 'src', path), 'utf8')
+  const pages = JSON.parse(read('pages.json')).pages.map(row => row.path)
+  assert.ok(!pages.includes('pages/withdraw/index'))
+  assert.ok(pages.includes('pages/settlement/history'))
+  assert.match(read('pages/settlement/history.vue'), /bizApi\.withdrawals/)
+  assert.doesNotMatch(read('pages/settlement/history.vue'), /bizApi\.withdraw\(/)
+  const workbench = read('pages/v3-workbench/index.vue')
+  assert.match(workbench, /v3WorkbenchApi\.myActions/)
+  assert.doesNotMatch(workbench, /switchRole|submitAction|模拟|sample\.jpg/)
+  assert.doesNotMatch(read('pages/warehouse-contracts/index.vue'), /newDraft|saveDraft|submitContract/)
+  assert.doesNotMatch(read('pages/warehouse-sea/index.vue'), /解锁老板电话|res\.phone/)
+})

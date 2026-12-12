@@ -8,7 +8,7 @@ export default { mixins: [appShareMixin] }
 <script setup>
 import { ref } from 'vue'; import { onShow } from '@dcloudio/uni-app'; import { warehouseApi } from '@/api/warehouse'
 const steps = ref([]); const profile = ref({}); const loading = ref(false); const error = ref('')
-const names = {1:'提交申请',2:'资质审核',3:'确认订单接入方式',4:'签署加盟协议',5:'正式上线'}; const labels = {0:'待处理',1:'进行中',2:'已通过',3:'已驳回'}
+const names = {1:'提交申请',2:'资质审核',3:'确认订单接入方式',4:'签署加盟协议',5:'正式投用'}; const labels = {0:'待处理',1:'进行中',2:'已通过',3:'已驳回'}
 async function load() { loading.value = true; error.value = ''; try { const [s,p] = await Promise.all([warehouseApi.onboarding(),warehouseApi.apply()]); steps.value=s; profile.value=p } catch(e) { error.value=e.message || '进度读取失败，请刷新重试' } finally {loading.value=false} }
 function go() { uni.navigateTo({url:profile.value.joinStatus===4?'/pages/warehouse-contracts/index':'/pages/warehouse-apply/index'}) }
 onShow(load)

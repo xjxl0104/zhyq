@@ -1,6 +1,7 @@
 package com.zhyq.park.marketing.action;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -24,6 +25,7 @@ public final class ActionPieceworkEntities {
         private BigDecimal smallPrice;
         private BigDecimal midPrice;
         private BigDecimal largePrice;
+        @TableField("require_lbs_500m")
         private Integer requireLbs500m;
         private Integer requireMAudit;
         private Integer requireP0Scan;

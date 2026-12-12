@@ -41,7 +41,7 @@
           <button class="wh-secondary" @click="copy(erp.appId)">复制应用编号</button>
 
           <view class="wh-label">接口地址</view>
-          <view class="wh-note">{{ erp.env === 2 ? '正式上线（env=2）' : '沙箱联调（env=1）' }} · 订单事件：{{ erp.endpoint || '/api/open/v1/erp/order-event' }}</view>
+          <view class="wh-note">{{ erp.env === 2 ? '正式投用（env=2）' : '沙箱联调（env=1）' }} · 订单事件：{{ erp.endpoint || '/api/open/v1/erp/order-event' }}</view>
           <view class="wh-note">签名心跳：{{ heartbeatEndpointText }}（无订单时也须每小时发送一次）</view>
 
           <template v-if="secret">
@@ -53,20 +53,20 @@
           <view v-else class="wh-note">凭证已签发，密钥不会再次显示；如遗失密钥，请联系园区运营重置。</view>
 
           <view v-if="erp.status === 1 && erp.env !== 2" class="guide-box" :class="sandboxReady ? 'ok' : 'warn'">
-            <view class="guide-title">{{ sandboxReady ? '已完成沙箱自测 · 请联系运营切换正式上线' : '沙箱联调指引（env=1 → 正式 env=2）' }}</view>
+            <view class="guide-title">{{ sandboxReady ? '已完成沙箱自测 · 请联系运营切换至正式环境' : '沙箱联调指引（env=1 → 正式 env=2）' }}</view>
             <view class="wh-note">{{ goLiveGuideText }}</view>
             <button class="wh-secondary" :disabled="!!busy || loading" @click="runSelfTest">{{ busy === 'selftest' ? '正在校验格式…' : '发送示例报文自测格式' }}</button>
             <view v-if="selfTestMessage" class="wh-note">{{ selfTestMessage }}</view>
           </view>
 
           <view v-else-if="erp.status === 1 && erp.env === 2" class="guide-box ok">
-            <view class="guide-title">正式上线运行中（env=2）</view>
+            <view class="guide-title">正式运行中（env=2）</view>
             <view class="wh-note">当前推送的出库事件已接入正式计佣与对账链路。新增承接客户时，请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」补充对应客户的货主编码映射（customer_code）。</view>
           </view>
         </template>
         <template v-else>
           <view class="guide-box warn">
-            <view class="guide-title">通用 ERP Webhook 三步上线流程</view>
+            <view class="guide-title">通用 ERP Webhook 三步启用流程</view>
             <view class="wh-note">1. 点击下方签发沙箱凭证（env=1）并保存密钥；2. 完成事件格式自测与签名心跳联调；3. 联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」切换至正式环境（env=2）并完成货主编码映射。</view>
           </view>
           <button class="btn" :disabled="!!busy || loading" :loading="busy === 'issue'" @click="issue">签发沙箱凭证</button>
@@ -119,7 +119,7 @@ const envStageText = computed(() => {
   if (!erp.configured) return isYunshanMode.value ? '云山同步' : '未接入'
   if (erp.status !== 1) return '凭证已停用'
   if (erp.erpStatus === 3) return '心跳离线'
-  return erp.env === 2 ? '正式上线' : '沙箱联调'
+  return erp.env === 2 ? '正式投用' : '沙箱联调'
 })
 const envBadgeTone = computed(() => {
   if (!erp.configured) return isYunshanMode.value ? 'ok' : 'muted'
@@ -129,12 +129,12 @@ const envBadgeTone = computed(() => {
 const envDetailText = computed(() => {
   if (!erp.configured) return '未接入（尚未签发通用 ERP Webhook 凭证）'
   if (erp.status !== 1) return '凭证已停用，请联系园区运营核实'
-  if (erp.erpStatus === 3) return `${erp.env === 2 ? '正式上线（env=2）' : '沙箱联调（env=1）'} · 心跳离线（状态码 3）`
-  return erp.env === 2 ? '正式上线（env=2） · 推送订单直接进入正式计佣' : '沙箱联调（env=1） · 仅校验格式与签名，不产生正式订单或绩效'
+  if (erp.erpStatus === 3) return `${erp.env === 2 ? '正式投用（env=2）' : '沙箱联调（env=1）'} · 心跳离线（状态码 3）`
+  return erp.env === 2 ? '正式投用（env=2） · 推送订单直接进入正式计佣' : '沙箱联调（env=1） · 仅校验格式与签名，不产生正式订单或绩效'
 })
 const sandboxReady = computed(() => Boolean(erp.configured && erp.status === 1 && erp.env !== 2 && (erp.erpStatus === 1 || erp.lastHeartbeatAt || selfTested.value)))
 const goLiveGuideText = computed(() => sandboxReady.value
-  ? '沙箱联调已就绪！请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2），并完成「货主编码映射」（将 ERP 货主编码 customer_code 绑定至园区客户与合同），切换后即可正式上线计佣。'
+  ? '沙箱联调已就绪！请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2），并完成「货主编码映射」（将 ERP 货主编码 customer_code 绑定至园区客户与合同），完成后即可开始核算绩效。'
   : '沙箱环境（env=1）仅校验事件格式与签名，不产生正式订单或绩效。完成沙箱自测与签名心跳联调后，请联系园区运营在后台「单量与ERP对接 › 通用 ERP Webhook」一键切换至正式环境（env=2）并完成货主编码映射。')
 
 function applyErp(data) {

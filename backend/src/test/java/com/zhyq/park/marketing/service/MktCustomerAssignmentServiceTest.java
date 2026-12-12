@@ -201,12 +201,21 @@ class MktCustomerAssignmentServiceTest {
     @Test
     void projectionDoesNotExposeInternalRemarkOrReferrer() {
         customer.setRemark("内部佣金协商"); customer.setPhone("13812345678"); customer.setPublicProgress("已完成需求沟通");
-        var projection = service.warehouseView(customer);
-        assertThat(projection).doesNotContainKeys("remark", "referrerId", "commission");
-        assertThat(projection.get("phone")).isEqualTo("138****5678");
-        assertThat(projection.get("publicProgress")).isEqualTo("已完成需求沟通");
+        customer.setTenantId(1L);
+        customer.setName("企业全称");
+        customer.setBrandName("测试店铺");
         customer.setIntakeRemark("客户填写的打包要求");
-        assertThat(service.warehouseView(customer).get("remark")).isEqualTo("客户填写的打包要求");
+        for (int status : new int[]{1, 2}) {
+            customer.setWarehouseAssignmentStatus(status);
+            var view = service.warehouseView(customer);
+            assertThat(view).containsEntry("identityDisclosed", false).containsEntry("name", "待主签客户 #11")
+                    .doesNotContainKeys("remark", "contact", "phone", "publicProgress", "requirements",
+                            "brandName", "progressHistory", "referrerId", "commission");
+        }
+        when(contracts.selectCount(any())).thenReturn(1L);
+        var signed = service.warehouseView(customer);
+        assertThat(signed).containsEntry("phone", "138****5678")
+                .containsEntry("remark", "客户填写的打包要求").containsEntry("name", "企业全称");
         customer.setWarehouseAssignmentStatus(3);
         assertThat(service.warehouseView(customer)).doesNotContainKeys("contact", "phone");
     }

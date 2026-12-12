@@ -59,7 +59,6 @@
             <template v-else-if="row.status === 2">
               <el-button v-if="row.signMode === 1" link type="success" @click="auditPass(row)">审核通过</el-button>
               <el-button link type="danger" @click="auditReject(row)">驳回</el-button>
-              <el-button v-if="row.signMode === 2" link type="success" @click="act(row, 'effectDirect', '直签备案生效')">备案生效</el-button>
             </template>
             <template v-else-if="row.status === 3">
               <el-button link type="success" @click="signOffline(row)">上传签署件 → 生效</el-button>

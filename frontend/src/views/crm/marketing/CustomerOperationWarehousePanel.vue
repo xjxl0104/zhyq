@@ -92,7 +92,7 @@ function syncOf(row) {
   const customerId = idOf(row.customerId), siteId = idOf(row.operationWarehouseId)
   const sameCustomer = syncMaps.value.filter(item => String(item.customerId) === customerId)
   let map = sameCustomer.find(item => String(item.operationWarehouseId ?? '') === siteId)
-  // 作业仓库功能上线前建立的历史配置没有记录作业仓库；该客户在本页只有一条关联时，按客户对应到这条关联
+  // 作业仓库功能启用前建立的历史配置没有记录作业仓库；该客户在本页只有一条关联时，按客户对应到这条关联
   const legacy = !map && links.value.filter(item => idOf(item.customerId) === customerId).length === 1
     ? sameCustomer.find(item => item.operationWarehouseId == null) : null
   map = map || legacy

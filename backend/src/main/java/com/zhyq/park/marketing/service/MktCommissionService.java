@@ -74,7 +74,10 @@ public class MktCommissionService {
     private final ApplicationEventPublisher eventPublisher;
     private final com.zhyq.park.marketing.mapper.MktWithdrawalMapper withdrawalMapper;
 
-    /** V3.0 双池日结台账联动服务（可选注入保持既有构造器单测兼容；生产态自动装配落库 V3 双池台账）。 */
+    // 尚未核准双池逐人分账时，旧流程不能顺带重写新账。
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.shadow-accrual-enabled:false}")
+    private boolean shadowAccrualEnabled;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @lombok.Setter
     private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3DailyAccrualService;
@@ -205,7 +208,7 @@ public class MktCommissionService {
                 log.debug("[mkt] 出库单计佣后自动升级检测跳过: {}", ex.getMessage());
             }
         }
-        if (v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
+        if (shadowAccrualEnabled && v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
             try {
                 java.time.LocalDate bizDay = ev.eventTime() != null ? ev.eventTime().toLocalDate() : java.time.LocalDate.now();
                 v3DailyAccrualService.accrueContractDailyShipments(

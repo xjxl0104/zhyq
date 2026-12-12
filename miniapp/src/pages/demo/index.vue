@@ -433,7 +433,7 @@ const warehouseOrders = [
 const warehouseErp = [
   { iconSrc: '/static/icons/wh-orders.png', name: '云山发货量同步', desc: '园区按日同步客户发货票数，免接口开发', status: '支持接入', tone: 'ok' },
   { iconSrc: '/static/icons/list-erp.png', name: '通用 ERP Webhook 接入', desc: '自助签发沙箱凭证，推送出库订单事件与每小时签名心跳', status: '沙箱联调', tone: 'blue' },
-  { iconSrc: '/static/icons/list-check.png', name: '正式上线与货主编码映射', desc: '沙箱自测后由运营后台切换正式环境并关联客户货主编码', status: '待运营切换', tone: 'gold' },
+  { iconSrc: '/static/icons/list-check.png', name: '正式投用与货主编码映射', desc: '沙箱自测后由运营后台切换正式环境并关联客户货主编码', status: '待运营切换', tone: 'gold' },
 ]
 const warehouseSettlement = reactive([
   { title: '9 月园区签履约结算单（示例）', time: '账期 09.01 - 09.30 · 按出库单核对', amount: '¥ 52,800.00', status: '待确认' },
@@ -445,7 +445,7 @@ const warehouseTimeline = reactive([
   { index: 2, title: '园区资质审核', desc: '园区运营审核云仓资质与承接能力', done: true },
   { index: 3, title: '入驻第 3 步：订单同步联调', desc: '确认云山发货量同步 / 通用 ERP Webhook 接入并完成联调', done: true },
   { index: 4, title: '签署加盟协议', desc: '线下签署件上传核验（上传盖章协议扫描件）', done: false },
-  { index: 5, title: '正式上线运营', desc: '承接分派客户与直签合同备案', done: false },
+  { index: 5, title: '正式运营', desc: '承接分派客户与直签合同备案', done: false },
 ])
 const warehouseNotices = [
   { title: '账单与结算待确认（示例）', time: '今天 09:30', copy: '9 月结算单与平台服务费账单已生成，可在正式账号中核对确认或提出异议。', tone: 'gold' },

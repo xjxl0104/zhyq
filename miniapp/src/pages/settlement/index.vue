@@ -7,14 +7,12 @@
       <view class="card hero-card settle-hero">
         <view class="settle-top">
           <view>
-            <view class="hero-label">可支取余额（元）</view>
+            <view class="hero-label">历史结算余额（元）</view>
             <view class="hero-number">{{ money(totals.withdrawable) }}</view>
           </view>
-          <button class="hero-btn pressable" @click="go('/pages/withdraw/index')">去支取 ›</button>
         </view>
         <view class="hero-meta">
           <text class="hero-meta-item">累计绩效 {{ money(totals.total) }}</text>
-          <text v-if="schedule.nextAutoWithdraw" class="hero-meta-item">下次自动支取 {{ schedule.nextAutoWithdraw }}</text>
         </view>
       </view>
 
@@ -73,9 +71,9 @@
       </view>
 
       <!-- 最近结算支取 -->
-      <view class="section-head"><text class="section-title">最近结算支取</text><text class="section-link" @click="go('/pages/withdraw/index')">全部记录 ›</text></view>
+      <view class="section-head"><text class="section-title">最近结算支取</text><text class="section-link" @click="go('/pages/settlement/history')">全部记录 ›</text></view>
       <view class="card">
-        <view v-if="!data.withdrawals.length" class="muted">暂无结算支取记录。{{ withdrawalSchedule }}</view>
+        <view v-if="!data.withdrawals.length" class="muted">暂无历史结算记录。</view>
         <view v-for="w in data.withdrawals" :key="w.id" class="row wd-row">
           <view class="wd-main">
             <view class="wd-time">{{ String(w.createTime || '').replace('T', ' ').slice(0, 16) }}</view>
@@ -102,14 +100,16 @@ export default { mixins: [appShareMixin] }
 import { computed, ref } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { settlementApi } from '@/api'
-import { money, flowSegments, settleShares, withdrawalStatusText, withdrawalScheduleText, scheduleSteps } from '@/utils/settlement.mjs'
+import { money, flowSegments, settleShares, withdrawalStatusText } from '@/utils/settlement.mjs'
 
 const data = ref(null), error = ref(''), loading = ref(false), showRules = ref(false)
 const totals = computed(() => data.value?.totals || {})
-const schedule = computed(() => data.value?.schedule || {})
 const segments = computed(() => flowSegments(totals.value))
-const steps = computed(() => scheduleSteps(schedule.value))
-const withdrawalSchedule = computed(() => withdrawalScheduleText(schedule.value))
+const steps = [
+  { title: '绩效核对', desc: '按客户及合同核对发货与结算明细。' },
+  { title: '统一结算', desc: '园区核对后统一安排发放，个人支取入口已停用。' },
+  { title: '历史记录', desc: '已提交的记录仍可查询审核状态和付款流水。' }
+]
 const shares = settleShares
 const statusText = withdrawalStatusText
 const go = url => uni.navigateTo({ url })

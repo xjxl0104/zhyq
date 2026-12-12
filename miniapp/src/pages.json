@@ -22,7 +22,7 @@
     { "path": "pages/allocation-detail/index", "style": { "navigationBarTitleText": "客户分佣" } },
     { "path": "pages/admin-customer/index", "style": { "navigationBarTitleText": "客户经营详情" } },
     { "path": "pages/income/index", "style": { "navigationBarTitleText": "收益明细" } },
-    { "path": "pages/withdraw/index", "style": { "navigationBarTitleText": "结算支取" } },
+    { "path": "pages/settlement/history", "style": { "navigationBarTitleText": "历史结算记录" } },
     { "path": "pages/withdrawal-approvals/index", "style": { "navigationBarTitleText": "结算支取审批", "enablePullDownRefresh": true } },
     { "path": "pages/withdrawal-detail/index", "style": { "navigationBarTitleText": "结算支取详情", "enablePullDownRefresh": true } },
     { "path": "pages/settlement/index", "style": { "navigationBarTitleText": "结算支取", "enablePullDownRefresh": true } },

@@ -64,7 +64,7 @@
             <template v-else-if="row.joinStatus === 3">
               <el-button :disabled="acting || row.erpStatus !== 2 || row.orderMode !== 'erp'" link type="success" @click="act(row, 'confirmErp', 'ERP 已确认，进入协议环节')">ERP 已联通，继续</el-button>
             </template>
-            <el-button v-else-if="row.joinStatus === 4" link type="success" @click="signAgreement(row)">上传协议并上线</el-button>
+            <el-button v-else-if="row.joinStatus === 4" link type="success" @click="signAgreement(row)">上传协议并启用</el-button>
             <el-button v-else-if="row.joinStatus === 5" link type="warning" @click="withReason(row, 'pause', '暂停云仓')">暂停</el-button>
             <el-button v-else-if="row.joinStatus === 6" link type="success" @click="act(row, 'resume', '已恢复')">恢复</el-button>
             <el-button v-if="[5, 6].includes(row.joinStatus)" link type="danger" @click="withReason(row, 'exit', '云仓退出')">退出</el-button>
@@ -113,7 +113,7 @@
         </div>
         <template v-if="!steps.loading && !steps.error">
           <el-steps class="onboarding-history" direction="vertical" :active="activeStep" finish-status="success">
-            <el-step v-for="s in steps.list" :key="s.step" :title="s.step === 5 && inactiveProgress ? '上线（历史记录）' : STEP[s.step]" :status="stepStatus(s)">
+            <el-step v-for="s in steps.list" :key="s.step" :title="s.step === 5 && inactiveProgress ? '启用（历史记录）' : STEP[s.step]" :status="stepStatus(s)">
               <template #description><p>{{ stepDesc(s) }}</p><WarehouseAttachments :model-value="parseFiles(s.attachments)" readonly /></template>
             </el-step>
             <el-step v-if="inactiveProgress" :title="`当前状态：${JOIN[steps.row.joinStatus]}`" :status="steps.row.joinStatus === 7 ? 'error' : 'process'">
@@ -162,10 +162,10 @@ const router = useRouter()
 const projectLabel = id => id == null ? '待分配园区' : (projectStore.projects.find(p => p.id === id)?.name || `园区 #${id}`)
 function parseFiles(raw){try{return JSON.parse(raw||'[]').filter(f=>f.id)}catch{return []}}
 
-const JOIN = { 1: '申请', 2: '资质审核', 3: '待配置订单接入', 4: '待签协议', 5: '已上线', 6: '暂停', 7: '退出', 8: '冻结待删除' }
+const JOIN = { 1: '申请', 2: '资质审核', 3: '待配置订单接入', 4: '待签协议', 5: '已启用', 6: '暂停', 7: '退出', 8: '冻结待删除' }
 const ERP = { 0: '未对接', 1: '已联通(沙箱)', 2: '已联通(正式)', 3: '断连' }
 const CYCLE = { 1: '周', 2: '半月', 3: '月' }
-const STEP = { 1: '提交申请', 2: '资质审核', 3: '确认订单接入方式', 4: '签加盟协议', 5: '上线' }
+const STEP = { 1: '提交申请', 2: '资质审核', 3: '确认订单接入方式', 4: '签加盟协议', 5: '启用' }
 const joinType = (v) => ({ 1: 'warning', 2: 'warning', 3: 'primary', 4: 'warning', 5: 'success', 6: 'warning', 7: 'danger' }[v] || 'info')
 const erpType = (v) => ({ 1: 'success', 2: 'success', 3: 'danger' }[v] || 'info')
 

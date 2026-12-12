@@ -26,19 +26,36 @@ class MktV3ControllerTest {
     }
 
     @Test
-    @DisplayName("1. 总控全景接口返回 S/A/B/C 云仓评分、多仓分摊、双角色工资单与同源下钻包")
-    void overviewEndpointReturnsCompleteSameSourcePayload() {
-        MktV3Controller ctrl = newController();
-        Result<Map<String, Object>> res = ctrl.overview("2026-11");
-        assertEquals(0, res.getCode());
-        Map<String, Object> data = res.getData();
-        assertEquals("ZHYQ-DEV-MKT-V3.1", data.get("manualVersion"));
-        List<?> warehouses = (List<?>) data.get("warehouses");
-        assertEquals(4, warehouses.size());
+    void pilotIsReadOnlyEvenForLegacyStaffSyncAliases() throws Exception {
+        var guard = new V31ReadOnlyConfig();
+        var controller = newController();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        for (var method : MktV3Controller.class.getDeclaredMethods()) {
+            if (method.isAnnotationPresent(org.springframework.web.bind.annotation.PostMapping.class)) {
+                request.setMethod("POST");
+                var handler = new org.springframework.web.method.HandlerMethod(controller, method);
+                assertThrows(BizException.class, () -> guard.preHandle(request, null, handler), method.getName());
+            }
+        }
+        request.setMethod("GET");
+        assertTrue(guard.preHandle(request, null, new org.springframework.web.method.HandlerMethod(
+                controller, "overview", Long.class, String.class)));
+    }
 
-        Map<?, ?> demo = (Map<?, ?>) data.get("masterContractDemo");
-        V3DualPoolEngine.ExternalSplitResult split = (V3DualPoolEngine.ExternalSplitResult) demo.get("dailySplit");
-        assertEquals(new BigDecimal("23200.00"), split.contractGross());
+    @Test
+    @DisplayName("总控空库返回当前园区的空列表，不能回填演示数据")
+    void emptyProjectDoesNotReturnExamples() {
+        JdbcTemplate jdbc = Mockito.mock(JdbcTemplate.class);
+        var ctrl = new MktV3Controller(jdbc, new HrSystemPort.HrGatewayRouter("local"));
+        try (var access = Mockito.mockStatic(com.zhyq.park.marketing.quote.QuoteProjectAccess.class)) {
+            access.when(() -> com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, 7L)).thenReturn(1L);
+            var data = ctrl.overview(7L, "2026-11").getData();
+            assertEquals(List.of(), data.get("warehouses"));
+            assertFalse(data.containsKey("masterContractDemo"));
+            Mockito.verify(jdbc).queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"),
+                    Mockito.eq(1L), Mockito.eq(7L));
+            assertThrows(BizException.class, () -> ctrl.overview(7L, "2026-13"));
+        }
     }
 
     @Test
@@ -46,7 +63,7 @@ class MktV3ControllerTest {
     void subWarehouseAndPoachPenaltyEndpointsWork() {
         MktV3Controller ctrl = newController();
         Result<Map<String, Object>> ok = ctrl.addSubWarehouse(Map.of(
-                "contractId", 889L,
+                "contractId", 889L, "p0PromoterId", 701L,
                 "warehouseId", 102L,
                 "dealPrice", "2.90",
                 "stdPrice", "2.50",
@@ -56,7 +73,7 @@ class MktV3ControllerTest {
         assertEquals("ACTIVE", ok.getData().get("status"));
 
         assertThrows(BizException.class, () -> ctrl.addSubWarehouse(Map.of(
-                "contractId", 889L,
+                "contractId", 889L, "p0PromoterId", 701L,
                 "warehouseId", 102L,
                 "dealPrice", "1.80",
                 "stdPrice", "2.50",
@@ -75,7 +92,7 @@ class MktV3ControllerTest {
         Map<String, Object> inq = ctrl.createMaskedInquiry(Map.of(
                 "leadSourceType", "SELF",
                 "staffTrack", "EXT_P",
-                "masterContractSigned", false,
+                "masterContractSigned", true,
                 "companyName", "杭州丝路严选电子商务有限公司",
                 "contactPhone", "13812345678",
                 "category", "美妆护肤",

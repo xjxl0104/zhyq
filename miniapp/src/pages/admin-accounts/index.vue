@@ -105,7 +105,7 @@ const editorTitle = computed(() => ({ create: type.value === 'mp' ? '新增伙�
 const submitLabel = computed(() => ({ create: '创建账号', invite: '保存邀请码', delete: '确认删除', status: nextDisabled.value ? '确认停用' : '确认恢复' }[mode.value]))
 function businessLabel(item) {
   return type.value === 'mp' ? ({ 1: '正常', 2: '已冻结', 3: '待审核', 4: '已退出' }[item.businessStatus] || '状态待确认')
-    : ({ 1: '待申请', 2: '资质审核中', 3: '接入准备中', 4: '待签协议', 5: '已上线', 6: '暂停业务', 7: '已退出', 8: '冻结待删除' }[item.businessStatus] || '状态待确认')
+    : ({ 1: '待申请', 2: '资质审核中', 3: '接入准备中', 4: '待签协议', 5: '已启用', 6: '暂停业务', 7: '已退出', 8: '冻结待删除' }[item.businessStatus] || '状态待确认')
 }
 async function authorize() {
   const seq = ++authId

@@ -128,7 +128,7 @@
     <el-dialog v-model="assignment.visible" title="分派承接云仓" width="min(560px, 94vw)">
       <el-alert type="info" :closable="false" title="分派后商家需要查看并确认平台服务费（返点）后再确认承接；确认后该返点将锁定为总计佣单价（不可手动调整）。" />
       <el-form label-width="115px" style="margin-top:20px">
-        <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已上线云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
+        <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已启用云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
         <el-form-item label="平台服务费确认" required>
           <el-radio-group v-model="assignment.rebatePolicyType" class="rebate-radio-group">
             <el-radio value="BULK_5000">一、日均 5000 单及以上（大批量订单），返点 0.10 元/单</el-radio>
@@ -189,7 +189,6 @@
     <el-dialog v-model="sign.visible" title="签约方式" width="420px">
       <el-radio-group v-model="sign.value">
         <el-radio :value="1">园区签(客户 ↔ 园区,园区付云仓)</el-radio>
-        <el-radio :value="2">云仓直签(客户 ↔ 云仓,云仓付园区平台费)</el-radio>
       </el-radio-group>
       <p class="hint">客户已有生效合同时不允许更改;新合同可另选。</p>
       <template #footer><el-button @click="sign.visible = false">取消</el-button><el-button type="primary" @click="submitSign">确定</el-button></template>
@@ -469,7 +468,7 @@ async function submitReferrer() {
 
 // 签约方式
 const sign = reactive({ visible: false, row: null, value: 1 })
-function openSignMode(row) { Object.assign(sign, { visible: true, row, value: row.signMode || 1 }) }
+function openSignMode(row) { Object.assign(sign, { visible: true, row, value: 1 }) }
 async function submitSign() {
   await mktCustomerApi.signMode(sign.row.id, { signMode: sign.value })
   ElMessage.success('已设置'); sign.visible = false; load()

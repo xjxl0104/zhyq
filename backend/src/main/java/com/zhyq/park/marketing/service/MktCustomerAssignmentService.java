@@ -287,18 +287,42 @@ public class MktCustomerAssignmentService {
         return out;
     }
 
+    // 接单只赋予跟进权限，客户实名资料必须以本仓的有效平台主签为准。
+    private boolean hasSignedContract(Customer customer) {
+        if (!Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())
+                || customer.getId() == null || customer.getAssignedWarehouseId() == null
+                || customer.getTenantId() == null || customer.getProjectId() == null) return false;
+        return contracts.selectCount(new LambdaQueryWrapper<MktServiceContract>()
+                .eq(MktServiceContract::getTenantId, customer.getTenantId())
+                .eq(MktServiceContract::getProjectId, customer.getProjectId())
+                .eq(MktServiceContract::getCustomerId, customer.getId())
+                .eq(MktServiceContract::getWarehouseId, customer.getAssignedWarehouseId())
+                .eq(MktServiceContract::getSignMode, MktServiceContractService.SIGN_MODE_PARK)
+                .in(MktServiceContract::getStatus, MktServiceContractService.ST_EFFECTIVE,
+                        MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING)
+                .le(MktServiceContract::getSignedAt, LocalDateTime.now())
+                .le(MktServiceContract::getEffectiveAt, LocalDateTime.now())
+                .and(q -> q.isNull(MktServiceContract::getEndDate)
+                        .or().ge(MktServiceContract::getEndDate, java.time.LocalDate.now()))) > 0;
+    }
+
     public Map<String, Object> warehouseView(Customer customer) {
         Map<String, Object> out = new HashMap<>();
-        out.put("id", customer.getId()); out.put("name", customer.getName()); out.put("industry", customer.getIndustry());
+        boolean disclosed = hasSignedContract(customer);
+        out.put("identityDisclosed", disclosed);
+        out.put("id", customer.getId());
+        out.put("name", disclosed ? customer.getName() : "待主签客户 #" + customer.getId());
+        out.put("industry", customer.getIndustry());
         out.put("serviceType", customer.getServiceType()); out.put("status", customer.getStatus()); out.put("grade", customer.getGrade());
         out.put("warehouseAssignmentStatus", customer.getWarehouseAssignmentStatus());
         out.put("rebatePolicyType", customer.getRebatePolicyType());
         out.put("rebatePolicyLabel", rebatePolicyLabel(customer.getRebatePolicyType()));
         out.put("rebateUnitPrice", customer.getRebateUnitPrice());
         out.put("rebateConfirmedAt", customer.getRebateConfirmedAt());
-        out.put("publicProgress", customer.getPublicProgress()); out.put("progressUpdatedAt", customer.getProgressUpdatedAt());
-        out.putAll(progress.view(customer));
-        if (Integer.valueOf(PENDING).equals(customer.getWarehouseAssignmentStatus()) || Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())) {
+        out.put("progressUpdatedAt", customer.getProgressUpdatedAt());
+        if (disclosed) {
+            out.put("publicProgress", customer.getPublicProgress());
+            out.putAll(progress.view(customer));
             out.put("contact", customer.getContact());
             out.put("brandName", customer.getBrandName()); out.put("demand", customer.getDemandArea());
             if (customer.getIntakeRemark() != null) out.put("remark", customer.getIntakeRemark());

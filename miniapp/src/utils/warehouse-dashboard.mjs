@@ -10,7 +10,7 @@ const entries = [
   ['warehouse-contracts','合同与协议','签署件与备案','约',0],
   ['warehouse-staff','业务员管理','人员与账号','员',1],
   ['warehouse-apply','加盟申请','资料与资质','申',1],
-  ['warehouse-onboarding','加盟进度','审核与上线','进',1],
+  ['warehouse-onboarding','加盟进度','审核与启用','进',1],
   ['warehouse-protection','保护白名单','品牌与公司','保',1],
   ['warehouse-erp','ERP 接口','接入与同步','接',1],
   ['warehouse-settlement','账单与结算','核对账单','账',0],

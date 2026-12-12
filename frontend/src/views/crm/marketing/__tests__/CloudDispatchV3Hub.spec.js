@@ -11,23 +11,10 @@ import {
   buildDirectKpiDrilldownSpec
 } from '../v3DispatchDrilldown'
 
-const pushMock = vi.fn()
-const mockOverview = vi.fn()
-const mockAddSubWh = vi.fn()
-const mockPoach = vi.fn()
-const mockZhiren = vi.fn()
-
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: pushMock }) }))
-vi.mock('@/api/marketingV3', () => ({
-  marketingV3Api: {
-    overview: (...args) => mockOverview(...args),
-    addSubWarehouse: (...args) => mockAddSubWh(...args),
-    executePoachPenalty: (...args) => mockPoach(...args),
-    simulateZhirenSync: (...args) => mockZhiren(...args)
-  }
-}))
-
 const __dirname = dirname(fileURLToPath(import.meta.url))
+const mockOverview = vi.fn()
+vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
+vi.mock('@/api/marketingV3', () => ({ marketingV3Api: { overview: (...args) => mockOverview(...args) } }))
 
 const SAMPLE_OVERVIEW = {
   manualVersion: 'ZHYQ-DEV-MKT-V3.0',
@@ -167,21 +154,7 @@ const SAMPLE_OVERVIEW = {
 }
 
 describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层下钻守卫', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockOverview.mockResolvedValue(SAMPLE_OVERVIEW)
-    mockAddSubWh.mockResolvedValue({ warehouseId: 105, stdPriceSnapshotLocked: '2.50', status: 'ACTIVE' })
-    mockPoach.mockResolvedValue({
-      forfeitedDeposit: 80000,
-      promoterCompensation50Pct: 40000,
-      platformRiskPool50Pct: 40000,
-      switchModeForExistingClients: 'BREACH_IMMEDIATE'
-    })
-    mockZhiren.mockResolvedValue({
-      zhirenEmpNo: 'ZR-10086',
-      message: '已接收知人离职事件：名下在途商机及外部P4归口已平滑移交接替人'
-    })
-  })
+  beforeEach(() => { mockOverview.mockReset() })
 
   it('1. 同源下钻纯函数在空数据下优雅兜底，有数据时完整产出 L1/L2/L3 五项物证', () => {
     const emptySpecs = buildV3SummaryDrilldownSpecs({})
@@ -201,50 +174,25 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
     expect(dSpec.rows.length).toBeGreaterThanOrEqual(4)
   })
 
-  it('2. 渲染总控台 4 张结论卡、触发三层下钻抽屉、免重签扩仓、私接50:50罚没与知人同步', async () => {
-    const wrapper = mount(CloudDispatchV3Hub, {
-      global: {
-        plugins: [ElementPlus],
-        stubs: {
-          ElDrawer: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" class="drawer-stub"><slot /></div>' },
-          ElDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" class="dialog-stub"><slot /><slot name="footer" /></div>' }
-        }
-      }
+  it('按园区读取云仓，不为缺失的评分或保证金编造数据', async () => {
+    mockOverview.mockResolvedValue({
+      warehouses: [{ warehouseId: 21, warehouseName: '待验收仓', tierGrade: null, totalScore: null }]
     })
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus] } })
     await flushPromises()
+    expect(mockOverview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
+    expect(wrapper.text()).toContain('待验收仓')
+    expect(wrapper.text()).toContain('未建档')
+    expect(wrapper.text()).not.toMatch(/模拟|裁决|离职同步/)
+    wrapper.unmount()
+  })
 
-    expect(wrapper.text()).toContain('全国云仓供应链调度与双轨招商绩效总控台')
-    expect(wrapper.text()).toContain('¥84,120.00')
-
-    // 点击顶层卡下钻展开 L3 五要素物证
-    await wrapper.get('[data-testid="drill-summary-platform-butler"]').trigger('click')
-    expect(wrapper.find('.drawer-stub').exists()).toBe(true)
-    expect(wrapper.text()).toContain('透明度标识')
-    expect(wrapper.text()).toContain('¥23,200.00')
-
-    // 触发 50:50 私接罚没裁决
-    await wrapper.get('[data-testid="btn-open-poach-modal"]').trigger('click')
-    await wrapper.get('[data-testid="btn-confirm-poach"]').trigger('click')
+  it('接口失败时不回填样例', async () => {
+    mockOverview.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus] } })
     await flushPromises()
-    expect(wrapper.get('[data-testid="poach-penalty-result"]').text()).toContain('40,000.00')
-
-    // 触发免重签扩仓与知人离职同步
-    await wrapper.get('[data-testid="btn-open-subwh-modal"]').trigger('click')
-    await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="subwh-submit-feedback"]').text()).toContain('免重签主合同')
-
-    await wrapper.get('[data-testid="btn-sim-zhiren"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="zhiren-sync-result"]').text()).toContain('平滑移交')
-
-    // 反向铁律守卫：纯事实列表区域严禁乱挂下钻按钮
-    const pureTables = wrapper.findAll('.v3-pure-table')
-    expect(pureTables.length).toBeGreaterThanOrEqual(2)
-    for (const tb of pureTables) {
-      expect(tb.findAll('.v3-drill-btn')).toHaveLength(0)
-      expect(tb.text()).not.toContain('下钻 ›')
-    }
+    expect(wrapper.text()).toContain('云仓档案读取失败')
+    wrapper.unmount()
   })
 
   it('3. 合规词库红线守卫：新增前端源码零涉传敏感词（含规避子串误触发）', () => {

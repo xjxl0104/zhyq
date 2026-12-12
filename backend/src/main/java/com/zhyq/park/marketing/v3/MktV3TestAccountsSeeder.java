@@ -13,6 +13,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -20,21 +22,16 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-/**
- * V3.1 全角色免手机密码登录测试账号群自动幂等初始化器。
- *
- * <p>覆盖全部 9 个业务测试角色（均使用占位手机 {@code p:test_xxx}，无需真实手机号即可用账号密码 {@code Test@2026}
- * 在小程序伙伴端/云仓端直接登录验收）：
- * test_m（直营经理M）、test_d（直营专员D）、test_p4（外部P4）、test_p3（外部P3）、test_p2（外部P2）、
- * test_p1（外部P1）、test_scatter_p1（直营邀请散客P1）、test_p0（驻仓客户经理P0）、test_wh（S级加盟云仓主账号）。</p>
- */
+/** 仅限开发或测试环境显式启用，由环境提供测试口令。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "zhyq.marketing.v3.seed-test-accounts", havingValue = "true", matchIfMissing = true)
+@Profile("(dev | test) & !prod & !production")
+@ConditionalOnProperty(name = "zhyq.marketing.v3.seed-test-accounts", havingValue = "true")
 public class MktV3TestAccountsSeeder implements ApplicationRunner {
 
-    public static final String DEFAULT_TEST_PASSWORD = "Test@2026";
+    @Value("${zhyq.marketing.v3.test-account-password}")
+    private String testPassword;
 
     private final MktPromoterMapper promoterMapper;
     private final MktCredentialMapper credentialMapper;
@@ -53,7 +50,10 @@ public class MktV3TestAccountsSeeder implements ApplicationRunner {
     }
 
     public void seedAllTestAccounts() {
-        String bcryptHash = passwordEncoder.encode(DEFAULT_TEST_PASSWORD);
+        if (testPassword == null || testPassword.isBlank()) {
+            throw new IllegalStateException("测试账号密码不能为空");
+        }
+        String bcryptHash = passwordEncoder.encode(testPassword);
 
         // 1. 测试直营经理 M
         MktPromoter testM = ensurePromoter("test_m", "测试直营经理M", "TESTM001", "P4", null, "p:test_m_001", bcryptHash);

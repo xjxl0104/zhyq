@@ -80,7 +80,7 @@ for (const page of pages) {
   const result = instance.onShareAppMessage({ from: 'menu' })
   const plain = JSON.parse(JSON.stringify(result))
   if (page === 'pages/invite/index') {
-    assert.equal(plain.title, '邀请你成为园区伙伴', 'Invite share was overridden by generic share')
+    assert.equal(plain.title, '邀请你成为招商专员', 'Invite share was overridden by generic share')
     assert.equal(plain.path, '/pages/login/index', 'Invite fallback changed')
     assert.equal(plain.imageUrl, defaultShare.imageUrl, 'Invite must use the public share image')
     const { meApi } = load(resolve(root, 'api/index.js'))

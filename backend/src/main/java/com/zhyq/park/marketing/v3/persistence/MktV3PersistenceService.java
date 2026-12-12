@@ -134,31 +134,35 @@ public class MktV3PersistenceService {
     /** 创建脱敏询价单并真实落库 crm_wh_inquiry_showing。 */
     @Transactional
     public Map<String, Object> createMaskedInquiryInDb(Map<String, Object> body) {
-        Long warehouseId = toLong(body.get("warehouseId"), 101L);
+        Long warehouseId = toLong(body.get("warehouseId"), 0L);
+        Long customerId = toLong(body.get("customerId"), 0L);
+        Long promoterId = toLong(body.get("promoterId"), 0L);
+        if (warehouseId <= 0 || customerId <= 0 || promoterId <= 0) {
+            throw new BizException(400, "询价须指定真实仓库、客户和业务员");
+        }
         // V3.1 阶段1：S/A 仓硬门槛过滤（仅允许已过ERP四关、保证金>0、未限流且评级为S/A的云仓接新询价）
         V3Entities.WarehouseDispatchExt whExt = whExtMapper.selectById(warehouseId);
-        if (whExt != null) {
-            boolean erpOk = Integer.valueOf(1).equals(whExt.getErpPassed4gates());
-            boolean depOk = whExt.getDepositBalance() != null && whExt.getDepositBalance().signum() > 0;
-            boolean notFrozen = !Integer.valueOf(1).equals(whExt.getFreezeNewLeads());
-            boolean tierOk = "S".equalsIgnoreCase(whExt.getTierGrade()) || "A".equalsIgnoreCase(whExt.getTierGrade());
-            if (!erpOk || !depOk || !notFrozen || !tierOk) {
-                throw new BizException(400, "派单过滤拦截：云仓 #" + warehouseId
-                        + " 未同时满足 ERP四关/保证金>0/未限流/S或A级（当前评级 " + whExt.getTierGrade() + "），暂停分配新客户询价");
-            }
+        if (whExt == null) throw new BizException(400, "该仓尚未完成准入登记");
+        boolean erpOk = Integer.valueOf(1).equals(whExt.getErpPassed4gates());
+        boolean depOk = whExt.getDepositBalance() != null && whExt.getDepositBalance().signum() > 0;
+        boolean notFrozen = !Integer.valueOf(1).equals(whExt.getFreezeNewLeads());
+        boolean tierOk = "S".equalsIgnoreCase(whExt.getTierGrade()) || "A".equalsIgnoreCase(whExt.getTierGrade());
+        if (!erpOk || !depOk || !notFrozen || !tierOk) {
+            throw new BizException(400, "派单过滤拦截：云仓 #" + warehouseId
+                    + " 未同时满足 ERP四关/保证金>0/未限流/S或A级（当前评级 " + whExt.getTierGrade() + "），暂停分配新客户询价");
         }
-        boolean signed = Boolean.TRUE.equals(body.get("masterContractSigned"));
+        boolean signed = false; // 新询价始终脱敏，不能使用客户端声明的签约状态。
         Map<String, Object> view = V3WarehouseDispatchEngine.buildInquiryViewForWarehouse(body, signed);
         String inquiryNo = "INQ-" + System.currentTimeMillis() + "-" + (100 + new Random().nextInt(900));
         String showingCode = "SC-" + YearMonth.now().toString().replace("-", "") + "-" + (1000 + new Random().nextInt(9000));
 
         V3Entities.WhInquiryShowing entity = new V3Entities.WhInquiryShowing();
-        entity.setTenantId(1L);
+        entity.setTenantId(whExt.getTenantId());
         entity.setInquiryNo(inquiryNo);
-        entity.setCustomerId(toLong(body.get("customerId"), 0L));
+        entity.setCustomerId(customerId);
         entity.setCreditCode(String.valueOf(body.getOrDefault("creditCode", "UNSET-" + inquiryNo)));
         entity.setWarehouseId(warehouseId);
-        entity.setPromoterId(toLong(body.get("promoterId"), 1L));
+        entity.setPromoterId(promoterId);
         entity.setInternalOwnerId(body.get("internalOwnerId") == null ? null : toLong(body.get("internalOwnerId"), null));
         entity.setMaskedPayload(toJson(view));
         entity.setShowingCode(showingCode);

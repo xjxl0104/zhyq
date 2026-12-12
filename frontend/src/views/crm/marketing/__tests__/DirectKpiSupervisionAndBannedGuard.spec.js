@@ -6,75 +6,43 @@ import path from 'node:path'
 import DirectKpiSupervision from '../DirectKpiSupervision.vue'
 import { marketingV3Api } from '@/api/marketingV3'
 
-vi.mock('@/api/marketingV3', () => ({
-  marketingV3Api: {
-    overview: vi.fn().mockResolvedValue({ data: { hrProvider: 'local' } }),
-    simulateZhirenSync: vi.fn().mockResolvedValue({
-      data: { zhirenEmpNo: 'ZR-10086', reassignedToOwnerId: 302 }
-    })
-  }
-}))
+vi.mock('@/api/marketingV3', () => ({ marketingV3Api: { actionRules: vi.fn() } }))
 
-describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断守卫', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
+describe('直营督导只读核对', () => {
+  beforeEach(() => { vi.clearAllMocks() })
 
-  it('1. 渲染红黄绿灯督办榜并支持打开 L1→L2→L3 三层透明下钻抽屉', async () => {
-    const wrapper = mount(DirectKpiSupervision, {
-      global: {
-        plugins: [ElementPlus],
-        mocks: { $router: { push: vi.fn() } }
-      }
-    })
+  it('展示已读取的单价，不提供示例发薪和离职操作', async () => {
+    marketingV3Api.actionRules.mockResolvedValue([{ stageCode: 'S3', stageName: '现场拜访', smallPrice: '12.00', requireLbs500m: 1 }])
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('园区自聘直营过程督导')
-    expect(wrapper.text()).toContain('绿灯达标')
-    expect(wrapper.text()).toContain('红灯预警')
-
-    await wrapper.get('[data-testid="sup-drill-greenRate"]').trigger('click')
-    await flushPromises()
-    const bodyText = document.body.textContent || wrapper.text()
-    expect(bodyText).toContain('L1 · 当前督导核定结论')
-    expect(bodyText).toContain('L2 · 精确计分公式与扣分规则')
-    expect(bodyText).toContain('L3 · 底层签到水印')
+    expect(wrapper.text()).toContain('现场拜访')
+    expect(wrapper.text()).toContain('12.00')
+    expect(wrapper.text()).toContain('500 米内定位')
+    expect(wrapper.text()).not.toMatch(/ZR-TEST|推送知人|离职交接|导出工资/)
     wrapper.unmount()
   })
 
-  it('2. 支持48h异常申诉复核与一键推送知人(Zhiren)网关同步', async () => {
-    const wrapper = mount(DirectKpiSupervision, {
-      global: {
-        plugins: [ElementPlus],
-        mocks: { $router: { push: vi.fn() } }
-      }
-    })
+  it('读取失败时提示重试，不显示演示金额', async () => {
+    marketingV3Api.actionRules.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus] } })
     await flushPromises()
-    await wrapper.get('[data-testid="btn-sync-zhiren"]').trigger('click')
-    await flushPromises()
-    expect(marketingV3Api.simulateZhirenSync).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('ZR-10086')
+    expect(wrapper.text()).toContain('计件规则读取失败')
     wrapper.unmount()
   })
 
-  it('3. 附件七受限词零命中守卫：管理端已改造营销 Vue 视图严禁残留涉传/受限字眼', () => {
-    const bannedWords = [
-      '分销', '合伙人', '我的下级', '下线', '推客',
-      '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭'
-    ]
-    const skipParallelLocked = new Set([
-      'WarehouseScaleBarriersDrawer.vue',
-      'WarehouseFulfillmentWorkbookDrawer.vue',
-      'CustomerSkuAsnCreditDrawer.vue'
-    ])
-    const viewsDir = path.resolve(__dirname, '..')
-    const vueFiles = fs.readdirSync(viewsDir).filter(f => f.endsWith('.vue') && !skipParallelLocked.has(f))
-    expect(vueFiles.length).toBeGreaterThanOrEqual(18)
-
-    for (const file of vueFiles) {
-      const content = fs.readFileSync(path.join(viewsDir, file), 'utf8')
-      for (const word of bannedWords) {
-        expect(content.includes(word), `${file} 命中附件七禁用词: ${word}`).toBe(false)
-      }
+  it('附件七覆盖全部营销视图、嵌套组件与提示脚本', () => {
+    const root = path.resolve(__dirname, '..')
+    const hits = []
+    const files = fs.readdirSync(root, { recursive: true })
+      .filter(file => !file.includes('__tests__') && /[.](vue|[cm]?[jt]s|json|wxml)$/.test(file))
+    for (const file of files) {
+      const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n')
+      lines.forEach((line, i) => {
+        const match = line.match(/分销|合伙人|我的下级|佣金|提现|邀请赚钱|园区伙伴|银牌|金牌|钻石|团队长|盟主|上线|下线|师恩奖|推客|裂变|拉人头|躺赚|世袭/)
+        if (match) hits.push(file + ':' + (i + 1) + ' ' + match[0])
+      })
     }
+    expect(files.length).toBeGreaterThanOrEqual(18)
+    expect(hits).toEqual([])
   })
 })

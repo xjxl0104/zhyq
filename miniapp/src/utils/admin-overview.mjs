@@ -31,5 +31,5 @@ export const groupDigits = value => {
 export const overviewMoney = value => value == null ? '—' : Number(value).toFixed(3)
 export const overviewCount = value => value == null ? '—' : String(value)
 export const PARTNER_STATUS = { 1: '正常', 2: '冻结', 3: '待审核', 4: '已退出' }
-export const WAREHOUSE_STATUS = { 1: '申请中', 2: '资质审核', 3: '对接中', 4: '试运行', 5: '已上线', 6: '暂停', 7: '已退出', 8: '待删除' }
+export const WAREHOUSE_STATUS = { 1: '申请中', 2: '资质审核', 3: '对接中', 4: '试运行', 5: '已启用', 6: '暂停', 7: '已退出', 8: '待删除' }
 export const CONTRACT_STATUS = { 1: '草稿', 2: '待审核', 3: '待签署', 4: '已生效', 5: '履约中', 6: '变更中', 7: '到期', 8: '终止', 9: '作废' }

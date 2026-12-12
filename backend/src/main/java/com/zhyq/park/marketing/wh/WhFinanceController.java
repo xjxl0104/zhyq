@@ -123,12 +123,20 @@ public class WhFinanceController {
     private Map<String, Object> contractView(MktServiceContract c) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", c.getId()); out.put("contractNo", c.getContractNo()); out.put("customerId", c.getCustomerId());
-        var customer = c.getCustomerId() == null ? null : customers.selectById(c.getCustomerId());
-        out.put("customerName", customer == null ? "" : customer.getName()); out.put("signMode", c.getSignMode());
+        boolean signed = Integer.valueOf(MktServiceContractService.SIGN_MODE_PARK).equals(c.getSignMode())
+                && c.getSignedAt() != null && c.getEffectiveAt() != null
+                && !c.getSignedAt().isAfter(java.time.LocalDateTime.now())
+                && !c.getEffectiveAt().isAfter(java.time.LocalDateTime.now())
+                && (c.getEndDate() == null || !c.getEndDate().isBefore(java.time.LocalDate.now()))
+                && c.getStatus() != null && java.util.Set.of(MktServiceContractService.ST_EFFECTIVE,
+                        MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING).contains(c.getStatus());
+        var customer = !signed || c.getCustomerId() == null ? null : customers.selectById(c.getCustomerId());
+        out.put("customerName", customer == null ? "客户 #" + c.getCustomerId() : customer.getName()); out.put("signMode", c.getSignMode());
         out.put("status", c.getStatus()); out.put("serviceType", c.getServiceType()); out.put("feeModel", c.getFeeModel());
-        out.put("priceTable", c.getPriceTable()); out.put("deposit", c.getDeposit()); out.put("startDate", c.getStartDate());
-        out.put("endDate", c.getEndDate()); out.put("payCycle", c.getPayCycle()); out.put("files", c.getFiles());
-        out.put("auditReason", c.getAuditReason()); out.put("remark", c.getRemark()); return out;
+        if (signed) out.put("priceTable", c.getPriceTable()); out.put("deposit", c.getDeposit()); out.put("startDate", c.getStartDate());
+        out.put("endDate", c.getEndDate()); out.put("payCycle", c.getPayCycle()); if (signed) out.put("files", c.getFiles());
+        if (signed) { out.put("auditReason", c.getAuditReason()); out.put("remark", c.getRemark()); }
+        return out;
     }
 
     @GetMapping("/agreement")

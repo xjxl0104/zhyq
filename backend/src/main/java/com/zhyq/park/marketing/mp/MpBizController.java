@@ -178,12 +178,9 @@ public class MpBizController {
         return Result.ok(m);
     }
 
-    @Operation(summary = "申请提现(需实名)") @PostMapping("/withdrawal")
+    @Operation(summary = "旧客户端个人支取入口已停用") @PostMapping("/withdrawal")
     public Result<MktWithdrawal> withdraw(@RequestBody Map<String, Object> body) {
-        Long pid = MpAuthService.currentPromoterId();
-        MktPromoter me = promoterMapper.selectById(pid);
-        if (!Integer.valueOf(1).equals(me.getIdVerified())) throw new BizException("请先完成实名与收款账户");
-        return Result.ok(withdrawalService.apply(pid, new BigDecimal(body.get("amount").toString())));
+        throw new BizException(410, "个人支取已停用，历史记录仍可查询，请联系园区核对结算安排");
     }
 
     @Operation(summary = "提现记录") @GetMapping("/withdrawal/page")

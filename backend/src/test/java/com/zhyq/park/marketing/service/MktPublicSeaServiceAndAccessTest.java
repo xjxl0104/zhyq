@@ -476,6 +476,16 @@ class MktPublicSeaServiceAndAccessTest {
         assertThatThrownBy(() -> service.claimByWarehouse(901L))
                 .isInstanceOf(BizException.class).hasMessageContaining("5 户");
 
+        when(jdbc.queryForObject(contains("claimed_at >="), eq(Integer.class), eq(10L), any())).thenReturn(0);
+        for (String source : List.of("FEIYU_AD", "SYSTEM_LEAD", "PUBLIC_SEA_AD")) {
+            var restricted = meta("FEED_WH", null, false);
+            restricted.setSeaSource(source);
+            when(seaMetas.selectById(901L)).thenReturn(restricted);
+            assertThatThrownBy(() -> service.claimByWarehouse(901L)).isInstanceOf(BizException.class).hasMessageContaining("直营");
+            assertThatThrownBy(() -> service.feedToWarehouses(901L, List.of(10L), "广告"))
+                    .isInstanceOf(BizException.class).hasMessageContaining("直营");
+        }
+        verify(seaMetas, never()).update(isNull(), any());
         when(jdbc.queryForList(contains("sla_deadline_at <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
         when(seaMetas.update(isNull(), any())).thenReturn(1);
         assertThat(service.expireOverdueClaims(LocalDateTime.now())).isEqualTo(1);

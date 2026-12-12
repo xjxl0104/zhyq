@@ -139,7 +139,7 @@ test('ERP 可在没有同步订单时保持正式签名连接，停用凭证优�
   const { run } = harness('erp', { erp: async () => ({configured:true,status:1,env:2,erpStatus:2,lastHeartbeatAt:'2026-10-15 09:00:00',lastSyncAt:null}) })
   await run('load()')
   assert.equal(run('statusText.value'), '正式连接正常')
-  assert.equal(run('envStageText.value'), '正式上线')
+  assert.equal(run('envStageText.value'), '正式投用')
   assert.equal(run('erp.lastSyncAt'), null)
   run('erp.status = 0')
   assert.equal(run('statusText.value'), '接入凭证已停用')
@@ -182,34 +182,29 @@ test('协议预览返回和迟到的刷新响应不会清除未提交的附件',
   agreement.resolve({joinStatus:4,file:{id:1,name:'旧协议.pdf'}})
   await refresh
   assert.equal(run('agreementFiles.value[0].id'), 8)
-  run('contractFileBusy.value=true')
+  run('agreementFileBusy.value=true')
   assert.equal(run('fileBusy.value'), true)
   await calls.onShow()
-  run('newDraft()')
-  assert.equal(run('editing.value'), false)
+  assert.equal(run('agreementFiles.value[0].id'), 8)
 })
 
-test('合同选择包含第 101 个及以后的已承接客户，排除流失客户', async () => {
-  const pages = []
-  const { run } = harness('contracts', contractApi({customers: async ({pageNo}) => {
-    pages.push(pageNo)
-    return {total:102,records:pageNo===1?Array.from({length:100},(_,i)=>({id:i+1,status:1,warehouseAssignmentStatus:1})):[{id:101,status:1,warehouseAssignmentStatus:2},{id:102,status:3,warehouseAssignmentStatus:2}]}
-  }}))
+test('仓端查询合同时不再拉取未签客户全名单', async () => {
+  let calls = 0
+  const { run } = harness('contracts', contractApi({customers: async () => { calls++; return {records:[]} }}))
   await run('load()')
-  assert.deepEqual(pages,[1,2])
-  assert.equal(run('acceptedCustomers.value.length'),1)
-  assert.equal(run('acceptedCustomers.value[0].id'),101)
+  assert.equal(calls, 0)
+  assert.equal(run('typeof newDraft'), 'undefined')
 })
 
-test('编辑合法的四位小数合同费率保留其他收费项', async () => {
-  const saved = []
-  const { run } = harness('contracts', contractApi({updateContract: async (id, data) => saved.push(data)}))
-  run(`edit({id:7,customerId:9,customerName:'测试客户',serviceType:2,feeModel:2,startDate:'2026-10-01',endDate:'2026-10-31',deposit:0,payCycle:3,priceTable:'{"perOrder":0.1234,"perItem":0.2}',files:'[]'})`)
-  await run('saveDraft()')
-  assert.equal(saved.length,1)
-  assert.deepEqual(JSON.parse(saved[0].priceTable),{perOrder:0.1234,perItem:0.2})
+test('保留历史合同价格和分页，仓端不得编辑或提交直签合同', async () => {
+  const { run } = harness('contracts', contractApi({contracts: async ({pageNo}) => ({
+    total:21, records:[{id:pageNo,priceTable:'{"perOrder":0.1234,"perItem":0.2}'}]
+  })}))
+  await run('load(2)')
+  assert.equal(run('rows.value[0].id'),2)
+  assert.deepEqual(JSON.parse(run('rows.value[0].priceTable')),{perOrder:0.1234,perItem:0.2})
+  for (const fn of ['edit','saveDraft','submit']) assert.equal(run('typeof ' + fn), 'undefined')
 })
-
 
 test('加载下一页不会丢弃当前单据的待返回明细或留下禁用按钮', async () => {
   const response = deferred()

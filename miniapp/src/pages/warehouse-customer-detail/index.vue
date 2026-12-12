@@ -6,7 +6,7 @@
       <view class="card">
         <view class="wh-title">{{ customer.name }}</view>
         <view class="wh-status">{{ assignmentLabel(customer.warehouseAssignmentStatus) }}</view>
-        <view class="wh-meta">{{ customer.contact || '未填写联系人' }} {{ customer.phone || '' }}</view>
+        <view class="wh-meta">{{ customer.identityDisclosed ? (customer.contact || '未填写联系人') : '平台主签后可查看联系人' }} {{ customer.phone || '' }}</view>
         <view class="wh-meta">负责业务员：{{ customer.salespersonName || '待主账号分配' }}{{ customer.salespersonStatus === 0 ? '（已停用）' : '' }}</view>
         <CustomerRequirements :requirements="customer.requirements" :demand="customer.demand" :remark="customer.remark" />
       </view>
@@ -43,7 +43,6 @@
         </template>
         <view v-else-if="customer.warehouseAssignmentStatus === 2" class="wh-note">请先分配业务员，再记录业务服务进度。</view>
         <view v-if="actionError" class="wh-error">{{ actionError }}</view>
-        <button v-if="customer.isOwner && customer.warehouseAssignmentStatus === 2 && customer.status !== 3" class="wh-secondary" :disabled="busy" @click="draft">起草直签合同</button>
       </view>
       <CustomerProgress :customer="customer" />
     </template>
@@ -91,7 +90,6 @@ function accept() { act(() => warehouseApi.acceptCustomer(id.value), '已确认�
 function reject() { if (!rejectReason.value.trim()) { actionError.value = '请填写暂不承接原因'; return } act(() => warehouseApi.rejectCustomer(id.value,rejectReason.value.trim()),'已提交原因') }
 function saveProgress() { let data; try { data = stagePayload(stage.value,summary.value) } catch (e) { actionError.value = e.message; return } act(() => warehouseApi.customerProgress(id.value,data),'进度已更新') }
 function manageStaff() { uni.navigateTo({ url: '/pages/warehouse-staff/index' }) }
-function draft() { uni.navigateTo({ url: '/pages/warehouse-contracts/index?customerId=' + id.value + '&customerName=' + encodeURIComponent(customer.value.name || '') }) }
 onLoad(options => { if (/^[1-9]\d*$/.test(String(options.id || ''))) id.value = Number(options.id); else error.value = '客户参数无效'; load() })
 onShow(load)
 </script>
