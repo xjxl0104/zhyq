@@ -78,7 +78,7 @@ public class MpBizController {
 
     // ---------------- 推荐 / 报备(§2.2 + §2.2a) ----------------
 
-    @Operation(summary = "推荐客户：直接锁定三个自然月，成交后长期有效")
+    @Operation(summary = "推荐客户：直接锁定 90 天，成交后长期有效")
     @PostMapping("/referral")
     public Result<Map<String, Object>> referral(@RequestBody Map<String, Object> body) {
         return Result.ok(referralService.create(MpAuthService.currentPromoterId(), body));

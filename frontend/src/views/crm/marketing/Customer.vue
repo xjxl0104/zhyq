@@ -196,7 +196,7 @@
 
     <!-- 锁定 -->
     <el-drawer v-model="lock.visible" :title="`锁定 · ${lock.row?.name || ''}`" size="min(520px, 94vw)">
-      <el-alert class="mb" title="推荐后锁定 3 个自然月，签约成交后归属长期有效。" type="info" :closable="false" />
+      <el-alert class="mb" title="推荐后锁定 90 天，签约成交后归属长期有效。" type="info" :closable="false" />
       <template v-if="lock.data">
         <el-descriptions :column="1" border>
           <el-descriptions-item label="状态">
@@ -215,7 +215,7 @@
         <el-empty :description="lock.data ? '该客户已释放回公海，可重新代伙伴报备' : '当前处于公海，无有效锁定（公海可重报）'">
           <div class="prelock-form">
             <PromoterSelect v-model="lock.newPromoterId" placeholder="搜索报备伙伴（姓名/手机/邀请码）" style="width: min(300px, 100%)" />
-            <el-button type="primary" @click="lockPrelock">代伙伴报备(锁定 3 个月)</el-button>
+            <el-button type="primary" @click="lockPrelock">代伙伴报备(锁定 90 天)</el-button>
           </div>
         </el-empty>
       </template>

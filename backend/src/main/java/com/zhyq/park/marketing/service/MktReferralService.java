@@ -78,7 +78,7 @@ public class MktReferralService {
             String staffTrack, String leadSourceType, String promoterPhone,
             String idCardHash, String deviceFingerprint, LocalDateTime expiredReleaseTime) {
         boolean isExternalP = !"DIRECT_D".equalsIgnoreCase(staffTrack) && !"DIRECT_M".equalsIgnoreCase(staffTrack);
-        if (isExternalP && "SYSTEM_LEAD".equalsIgnoreCase(leadSourceType)) {
+        if (isExternalP && MktPublicSeaService.directOnly(leadSourceType)) {
             throw new BizException(403, "防飞单红线拦截：平台投流/外接系统商机(SYSTEM_LEAD)受永久基因锁保护，严禁外部合作序列报备截胡");
         }
         if (isExternalP && v3PersistenceService != null) {
@@ -100,6 +100,12 @@ public class MktReferralService {
         return createInternal(promoterId, projectId, body);
     }
 
+    static void checkDailyLimit(CustomerMapper customers, BizSettings settings, Long promoterId) {
+        int cap = Math.min(20, settings.getInt("marketing", "daily_referral_cap", 20));
+        if (customers.countReferralsSince(promoterId, LocalDate.now().atStartOfDay()) >= cap)
+            throw new BizException(429, "今日推荐已达上限 " + cap + " 个");
+    }
+
     private Map<String,Object> createInternal(Long promoterId, Long projectId, Map<String,Object> body) {
         MktPromoter me = promoters.selectForUpdate(promoterId);
         if (me == null || !Integer.valueOf(1).equals(me.getStatus())) throw new BizException(403, "伙伴不存在或状态异常，不能推荐客户");
@@ -110,7 +116,7 @@ public class MktReferralService {
         String phone = text(body, "phone", 32, "联系手机");
         if (phone != null && !phone.matches("^1\\d{10}$")) throw new BizException(400, "请填写正确的 11 位手机号，或留空");
         if (phone != null && phone.equals(me.getPhone())) throw new BizException(400, "不能自我推荐");
-        String resolvedStaffTrack = body.get("staffTrack") == null ? "EXT_P" : String.valueOf(body.get("staffTrack"));
+        String resolvedStaffTrack = "EXT_P";
         if (trackExtMapper != null) {
             var ext = trackExtMapper.selectById(me.getId());
             if (ext != null && StringUtils.hasText(ext.getStaffTrack())) {
@@ -126,9 +132,7 @@ public class MktReferralService {
                 body.get("deviceFingerprint") == null ? null : String.valueOf(body.get("deviceFingerprint")),
                 null
         );
-        int cap = settings.getInt("marketing", "daily_referral_cap", 20);
-        if (customers.countReferralsSince(promoterId, LocalDate.now().atStartOfDay()) >= cap)
-            throw new BizException(429, "今日推荐已达上限 " + cap + " 个");
+        checkDailyLimit(customers, settings, promoterId);
         Long tenantId = me.getTenantId() == null ? com.zhyq.park.common.config.MyMetaObjectHandler.DEFAULT_TENANT_ID : me.getTenantId();
         intakeGuard.lock(tenantId);
         Customer existingByName = null;
@@ -244,11 +248,11 @@ public class MktReferralService {
         if (seaMetas != null && c.getId() != null) {
             MktPublicSeaMeta meta = seaMetas.selectById(c.getId());
             if (meta != null) {
-                if (PROTECTED_SEA_STATUSES.contains(meta.getClaimStatus())
+                if ((meta.getClaimStatus() != null && PROTECTED_SEA_STATUSES.contains(meta.getClaimStatus()))
                         || (meta.getVisitProtectedUntil() != null && meta.getVisitProtectedUntil().isAfter(LocalDateTime.now()))) {
                     throw new BizException(409, "该客户正由园区内部专员或加盟云仓保护跟进中，不可外部重报接管");
                 }
-                if (meta.getSeaSource() != null && INTERNAL_EXCLUSIVE_SEA_SOURCES.contains(meta.getSeaSource())) {
+                if (MktPublicSeaService.directOnly(meta.getSeaSource()) || (meta.getSeaSource() != null && INTERNAL_EXCLUSIVE_SEA_SOURCES.contains(meta.getSeaSource()))) {
                     throw new BizException(409, "该客户属园区自投流/付费拓客专属公海线索，不可外部重报接管");
                 }
             }

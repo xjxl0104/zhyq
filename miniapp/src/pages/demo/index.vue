@@ -463,7 +463,7 @@ function exit() { uni.reLaunch({ url: '/pages/entry/index' }) }
 function submitDemo() {
   if (!form.name.trim()) return toast('请填写客户名称')
   if (!/^1\d{10}$/.test(form.phone.trim())) return toast('请输入正确的演示手机号')
-  partnerCustomers.value.unshift({ id: Date.now(), name: form.name.trim(), contact: form.contact.trim() || '待补充', phone: form.phone.slice(0, 3) + '****' + form.phone.slice(-4), service: '一件代发', status: '待跟进', statusTone: 'gold', stage: '待首次沟通', lock: '锁定 3 个月', updated: '刚刚新增' })
+  partnerCustomers.value.unshift({ id: Date.now(), name: form.name.trim(), contact: form.contact.trim() || '待补充', phone: form.phone.slice(0, 3) + '****' + form.phone.slice(-4), service: '一件代发', status: '待跟进', statusTone: 'gold', stage: '待首次沟通', lock: '锁定 90 天', updated: '刚刚新增' })
   form.name = ''; form.contact = ''; form.phone = ''; showAdd.value = false; toast('已加入演示客户，仅当前页面有效')
 }
 function money(value) { return Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }

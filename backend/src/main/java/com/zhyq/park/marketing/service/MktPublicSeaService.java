@@ -831,11 +831,15 @@ public class MktPublicSeaService {
         } catch (Exception ignored) { /* 兼容尚未执行 V135 的单测 Mock */ }
     }
 
-    private static final Set<String> DIRECT_ONLY = Set.of("FEIYU_AD", "SYSTEM_LEAD", "PUBLIC_SEA_AD");
+    static final Set<String> DIRECT_ONLY = Set.of("FEIYU_AD", "SYSTEM_LEAD", "PUBLIC_SEA_AD");
+
+    static boolean directOnly(String source) {
+        return source != null && DIRECT_ONLY.contains(source.trim().toUpperCase(Locale.ROOT));
+    }
 
     private static void requireWarehouseEligibleSource(MktPublicSeaMeta meta) {
         if (!StringUtils.hasText(meta.getSeaSource())
-                || DIRECT_ONLY.contains(meta.getSeaSource().trim().toUpperCase(Locale.ROOT))) {
+                || directOnly(meta.getSeaSource())) {
             throw new BizException(403, "系统及广告线索仅限园区直营跟进");
         }
     }

@@ -233,12 +233,12 @@ class MktTransitionGuardTest {
             return WrapperAssert.of((LambdaUpdateWrapper<?>) captor.getValue());
         }
 
-        @Test @DisplayName("旧确认接口不能重置三个月锁定期限")
+        @Test @DisplayName("旧确认接口不能重置90 天锁定期限")
         void confirm() {
             assertThatThrownBy(() -> service.confirm(7L, "专员A")).isInstanceOf(BizException.class);
             verify(lockMapper, never()).update(isNull(), any(Wrapper.class));
         }
-        @Test @DisplayName("旧延期接口不能绕过三个月规则")
+        @Test @DisplayName("旧延期接口不能绕过90 天规则")
         void extend() {
             assertThatThrownBy(() -> service.extend(7L, "近 60 天有到访")).isInstanceOf(BizException.class);
             verify(lockMapper, never()).update(isNull(), any(Wrapper.class));

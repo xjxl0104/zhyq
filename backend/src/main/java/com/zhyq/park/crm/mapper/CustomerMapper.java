@@ -21,7 +21,23 @@ public interface CustomerMapper extends BaseMapper<Customer> {
         """)
     String initialQuoteState(@Param("id") Long id);
 
-    /** 当天报备额度包含已删除档案，防止删除后重新报备绕过日上限。 */
-    @Select("SELECT COUNT(*) FROM crm_customer WHERE referrer_id = #{promoterId} AND create_time >= #{since}")
+    /**
+     * 原始报备锁不填 confirmed_at，转移及签约补锁有确认时间，不扣接收人的日限。
+     * 释放或删除不能退回额度。仅当日无对应锁记录时，才用客户建档日兜底。
+     */
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT customer_id FROM (
+                    SELECT id AS customer_id, NULL AS reported FROM crm_customer
+                    WHERE referrer_id = #{promoterId} AND create_time >= #{since}
+                    UNION ALL
+                    SELECT customer_id, CASE WHEN confirmed_at IS NULL THEN 1 ELSE 0 END
+                    FROM crm_customer_lock
+                    WHERE promoter_id = #{promoterId} AND create_time >= #{since}
+                ) records_by_customer
+                GROUP BY customer_id
+                HAVING COALESCE(MAX(reported), 1) = 1
+            ) daily_referrals
+            """)
     long countReferralsSince(@Param("promoterId") Long promoterId, @Param("since") LocalDateTime since);
 }

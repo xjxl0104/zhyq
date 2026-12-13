@@ -155,10 +155,9 @@ public class MktCustomerController {
         if (StringUtils.hasText(c.getPhone()) && c.getPhone().equals(p.getPhone())) throw new BizException("不能自我推荐");
         if (c.getProjectId() != null && p.getProjectId() != null && !c.getProjectId().equals(p.getProjectId())) throw new BizException("不能跨园区调整推荐归属");
         if (c.getReferrerId() != null && !StringUtils.hasText(body.get("reason"))) throw new BizException("更换推荐人必须填写原因");
-        if (c.getReferrerId() == null) {
-            lockService.assertNotInternalSeaProtected(id);
-        }
         if (!p.getId().equals(c.getReferrerId())) {
+            lockService.assertNotInternalSeaProtected(id);
+            lockService.checkCooldown(id, p.getId());
             MktCustomerLock displayed = lockService.displayLockOf(id);
             if (displayed != null && Integer.valueOf(MktLockService.LS_DEAL).equals(displayed.getStatus()))
                 throw new BizException("已成交客户归属长期有效，不能更换推荐伙伴");
@@ -259,11 +258,11 @@ public class MktCustomerController {
         return Result.ok(lockService.displayLockOf(id));
     }
 
-    @Operation(summary = "代伙伴报备(锁定三个月)")
+    @Operation(summary = "代伙伴报备(锁定 90 天)")
     @PreAuthorize("hasAuthority('crm:marketing:customer:edit')")
     @PostMapping("/{id}/lock/prelock")
     public Result<MktCustomerLock> prelock(@PathVariable Long id, @RequestBody Map<String, Long> body) {
-        return Result.ok(lockService.prelock(id, body.get("promoterId")));
+        return Result.ok(lockService.prelockOnBehalf(id, body.get("promoterId")));
     }
 
     @Operation(summary = "专员确认 → 有效锁定")

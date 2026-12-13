@@ -3,7 +3,7 @@
 // - 净毛利：serviceFeeTotal / warehouseSettlementCost / validCommissionTotal / netRetainedMargin / marginRatePct
 // - 双轨对账：yunshanActiveMaps / yunshanTotalTickets / erpLiveWarehouses / erpDiffSnapshots / erpUnmappedPending
 // - 非出库绩效池：nonOutboundSettleableAmount / nonOutboundSettleableCount
-// - 3个月锁客转化：activeLocksCount / dealLocksCount / releasedLocksCount
+// - 90 天锁客转化：activeLocksCount / dealLocksCount / releasedLocksCount
 // 卡面（L1）与侧滑抽屉（L2/L3）共用本函数同源产出，后端字段缺失时优雅兜底为 0，抽屉内零二次重算。
 
 function pickFirst(sources, keys, fallback = 0) {
@@ -219,7 +219,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     ]
   }
 
-  // ---------------- 4. 3 个月锁客转化率 ----------------
+  // ---------------- 4. 90 天锁客转化率 ----------------
   const activeLocksCount = toNum(pickFirst(lockSrc, ['activeLocksCount', 'lockingCount', 'inLockCount'], 0))
   const dealLocksCount = toNum(pickFirst(lockSrc, ['dealLocksCount', 'convertedCount', 'longTermLocks'], 0))
   const releasedLocksCount = toNum(pickFirst(lockSrc, ['releasedLocksCount', 'releasedCount', 'publicSeaCount'], 0))
@@ -234,17 +234,17 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
 
   const cardLock = {
     key: 'lockConversion',
-    title: '3 个月锁客转化率',
+    title: '90 天锁客转化率',
     primaryText: fmtRate(lockConversionRate),
     badgeText: `已成交长期锁 ${fmtInt(dealLocksCount)} 户`,
     badgeType: dealLocksCount > 0 ? 'success' : 'info',
     footText: `在锁 ${fmtInt(activeLocksCount)} 户 vs 已成交长期锁 ${fmtInt(dealLocksCount)} 户 vs 公海释放 ${fmtInt(releasedLocksCount)} 户`,
-    question: '伙伴报备客户在 3 个月保护期内有多少成功签约转为长期锁定，多少到期未签约释放回公海？',
-    logicNote: '直接读取 crm_customer_lock 各状态户数：status=2 为 3 个月保护期在锁户数，status=3 为已签约成交长期有效锁户数，status=4 为到期或人工释放回公海户数。',
+    question: '伙伴报备客户在 90 天保护期内有多少成功签约转为长期锁定，多少到期未签约释放回公海？',
+    logicNote: '直接读取 crm_customer_lock 各状态户数：status=2 为 90 天保护期在锁户数，status=3 为已签约成交长期有效锁户数，status=4 为到期或人工释放回公海户数。',
     rows: [
       {
         key: 'lock-rate',
-        label: '3 个月锁客成交转化率',
+        label: '90 天锁客成交转化率',
         value: fmtRate(lockConversionRate),
         verdict: `总锁客样本 ${fmtInt(totalLocks)} 户`,
         evidence: {

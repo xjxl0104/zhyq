@@ -223,6 +223,40 @@ class MktOnboardingAndLockServiceTest {
             lenient().when(customerMapper.selectForUpdate(5L)).thenReturn(c);
         }
 
+        @Test void adminCannotBypassDailyCap() {
+            when(promoterMapper.selectForUpdate(9L)).thenReturn(normalPromoter());
+            when(bizSettings.getInt("marketing", "daily_referral_cap", 20)).thenReturn(20);
+            when(customerMapper.countReferralsSince(eq(9L), any())).thenReturn(20L);
+            assertThatThrownBy(() -> service.prelockOnBehalf(5L, 9L))
+                    .isInstanceOf(BizException.class).hasMessageContaining("20");
+            org.mockito.Mockito.verifyNoInteractions(lockMapper);
+        }
+
+        @Test void transferCannotBypassThirtyDayCooldown() {
+            MktCustomerLock old = new MktCustomerLock();
+            old.setId(21L); old.setCustomerId(5L); old.setPromoterId(9L);
+            old.setStatus(MktLockService.LS_LOCKED);
+            when(lockMapper.selectById(21L)).thenReturn(old);
+            when(bizSettings.getInt("marketing", "lock_cooldown_days", 30)).thenReturn(1);
+            when(lockMapper.selectCount(any(Wrapper.class))).thenReturn(1L);
+            assertThatThrownBy(() -> service.transfer(21L, 12L, "转移归属"))
+                    .isInstanceOf(BizException.class).hasMessageContaining("30 天");
+            verify(lockMapper, never()).insert(any(MktCustomerLock.class));
+        }
+
+        @Test void existingReferrerDoesNotBypassSystemSourceProtection() {
+            var metas = org.mockito.Mockito.mock(com.zhyq.park.marketing.mapper.MktPublicSeaMetaMapper.class);
+            service.setSeaMetas(metas);
+            var meta = new com.zhyq.park.marketing.entity.MktPublicSeaMeta();
+            when(metas.selectById(5L)).thenReturn(meta);
+            for (String source : java.util.List.of("SYSTEM_LEAD", " feiyu_ad ", "PUBLIC_SEA_AD")) {
+                meta.setSeaSource(source);
+                assertThatThrownBy(() -> service.prelock(5L, 9L))
+                        .isInstanceOf(BizException.class).hasMessageContaining("直营");
+            }
+            org.mockito.Mockito.verifyNoInteractions(lockMapper);
+        }
+
         private MktPromoter normalPromoter() {
             MktPromoter p = new MktPromoter(); p.setId(9L); p.setStatus(1); p.setPositionCode("P1");
             return p;
@@ -235,7 +269,7 @@ class MktOnboardingAndLockServiceTest {
         }
 
         @Test
-        void referralDirectlyLocksForThreeCalendarMonths() {
+        void referralDirectlyLocksForNinetyDays() {
             when(promoterMapper.selectForUpdate(9L)).thenReturn(normalPromoter());
             capOf(50, 0L);
             when(bizSettings.getInt(eq("marketing"), eq("lock_cooldown_days"), anyInt())).thenReturn(30);
@@ -245,7 +279,7 @@ class MktOnboardingAndLockServiceTest {
 
             assertThat(lock.getStatus()).isEqualTo(MktLockService.LS_LOCKED);
             assertThat(lock.getPrelockUntil()).isNull();
-            assertThat(lock.getLockUntil()).isBetween(before.plusMonths(3), LocalDateTime.now().plusMonths(3));
+            assertThat(lock.getLockUntil()).isBetween(before.plusDays(90), LocalDateTime.now().plusDays(90));
             verify(lockMapper).insert(lock);
             verify(eventPublisher).publishEvent(any(DomainEvent.CustomerLockChanged.class));
         }
@@ -358,7 +392,7 @@ class MktOnboardingAndLockServiceTest {
             verify(customerMapper).update(isNull(), custCap.capture());
             assertThat(((LambdaUpdateWrapper<?>) custCap.getValue()).getSqlSet()).contains("referrer_id=");
 
-            // 释放后 customer.referrerId 已清空为 null:原伙伴(9L) 30 天冷却期内重报被拒绝,其他伙伴(12L)可接管锁定3个月
+            // 释放后 customer.referrerId 已清空为 null:原伙伴(9L) 30 天冷却期内重报被拒绝,其他伙伴(12L)可接管锁定90 天
             Customer publicCustomer = new Customer(); publicCustomer.setId(5L); publicCustomer.setReferrerId(null); publicCustomer.setStatus(1);
             when(customerMapper.selectForUpdate(5L)).thenReturn(publicCustomer);
             when(customerMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
@@ -374,7 +408,7 @@ class MktOnboardingAndLockServiceTest {
             assertThatThrownBy(() -> service.prelock(5L, 9L))
                     .isInstanceOf(BizException.class).hasMessageContaining("30 天内不可再次报备");
 
-            // 模拟新伙伴 12L 无冷却记录 -> 成功接管并锁定三个月
+            // 模拟新伙伴 12L 无冷却记录 -> 成功接管并锁定90 天
             when(lockMapper.selectCount(any(Wrapper.class))).thenReturn(0L, 0L);
             MktCustomerLock reclaimed = service.prelock(5L, 12L);
             assertThat(reclaimed.getPromoterId()).isEqualTo(12L);
