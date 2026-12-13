@@ -63,6 +63,31 @@ public final class V3Entities {
         private String tierGrade;
         private String rawEvidenceJson;
         private LocalDateTime evaluatedAt;
+        private String evalStage;
+    }
+
+    /** 云仓月度服务分评定依据（V185）：库内无自动采集点的三维指标由运营按月录入并附凭证。 */
+    @Data
+    @TableName("crm_warehouse_score_input")
+    public static class WarehouseScoreInput {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long projectId;
+        private Long warehouseId;
+        private String evalMonth;
+        @TableField("timely_24h_rate")
+        private BigDecimal timely24hRate;
+        private BigDecimal erpOnlineRate;
+        @TableField("outage_over_6h_cnt")
+        private Integer outageOver6hCnt;
+        @TableField("p0_reply_2h_rate")
+        private BigDecimal p0Reply2hRate;
+        private Integer validComplaintCnt;
+        private String evidenceUrl;
+        private String note;
+        private String enteredBy;
+        private LocalDateTime enteredAt;
     }
 
     @Data

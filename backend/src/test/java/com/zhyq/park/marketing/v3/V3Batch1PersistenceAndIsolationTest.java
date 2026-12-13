@@ -227,6 +227,9 @@ class V3Batch1PersistenceAndIsolationTest {
             when(contracts.selectById(51L)).thenReturn(master);
             when(whExtMapper.selectById(5L)).thenReturn(ext);
             when(health.canDispatch(eq(wh), any())).thenReturn(true);
+            // 审批通过时按主合同真实折算系数校验负毛利
+            when(jdbc.queryForList(anyString(), eq(BigDecimal.class), eq(51L), eq(1L)))
+                    .thenReturn(java.util.List.of(BigDecimal.ONE));
             when(subWhMapper.update(isNull(), any())).thenReturn(1, 0);
             svc.decideWarehouseExpansion(4L, true);
             assertThrows(BizException.class, () -> svc.decideWarehouseExpansion(4L, true));

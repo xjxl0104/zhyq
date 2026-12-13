@@ -41,6 +41,9 @@ public class MktV3Controller {
     @Autowired(required = false)
     private MktV3CalendarAndTaxOrchestrator calendarOrchestrator;
 
+    @Autowired(required = false)
+    private WarehouseMonthlyScoreService warehouseScoreService;
+
     public MktV3Controller(JdbcTemplate jdbc, HrSystemPort.HrGatewayRouter hrRouter) {
         this(jdbc, hrRouter, null, null);
     }
@@ -115,6 +118,66 @@ public class MktV3Controller {
             return Result.ok(persistenceService.executePoachPenaltyInDb(warehouseId, inquiryId, deposit));
         }
         return Result.ok(V3WarehouseDispatchEngine.executePoachPenalty(deposit));
+    }
+
+    @Operation(summary = "云仓月度服务分评定进度：依据录入、出库量、理赔笔数与待处理原因")
+    @GetMapping("/crm/marketing/v3/warehouse/score-board")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    public Result<List<Map<String, Object>>> warehouseScoreBoard(@RequestParam Long projectId,
+                                                                 @RequestParam String month) {
+        QuoteProjectAccess.requireTenant(jdbc, projectId);
+        if (warehouseScoreService == null) return Result.ok(List.of());
+        return Result.ok(warehouseScoreService.evaluationBoard(projectId, month));
+    }
+
+    @Operation(summary = "录入云仓月度服务分评定依据（须附凭证）")
+    @PostMapping("/crm/marketing/v3/warehouse/score-input")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:audit')")
+    public Result<Long> saveWarehouseScoreInput(@RequestBody Map<String, Object> body) {
+        if (warehouseScoreService == null) throw new BizException(503, "月度服务分评定尚未启用");
+        Long projectId = body.get("projectId") == null ? null : requiredId(body, "projectId");
+        QuoteProjectAccess.requireTenant(jdbc, projectId);
+        return Result.ok(warehouseScoreService.saveInput(new WarehouseMonthlyScoreService.ScoreInputRequest(
+                projectId, requiredId(body, "warehouseId"), String.valueOf(body.get("evalMonth")),
+                decimal(body, "timely24hRate"), decimal(body, "erpOnlineRate"), integer(body, "outageOver6hCnt"),
+                decimal(body, "p0Reply2hRate"), integer(body, "validComplaintCnt"),
+                body.get("evidenceUrl") == null ? null : String.valueOf(body.get("evidenceUrl")),
+                body.get("note") == null ? null : String.valueOf(body.get("note"))),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "按月执行云仓服务分评定（2 日初评或 8 日终评；缺少依据的仓不调级）")
+    @PostMapping("/crm/marketing/v3/warehouse/score-evaluate")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:audit')")
+    public Result<WarehouseMonthlyScoreService.EvaluationOutcome> evaluateWarehouseScores(@RequestBody Map<String, Object> body) {
+        if (warehouseScoreService == null) throw new BizException(503, "月度服务分评定尚未启用");
+        Long projectId = body.get("projectId") == null ? null : requiredId(body, "projectId");
+        QuoteProjectAccess.requireTenant(jdbc, projectId);
+        String stage = String.valueOf(body.getOrDefault("stage", WarehouseMonthlyScoreService.STAGE_FINAL));
+        if (!WarehouseMonthlyScoreService.STAGE_INITIAL.equals(stage)
+                && !WarehouseMonthlyScoreService.STAGE_FINAL.equals(stage)) {
+            throw new BizException(400, "评定阶段仅支持 INITIAL 或 FINAL");
+        }
+        return Result.ok(warehouseScoreService.runMonthlyEvaluation(
+                String.valueOf(body.get("evalMonth")), stage, projectId));
+    }
+
+    private static BigDecimal decimal(Map<String, Object> body, String field) {
+        if (body.get(field) == null) return null;
+        try {
+            return new BigDecimal(String.valueOf(body.get(field)));
+        } catch (NumberFormatException invalid) {
+            throw new BizException(400, field + " 须为数字");
+        }
+    }
+
+    private static Integer integer(Map<String, Object> body, String field) {
+        if (body.get(field) == null) return null;
+        try {
+            return Integer.valueOf(String.valueOf(body.get(field)));
+        } catch (NumberFormatException invalid) {
+            throw new BizException(400, field + " 须为整数");
+        }
     }
 
     @Operation(summary = "存量主合同免重签追加启用全国外地分仓（真实落库 + 防负毛利硬校验 + 75%折价仓主审标记）")

@@ -58,7 +58,7 @@ public class MktV3PersistenceService {
     private final V3Mappers.InternalDeviceMutexGuardMapper mutexMapper;
     private final JdbcTemplate jdbc;
 
-    /** 新入驻过四关云仓初始化：默认赋 A 级 85.00 分（第十章 10.1 初始保护规则）。 */
+    /** 核定云仓月度服务分并真实落库快照 + 同步更新派单权重与冻结阀门（手工核定）。 */
     @Transactional
     public V3Entities.WarehouseDispatchExt ensureWarehouseInitialized(Long warehouseId, BigDecimal depositBalance) {
         V3Entities.WarehouseDispatchExt ext = whExtMapper.selectById(warehouseId);
@@ -79,11 +79,27 @@ public class MktV3PersistenceService {
         return ext;
     }
 
-    /** 核定云仓月度服务分并真实落库快照 + 同步更新派单权重与冻结阀门。 */
+    /** 手工核定云仓月度服务分并真实落库。 */
     @Transactional
     public V3WarehouseDispatchEngine.ServiceScoreResult evaluateAndSaveWarehouseScore(
             V3WarehouseDispatchEngine.ServiceScoreInput input) {
+        return evaluateAndSaveWarehouseScore(input, "MANUAL");
+    }
+
+    /**
+     * 核定云仓月度服务分并落库快照，同步更新派单权重与冻结阀门。
+     * 评定不会替云仓补记保证金或准入标记：未登记准入资料的仓直接拒绝评定；
+     * 未实缴履约保证金的仓即使评分达标也保持冻结新客派单。
+     */
+    @Transactional
+    public V3WarehouseDispatchEngine.ServiceScoreResult evaluateAndSaveWarehouseScore(
+            V3WarehouseDispatchEngine.ServiceScoreInput input, String evalStage) {
+        V3Entities.WarehouseDispatchExt ext = whExtMapper.selectById(input.warehouseId());
+        if (ext == null || !Integer.valueOf(1).equals(ext.getErpPassed4gates())) {
+            throw new BizException("云仓尚未完成准入四关并登记履约保证金，不能评定月度服务分");
+        }
         V3WarehouseDispatchEngine.ServiceScoreResult res = V3WarehouseDispatchEngine.evaluateMonthlyScore(input);
+        String stage = StringUtils.hasText(evalStage) ? evalStage : "MANUAL";
 
         V3Entities.WarehouseMonthlyScore existing = whScoreMapper.selectOne(
                 new LambdaQueryWrapper<V3Entities.WarehouseMonthlyScore>()
@@ -93,7 +109,7 @@ public class MktV3PersistenceService {
 
         V3Entities.WarehouseMonthlyScore row = existing == null ? new V3Entities.WarehouseMonthlyScore() : existing;
         row.setWarehouseId(input.warehouseId());
-        row.setTenantId(1L);
+        row.setTenantId(ext.getTenantId());
         row.setEvalMonth(input.evalMonth());
         row.setTimely24hRate(input.timely24hRate());
         row.setTimelyScore(res.timelyScore());
@@ -107,20 +123,41 @@ public class MktV3PersistenceService {
         row.setP0Score(res.p0Score());
         row.setTotalScore(res.totalScore());
         row.setTierGrade(res.tierGrade());
+        row.setEvalStage(stage);
         row.setRawEvidenceJson(toJson(res.drilldownEvidence()));
         row.setEvaluatedAt(LocalDateTime.now());
 
         if (existing == null) whScoreMapper.insert(row);
         else whScoreMapper.updateById(row);
 
-        ensureWarehouseInitialized(input.warehouseId(), new BigDecimal("50000.00"));
         whExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.WarehouseDispatchExt>()
                 .eq(V3Entities.WarehouseDispatchExt::getWarehouseId, input.warehouseId())
                 .set(V3Entities.WarehouseDispatchExt::getServiceScore, res.totalScore())
                 .set(V3Entities.WarehouseDispatchExt::getTierGrade, res.tierGrade())
                 .set(V3Entities.WarehouseDispatchExt::getDispatchWeight, res.dispatchWeight())
-                .set(V3Entities.WarehouseDispatchExt::getFreezeNewLeads, res.freezeNewLeads() ? 1 : 0));
+                .set(V3Entities.WarehouseDispatchExt::getFreezeNewLeads,
+                        shouldFreezeNewLeads(res, ext) ? 1 : 0));
         return res;
+    }
+
+    /** 评分等级触发冻结，或未实缴履约保证金时，均冻结新客派单。 */
+    public static boolean shouldFreezeNewLeads(V3WarehouseDispatchEngine.ServiceScoreResult res,
+                                              V3Entities.WarehouseDispatchExt ext) {
+        BigDecimal deposit = ext.getDepositBalance() == null ? BigDecimal.ZERO : ext.getDepositBalance();
+        boolean depositPaid = deposit.signum() > 0;
+        return res.freezeNewLeads() || !depositPaid;
+    }
+
+    /** 扩仓防负毛利校验使用主合同真实标单折算系数；主合同缺少 V3 扩展或系数不合法时拒绝。 */
+    private BigDecimal requireStdOrderFactor(Long contractId, Long tenantId) {
+        List<BigDecimal> factors = jdbc.queryForList(
+                "SELECT std_order_factor FROM crm_contract_v3_ext WHERE contract_id=? AND tenant_id=?",
+                BigDecimal.class, contractId, tenantId);
+        if (factors.size() != 1 || factors.get(0) == null || factors.get(0).signum() <= 0
+                || factors.get(0).compareTo(new BigDecimal("5.00")) > 0) {
+            throw new BizException("主合同标单折算系数缺失或超出 1.00~5.00，无法校验分仓负毛利");
+        }
+        return factors.get(0);
     }
 
     /** 防飞单铁闸二：校验手机号、身份证摘要或设备指纹是否命中内部自聘员工互斥表（含离职 180 天冷却）。 */
@@ -468,7 +505,8 @@ public class MktV3PersistenceService {
         if (approved) {
             var master = requireEffectiveMaster(sub.getContractId());
             requireEligibleSubWarehouse(wh.getId(), master);
-            V3WarehouseDispatchEngine.assertPositiveDispatchMargin(sub.getDealPrice(), sub.getStdPriceSnapshot(), sub.getWhCostFloor());
+            V3WarehouseDispatchEngine.assertPositiveDispatchMargin(sub.getDealPrice(), sub.getStdPriceSnapshot(),
+                    sub.getWhCostFloor(), requireStdOrderFactor(sub.getContractId(), sub.getTenantId()));
         }
         int updated = subWhMapper.update(null, new LambdaUpdateWrapper<V3Entities.ContractSubWarehouse>()
                 .eq(V3Entities.ContractSubWarehouse::getId, id)
@@ -492,7 +530,8 @@ public class MktV3PersistenceService {
             if (price.signum() <= 0 || price.scale() > 4 || price.compareTo(new BigDecimal("100000000")) >= 0)
                 throw new BizException(400, "分仓价格须为正数，最多保留四位小数");
         }
-        V3WarehouseDispatchEngine.assertPositiveDispatchMargin(dealPrice, stdPrice, whCostFloor);
+        V3WarehouseDispatchEngine.assertPositiveDispatchMargin(dealPrice, stdPrice, whCostFloor,
+                requireStdOrderFactor(contractId, tenantId));
         boolean isDiscount = dealPrice.compareTo(stdPrice) < 0;
         int approvedFlag = isDiscount ? 0 : 1;
 

@@ -17,6 +17,9 @@ public final class V3Mappers {
     public interface WarehouseMonthlyScoreMapper extends BaseMapper<V3Entities.WarehouseMonthlyScore> {}
 
     @Mapper
+    public interface WarehouseScoreInputMapper extends BaseMapper<V3Entities.WarehouseScoreInput> {}
+
+    @Mapper
     public interface WhInquiryShowingMapper extends BaseMapper<V3Entities.WhInquiryShowing> {}
 
     @Mapper

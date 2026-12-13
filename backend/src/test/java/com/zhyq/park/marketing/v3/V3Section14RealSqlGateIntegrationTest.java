@@ -46,14 +46,15 @@ class V3Section14RealSqlGateIntegrationTest {
 
         jdbcTemplate = new JdbcTemplate(ds);
 
-        // 加载并执行真实的 V155–158、V180–181 迁移脚本（转换为标准兼容 DDL 执行真实物理建表与唯一键约束）
+        // 加载并执行真实的 V155–158、V180–181、V185 迁移脚本（转换为标准兼容 DDL 执行真实物理建表与唯一键约束）
         for (String mig : List.of(
                 "V155__wh_service_score_and_anti_poach.sql",
                 "V156__master_contract_multi_wh_claim.sql",
                 "V157__direct_sales_kpi_and_zhiren_gateway.sql",
                 "V158__contract_plan_kpi_appeal_and_device_guard.sql",
                 "V180__v31_fixed_delta_zhiren_outbox_and_convergence.sql",
-                "V181__v31_action_piecework_tables.sql"
+                "V181__v31_action_piecework_tables.sql",
+                "V185__warehouse_monthly_score_eval.sql"
         )) {
             String rawSql = Files.readString(Path.of("src/main/resources/db/migration", mig));
             String normalized = normalizeMysqlDdlForEmbeddedSql(rawSql);

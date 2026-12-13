@@ -53,6 +53,13 @@ public class MktV3CalendarJobs {
     @Autowired(required = false)
     private MktV3OpsSlaAndZhirenGatewayService zhirenGatewayService;
 
+    /** 云仓月度服务分评定开关：默认关闭，开启后 2 日初评、8 日终评才会改写等级与派单开关。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.warehouse-score-eval-enabled:false}")
+    private boolean warehouseScoreEvalEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.WarehouseMonthlyScoreService warehouseScoreService;
+
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?", zone = BUSINESS_ZONE)
     public void runYesterdayDualPoolAccrual() {
@@ -87,7 +94,16 @@ public class MktV3CalendarJobs {
         String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
         Map<String, Object> spot = actionPieceworkService == null
                 ? Map.of() : actionPieceworkService.generateDay2SpotCheckPool(prevMonth);
-        log.info("[mkt-v3-job] 2日 02:00 上月 {} 云仓初评与动作计件15%抽查池完成: {}", prevMonth, spot);
+        log.info("[mkt-v3-job] 2日 02:00 上月 {} 动作计件15%抽查池完成: {}", prevMonth, spot);
+        evaluateWarehouseScores(prevMonth, com.zhyq.park.marketing.v3.WarehouseMonthlyScoreService.STAGE_INITIAL);
+    }
+
+    /** 云仓月度服务分评定：仅对已录入评定依据且当月有出库的仓改写等级，其余列入待办。 */
+    private void evaluateWarehouseScores(String month, String stage) {
+        if (!warehouseScoreEvalEnabled || warehouseScoreService == null) return;
+        var outcome = warehouseScoreService.runMonthlyEvaluation(month, stage, null);
+        log.info("[mkt-v3-job] {} 云仓服务分{}结果: 已评定 {} 仓，保持终评 {} 仓，待处理 {} 仓：{}",
+                month, stage, outcome.evaluated(), outcome.keptFinal(), outcome.pending().size(), outcome.pending());
     }
 
     /** 每月 3 日初算上月各合同、各仓服务费账单。 */
@@ -108,12 +124,14 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 5日 24:00 上月 {} 直营动作账单锁单并入队知人Outbox完成: {}", prevMonth, locked);
     }
 
-    /** 每月 8 日 24:00：按服务费争议单拆出已记录的争议票。 */
+    /** 每月 8 日 24:00：按服务费争议单拆出已记录的争议票，并带当期全部已扣理赔完成云仓评级终评。 */
     @Scheduled(cron = "0 0 0 9 * ?", zone = BUSINESS_ZONE)
     public void runDay8ReconciliationLock() {
-        if (!financeCutoverEnabled) return;
         var month = YearMonth.now(SHANGHAI).minusMonths(1);
-        log.info("[mkt-v3-job] 8日 24:00 {} 争议账单拆出 {} 笔", month, calendarOrchestrator.captureMonthlyBillDisputes(month));
+        if (financeCutoverEnabled) {
+            log.info("[mkt-v3-job] 8日 24:00 {} 争议账单拆出 {} 笔", month, calendarOrchestrator.captureMonthlyBillDisputes(month));
+        }
+        evaluateWarehouseScores(month.toString(), com.zhyq.park.marketing.v3.WarehouseMonthlyScoreService.STAGE_FINAL);
     }
 
     /** 每月 15 日 24:00：仅解冻对得上已收款凭证及出库明细的上月提成。 */
