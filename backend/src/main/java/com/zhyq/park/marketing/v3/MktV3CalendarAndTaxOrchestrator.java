@@ -52,6 +52,9 @@ public class MktV3CalendarAndTaxOrchestrator {
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    /** 账本切账日；仅切账日当天及之后的流水（或其冲红）进入并表。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
 
     /** V3.1 阶段2：持久化知人 Outbox 表（可选注入以保持既有单测构造兼容）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -453,6 +456,7 @@ public class MktV3CalendarAndTaxOrchestrator {
                 .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
                 .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER")
                 .apply("payroll_claim_month IS NULL")
+                .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
                 .apply("""
                     (hold_status='REVERSAL' OR receipt_released_at IS NOT NULL OR NOT EXISTS (
                         SELECT 1 FROM crm_zhiren_outbox z

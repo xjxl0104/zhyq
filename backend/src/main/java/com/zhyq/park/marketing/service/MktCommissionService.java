@@ -18,6 +18,7 @@ import com.zhyq.park.marketing.mapper.MktReferralOrderMapper;
 import com.zhyq.park.marketing.mapper.MktSettleBatchMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.util.StringUtils;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -131,11 +132,33 @@ public class MktCommissionService {
         return createInternal(event, tickets, true);
     }
 
+    /**
+     * 账本切账日（YYYY-MM-DD）。当天及之后发生的出库订单只进入 V3 双池日结，
+     * 不再写入旧佣金表，保证一张出库订单只从一个账本付款。未配置或早于切账日的订单沿用原账本。
+     */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
+
+    /** 出库订单是否只进入 V3 双池账本：分仓出库恒定走 V3；主仓出库自账本切账日起走 V3。 */
+    boolean onDualPoolLedgerOnly(CommissionEvent ev, boolean expansion) {
+        if (expansion) return true;
+        if (ev == null || ev.sourceType() != SOURCE_OUTBOUND || ev.eventTime() == null
+                || !StringUtils.hasText(ledgerCutoverDate)) return false;
+        try {
+            return !ev.eventTime().toLocalDate().isBefore(java.time.LocalDate.parse(ledgerCutoverDate.trim()));
+        } catch (java.time.format.DateTimeParseException invalid) {
+            log.error("[mkt] 账本切账日配置 {} 不是 YYYY-MM-DD，出库订单沿用原账本", ledgerCutoverDate);
+            return false;
+        }
+    }
+
     private MktReferralOrder createInternal(CommissionEvent ev, int orderCount, boolean expansion) {
         if (ev == null || ev.sourceNo() == null || ev.sourceNo().isBlank() || ev.sourceNo().length() > 64
                 || ev.baseAmount() == null || ev.baseAmount().signum() < 0 || ev.poolAmount() == null
                 || ev.poolAmount().signum() < 0 || ev.poolFactor() == null || ev.poolFactor().signum() < 0)
             throw new BizException("计佣事件参数或金额无效");
+        boolean byCutover = !expansion && onDualPoolLedgerOnly(ev, expansion);
+        expansion = expansion || byCutover;
         MktReferralOrder existing = findOrder(ev.sourceType(), ev.sourceNo(), ev.warehouseId());
         if (existing != null) {
             requireSameOwner(existing, ev);
@@ -174,7 +197,8 @@ public class MktCommissionService {
             return raced;
         }
         if (expansion) {
-            auditService.log("commission.expansion.intake", "referral_order", order.getId(), "分仓出库纳入 V3 双池日结");
+            auditService.log("commission.expansion.intake", "referral_order", order.getId(),
+                    byCutover ? "出库订单自账本切账日起纳入 V3 双池日结" : "分仓出库纳入 V3 双池日结");
             return order;
         }
         int count = 0;

@@ -37,6 +37,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -71,6 +72,51 @@ class MktCommissionServiceTest {
     void setUp() {
         service = new MktCommissionService(orderMapper, commissionMapper, batchMapper, promoterMapper,
                 ladderResolver, pricingService, auditService, eventPublisher, withdrawalMapper);
+    }
+
+    @Test
+    void outboundOrdersFallOnExactlyOneLedgerAroundTheCutoverDate() {
+        var seller = new MktPromoter();
+        seller.setId(31L);
+        var before = new CommissionEvent(MktCommissionService.SOURCE_OUTBOUND, "OUT-BEFORE", 5L, 6L, 31L, "P1",
+                BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("1"), LocalDateTime.parse("2026-12-31T23:59:59"), null, 1L, 2L);
+        var cutoverDay = new CommissionEvent(MktCommissionService.SOURCE_OUTBOUND, "OUT-CUTOVER", 5L, 6L, 31L, "P1",
+                BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("1"), LocalDateTime.parse("2027-01-01T00:00:00"), null, 1L, 2L);
+        var bonus = new CommissionEvent(MktCommissionService.SOURCE_CONTRACT_BONUS, "BONUS-1", 5L, 6L, 31L, "P1",
+                BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("1"), LocalDateTime.parse("2027-01-05T10:00:00"), null, 1L, 2L);
+
+        // 未配置切账日：主仓出库沿用原账本
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "ledgerCutoverDate", "");
+        assertThat(service.onDualPoolLedgerOnly(cutoverDay, false)).isFalse();
+        // 分仓出库恒定走双池
+        assertThat(service.onDualPoolLedgerOnly(before, true)).isTrue();
+
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "ledgerCutoverDate", "2027-01-01");
+        assertThat(service.onDualPoolLedgerOnly(before, false)).isFalse();
+        assertThat(service.onDualPoolLedgerOnly(cutoverDay, false)).isTrue();
+        // 入仓签约奖等非出库事件不切换账本
+        assertThat(service.onDualPoolLedgerOnly(bonus, false)).isFalse();
+        // 缺少业务时间的出库事件不切换，避免归属不明
+        assertThat(service.onDualPoolLedgerOnly(new CommissionEvent(MktCommissionService.SOURCE_OUTBOUND, "OUT-NOTIME",
+                5L, 6L, 31L, "P1", BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("1"), null, null, 1L, 2L), false)).isFalse();
+        // 配置格式错误时沿用原账本
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "ledgerCutoverDate", "2027/01/01");
+        assertThat(service.onDualPoolLedgerOnly(cutoverDay, false)).isFalse();
+
+        // 切账日当天起的主仓出库不再写入旧佣金表
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "ledgerCutoverDate", "2027-01-01");
+        when(promoterMapper.selectForUpdate(31L)).thenReturn(seller);
+        when(orderMapper.insert(any(MktReferralOrder.class))).thenAnswer(inv -> {
+            inv.getArgument(0, MktReferralOrder.class).setId(900L);
+            return 1;
+        });
+        var cutover = new CommissionEvent(MktCommissionService.SOURCE_OUTBOUND, "OUT-CUTOVER", 5L, 6L, 31L, "P1",
+                BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("1"), LocalDateTime.parse("2027-01-01T00:00:00"), null, 1L, 2L);
+        var order = service.createAndSplitInTransaction(cutover);
+        assertThat(order.getId()).isEqualTo(900L);
+        verify(commissionMapper, never()).insert(any(MktPromoterCommission.class));
+        verify(auditService).log(eq("commission.expansion.intake"), eq("referral_order"), eq(900L),
+                eq("出库订单自账本切账日起纳入 V3 双池日结"));
     }
 
 

@@ -26,6 +26,9 @@ public class MktServiceFeeBillService {
     private final MktNoticeService noticeService;
     private final MktCommissionService commissionService;
     private final MktPaymentProofService proofs;
+    /** 账本切账日；出账只纳入切账日当天及之后发生的出库订单。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
     private final MktAuditService audit;
     @org.springframework.beans.factory.annotation.Autowired
     private MktExpansionWarehouseScope expansionScope;
@@ -58,6 +61,8 @@ public class MktServiceFeeBillService {
         Long warehouse = requestedWarehouse == null ? contract.getWarehouseId() : requestedWarehouse;
         boolean primary = warehouse.equals(contract.getWarehouseId());
         var firstShipment = start.atStartOfDay();
+        var cutover = com.zhyq.park.marketing.v3.LedgerCutover.parse(ledgerCutoverDate);
+        if (cutover.isPresent() && cutover.get().isAfter(start)) firstShipment = cutover.get().atStartOfDay();
         if (!primary) {
             var effective = expansionScope.requireBillable(contract, warehouse, end);
             if (effective.isAfter(firstShipment)) firstShipment = effective;

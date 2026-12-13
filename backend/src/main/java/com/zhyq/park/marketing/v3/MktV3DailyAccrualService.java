@@ -66,6 +66,9 @@ public class MktV3DailyAccrualService {
     @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    /** 账本切账日；仅切账日当天及之后的流水可被实收解冻。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
 
     private record CustomerDay(Long tenantId, Long customerId) {}
     private record ContractShipments(MktServiceContract contract,
@@ -592,10 +595,12 @@ public class MktV3DailyAccrualService {
             }
             return released;
         }
+        var cutover = LedgerCutover.parse(ledgerCutoverDate);
         return ledgerMapper.update(null, new LambdaUpdateWrapper<V3Entities.CommissionV3Ledger>()
                 .eq(V3Entities.CommissionV3Ledger::getContractId, contractId)
                 .eq(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
                 .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "HOLD_UNPAID")
+                .ge(cutover.isPresent(), V3Entities.CommissionV3Ledger::getBizDate, cutover.orElse(null))
                 .set(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID"));
     }
 
@@ -605,6 +610,11 @@ public class MktV3DailyAccrualService {
                 .eq(V3Entities.CommissionV3Ledger::getContractId, contract.getId())
                 .eq(V3Entities.CommissionV3Ledger::getSettleMonth, month.toString())
                 .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "HOLD_UNPAID"));
+        var cutover = LedgerCutover.parse(ledgerCutoverDate);
+        if (cutover.isPresent()) {
+            // 切账日之前的流水属于原佣金账本，只作影子核算，不进入实收解冻与发薪
+            pending = pending.stream().filter(row -> LedgerCutover.onV3Ledger(row.getBizDate(), cutover)).toList();
+        }
         if (pending.isEmpty()) return List.of();
         Map<WarehouseDay, Long> expected = new HashMap<>();
         Set<WarehouseDay> invalid = new HashSet<>();
