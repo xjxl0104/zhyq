@@ -107,10 +107,9 @@ public class MktPositionReviewService {
                         .eq(MktReferralOrder::getPromoterId, p.getId())
                         .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
                         .ge(MktReferralOrder::getEventTime, since90d));
+        // 岗位晋升看出库单数：一条唯一出库单号计 1 单，云山汇总单按票数计；不得拿商品件数兜底
         long orders90d = recentOrders.stream()
-                .mapToLong(o -> o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0
-                        ? o.getCommissionOrderCount()
-                        : (o.getQty() != null && o.getQty() > 0 ? o.getQty() : 1L))
+                .mapToLong(o -> com.zhyq.park.marketing.v3.TicketBasis.orders(o, true))
                 .sum();
         int distinctClients = (int) recentOrders.stream()
                 .map(MktReferralOrder::getCustomerId)

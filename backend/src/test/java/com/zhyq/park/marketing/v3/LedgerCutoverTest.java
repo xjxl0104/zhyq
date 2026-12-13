@@ -66,7 +66,7 @@ class LedgerCutoverTest {
         db.execute("""
                 CREATE TABLE crm_referral_order(id BIGINT, tenant_id BIGINT, source_id BIGINT, customer_id BIGINT,
                   source_type INT, status INT, deleted INT, event_time TIMESTAMP, source_no VARCHAR,
-                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT)
+                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT, packages INT)
                 """);
         db.execute("""
                 CREATE TABLE crm_service_fee_bill(id BIGINT, tenant_id BIGINT, deleted INT, contract_id BIGINT,
@@ -88,8 +88,8 @@ class LedgerCutoverTest {
         var month = java.time.YearMonth.from(DATE);
         var contract = new MktServiceContract();
         contract.setId(11L); contract.setTenantId(7L); contract.setCustomerId(55L);
-        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1)", DATE.minusDays(1).atStartOfDay());
-        db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1)", DATE.atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1,NULL)", DATE.minusDays(1).atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1,NULL)", DATE.atStartOfDay());
         db.update("INSERT INTO crm_service_fee_bill VALUES(1,7,0,11,101,4,100,CURRENT_TIMESTAMP,'R1','P1',?,?)",
                 month.atDay(1), month.atEndOfMonth());
         db.update("INSERT INTO crm_service_fee_bill_line VALUES(1,7,0,1,2)");

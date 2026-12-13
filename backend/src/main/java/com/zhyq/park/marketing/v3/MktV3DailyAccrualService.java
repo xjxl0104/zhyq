@@ -72,10 +72,17 @@ public class MktV3DailyAccrualService {
     /** 自拓自接防套利开关：默认关闭。关闭时即使绑定已登记自拓自接，日结仍按常规分账。 */
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.self-warehouse-guard-enabled:false}")
     private boolean selfWarehouseGuardEnabled;
+    /**
+     * 出库单、票、件分口径开关：默认关闭。开启后 ERP 逐单出库的单数记 1、票数取包裹数（池一按单折算、池二按票核算）；
+     * 关闭时单数与票数都取计佣单量，与历史行为一致。
+     */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ticket-basis-enabled:false}")
+    private boolean ticketBasisEnabled;
 
     private record CustomerDay(Long tenantId, Long customerId) {}
     private record ContractShipments(MktServiceContract contract,
                                      Map<Long, Integer> raw,
+                                     Map<Long, Integer> tickets,
                                      Map<Long, Integer> standard) {}
 
     public record WarehouseDailyShipments(
@@ -83,8 +90,16 @@ public class MktV3DailyAccrualService {
             int rawShippedOrders,
             int cancelledBeforeShipOrders,
             int returnedAfterShipOrders,
-            boolean missingTrackingNo
-    ) {}
+            boolean missingTrackingNo,
+            int shippedTickets
+    ) {
+        /** 票数与单数相同时的简写。 */
+        public WarehouseDailyShipments(Long warehouseId, int rawShippedOrders, int cancelledBeforeShipOrders,
+                                       int returnedAfterShipOrders, boolean missingTrackingNo) {
+            this(warehouseId, rawShippedOrders, cancelledBeforeShipOrders, returnedAfterShipOrders, missingTrackingNo,
+                    rawShippedOrders);
+        }
+    }
 
     public record DailyAccrualSummary(
             Long contractId,
@@ -102,13 +117,26 @@ public class MktV3DailyAccrualService {
     record WarehouseReplay(Long contractId, Long warehouseId, int raw, BigDecimal factor, BigDecimal delta, Long p0Id,
                            String topology, boolean systemLead, Long mentorId, boolean mentorActive, Long internalOwnerId,
                            boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights,
-                           boolean selfWarehouse) {
+                           boolean selfWarehouse, Integer tickets) {
         /** 兼容未登记自拓自接的常规场景；退款重放读取的旧快照缺少该字段时同样按否处理。 */
         public WarehouseReplay(Long contractId, Long warehouseId, int raw, BigDecimal factor, BigDecimal delta, Long p0Id,
                                String topology, boolean systemLead, Long mentorId, boolean mentorActive, Long internalOwnerId,
                                boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights) {
             this(contractId, warehouseId, raw, factor, delta, p0Id, topology, systemLead, mentorId, mentorActive,
-                    internalOwnerId, assistedButler, payees, weights, false);
+                    internalOwnerId, assistedButler, payees, weights, false, null);
+        }
+
+        public WarehouseReplay(Long contractId, Long warehouseId, int raw, BigDecimal factor, BigDecimal delta, Long p0Id,
+                               String topology, boolean systemLead, Long mentorId, boolean mentorActive, Long internalOwnerId,
+                               boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights,
+                               boolean selfWarehouse) {
+            this(contractId, warehouseId, raw, factor, delta, p0Id, topology, systemLead, mentorId, mentorActive,
+                    internalOwnerId, assistedButler, payees, weights, selfWarehouse, null);
+        }
+
+        /** 池二核算票数；分口径之前的快照没有票数，票数与单数相同。 */
+        public int effectiveTickets() {
+            return tickets == null ? raw : tickets;
         }
     }
 
@@ -151,6 +179,7 @@ public class MktV3DailyAccrualService {
         // 1. 过滤发货前拦截(cancelled)，保留已发货售后退货(returned)，分别累计真实票数 whRawOrders(池二) 与折算标单 whStdOrders(池一)
         Map<Long, Integer> whStdOrders = new LinkedHashMap<>();
         Map<Long, Integer> whRawOrders = new LinkedHashMap<>();
+        Map<Long, Integer> whTickets = new LinkedHashMap<>();
         int totalStd = 0;
         for (WarehouseDailyShipments ws : warehouseShipments) {
             var subConfig = subMap.get(ws.warehouseId());
@@ -162,6 +191,11 @@ public class MktV3DailyAccrualService {
             int validRaw = Math.max(0, ws.rawShippedOrders());
             if (validRaw == 0) continue;
             whRawOrders.merge(ws.warehouseId(), validRaw, Math::addExact);
+            // 票数是池二的核算基数，一单多票时票数多于单数；开关关闭时票数与单数相同。
+            // 票数少于单数说明取数有误，不估算，直接拒绝
+            int tickets = ticketBasisEnabled ? ws.shippedTickets() : validRaw;
+            if (tickets < validRaw) throw new BizException("出库票数少于出库单数，合同 " + contractId + " 仓 " + ws.warehouseId());
+            whTickets.merge(ws.warehouseId(), tickets, Math::addExact);
         }
         for (var entry : whRawOrders.entrySet()) {
             int stdCnt = V3DualPoolEngine.calcConvertedOrders(entry.getValue(), factor);
@@ -210,21 +244,24 @@ public class MktV3DailyAccrualService {
             BigDecimal dealPrice = subCfg != null ? subCfg.getDealPrice() : new BigDecimal("2.50");
             Long p0Id = subCfg != null && subCfg.getP0PromoterId() != null ? subCfg.getP0PromoterId() : whId;
 
-            // V3.1 CHG-01：优先取方案 A 锁定的分仓固定溢价 fixed_delta，且池二严格按真实出库票数 vRawWh 核算（防大件穿仓）
+            // V3.1 CHG-01：优先取方案 A 锁定的分仓固定溢价 fixed_delta，且池二严格按真实出库票数 vTickets 核算（防大件穿仓）
             BigDecimal delta = (subCfg != null && subCfg.getFixedDelta() != null && subCfg.getFixedDelta().signum() >= 0)
                     ? subCfg.getFixedDelta()
                     : dealPrice.subtract(stdPrice).max(BigDecimal.ZERO);
             int vRawWh = whRawOrders.getOrDefault(whId, vWh);
-            BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vRawWh)));
+            int vTickets = whTickets.getOrDefault(whId, vRawWh);
+            BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vTickets)));
             sumPool2 = sumPool2.add(exWh);
 
             Long mentor = ext == null ? null : ext.getMentorP4Id();
             boolean assisted = !isDirectOrScatter && resolveAssistedButler(ext, internalOwnerId, chainPayees.get("DIRECT_M"));
             var rules = new WarehouseReplay(contractId, whId, vRawWh, factor, delta, p0Id, topology, isPublicSea,
                     mentor, mentorSideActiveThisMonth, internalOwnerId, assisted, chainPayees, teamWeights,
-                    isSelfWarehouse(subCfg, selfWarehouseGuardEnabled));
+                    isSelfWarehouse(subCfg, selfWarehouseGuardEnabled), vTickets);
             Long tenant = ext != null && ext.getTenantId() != null ? ext.getTenantId() : 1L;
             var day = new LedgerDay(tenant, contractId, bizDate, bizMonth, whRawOrders, rules, null, new LinkedHashMap<>());
+            day.trace().put("shippedTickets", vTickets);
+            day.trace().put("ticketBasis", ticketBasisEnabled ? TicketBasis.PACKAGE : TicketBasis.LEGACY);
             inserted += splitWarehouse(day, rules, bWh, exWh);
         }
         return new DailyAccrualSummary(contractId, bizDate, totalStd,
@@ -306,23 +343,34 @@ public class MktV3DailyAccrualService {
     }
 
     List<ReplayLine> replayWarehouseDay(List<WarehouseReplay> snapshots, Map<Long, Integer> refundedTickets) {
+        return replayWarehouseDay(snapshots, refundedTickets, refundedTickets);
+    }
+
+    /** 按原快照重放：池一用扣减退款后的单数，池二用扣减退款后的票数；两者都必须逐仓对得上原快照。 */
+    List<ReplayLine> replayWarehouseDay(List<WarehouseReplay> snapshots, Map<Long, Integer> refundedOrders,
+                                        Map<Long, Integer> refundedTickets) {
         Map<Long, Integer> netRaw = new TreeMap<>();
+        Map<Long, Integer> netTickets = new TreeMap<>();
         Map<Long, Integer> netStandard = new TreeMap<>();
         for (var snapshot : snapshots) {
-            int raw = snapshot.raw() - refundedTickets.getOrDefault(snapshot.warehouseId(), 0);
-            if (raw < 0 || netRaw.putIfAbsent(snapshot.warehouseId(), raw) != null) {
+            int raw = snapshot.raw() - refundedOrders.getOrDefault(snapshot.warehouseId(), 0);
+            int tickets = snapshot.effectiveTickets() - refundedTickets.getOrDefault(snapshot.warehouseId(), 0);
+            if (raw < 0 || tickets < raw || netRaw.putIfAbsent(snapshot.warehouseId(), raw) != null
+                    || netTickets.putIfAbsent(snapshot.warehouseId(), tickets) != null) {
                 throw new BizException("退款票数或历史作业仓快照不一致");
             }
             netStandard.put(snapshot.warehouseId(), V3DualPoolEngine.calcConvertedOrders(raw, snapshot.factor()));
         }
-        if (!netRaw.keySet().containsAll(refundedTickets.keySet())) throw new BizException("退款仓缺少原日结快照");
+        if (!netRaw.keySet().containsAll(refundedTickets.keySet()) || !netRaw.keySet().containsAll(refundedOrders.keySet())) {
+            throw new BizException("退款仓缺少原日结快照");
+        }
         Map<Long, BigDecimal> perWarehouse = V3DualPoolEngine.allocateMultiWarehousePool1(netStandard);
         List<ReplayLine> lines = new ArrayList<>();
         for (var snapshot : snapshots) {
             int raw = netRaw.get(snapshot.warehouseId());
             if (raw == 0) continue;
             var day = new LedgerDay(null, snapshot.contractId(), null, null, netRaw, snapshot, lines, new LinkedHashMap<>());
-            BigDecimal pool2 = V3DualPoolEngine.round2(snapshot.delta().multiply(BigDecimal.valueOf(raw)));
+            BigDecimal pool2 = V3DualPoolEngine.round2(snapshot.delta().multiply(BigDecimal.valueOf(netTickets.get(snapshot.warehouseId()))));
             splitWarehouse(day, snapshot, perWarehouse.get(snapshot.warehouseId()), pool2);
         }
         return lines;
@@ -397,6 +445,7 @@ public class MktV3DailyAccrualService {
                 }
             }
             Map<Long, Integer> raw = new TreeMap<>();
+            Map<Long, Integer> tickets = new TreeMap<>();
             var orders = referralOrderMapper.selectList(new LambdaQueryWrapper<MktReferralOrder>()
                     .eq(MktReferralOrder::getTenantId, key.tenantId()).eq(MktReferralOrder::getCustomerId, key.customerId())
                     .eq(MktReferralOrder::getSourceId, contract.getId()).eq(MktReferralOrder::getSourceType, 2)
@@ -405,14 +454,18 @@ public class MktV3DailyAccrualService {
             for (var order : orders) {
                 Long warehouse = order.getWarehouseId() != null ? order.getWarehouseId() : contract.getWarehouseId();
                 if (!relevant.contains(warehouse) || !isShipmentEvidence(order)) continue;
-                int qty = order.getCommissionOrderCount() == null ? 1 : order.getCommissionOrderCount();
-                if (qty > 0) raw.merge(warehouse, qty, Math::addExact);
+                int orderCount = TicketBasis.orders(order, ticketBasisEnabled);
+                if (orderCount <= 0) continue;
+                raw.merge(warehouse, orderCount, Math::addExact);
+                tickets.merge(warehouse, TicketBasis.tickets(order, ticketBasisEnabled), Math::addExact);
             }
             for (Long warehouse : relevant) {
                 var config = wh.get(warehouse);
                 if (yunshan.containsKey(warehouse)
                         && (config == null || !config.getEffectiveAt().isAfter(date.atStartOfDay()))) {
+                    // 云山发货量按汇总票数覆盖当日出库量：汇总单没有逐单数据，单数与票数同为票数
                     raw.put(warehouse, yunshan.get(warehouse));
+                    tickets.put(warehouse, yunshan.get(warehouse));
                 }
             }
             Map<Long, Integer> standard = new TreeMap<>();
@@ -425,13 +478,14 @@ public class MktV3DailyAccrualService {
                 standard.put(warehouse, units);
                 customerStandard.put(warehouse, units);
             }
-            inputs.add(new ContractShipments(contract, raw, standard));
+            inputs.add(new ContractShipments(contract, raw, tickets, standard));
         }
         var byWarehouse = V3DualPoolEngine.allocateMultiWarehousePool1(customerStandard);
         int rows = 0;
         for (var input : inputs) {
             var whRows = input.raw().entrySet().stream()
-                    .map(e -> new WarehouseDailyShipments(e.getKey(), e.getValue(), 0, 0, false)).toList();
+                    .map(e -> new WarehouseDailyShipments(e.getKey(), e.getValue(), 0, 0, false,
+                            input.tickets().getOrDefault(e.getKey(), e.getValue()))).toList();
             Map<Long, BigDecimal> pool1 = new LinkedHashMap<>();
             input.standard().keySet().forEach(wh -> pool1.put(wh, byWarehouse.get(wh)));
             Long id = input.contract().getId();
@@ -653,54 +707,79 @@ public class MktV3DailyAccrualService {
         }
         if (pending.isEmpty()) return List.of();
         Map<WarehouseDay, Long> expected = new HashMap<>();
+        Map<WarehouseDay, String> basis = new HashMap<>();
         Set<WarehouseDay> invalid = new HashSet<>();
         for (var row : pending) {
             var key = new WarehouseDay(row.getWarehouseId(), row.getBizDate());
             int raw;
+            String rowBasis;
             try {
-                raw = objectMapper.readTree(row.getCalcTraceJson()).path("rawTickets").asInt(0);
+                var trace = objectMapper.readTree(row.getCalcTraceJson());
+                rowBasis = TicketBasis.isPackage(trace.path("ticketBasis").asText()) ? TicketBasis.PACKAGE : TicketBasis.LEGACY;
+                raw = TicketBasis.PACKAGE.equals(rowBasis) ? trace.path("shippedTickets").asInt(0) : trace.path("rawTickets").asInt(0);
             } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException ex) {
                 invalid.add(key);
                 continue;
             }
             Long previous = expected.putIfAbsent(key, (long) raw);
-            if (raw <= 0 || (previous != null && previous != raw)) invalid.add(key);
+            // 同仓同日的流水必须按同一口径、同一票数计提，否则不解冻
+            String previousBasis = basis.putIfAbsent(key, rowBasis);
+            if (raw <= 0 || (previous != null && previous != raw) || (previousBasis != null && !previousBasis.equals(rowBasis))) {
+                invalid.add(key);
+            }
         }
-        Map<WarehouseDay, Long> received = jdbc.query("""
-                SELECT warehouse_id, biz_date, SUM(tickets) AS tickets, SUM(received_tickets) AS received_tickets
+        // 实收核对沿用计提当次记录的口径：两种口径各汇总一份，再逐仓逐日取计提时用到的那一份
+        String legacyTickets = TicketBasis.ticketsSql("o.", false);
+        String packageTickets = TicketBasis.ticketsSql("o.", true);
+        Map<WarehouseDay, ReceivedTickets> received = new HashMap<>();
+        for (var day : jdbc.query("""
+                SELECT warehouse_id, biz_date,
+                  SUM(legacy_tickets) AS legacy_tickets, SUM(package_tickets) AS package_tickets,
+                  SUM(CASE WHEN paid=1 THEN legacy_tickets ELSE 0 END) AS received_legacy_tickets,
+                  SUM(CASE WHEN paid=1 THEN package_tickets ELSE 0 END) AS received_package_tickets
                 FROM (
-                  SELECT o.warehouse_id, DATE(o.event_time) AS biz_date,
-                    COALESCE(o.commission_order_count, 1) AS tickets,
-                    CASE WHEN EXISTS (SELECT 1 FROM crm_service_fee_bill_line l
-                      JOIN crm_service_fee_bill b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.deleted=0
-                      WHERE l.tenant_id=o.tenant_id AND l.deleted=0 AND l.referral_order_id=o.id AND l.source_type=2
-                        AND b.contract_id=o.source_id AND b.warehouse_id=o.warehouse_id AND b.status=4
-                        AND b.amount>0 AND b.received_at IS NOT NULL
-                        AND NULLIF(TRIM(b.receipt_no),'') IS NOT NULL AND NULLIF(TRIM(b.receipt_proof),'') IS NOT NULL
-                        AND DATE(o.event_time) BETWEEN b.period_start AND b.period_end)
-                    THEN COALESCE(o.commission_order_count, 1) ELSE 0 END AS received_tickets
-                  FROM crm_referral_order o
-                  WHERE o.tenant_id=? AND o.source_id=? AND o.customer_id=? AND o.source_type=2 AND o.status=2 AND o.deleted=0
-                    AND o.event_time>=? AND o.event_time<?
-                    AND (o.source_no LIKE 'YS-%' OR NULLIF(TRIM(o.logistics_no),'') IS NOT NULL)
+                  SELECT o.warehouse_id, DATE(o.event_time) AS biz_date, paid,
+                """ + legacyTickets + " AS legacy_tickets, " + packageTickets + """
+                 AS package_tickets
+                  FROM (
+                    SELECT o.*,
+                      CASE WHEN EXISTS (SELECT 1 FROM crm_service_fee_bill_line l
+                        JOIN crm_service_fee_bill b ON b.id=l.bill_id AND b.tenant_id=l.tenant_id AND b.deleted=0
+                        WHERE l.tenant_id=o.tenant_id AND l.deleted=0 AND l.referral_order_id=o.id AND l.source_type=2
+                          AND b.contract_id=o.source_id AND b.warehouse_id=o.warehouse_id AND b.status=4
+                          AND b.amount>0 AND b.received_at IS NOT NULL
+                          AND NULLIF(TRIM(b.receipt_no),'') IS NOT NULL AND NULLIF(TRIM(b.receipt_proof),'') IS NOT NULL
+                          AND DATE(o.event_time) BETWEEN b.period_start AND b.period_end)
+                      THEN 1 ELSE 0 END AS paid
+                    FROM crm_referral_order o
+                    WHERE o.tenant_id=? AND o.source_id=? AND o.customer_id=? AND o.source_type=2 AND o.status=2 AND o.deleted=0
+                      AND o.event_time>=? AND o.event_time<?
+                      AND (o.source_no LIKE 'YS-%' OR NULLIF(TRIM(o.logistics_no),'') IS NOT NULL)
+                  ) o
                 ) orders
                 GROUP BY warehouse_id, biz_date
-                """, result -> {
-            Map<WarehouseDay, Long> counts = new HashMap<>();
-            while (result.next()) {
-                long tickets = result.getLong("tickets");
-                if (tickets == result.getLong("received_tickets")) {
-                    counts.put(new WarehouseDay(result.getLong("warehouse_id"), result.getDate("biz_date").toLocalDate()), tickets);
-                }
-            }
-            return counts;
-        }, contract.getTenantId(), contract.getId(), contract.getCustomerId(), month.atDay(1).atStartOfDay(),
-                month.plusMonths(1).atDay(1).atStartOfDay());
+                """, (result, i) -> new ReceivedTickets(
+                new WarehouseDay(result.getLong("warehouse_id"), result.getDate("biz_date").toLocalDate()),
+                result.getLong("legacy_tickets"), result.getLong("received_legacy_tickets"),
+                result.getLong("package_tickets"), result.getLong("received_package_tickets")),
+                contract.getTenantId(), contract.getId(), contract.getCustomerId(), month.atDay(1).atStartOfDay(),
+                month.plusMonths(1).atDay(1).atStartOfDay())) {
+            received.put(day.key(), day);
+        }
         return pending.stream().filter(row -> {
             var key = new WarehouseDay(row.getWarehouseId(), row.getBizDate());
-            return !invalid.contains(key) && received.containsKey(key) && Objects.equals(expected.get(key), received.get(key));
+            var sums = received.get(key);
+            if (invalid.contains(key) || sums == null) return false;
+            boolean byPackage = TicketBasis.PACKAGE.equals(basis.get(key));
+            long counted = byPackage ? sums.packageTickets() : sums.legacyTickets();
+            long paid = byPackage ? sums.receivedPackageTickets() : sums.receivedLegacyTickets();
+            return counted > 0 && counted == paid && Objects.equals(expected.get(key), counted);
         }).toList();
     }
+
+    /** 某仓某日已确认订单的票数：两种口径各一份，以及其中已收款账单覆盖的部分。 */
+    private record ReceivedTickets(WarehouseDay key, long legacyTickets, long receivedLegacyTickets,
+                                   long packageTickets, long receivedPackageTickets) {}
 
     /** 第八章 8.1⑦：事后退费/刷单/错绑生成跨月负向冲红流水（原月账单严禁原地篡改）。 */
     @Transactional
@@ -806,23 +885,35 @@ public class MktV3DailyAccrualService {
         var originalRows = originalCustomerDayRows(order.getTenantId(), order.getCustomerId(), date);
         if (originalRows.isEmpty() || originalRows.stream().anyMatch(row ->
                 !Set.of("CUSTOMER_PAID", "PAID_OUT").contains(row.getHoldStatus()))) return false;
+        Boolean packageBasis = ticketBasisOf(originalRows);
+        // 原日流水的计提口径不一致或读不出来时不估算，留在待审核由人工处理
+        if (packageBasis == null) return false;
+        String refundedOrdersSql = TicketBasis.ordersSql("o.", packageBasis);
+        String refundedTicketsSql = TicketBasis.ticketsSql("o.", packageBasis);
         var refunds = jdbc.query("""
-                SELECT q.referral_order_id,q.review_status,q.warehouse_id,COALESCE(o.commission_order_count,1) AS tickets
+                SELECT q.referral_order_id,q.review_status,q.warehouse_id,%s AS refunded_orders,%s AS refunded_tickets
                 FROM crm_commission_v3_refund_review q JOIN crm_referral_order o
                   ON o.id=q.referral_order_id AND o.tenant_id=q.tenant_id
                 WHERE q.tenant_id=? AND o.customer_id=? AND o.event_time>=? AND o.event_time<?
-                """, (rs, i) -> new PriorRefund(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getInt(4)),
+                """.formatted(refundedOrdersSql, refundedTicketsSql),
+                (rs, i) -> new PriorRefund(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getInt(4), rs.getInt(5)),
                 order.getTenantId(), order.getCustomerId(), date.atStartOfDay(), date.plusDays(1).atStartOfDay());
         if (refunds.stream().anyMatch(r -> "REVIEWED".equals(r.status()))) return false;
-        Map<Long, Integer> previous = new HashMap<>();
+        Map<Long, Integer> previousOrders = new HashMap<>();
+        Map<Long, Integer> previousTickets = new HashMap<>();
         for (var refund : refunds) {
-            if ("REPLAYED".equals(refund.status())) previous.merge(refund.warehouse(), refund.tickets(), Math::addExact);
+            if ("REPLAYED".equals(refund.status())) {
+                previousOrders.merge(refund.warehouse(), refund.orders(), Math::addExact);
+                previousTickets.merge(refund.warehouse(), refund.tickets(), Math::addExact);
+            }
         }
         var current = refunds.stream().filter(r -> r.orderId() == orderId).findFirst().orElse(null);
-        if (current == null || current.tickets() <= 0) return false;
-        var next = new HashMap<>(previous);
-        next.merge(current.warehouse(), current.tickets(), Math::addExact);
-        var changes = computeRefundDifferences(originalRows, previous, next);
+        if (current == null || current.tickets() <= 0 || current.orders() <= 0 || current.tickets() < current.orders()) return false;
+        var nextOrders = new HashMap<>(previousOrders);
+        var nextTickets = new HashMap<>(previousTickets);
+        nextOrders.merge(current.warehouse(), current.orders(), Math::addExact);
+        nextTickets.merge(current.warehouse(), current.tickets(), Math::addExact);
+        var changes = computeRefundDifferences(originalRows, previousOrders, previousTickets, nextOrders, nextTickets);
         if (changes == null) return false;
         lockPayrollRecipients(order.getTenantId(), changes.stream()
                 .filter(row -> Set.of("DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER").contains(row.role()))
@@ -860,7 +951,23 @@ public class MktV3DailyAccrualService {
         return Integer.valueOf(1).equals(paidSource);
     }
 
-    private record PriorRefund(long orderId, String status, long warehouse, int tickets) {}
+    private record PriorRefund(long orderId, String status, long warehouse, int orders, int tickets) {}
+
+    /** 原日流水计提时采用的口径：包裹口径返回 true，计佣单量口径返回 false，口径混杂或读不出来返回 null。 */
+    private Boolean ticketBasisOf(List<V3Entities.CommissionV3Ledger> rows) {
+        Boolean result = null;
+        for (var row : rows) {
+            boolean packageBasis;
+            try {
+                packageBasis = TicketBasis.isPackage(objectMapper.readTree(row.getCalcTraceJson()).path("ticketBasis").asText());
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException ex) {
+                return null;
+            }
+            if (result != null && result != packageBasis) return null;
+            result = packageBasis;
+        }
+        return result;
+    }
 
     private List<V3Entities.CommissionV3Ledger> originalCustomerDayRows(Long tenant, Long customer, LocalDate date) {
         var ids = jdbc.queryForList("""
@@ -889,6 +996,13 @@ public class MktV3DailyAccrualService {
 
     List<RefundDifference> computeRefundDifferences(List<V3Entities.CommissionV3Ledger> originals,
                                                      Map<Long, Integer> previous, Map<Long, Integer> next) {
+        // 退款单数与票数未分开给出时（计佣单量口径、人工审核分摊），两者按同一份数字重放
+        return computeRefundDifferences(originals, previous, previous, next, next);
+    }
+
+    List<RefundDifference> computeRefundDifferences(List<V3Entities.CommissionV3Ledger> originals,
+                                                     Map<Long, Integer> previousOrders, Map<Long, Integer> previousTickets,
+                                                     Map<Long, Integer> nextOrders, Map<Long, Integer> nextTickets) {
         Map<Long, WarehouseReplay> warehouses = new TreeMap<>();
         Map<ReplayPayee, BigDecimal> recorded = new HashMap<>();
         Map<ReplayPayee, Long> originalIds = new HashMap<>();
@@ -923,8 +1037,8 @@ public class MktV3DailyAccrualService {
         // Never estimate when the exact historic payout cannot be reproduced to the cent.
         if (!originalAmounts.keySet().equals(recorded.keySet()) || recorded.entrySet().stream()
                 .anyMatch(e -> e.getValue().compareTo(originalAmounts.get(e.getKey())) != 0)) return null;
-        var before = replayTotals(replayWarehouseDay(snapshots, previous));
-        var after = replayTotals(replayWarehouseDay(snapshots, next));
+        var before = replayTotals(replayWarehouseDay(snapshots, previousOrders, previousTickets));
+        var after = replayTotals(replayWarehouseDay(snapshots, nextOrders, nextTickets));
         Set<ReplayPayee> all = new LinkedHashSet<>(before.keySet());
         all.addAll(after.keySet());
         List<RefundDifference> changes = new ArrayList<>();
@@ -1112,6 +1226,7 @@ public class MktV3DailyAccrualService {
         trace.put("weights", weights);
         trace.put("month", day.month());
         trace.put("rawTickets", day.raw().getOrDefault(whId, 0));
+        trace.put("shippedTickets", day.snapshot().effectiveTickets());
         trace.put("refundReplay", day.snapshot());
         row.setCalcTraceJson(MktV3PersistenceService.toJson(trace));
         row.setCreatedAt(LocalDateTime.now());
