@@ -35,6 +35,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
     private boolean externalPayoutEnabled;
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.warehouse-payment-enabled:false}")
     private boolean warehousePaymentEnabled;
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.action-guard-enabled:false}")
+    private boolean actionGuardEnabled;
     private static final Set<Class<?>> PILOT = Set.of(
             MktV3Controller.class, ActionPieceworkController.class, MpActionPieceworkController.class);
 
@@ -65,6 +67,10 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if (warehousePaymentEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && Set.of("registerWarehouseInvoice", "voidWarehouseInvoice", "prepareWarehousePayment",
                         "confirmWarehousePaymentPaid").contains(endpoint.getMethod().getName())) return true;
+        if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class
+                && Set.of("fraudRecoveries", "exportPayslips").contains(endpoint.getMethod().getName())) return true;
+        if (endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class
+                && "myProgress".equals(endpoint.getMethod().getName())) return true;
         if ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) {
             // 未完成按项目分组的全员记录、抽检和工资明细不开放。
             if (endpoint.getMethod().getDeclaringClass() != ActionPieceworkController.class

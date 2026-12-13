@@ -120,6 +120,32 @@ public class ActionPieceworkController {
         return Result.ok(actionService.lockDay5MonthlyActionBillsAndEnqueue(month, minWageFloor));
     }
 
+    @Operation(summary = "本人本月动作进度：今日提交、待审、已过、已过金额与补差，与明细逐笔一致")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/my-progress")
+    public Result<Map<String, Object>> myProgress(@RequestParam Long promoterId) {
+        return Result.ok(actionService.myProgress(promoterId));
+    }
+
+    @Operation(summary = "查实造假但工资单已锁定或已推送、须人工冲红追回的清单")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasAuthority('crm:marketing:settlement:pay') or hasRole('admin')")
+    @GetMapping("/fraud-recoveries")
+    public Result<List<Map<String, Object>>> fraudRecoveries(@RequestParam(required = false) String bizMonth) {
+        return Result.ok(actionService.pendingFraudRecoveries(bizMonth));
+    }
+
+    @Operation(summary = "按月导出直营动作工资单：与已锁定明细逐人逐分一致，供本地发薪或并入工资表")
+    @PreAuthorize("hasAuthority('crm:marketing:settlement:pay') or hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @GetMapping("/payslips/export")
+    public void exportPayslips(@RequestParam String bizMonth, jakarta.servlet.http.HttpServletResponse response)
+            throws java.io.IOException {
+        String csv = actionService.payslipsCsv(bizMonth);
+        response.setContentType("text/csv; charset=UTF-8");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=action-payslips-" + bizMonth + ".csv");
+        response.getWriter().write(csv);
+    }
+
     @Operation(summary = "查询直营月度动作计件与最低工资托底台账")
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/monthly-ledgers")

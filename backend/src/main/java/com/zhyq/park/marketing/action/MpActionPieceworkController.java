@@ -57,6 +57,12 @@ public class MpActionPieceworkController {
         return Result.ok(actionService.listRecords(month, me, null));
     }
 
+    @Operation(summary = "本人本月动作进度：今日提交、待审、已过、已过金额与补差，与明细逐笔一致")
+    @GetMapping("/my-progress")
+    public Result<java.util.Map<String, Object>> myProgress() {
+        return Result.ok(actionService.myProgress(MpAuthService.currentPromoterId()));
+    }
+
     @Operation(summary = "直营经理 M 查看待审动作单并审核")
     @PostMapping("/{id}/audit")
     public Result<ActionPieceworkEntities.ActionRecord> audit(@PathVariable Long id, @RequestBody Map<String, Object> body) {

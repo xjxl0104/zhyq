@@ -439,7 +439,10 @@ public class MktV3CalendarAndTaxOrchestrator {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("settleMonth", settleMonth);
                 payload.put("promoterId", payee.promoterId());
-                payload.put("commissionAmount", net.setScale(2, RoundingMode.HALF_UP));
+                // 最低工资托底只补一次：5 日动作工资单已按动作费补足的托底，先由本期提成抵扣，提成单只计超出部分
+                BigDecimal floorTopupOffset = floorTopupOffset(payee.promoterId(), settleMonth, net);
+                payload.put("commissionAmount", net.subtract(floorTopupOffset).setScale(2, RoundingMode.HALF_UP));
+                payload.put("floorTopupOffset", floorTopupOffset);
                 payload.put("taxType", "PAYROLL_SALARY");
                 if (!enqueueZhirenOutboxBill(payee.tenantId(), msgId, "commission-bill",
                         "/api/zhiren/v1/payroll/commission-bill", payload)) continue;
@@ -459,6 +462,29 @@ public class MktV3CalendarAndTaxOrchestrator {
         }
         return Map.of("calendarNode", "DAY_16_ZHIREN_COMMISSION_OUTBOX", "settleMonth", settleMonth,
                 "directStaffCount", payees.size(), "outboxEnqueued", enqueued, "heldForOffset", heldForOffset);
+    }
+
+    /** 动作计件硬校验开关：默认关闭。开启后 16 日提成单先抵扣 5 日已补发的最低工资托底。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.action-guard-enabled:false}")
+    private boolean actionGuardEnabled;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.marketing.action.ActionPieceworkMappers.ActionMonthlyLedgerMapper actionLedgerMapper;
+
+    /**
+     * 本期提成中用于抵扣已发托底差额的部分，不超过提成金额，也不超过 5 日已补发的托底差额。
+     * 找不到该月动作工资单或开关关闭时不抵扣。
+     */
+    private BigDecimal floorTopupOffset(Long promoterId, String settleMonth, BigDecimal net) {
+        if (!actionGuardEnabled || actionLedgerMapper == null) return BigDecimal.ZERO;
+        var ledger = actionLedgerMapper.selectOne(new LambdaQueryWrapper<com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger>()
+                .eq(com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, settleMonth)
+                .eq(com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, promoterId)
+                .last("limit 1"));
+        if (ledger == null || ledger.getFloorTopupAmount() == null || ledger.getFloorTopupAmount().signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return ledger.getFloorTopupAmount().min(net).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
     }
 
     private LambdaQueryWrapper<V3Entities.CommissionV3Ledger> payrollSources(String settleMonth) {
