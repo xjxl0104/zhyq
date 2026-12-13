@@ -29,6 +29,7 @@
           <view class="matrix-cell">
             <text class="caption">分派云仓</text>
             <text class="matrix-val">{{ c.assignedWarehouseName || '待园区分派' }}</text>
+            <button v-if="showingEnabled && c.assignedWarehouseId && c.status !== 2" class="inline-btn" :disabled="issuing" @click="issueShowingCode">生成带看码</button>
           </view>
           <view class="matrix-cell">
             <text class="caption">承接状态</text>
@@ -82,7 +83,7 @@ export default { mixins: [appShareMixin] }
 <script setup>
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
-import { bizApi, meApi } from '@/api'
+import { bizApi, meApi, v3WorkbenchApi } from '@/api'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
 import DeleteCustomerButton from '@/components/DeleteCustomerButton.vue'
 import CustomerRequirements from '@/components/CustomerRequirements.vue'
@@ -91,14 +92,28 @@ import CustomerProgress from '@/components/CustomerProgress.vue'
 const STATUS = {1:'跟进中',2:'已签约',3:'已流失'}
 const ASSIGN = {0:'待分派',1:'待商家确认',2:'已承接',3:'商家已拒绝，等待重新分派'}
 const c = ref(null), me = ref({}), error = ref(''), loading = ref(false)
+const showingEnabled = ref(false), issuing = ref(false)
 let id, refreshTimer, requestSequence = 0, visible = false
 onLoad(q => { id = q.id })
 onShow(() => {
   visible = true
+    v3WorkbenchApi.showingEnabled().then(enabled => { showingEnabled.value = enabled === true }).catch(() => { showingEnabled.value = false })
   load()
   clearInterval(refreshTimer)
   refreshTimer = setInterval(() => load(true), 15000)
 })
+async function issueShowingCode() {
+  if (issuing.value || !c.value?.assignedWarehouseId) return
+  issuing.value = true
+  try {
+    const { showingCode } = await v3WorkbenchApi.issueShowingCode(c.value.id, c.value.assignedWarehouseId)
+    uni.showModal({ title: '带看码 · 24 小时有效', content: showingCode, confirmText: '复制', success: result => {
+      if (result.confirm) uni.setClipboardData({ data: showingCode })
+    } })
+  } catch (e) {
+    uni.showModal({ title: '生成失败', content: e.message, showCancel: false })
+  } finally { issuing.value = false }
+}
 function stopRefresh() { visible = false; requestSequence++; loading.value = false; clearInterval(refreshTimer) }
 onHide(stopRefresh)
 onUnload(stopRefresh)

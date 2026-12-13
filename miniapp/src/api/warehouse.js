@@ -10,6 +10,8 @@ export const warehouseAuthApi = {
   bindPhone: (data) => whPost('/auth/bind-phone', data)
 }
 export const warehouseApi = {
+  showingEnabled: () => whGet('/v3/showing-enabled'),
+  confirmShowing: showingCode => whPost('/v3/showing-code/scan', { showingCode }),
   staff: () => whGet('/staff'),
   saveStaff: (id, data) => id ? whPut(`/staff/${id}`, data) : whPost('/staff', data),
   customerDetail: id => whGet(`/customers/${id}`),

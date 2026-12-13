@@ -89,21 +89,8 @@ class MktV3ControllerTest {
     @DisplayName("3. 小程序脱敏询价、带看扫码180天锁客、LBS 500m打卡与知人HR同步")
     void miniappAndZhirenGatewayEndpointsWork() {
         MktV3Controller ctrl = newController();
-        Map<String, Object> inq = ctrl.createMaskedInquiry(Map.of(
-                "leadSourceType", "SELF",
-                "staffTrack", "EXT_P",
-                "masterContractSigned", true,
-                "companyName", "杭州丝路严选电子商务有限公司",
-                "contactPhone", "13812345678",
-                "category", "美妆护肤",
-                "estDailyOrders", 4500
-        )).getData();
-        assertEquals("【平台主签前脱敏货主】", inq.get("companyName"));
-        assertEquals(true, inq.get("masked"));
-        assertTrue(String.valueOf(inq.get("showingCode")).startsWith("SC-"));
-
-        var lock = ctrl.scanShowingCode(Map.of("showingCode", "SC-202611-8899")).getData();
-        assertTrue(lock.protectUntil().isAfter(LocalDateTime.now().plusDays(179)));
+        assertThrows(BizException.class, () -> ctrl.createMaskedInquiry(Map.of("masterContractSigned", true)));
+        assertThrows(BizException.class, () -> ctrl.scanShowingCode(Map.of("showingCode", "SC-202611-8899")));
 
         Map<String, Object> visit = ctrl.submitVisitCheckin(Map.of(
                 "lbsDistanceM", 185,

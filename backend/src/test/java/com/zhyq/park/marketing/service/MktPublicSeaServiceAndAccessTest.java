@@ -488,7 +488,7 @@ class MktPublicSeaServiceAndAccessTest {
                     .isInstanceOf(BizException.class).hasMessageContaining("直营");
         }
         verify(seaMetas, never()).update(isNull(), any());
-        when(jdbc.queryForList(contains("sla_deadline_at <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
+        when(jdbc.queryForList(contains("ELSE sla_deadline_at END <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
         when(seaMetas.update(isNull(), any())).thenReturn(1);
         assertThat(service.expireOverdueClaims(LocalDateTime.now())).isEqualTo(1);
         verify(customers).update(isNull(), any());

@@ -22,6 +22,8 @@ import java.util.*;
 @Tag(name = "全民营销-V3全国云仓总控与双轨绩效中心")
 @RestController
 public class MktV3Controller {
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.showing-enabled:false}")
+    private boolean showingEnabled;
 
     private final JdbcTemplate jdbc;
     private final HrSystemPort.HrGatewayRouter hrRouter;
@@ -179,34 +181,22 @@ public class MktV3Controller {
     @Operation(summary = "小程序端：向异地云仓发起脱敏询价单（真实落库 + SYSTEM_LEAD基因锁 + 内部设备互斥校验）")
     @PostMapping("/mp/v1/v3/masked-inquiry")
     public Result<Map<String, Object>> createMaskedInquiry(@RequestBody Map<String, Object> body) {
-        String leadSource = String.valueOf(body.getOrDefault("leadSourceType", "SELF"));
-        String staffTrack = String.valueOf(body.getOrDefault("staffTrack", "EXT_P"));
-        V3DirectKpiAndHrEngine.assertLeadSourceAllowedForTrack(leadSource, staffTrack);
-        if (persistenceService != null) {
-            if ("EXT_P".equalsIgnoreCase(staffTrack) && body.get("promoterPhone") != null) {
-                persistenceService.assertExternalRegistrationNotInternalMutex(
-                        String.valueOf(body.get("promoterPhone")),
-                        body.get("idCardHash") == null ? null : String.valueOf(body.get("idCardHash")),
-                        body.get("deviceFingerprint") == null ? null : String.valueOf(body.get("deviceFingerprint")));
-            }
-            return Result.ok(persistenceService.createMaskedInquiryInDb(body));
-        }
-        boolean signed = false; // 新询价始终脱敏，不能使用客户端声明的签约状态。
-        Map<String, Object> view = V3WarehouseDispatchEngine.buildInquiryViewForWarehouse(body, signed);
-        view.put("inquiryNo", "INQ-" + System.currentTimeMillis());
-        view.put("showingCode", "SC-" + YearMonth.now().toString().replace("-", "") + "-" + (1000 + new Random().nextInt(9000)));
-        return Result.ok(view);
+        if (!showingEnabled) throw new BizException(403, "带看功能暂未启用");
+        if (persistenceService == null) throw new BizException(503, "询价服务暂不可用");
+        return Result.ok(persistenceService.createMaskedInquiryInDb(body));
     }
 
     @Operation(summary = "小程序端：驻仓P0现场扫码核销《电子带看核销码》（真实落库锁死180天禁私接保护期）")
-    @PostMapping("/mp/v1/v3/showing-code/scan")
+    @PostMapping({"/wh/v1/v3/showing-code/scan", "/mp/v1/v3/showing-code/scan"})
     public Result<V3WarehouseDispatchEngine.ShowingLockResult> scanShowingCode(@RequestBody Map<String, String> body) {
-        String code = body.get("showingCode");
-        Long p0UserId = body.get("p0UserId") == null ? null : Long.valueOf(body.get("p0UserId"));
-        if (persistenceService != null) {
-            return Result.ok(persistenceService.scanShowingCodeInDb(code, p0UserId));
-        }
-        return Result.ok(V3WarehouseDispatchEngine.confirmShowingScan(code, LocalDateTime.now()));
+        if (!showingEnabled) throw new BizException(403, "带看功能暂未启用");
+        if (persistenceService == null) throw new BizException(503, "带看核销服务暂不可用");
+        return Result.ok(persistenceService.scanShowingCodeInDb(body.get("showingCode")));
+    }
+
+    @GetMapping({"/mp/v1/v3/showing-enabled", "/wh/v1/v3/showing-enabled"})
+    public Result<Boolean> showingEnabled() {
+        return Result.ok(showingEnabled);
     }
 
     @Operation(summary = "小程序端：自聘员工LBS 500m围栏外勤打卡与师徒联合陪访提交（真实落库同客同日去重计次）")

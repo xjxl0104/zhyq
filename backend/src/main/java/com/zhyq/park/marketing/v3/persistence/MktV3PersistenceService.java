@@ -30,6 +30,16 @@ import java.util.*;
 public class MktV3PersistenceService {
 
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.crm.mapper.CustomerMapper customers;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktWarehouseMapper warehouses;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktWarehouseContactMapper contacts;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktPromoterMapper promoters;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktPublicSeaMetaMapper publicSea;
 
     private final V3Mappers.WarehouseDispatchExtMapper whExtMapper;
     private final V3Mappers.WarehouseMonthlyScoreMapper whScoreMapper;
@@ -136,37 +146,65 @@ public class MktV3PersistenceService {
     public Map<String, Object> createMaskedInquiryInDb(Map<String, Object> body) {
         Long warehouseId = toLong(body.get("warehouseId"), 0L);
         Long customerId = toLong(body.get("customerId"), 0L);
-        Long promoterId = toLong(body.get("promoterId"), 0L);
+        Long promoterId = com.zhyq.park.marketing.mp.MpAuthService.currentPromoterId();
         if (warehouseId <= 0 || customerId <= 0 || promoterId <= 0) {
             throw new BizException(400, "询价须指定真实仓库、客户和业务员");
         }
         // V3.1 阶段1：S/A 仓硬门槛过滤（仅允许已过ERP四关、保证金>0、未限流且评级为S/A的云仓接新询价）
         V3Entities.WarehouseDispatchExt whExt = whExtMapper.selectById(warehouseId);
         if (whExt == null) throw new BizException(400, "该仓尚未完成准入登记");
+        var customer = customers.selectForUpdate(customerId);
+        var warehouse = warehouses.selectById(warehouseId);
+        var promoter = promoters.selectById(promoterId);
+        if (customer == null || warehouse == null || promoter == null
+                || !Integer.valueOf(1).equals(promoter.getStatus())
+                || !promoterId.equals(customer.getReferrerId())
+                || customer.getProjectId() == null || !customer.getProjectId().equals(warehouse.getProjectId())
+                || (promoter.getProjectId() != null && !customer.getProjectId().equals(promoter.getProjectId()))
+                || customer.getTenantId() == null || !customer.getTenantId().equals(warehouse.getTenantId())
+                || !customer.getTenantId().equals(promoter.getTenantId())
+                || !customer.getTenantId().equals(whExt.getTenantId())) {
+            throw new BizException(403, "无权为该客户向此仓发起询价");
+        }
+        if (customer.getCreditCode() == null) throw new BizException(400, "请先核对客户档案中的统一社会信用代码");
         boolean erpOk = Integer.valueOf(1).equals(whExt.getErpPassed4gates());
         boolean depOk = whExt.getDepositBalance() != null && whExt.getDepositBalance().signum() > 0;
         boolean notFrozen = !Integer.valueOf(1).equals(whExt.getFreezeNewLeads());
         boolean tierOk = "S".equalsIgnoreCase(whExt.getTierGrade()) || "A".equalsIgnoreCase(whExt.getTierGrade());
-        if (!erpOk || !depOk || !notFrozen || !tierOk) {
+        if (!Integer.valueOf(5).equals(warehouse.getJoinStatus()) || !erpOk || !depOk || !notFrozen || !tierOk) {
             throw new BizException(400, "派单过滤拦截：云仓 #" + warehouseId
                     + " 未同时满足 ERP四关/保证金>0/未限流/S或A级（当前评级 " + whExt.getTierGrade() + "），暂停分配新客户询价");
         }
-        boolean signed = false; // 新询价始终脱敏，不能使用客户端声明的签约状态。
-        Map<String, Object> view = V3WarehouseDispatchEngine.buildInquiryViewForWarehouse(body, signed);
-        String inquiryNo = "INQ-" + System.currentTimeMillis() + "-" + (100 + new Random().nextInt(900));
-        String showingCode = "SC-" + YearMonth.now().toString().replace("-", "") + "-" + (1000 + new Random().nextInt(9000));
+        var source = publicSea.selectById(customerId);
+        if (source != null && source.getSeaSource() != null && Set.of("SYSTEM_LEAD", "FEIYU_AD", "PUBLIC_SEA_AD")
+                .contains(source.getSeaSource().strip().toUpperCase(java.util.Locale.ROOT))) {
+            var track = trackExtMapper.selectById(promoterId);
+            if (track == null || !("INT_D".equals(track.getStaffTrack()) || "INT_M".equals(track.getStaffTrack())))
+                throw new BizException(403, "系统及广告线索仅限园区直营跟进");
+        }
+        // 询价仅返回结构化需求，避免在可自由填写的文本中夹带客户身份。
+        Map<String, Object> demand = new LinkedHashMap<>();
+        for (String key : List.of("skuCount", "estDailyOrders", "avgWeightKg")) {
+            Object value = body.get(key);
+            if (value != null && value.toString().matches("[0-9]{1,8}(\\.[0-9]{1,3})?"))
+                demand.put(key, new BigDecimal(value.toString()));
+        }
+        Map<String, Object> view = V3WarehouseDispatchEngine.buildInquiryViewForWarehouse(demand, false);
+        view.keySet().removeIf(key -> Set.of("provinceCity", "category", "packRequirement").contains(key)
+                || (Set.of("skuCount", "estDailyOrders", "avgWeightKg").contains(key) && !demand.containsKey(key)));
+        String inquiryNo = "INQ-" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String showingCode = "SC2-" + java.util.UUID.randomUUID();
 
         V3Entities.WhInquiryShowing entity = new V3Entities.WhInquiryShowing();
         entity.setTenantId(whExt.getTenantId());
         entity.setInquiryNo(inquiryNo);
         entity.setCustomerId(customerId);
-        entity.setCreditCode(String.valueOf(body.getOrDefault("creditCode", "UNSET-" + inquiryNo)));
+        entity.setCreditCode(customer.getCreditCode());
         entity.setWarehouseId(warehouseId);
         entity.setPromoterId(promoterId);
-        entity.setInternalOwnerId(body.get("internalOwnerId") == null ? null : toLong(body.get("internalOwnerId"), null));
         entity.setMaskedPayload(toJson(view));
         entity.setShowingCode(showingCode);
-        entity.setUnmaskedAfterSign(signed ? 1 : 0);
+        entity.setUnmaskedAfterSign(0);
         entity.setPoachStatus("NORMAL");
         entity.setForfeitedDeposit(BigDecimal.ZERO);
         entity.setPromoterCompAmount(BigDecimal.ZERO);
@@ -182,14 +220,38 @@ public class MktV3PersistenceService {
 
     /** P0 现场扫码核销电子带看码，真实更新 crm_wh_inquiry_showing 锁死 180 天禁私接保护期并置位 p0_real_confirmed=1。 */
     @Transactional
-    public V3WarehouseDispatchEngine.ShowingLockResult scanShowingCodeInDb(String showingCode, Long p0UserId) {
-        V3WarehouseDispatchEngine.ShowingLockResult lock = V3WarehouseDispatchEngine.confirmShowingScan(showingCode, LocalDateTime.now());
-        showingMapper.update(null, new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
+    public V3WarehouseDispatchEngine.ShowingLockResult scanShowingCodeInDb(String showingCode) {
+        if (showingCode == null || !showingCode.matches("SC2-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))
+            throw new BizException(400, "请扫描有效的带看码");
+        var warehouseId = com.zhyq.park.marketing.wh.WhAuthContext.currentWarehouseId();
+        var contactId = com.zhyq.park.marketing.wh.WhAuthContext.currentContactId();
+        var warehouse = warehouses.selectById(warehouseId);
+        var contact = contacts.selectById(contactId);
+        if (warehouse == null || contact == null || !warehouseId.equals(contact.getWarehouseId())
+                || !Integer.valueOf(1).equals(contact.getStatus())
+                || warehouse.getTenantId() == null || !warehouse.getTenantId().equals(contact.getTenantId())) {
+            throw new BizException(403, "当前账号无权核销本仓带看");
+        }
+        var promoter = contact.getPromoterId() == null ? null : promoters.selectById(contact.getPromoterId());
+        boolean isP0 = "member".equals(contact.getRole()) && promoter != null && "P0".equals(promoter.getPositionCode())
+                && Integer.valueOf(1).equals(promoter.getStatus()) && warehouse.getTenantId().equals(promoter.getTenantId());
+        boolean isOwner = "owner".equals(contact.getRole()) && com.zhyq.park.marketing.wh.WhAuthContext.isOwner();
+        if (!isP0 && !isOwner) throw new BizException(403, "请由该仓驻仓业务员或主账号核销");
+        LocalDateTime now = LocalDateTime.now();
+        var lock = V3WarehouseDispatchEngine.confirmShowingScan(showingCode, now);
+        int updated = showingMapper.update(null, new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
                 .eq(V3Entities.WhInquiryShowing::getShowingCode, showingCode)
-                .set(V3Entities.WhInquiryShowing::getP0ScanUserId, p0UserId)
+                .eq(V3Entities.WhInquiryShowing::getTenantId, warehouse.getTenantId())
+                .eq(V3Entities.WhInquiryShowing::getWarehouseId, warehouseId)
+                .eq(V3Entities.WhInquiryShowing::getPoachStatus, "NORMAL")
+                .gt(V3Entities.WhInquiryShowing::getCreatedAt, now.minusHours(24))
+                .le(V3Entities.WhInquiryShowing::getCreatedAt, now)
+                .isNull(V3Entities.WhInquiryShowing::getP0ScannedAt)
+                .set(V3Entities.WhInquiryShowing::getP0ScanUserId, contactId)
                 .set(V3Entities.WhInquiryShowing::getP0ScannedAt, lock.scannedAt())
                 .set(V3Entities.WhInquiryShowing::getP0RealConfirmed, 1)
                 .set(V3Entities.WhInquiryShowing::getProtectUntil, lock.protectUntil()));
+        if (updated != 1) throw new BizException(409, "带看码已失效、已核销或不属于本仓");
         return lock;
     }
 
@@ -252,7 +314,7 @@ public class MktV3PersistenceService {
             BigDecimal stdPrice, BigDecimal dealPrice, BigDecimal whCostFloor, Boolean whLowPriceApproved) {
         V3WarehouseDispatchEngine.assertPositiveDispatchMargin(dealPrice, stdPrice, whCostFloor);
         boolean isDiscount = dealPrice.compareTo(stdPrice) < 0;
-        int approvedFlag = (!isDiscount || Boolean.TRUE.equals(whLowPriceApproved)) ? 1 : 0;
+        int approvedFlag = isDiscount ? 0 : 1;
 
         V3Entities.ContractSubWarehouse existing = subWhMapper.selectOne(
                 new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
@@ -260,7 +322,14 @@ public class MktV3PersistenceService {
                         .eq(V3Entities.ContractSubWarehouse::getWarehouseId, warehouseId)
                         .last("LIMIT 1"));
 
-        V3Entities.ContractSubWarehouse sub = existing == null ? new V3Entities.ContractSubWarehouse() : existing;
+        if (existing != null) {
+            if (Objects.equals(existing.getP0PromoterId(), p0PromoterId)
+                    && stdPrice.compareTo(existing.getStdPriceSnapshot()) == 0
+                    && dealPrice.compareTo(existing.getDealPrice()) == 0
+                    && whCostFloor.compareTo(existing.getWhCostFloor()) == 0) return existing;
+            throw new BizException(409, "分仓价格已锁定，请通过正式合同变更流程调整");
+        }
+        V3Entities.ContractSubWarehouse sub = new V3Entities.ContractSubWarehouse();
         sub.setTenantId(1L);
         sub.setContractId(contractId);
         sub.setWarehouseId(warehouseId);
@@ -273,8 +342,7 @@ public class MktV3PersistenceService {
         sub.setSubStatus(approvedFlag == 1 ? "ACTIVE" : "PENDING_WH_OWNER_75PCT");
         sub.setEffectiveAt(LocalDateTime.now());
 
-        if (existing == null) subWhMapper.insert(sub);
-        else subWhMapper.updateById(sub);
+        subWhMapper.insert(sub);
         return sub;
     }
 

@@ -11,7 +11,7 @@ function harness() {
     onLoad: fn => { hooks.load = fn }, onShow: fn => { hooks.show = fn }, onHide: fn => { hooks.hide = fn }, onUnload: fn => { hooks.unload = fn },
     setInterval: (fn, interval) => { assert.equal(interval, 15000); const id = timers.size + 1; timers.set(id, fn); return id },
     clearInterval: id => { cleared.push(id); timers.delete(id) },
-    bizApi: { customer: id => new Promise((resolve, reject) => queries.push({ id, resolve, reject })) }, meApi: { me: async () => ({}) },
+    bizApi: { customer: id => new Promise((resolve, reject) => queries.push({ id, resolve, reject })) }, meApi: { me: async () => ({}) }, v3WorkbenchApi: { showingEnabled: async () => false },
   })
   vm.runInContext(source, context)
   return { hooks, queries, timers, cleared, run: script => vm.runInContext(script, context) }

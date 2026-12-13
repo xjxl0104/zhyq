@@ -192,6 +192,37 @@ class V3Batch1PersistenceAndIsolationTest {
     }
 
     @Test
+    void showingCodeRequiresWarehouseIdentityAndConsumesOnce() {
+        MktV3PersistenceService svc = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var contacts = mock(com.zhyq.park.marketing.mapper.MktWarehouseContactMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "contacts", contacts);
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setTenantId(1L);
+        var contact = new com.zhyq.park.marketing.entity.MktWarehouseContact();
+        contact.setWarehouseId(5L); contact.setTenantId(1L); contact.setRole("owner"); contact.setStatus(1);
+        String code = "SC2-12345678-1234-1234-1234-123456789abc";
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            assertThrows(BizException.class, () -> svc.scanShowingCodeInDb(code));
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:5:contact:8", "", org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_OWNER")));
+            when(whs.selectById(5L)).thenReturn(wh);
+            when(contacts.selectById(8L)).thenReturn(contact);
+            when(showingMapper.update(isNull(), any())).thenReturn(1, 0);
+            var result = svc.scanShowingCodeInDb(code);
+            assertEquals(result.scannedAt().plusDays(180), result.protectUntil());
+            assertThrows(BizException.class, () -> svc.scanShowingCodeInDb(code));
+            verify(showingMapper, times(2)).update(isNull(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     @DisplayName("5. P4 工分配置四道锁持久化：首配免扣额度、下调必填原因、待生效草稿合并、年改 2 次上限与 1 号切换")
     void p4CommissionPlanFourLocksPersistence() {
         MktV3PersistenceService svc = new MktV3PersistenceService(
@@ -310,7 +341,17 @@ class V3Batch1PersistenceAndIsolationTest {
         s2.setP0PromoterId(702L);
         s2.setStdPriceSnapshot(new BigDecimal("2.50"));
         s2.setDealPrice(new BigDecimal("2.90"));
-        when(subWhMapper.selectList(any())).thenReturn(List.of(s1, s2));
+        for (var active : List.of(s1, s2)) {
+            active.setSubStatus("ACTIVE");
+            active.setLowPriceApproved(1);
+            active.setEffectiveAt(LocalDateTime.of(2026, 11, 1, 0, 0));
+        }
+        var waiting = new V3Entities.ContractSubWarehouse();
+        waiting.setWarehouseId(103L);
+        waiting.setSubStatus("PENDING_WH_OWNER_75PCT");
+        waiting.setLowPriceApproved(0);
+        waiting.setEffectiveAt(LocalDateTime.of(2026, 11, 1, 0, 0));
+        when(subWhMapper.selectList(any())).thenReturn(List.of(s1, s2, waiting));
         when(planMapper.selectList(any())).thenReturn(List.of());
 
         List<V3Entities.CommissionV3Ledger> captured = new ArrayList<>();
@@ -323,11 +364,12 @@ class V3Batch1PersistenceAndIsolationTest {
         });
 
         LocalDate bizDate = LocalDate.of(2026, 11, 20);
-        // 101 仓 5000 单 + 102 仓 3000 单 + 无单号脏数据 999 单（应自动剔除）= 8,000 单黄金样本
+        // 101 仓 5000 单 + 102 仓 3000 单 + 待审批及无单号数据（均应剔除）= 8,000 单黄金样本
         var summary = accrual.accrueContractDailyShipments(889L, bizDate, List.of(
                 new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 5000, 120, 15, false),
                 new MktV3DailyAccrualService.WarehouseDailyShipments(102L, 3000, 40, 8, false),
-                new MktV3DailyAccrualService.WarehouseDailyShipments(103L, 999, 0, 0, true)
+                new MktV3DailyAccrualService.WarehouseDailyShipments(103L, 999, 0, 0, false),
+                new MktV3DailyAccrualService.WarehouseDailyShipments(104L, 999, 0, 0, true)
         ), false);
 
         assertEquals(8000, summary.totalStdOrders());

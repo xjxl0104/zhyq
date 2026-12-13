@@ -548,7 +548,8 @@ public class MktPublicSeaService {
         Long tenantId = meta == null || meta.getTenantId() == null ? MyMetaObjectHandler.DEFAULT_TENANT_ID : meta.getTenantId();
         assertAdminCapacity(tenantId, operator);
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime deadline = now.plusHours(slaHours());
+        boolean directOnlyClaim = meta != null && directOnly(meta.getSeaSource());
+        LocalDateTime deadline = directOnlyClaim ? now.plusMinutes(30) : now.plusHours(slaHours());
         int updated = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
                 .in(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED", "FEED_WH")
@@ -564,9 +565,10 @@ public class MktPublicSeaService {
                 .eq(Customer::getId, customerId).isNull(Customer::getReferrerId)
                 .set(Customer::getOwner, operator));
         Customer c = customers.selectById(customerId);
-        audit.log("public_sea.claim.admin", "customer", customerId, "内部招商认领公海客户，启动 " + slaHours() + "h 保活");
+        audit.log("public_sea.claim.admin", "customer", customerId, directOnlyClaim
+                ? "系统线索启动30分钟首响与24小时未触达回收" : "内部招商认领公海客户，启动 " + slaHours() + "h 保活");
         return Map.of("customerId", customerId, "phone", c == null ? "" : Optional.ofNullable(c.getPhone()).orElse(""),
-                "claimStatus", "CLAIMED_ADMIN", "slaDeadlineAt", deadline, "hoursLeft", slaHours());
+                "claimStatus", "CLAIMED_ADMIN", "slaDeadlineAt", deadline, "hoursLeft", directOnlyClaim ? 0.5 : slaHours());
     }
 
     /** 主管/运营将待认领或他人在跟客户定向指派给指定专员。 */
@@ -580,7 +582,7 @@ public class MktPublicSeaService {
             throw new BizException(409, "客户已签约或已由加盟云仓承接，不可改派");
         }
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime deadline = now.plusHours(slaHours());
+        LocalDateTime deadline = directOnly(meta.getSeaSource()) ? now.plusMinutes(30) : now.plusHours(slaHours());
         int updated = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
                 .eq(MktPublicSeaMeta::getClaimStatus, meta.getClaimStatus())
@@ -1150,7 +1152,8 @@ public class MktPublicSeaService {
                  WHERE claim_status IN ('CLAIMED_ADMIN', 'FEED_WH', 'CLAIMED_WH')
                    AND first_touched_at IS NULL
                    AND (visit_protected_until IS NULL OR visit_protected_until <= ?)
-                   AND sla_deadline_at IS NOT NULL AND sla_deadline_at <= ?
+                   AND CASE WHEN sea_source IN ('SYSTEM_LEAD','FEIYU_AD','PUBLIC_SEA_AD')
+                            THEN DATE_ADD(claimed_at, INTERVAL 24 HOUR) ELSE sla_deadline_at END <= ?
                 """, Long.class, now, now));
         LocalDateTime staleCutoff = now.minusDays(followupMaxDays());
         try {
@@ -1178,6 +1181,9 @@ public class MktPublicSeaService {
             int u = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                     .eq(MktPublicSeaMeta::getCustomerId, cid)
                     .in(MktPublicSeaMeta::getClaimStatus, "CLAIMED_ADMIN", "FEED_WH", "CLAIMED_WH")
+                    .and(q -> q.notIn(MktPublicSeaMeta::getSeaSource, DIRECT_ONLY).or()
+                            .and(d -> d.isNull(MktPublicSeaMeta::getFirstTouchedAt)
+                                    .le(MktPublicSeaMeta::getClaimedAt, now.minusHours(24))))
                     .and(q -> q.isNull(MktPublicSeaMeta::getVisitProtectedUntil).or().le(MktPublicSeaMeta::getVisitProtectedUntil, now))
                     .set(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
                     .set(MktPublicSeaMeta::getClaimHolderType, null)
@@ -1232,7 +1238,7 @@ public class MktPublicSeaService {
         } else if (!Set.of("ARCHIVED_COLD", "CLAIMED_ADMIN", "CLAIMED_WH", "SIGNED").contains(meta.getClaimStatus())) {
             seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                     .eq(MktPublicSeaMeta::getCustomerId, customerId)
-                    .set(MktPublicSeaMeta::getSeaSource, "EXPIRE_RETURN")
+                    .set(!directOnly(meta.getSeaSource()), MktPublicSeaMeta::getSeaSource, "EXPIRE_RETURN")
                     .set(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
                     .set(MktPublicSeaMeta::getClaimHolderType, null)
                     .set(MktPublicSeaMeta::getClaimHolderId, null)

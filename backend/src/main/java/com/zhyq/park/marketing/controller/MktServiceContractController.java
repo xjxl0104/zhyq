@@ -161,6 +161,14 @@ public class MktServiceContractController {
         contractService.audit(id, Boolean.TRUE.equals(body.get("pass")), (String) body.get("reason")); return Result.ok();
     }
 
+    @Operation(summary = "补开待签平台合同保证金账单")
+    @PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
+    @PostMapping("/{id}/prepare-deposit")
+    public Result<Void> prepareDeposit(@PathVariable Long id) {
+        contractService.preparePendingDeposit(id);
+        return Result.ok();
+    }
+
     @Operation(summary = "线下签署 → 生效(佣金冻结生成、首期账单)") @PreAuthorize("hasAuthority('crm:marketing:contract:edit')") @PostMapping("/{id}/sign-offline")
     public Result<Void> signOffline(@PathVariable Long id, @RequestBody Map<String, String> body) {
         MktServiceContract c = contractMapper.selectById(id);
@@ -226,6 +234,7 @@ public class MktServiceContractController {
         m.put("customerId", c.getCustomerId()); m.put("warehouseId", c.getWarehouseId()); m.put("partnerId", c.getPartnerId());
         m.put("grade", c.getGrade()); m.put("serviceType", c.getServiceType()); m.put("feeModel", c.getFeeModel());
         m.put("priceTable", c.getPriceTable()); m.put("deposit", c.getDeposit()); m.put("startDate", c.getStartDate());
+        m.put("depositBeforeEffect", contractService.requiresDepositBeforeEffect(c));
         m.put("endDate", c.getEndDate()); m.put("payCycle", c.getPayCycle()); m.put("status", c.getStatus());
         m.put("termsEffectiveFrom", c.getTermsEffectiveFrom());
         m.put("signedAt", c.getSignedAt()); m.put("effectiveAt", c.getEffectiveAt()); m.put("contractVersion", c.getContractVersion());

@@ -101,11 +101,22 @@ public class MktV3DailyAccrualService {
         boolean spinOffNewP4 = ext != null && ext.getMentorP4Id() != null;
         Long internalOwnerId = ext != null && ext.getInternalOwnerId() != null ? ext.getInternalOwnerId() : 0L;
 
+        List<V3Entities.ContractSubWarehouse> subConfigs = subWhMapper.selectList(
+                new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
+                        .eq(V3Entities.ContractSubWarehouse::getContractId, contractId));
+        Map<Long, V3Entities.ContractSubWarehouse> subMap = new HashMap<>();
+        for (V3Entities.ContractSubWarehouse s : subConfigs) subMap.put(s.getWarehouseId(), s);
+
         // 1. 过滤发货前拦截(cancelled)，保留已发货售后退货(returned)，分别累计真实票数 whRawOrders(池二) 与折算标单 whStdOrders(池一)
         Map<Long, Integer> whStdOrders = new LinkedHashMap<>();
         Map<Long, Integer> whRawOrders = new LinkedHashMap<>();
         int totalStd = 0;
         for (WarehouseDailyShipments ws : warehouseShipments) {
+            var subConfig = subMap.get(ws.warehouseId());
+            if (subConfig != null && ("PENDING_WH_OWNER_75PCT".equals(subConfig.getSubStatus())
+                    || !Integer.valueOf(1).equals(subConfig.getLowPriceApproved())
+                    || subConfig.getEffectiveAt() == null
+                    || subConfig.getEffectiveAt().toLocalDate().isAfter(bizDate))) continue;
             if (ws.missingTrackingNo()) {
                 continue; // 无真实物流单号不计入有效出库
             }
@@ -141,12 +152,6 @@ public class MktV3DailyAccrualService {
         Map<String, BigDecimal> teamWeights = isDirectOrScatter
                 ? Map.of("topology", BigDecimal.ONE)
                 : persistenceService.resolveWeightsForContractAndMonth(contractId, bizMonth, topology);
-
-        List<V3Entities.ContractSubWarehouse> subConfigs = subWhMapper.selectList(
-                new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
-                        .eq(V3Entities.ContractSubWarehouse::getContractId, contractId));
-        Map<Long, V3Entities.ContractSubWarehouse> subMap = new HashMap<>();
-        for (V3Entities.ContractSubWarehouse s : subConfigs) subMap.put(s.getWarehouseId(), s);
 
         BigDecimal sumPool1 = BigDecimal.ZERO;
         BigDecimal sumPool2 = BigDecimal.ZERO;

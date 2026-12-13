@@ -114,6 +114,7 @@ export const mktContractApi = {
   submit: (id) => request.post(`${BASE}/contract/${id}/submit`),
   audit: (id, data) => request.post(`${BASE}/contract/${id}/audit`, data),
   signOffline: (id, data) => request.post(`${BASE}/contract/${id}/sign-offline`, data),
+  prepareDeposit: id => request.post(`${BASE}/contract/${id}/prepare-deposit`),
   effectDirect: (id) => request.post(`${BASE}/contract/${id}/effect-direct`),
   perform: (id) => request.post(`${BASE}/contract/${id}/perform`),
   amend: (id, data) => request.post(`${BASE}/contract/${id}/amend`, data),

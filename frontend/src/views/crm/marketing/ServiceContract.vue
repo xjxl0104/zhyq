@@ -62,6 +62,7 @@
             </template>
             <template v-else-if="row.status === 3">
               <el-button link type="success" @click="signOffline(row)">上传签署件 → 生效</el-button>
+              <el-button v-if="row.depositBeforeEffect" link @click="act(row, 'prepareDeposit', '保证金账单已生成或已存在')">补开保证金账单</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'void', '作废合同')">作废</el-button>
             </template>
             <template v-else-if="row.status === 4">

@@ -306,6 +306,9 @@ class V3Batch2CoreBusinessAndCalendarTest {
         sub.setStdPriceSnapshot(new BigDecimal("3.00"));
         sub.setDealPrice(new BigDecimal("4.00"));
         sub.setFixedDelta(new BigDecimal("1.0000"));
+        sub.setSubStatus("ACTIVE");
+        sub.setLowPriceApproved(1);
+        sub.setEffectiveAt(LocalDateTime.of(2026, 1, 1, 0, 0));
         when(subWhMapper.selectList(any())).thenReturn(List.of(sub));
         when(ledgerMapper.selectCount(any())).thenReturn(0L);
 

@@ -148,6 +148,31 @@ class MktServiceContractServiceTest {
         verify(auditService).log(eq("contract.audit.reject"), any(), eq(1L), eq("单价表缺失"));
     }
 
+    @Test
+    void pendingPlatformContractWaitsUntilItsDepositIsFullyPaid() {
+        service.setRequirePaidContractDeposit(true);
+        MktServiceContract c = contract(1L, MktServiceContractService.ST_PENDING_SIGN, 1);
+        c.setDeposit(new BigDecimal("5000"));
+        c.setStartDate(LocalDate.of(2026, 10, 1));
+        c.setTenantId(1L);
+        when(contractMapper.selectById(1L)).thenReturn(c);
+
+        service.preparePendingDeposit(1L);
+        verify(billMapper).insert(any(Bill.class));
+        Bill bill = new Bill(); bill.setStatus(4);
+        bill.setAmount(new BigDecimal("5000")); bill.setPaidAmount(new BigDecimal("4999.99"));
+        when(billMapper.selectOne(any(Wrapper.class))).thenReturn(bill);
+        assertThatThrownBy(() -> service.signOffline(1L, "[12]")).hasMessageContaining("收齐");
+        verify(eventPublisher, never()).publishEvent(any(DomainEvent.ServiceContractEffective.class));
+
+        bill.setStatus(5);
+        bill.setPaidAmount(new BigDecimal("5000"));
+        updated(1);
+        service.signOffline(1L, "[12]");
+        verify(eventPublisher).publishEvent(any(DomainEvent.ServiceContractEffective.class));
+        verify(billMapper).insert(any(Bill.class)); // 生效不再开第二张保证金单
+    }
+
     // ---- 生效 ----
     @Test
     void signOfflineOnParkContractPublishesEventCreatesBonusAndFirstBill() {

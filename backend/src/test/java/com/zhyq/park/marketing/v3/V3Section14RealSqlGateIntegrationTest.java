@@ -178,6 +178,9 @@ class V3Section14RealSqlGateIntegrationTest {
                 Map.of("P1", new BigDecimal("50"), "P2", new BigDecimal("25")), "第一次下调含说明", YearMonth.of(2026, 11));
         assertEquals(1, persistence.switchPendingPlansOnMonthFirst("2026-12"));
 
+        jdbcTemplate.update("UPDATE crm_contract_sub_warehouse SET effective_at = ? WHERE contract_id = ?",
+                LocalDateTime.of(2026, 11, 1, 0, 0), 5001L);
+
         // 5) 多仓大件折算(1.5x)真实写入 crm_commission_v3_ledger -> 15 号穿透解冻 -> 跨月冲红
         var sum = accrual.accrueContractDailyShipments(5001L, LocalDate.of(2026, 11, 22), List.of(
                 new MktV3DailyAccrualService.WarehouseDailyShipments(301L, 4000, 0, 5, false),

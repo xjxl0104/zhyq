@@ -127,10 +127,13 @@ public class WhFinanceController {
                 && c.getSignedAt() != null && c.getEffectiveAt() != null
                 && !c.getSignedAt().isAfter(java.time.LocalDateTime.now())
                 && !c.getEffectiveAt().isAfter(java.time.LocalDateTime.now())
+                && c.getStartDate() != null && !c.getStartDate().isAfter(java.time.LocalDate.now())
                 && (c.getEndDate() == null || !c.getEndDate().isBefore(java.time.LocalDate.now()))
                 && c.getStatus() != null && java.util.Set.of(MktServiceContractService.ST_EFFECTIVE,
                         MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING).contains(c.getStatus());
         var customer = !signed || c.getCustomerId() == null ? null : customers.selectById(c.getCustomerId());
+        if (customer != null && (!java.util.Objects.equals(customer.getTenantId(), c.getTenantId())
+                || !java.util.Objects.equals(customer.getProjectId(), c.getProjectId()))) customer = null;
         out.put("customerName", customer == null ? "客户 #" + c.getCustomerId() : customer.getName()); out.put("signMode", c.getSignMode());
         out.put("status", c.getStatus()); out.put("serviceType", c.getServiceType()); out.put("feeModel", c.getFeeModel());
         if (signed) out.put("priceTable", c.getPriceTable()); out.put("deposit", c.getDeposit()); out.put("startDate", c.getStartDate());

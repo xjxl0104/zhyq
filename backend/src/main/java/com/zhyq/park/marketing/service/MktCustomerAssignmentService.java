@@ -302,6 +302,7 @@ public class MktCustomerAssignmentService {
                         MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING)
                 .le(MktServiceContract::getSignedAt, LocalDateTime.now())
                 .le(MktServiceContract::getEffectiveAt, LocalDateTime.now())
+                .le(MktServiceContract::getStartDate, java.time.LocalDate.now())
                 .and(q -> q.isNull(MktServiceContract::getEndDate)
                         .or().ge(MktServiceContract::getEndDate, java.time.LocalDate.now()))) > 0;
     }

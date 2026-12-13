@@ -2,6 +2,12 @@
   <view class="page-wrap">
     <view class="wh-topbar"><button class="switch-role pressable" @click="switchRole">切换身份 ›</button></view>
     <WarehouseDashboard :profile="profile" :stats="stats" :loading="loading" :error="error" @open="go" @refresh="load" />
+    <view v-if="showingEnabled" class="card notice-strip">
+      <text>客户带看核销</text>
+      <button size="mini" :disabled="confirmingShowing" @click="scanShowing">扫码</button>
+      <button size="mini" :disabled="confirmingShowing" @click="enterShowing">输入带看码</button>
+    </view>
+
     <button class="wh-secondary sign-out" @click="logout">退出登录</button>
   </view>
 </template>
@@ -23,6 +29,28 @@ const stats = reactive({})
 const profile = ref(null)
 const loading = ref(false)
 const error = ref('')
+
+const showingEnabled = ref(false), confirmingShowing = ref(false)
+onShow(async () => {
+  try { showingEnabled.value = (await warehouseApi.showingEnabled()) === true } catch { showingEnabled.value = false }
+})
+function scanShowing() {
+  uni.scanCode({ onlyFromCamera: true, success: result => confirmShowing(result.result) })
+}
+function enterShowing() {
+  uni.showModal({ title: '输入带看码', editable: true, placeholderText: '粘贴客户带看码',
+    success: result => { if (result.confirm) confirmShowing(result.content) } })
+}
+async function confirmShowing(code) {
+  if (confirmingShowing.value || !code?.trim()) return
+  confirmingShowing.value = true
+  try {
+    const result = await warehouseApi.confirmShowing(code.trim())
+    uni.showModal({ title: '核销成功', content: '保护至 ' + String(result.protectUntil).slice(0, 10), showCancel: false })
+  } catch (e) {
+    uni.showModal({ title: '核销失败', content: e.message, showCancel: false })
+  } finally { confirmingShowing.value = false }
+}
 
 async function load() {
   if (loading.value) return

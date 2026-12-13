@@ -83,6 +83,8 @@ export const publicReferralApi = {
   submit: (token, data) => post(`/public/referral/${encodeURIComponent(token)}`, data)
 }
 export const v3WorkbenchApi = {
+  showingEnabled: () => get('/v3/showing-enabled'),
+  issueShowingCode: (customerId, warehouseId) => post('/v3/masked-inquiry', { customerId, warehouseId }),
   createMaskedInquiry: data => post('/v3/masked-inquiry', data),
   scanShowingCode: showingCode => post('/v3/showing-code/scan', { showingCode }),
   submitVisitCheckin: data => post('/v3/visit-checkin', data),
