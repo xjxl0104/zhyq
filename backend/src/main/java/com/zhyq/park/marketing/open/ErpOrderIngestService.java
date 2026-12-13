@@ -45,6 +45,9 @@ public class ErpOrderIngestService {
     @Autowired(required = false) @Setter
     private MktPrepayPoolService prepayPoolService;
 
+    @Autowired
+    private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3Accrual;
+
     public record IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg,
                                boolean auditAfterRollback, boolean dispatchLocked) {
         public IngestResult(boolean ok, Long orderId, boolean attributed, String code, String msg, boolean auditAfterRollback) {
@@ -267,7 +270,10 @@ public class ErpOrderIngestService {
                     .eq(MktReferralOrder::getStatus, MktCommissionService.ORDER_CONFIRMED)
                     .set(MktReferralOrder::getStatus, refund ? MktCommissionService.ORDER_REFUNDED : MktCommissionService.ORDER_CANCELLED)
                     .set(MktReferralOrder::getRemark, reason));
-            if (updated == 1) commissionService.clawback(order.getId(), reason);
+            if (updated == 1) {
+                commissionService.clawback(order.getId(), reason);
+                if (refund && v3Accrual != null) v3Accrual.captureRefundForReview(order.getId(), event.eventId());
+            }
         }
         // A terminal event also resolves pending shipments that still have no customer mapping.
         unmappedMapper.update(null, new LambdaUpdateWrapper<MktErpUnmapped>()

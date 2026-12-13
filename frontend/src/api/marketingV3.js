@@ -14,6 +14,9 @@ export const marketingV3Api = {
   reclaimToPark: (payload) => request.post(`${base}/contract/reclaim-to-park`, payload),
   backToBackClaim: (payload) => request.post(`${base}/warehouse/back-to-back-claim`, payload),
   releasePaidLedger: (payload) => request.post(`${base}/settlement/release-paid`, payload),
+  pendingRefunds: (projectId) => request.get(`${base}/settlement/refunds`, { params: { projectId } }),
+  refundSources: (projectId, orderId) => request.get(`${base}/settlement/refunds/${orderId}/sources`, { params: { projectId } }),
+  reviewRefund: (orderId, payload) => request.post(`${base}/settlement/refunds/${orderId}/review`, payload),
   verifyInvoiceWhitelist: (payload) => request.post(`${base}/calendar/invoice-verify`, payload),
   // V3.1 零底薪 S1~S6 过程动作计件接口
   actionRules: () => request.get(`${base}/actions/rules`),

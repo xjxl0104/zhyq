@@ -25,6 +25,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
     private boolean showingEnabled;
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.expansion-enabled:false}")
     private boolean expansionEnabled;
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.finance-cutover-enabled:false}")
+    private boolean financeCutoverEnabled;
     private static final Set<Class<?>> PILOT = Set.of(
             MktV3Controller.class, ActionPieceworkController.class, MpActionPieceworkController.class);
 
@@ -38,6 +40,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if (!(handler instanceof HandlerMethod endpoint)
                 || !PILOT.contains(endpoint.getMethod().getDeclaringClass())) return true;
         if ("OPTIONS".equals(request.getMethod())) return true;
+        if (financeCutoverEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
+                && "reviewV3Refund".equals(endpoint.getMethod().getName())) return true;
         if (showingEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && Set.of("createMaskedInquiry", "scanShowingCode").contains(endpoint.getMethod().getName())) return true;
         if (expansionEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class

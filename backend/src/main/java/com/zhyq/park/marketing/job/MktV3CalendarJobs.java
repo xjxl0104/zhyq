@@ -108,11 +108,12 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 5日 24:00 上月 {} 直营动作账单锁单并入队知人Outbox完成: {}", prevMonth, locked);
     }
 
-    /** 每月 8 日 23:55：全国云仓对账锁单拆争议与云仓 S/A/B/C 终审窗口。 */
-    @Scheduled(cron = "0 55 23 8 * ?", zone = BUSINESS_ZONE)
+    /** 每月 8 日 24:00：按服务费争议单拆出已记录的争议票。 */
+    @Scheduled(cron = "0 0 0 9 * ?", zone = BUSINESS_ZONE)
     public void runDay8ReconciliationLock() {
-        String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
-        log.info("[mkt-v3-job] 8日 23:55 触发上月 {} 云仓对账锁单拆争议与评级终审窗口", prevMonth);
+        if (!financeCutoverEnabled) return;
+        var month = YearMonth.now(SHANGHAI).minusMonths(1);
+        log.info("[mkt-v3-job] 8日 24:00 {} 争议账单拆出 {} 笔", month, calendarOrchestrator.captureMonthlyBillDisputes(month));
     }
 
     /** 每月 15 日 24:00：仅解冻对得上已收款凭证及出库明细的上月提成。 */
@@ -121,6 +122,13 @@ public class MktV3CalendarJobs {
         if (!financeCutoverEnabled) return;
         String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
         log.info("[mkt-v3-job] 15日 24:00 实收穿透结果: {}", dailyAccrualService.releaseConfirmedMonth(prevMonth));
+    }
+
+    @Scheduled(cron = "0 0/15 * * * ?", zone = BUSINESS_ZONE)
+    public void replayV3Refunds() {
+        if (!financeCutoverEnabled) return;
+        var result = dailyAccrualService.replayPendingRefunds();
+        if (result.get("posted") > 0) log.info("[mkt-v3-job] 跨月退款重算结果: {}", result);
     }
 
     /** 每月 16 日 09:00：汇总上月自聘直营已实收解冻双池提成写入持久化知人 Outbox。 */

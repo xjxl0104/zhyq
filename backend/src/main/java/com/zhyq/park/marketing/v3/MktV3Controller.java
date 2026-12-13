@@ -27,6 +27,9 @@ public class MktV3Controller {
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.expansion-enabled:false}")
     private boolean expansionEnabled;
 
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.finance-cutover-enabled:false}")
+    private boolean financeCutoverEnabled;
+
     private final JdbcTemplate jdbc;
     private final HrSystemPort.HrGatewayRouter hrRouter;
     private final MktV3PersistenceService persistenceService;
@@ -220,6 +223,28 @@ public class MktV3Controller {
         String settleMonth = String.valueOf(body.getOrDefault("settleMonth", YearMonth.now().toString()));
         int released = dailyAccrualService.releasePaidLedgerForContractMonth(contractId, settleMonth);
         return Result.ok(Map.of("contractId", contractId, "settleMonth", settleMonth, "releasedRows", released));
+    }
+
+    @GetMapping("/crm/marketing/v3/settlement/refunds")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<Map<String, Object>> pendingV3Refunds(@RequestParam Long projectId) {
+        return Result.ok(Map.of("rows", dailyAccrualService.pendingRefunds(projectId), "reviewEnabled", financeCutoverEnabled));
+    }
+
+    @GetMapping("/crm/marketing/v3/settlement/refunds/{orderId}/sources")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<Map<String, Object>>> v3RefundSources(@PathVariable Long orderId, @RequestParam Long projectId) {
+        return Result.ok(dailyAccrualService.refundSources(projectId, orderId));
+    }
+
+    public record V3RefundReview(String financeReference, String reason,
+                                 List<MktV3DailyAccrualService.RefundAllocation> allocations) {}
+
+    @PostMapping("/crm/marketing/v3/settlement/refunds/{orderId}/review")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<Integer> reviewV3Refund(@PathVariable Long orderId, @RequestBody V3RefundReview body) {
+        if (!financeCutoverEnabled) throw new BizException(403, "财务切换前仅可查看退款待核账明细");
+        return Result.ok(dailyAccrualService.reviewRefund(orderId, body.financeReference(), body.reason(), body.allocations()));
     }
 
     @Operation(summary = "小程序端：向异地云仓发起脱敏询价单（真实落库 + SYSTEM_LEAD基因锁 + 内部设备互斥校验）")

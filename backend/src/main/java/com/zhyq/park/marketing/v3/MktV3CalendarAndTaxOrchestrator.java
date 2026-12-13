@@ -50,6 +50,9 @@ public class MktV3CalendarAndTaxOrchestrator {
     private final V3Mappers.SettlementDisputeMapper disputeMapper;
     private final V3Mappers.CommissionV3LedgerMapper ledgerMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     /** V3.1 阶段2：持久化知人 Outbox 表（可选注入以保持既有单测构造兼容）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
@@ -219,6 +222,35 @@ public class MktV3CalendarAndTaxOrchestrator {
     }
 
     /**
+     * Capture disputed fee bills with their actual source rows. A retry leaves the first snapshot intact.
+     * Day 15 still checks receipts for each warehouse and business date independently.
+     */
+    @Transactional
+    public int captureMonthlyBillDisputes(java.time.YearMonth month) {
+        return jdbc.update("""
+                INSERT INTO crm_settlement_dispute
+                    (tenant_id,settle_month,warehouse_id,contract_id,disputed_orders,disputed_amount,dispute_reason,
+                     dispute_status,source_bill_id)
+                SELECT b.tenant_id,?,b.warehouse_id,b.contract_id,
+                       SUM(GREATEST(COALESCE(o.commission_order_count,1),0)),SUM(l.amount),
+                       COALESCE(NULLIF(b.dispute_reason,''),'服务费账单待核对'),
+                       'SPLIT_HOLD_FOR_NEXT_MONTH',b.id
+                FROM crm_service_fee_bill b
+                JOIN crm_service_fee_bill_line l ON l.bill_id=b.id AND l.tenant_id=b.tenant_id AND l.deleted=0
+                JOIN crm_referral_order o ON o.id=l.referral_order_id AND o.tenant_id=l.tenant_id
+                    AND o.source_id=b.contract_id AND o.warehouse_id=b.warehouse_id AND o.source_type=2 AND o.deleted=0
+                WHERE b.deleted=0 AND b.status=5 AND b.period_start<=? AND b.period_end>=?
+                  AND o.event_time>=? AND o.event_time<?
+                  AND EXISTS (SELECT 1 FROM crm_commission_v3_ledger v WHERE v.tenant_id=b.tenant_id
+                      AND v.contract_id=b.contract_id AND v.warehouse_id=b.warehouse_id AND v.settle_month=?
+                      AND v.hold_status='HOLD_UNPAID' AND v.biz_date=DATE(o.event_time))
+                GROUP BY b.tenant_id,b.warehouse_id,b.contract_id,b.id,b.dispute_reason
+                ON DUPLICATE KEY UPDATE source_bill_id=VALUES(source_bill_id)
+                """, month.toString(), month.atEndOfMonth(), month.atDay(1),
+                month.atDay(1).atStartOfDay(), month.plusMonths(1).atDay(1).atStartOfDay(), month.toString());
+    }
+
+    /**
      * 第八章 8.1④：每月 15 号 24:00 实收穿透核销 —— 到账则批量解冻 CUSTOMER_PAID，未到账挂起 HOLD_UNPAID 零垫资。
      */
     @Transactional
@@ -355,40 +387,80 @@ public class MktV3CalendarAndTaxOrchestrator {
      */
     @Transactional
     public Map<String, Object> enqueueDay16DirectCommissionBillsToOutbox(String settleMonth) {
-        List<V3Entities.CommissionV3Ledger> rows = ledgerMapper.selectList(
-                new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
-                        .eq(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
-                        .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID")
-                        .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER"));
-        Map<PayrollPayee, BigDecimal> byPayee = new LinkedHashMap<>();
-        if (rows != null) {
-            for (V3Entities.CommissionV3Ledger r : rows) {
-                if (r.getTenantId() == null || r.getPayeeId() == null || r.getPayeeId() <= 0 || r.getAmount() == null) continue;
-                byPayee.merge(new PayrollPayee(r.getTenantId(), r.getPayeeId()), r.getAmount(), BigDecimal::add);
+        java.time.YearMonth.parse(settleMonth);
+        var payees = new java.util.TreeSet<>(java.util.Comparator.comparing(PayrollPayee::tenantId)
+                .thenComparing(PayrollPayee::promoterId));
+        List<V3Entities.CommissionV3Ledger> candidates = ledgerMapper.selectList(payrollSources(settleMonth));
+        if (candidates == null) candidates = List.of();
+        for (var row : candidates) {
+            if (row.getTenantId() != null && row.getPayeeId() != null && row.getPayeeId() > 0 && row.getAmount() != null) {
+                payees.add(new PayrollPayee(row.getTenantId(), row.getPayeeId()));
             }
         }
         int enqueued = 0;
-        for (var e : byPayee.entrySet()) {
-            if (e.getValue().signum() <= 0) continue;
-            var payee = e.getKey();
-            String tenantPrefix = Long.valueOf(1L).equals(payee.tenantId()) ? "" : payee.tenantId() + "-";
-            String msgId = "ZHIREN-COMM-" + tenantPrefix + settleMonth + "-" + payee.promoterId();
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("settleMonth", settleMonth);
-            payload.put("promoterId", payee.promoterId());
-            payload.put("commissionAmount", e.getValue().setScale(2, RoundingMode.HALF_UP));
-            payload.put("taxType", "PAYROLL_SALARY");
-            if (enqueueZhirenOutboxBill(payee.tenantId(), msgId, "commission-bill",
-                    "/api/zhiren/v1/payroll/commission-bill", payload)) {
+        int heldForOffset = 0;
+        for (var payee : payees) {
+            List<V3Entities.CommissionV3Ledger> sources;
+            if (jdbc == null) {
+                sources = candidates.stream().filter(row -> java.util.Objects.equals(row.getTenantId(), payee.tenantId())
+                        && java.util.Objects.equals(row.getPayeeId(), payee.promoterId())).toList();
+            } else {
+                // Serialize the same person across payroll replays; the lock remains through outbox insert and source claims.
+                var owners = jdbc.queryForList("SELECT id FROM crm_promoter WHERE id=? AND tenant_id=? AND deleted=0 FOR UPDATE",
+                        Long.class, payee.promoterId(), payee.tenantId());
+                if (owners.size() != 1) continue;
+                sources = ledgerMapper.selectList(payrollSources(settleMonth)
+                        .eq(V3Entities.CommissionV3Ledger::getTenantId, payee.tenantId())
+                        .eq(V3Entities.CommissionV3Ledger::getPayeeId, payee.promoterId()).last("FOR UPDATE"));
+            }
+            if (sources.isEmpty()) continue;
+            BigDecimal net = sources.stream().map(V3Entities.CommissionV3Ledger::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (net.signum() < 0) {
+                heldForOffset++;
+                continue;
+            }
+            if (net.signum() > 0) {
+                String tenantPrefix = Long.valueOf(1L).equals(payee.tenantId()) ? "" : payee.tenantId() + "-";
+                String msgId = "ZHIREN-COMM-" + tenantPrefix + settleMonth + "-" + payee.promoterId();
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("settleMonth", settleMonth);
+                payload.put("promoterId", payee.promoterId());
+                payload.put("commissionAmount", net.setScale(2, RoundingMode.HALF_UP));
+                payload.put("taxType", "PAYROLL_SALARY");
+                if (!enqueueZhirenOutboxBill(payee.tenantId(), msgId, "commission-bill",
+                        "/api/zhiren/v1/payroll/commission-bill", payload)) continue;
                 enqueued++;
             }
+            if (jdbc != null) {
+                var ids = sources.stream().map(V3Entities.CommissionV3Ledger::getId).toList();
+                for (int from = 0; from < ids.size(); from += 500) {
+                    var batch = ids.subList(from, Math.min(ids.size(), from + 500));
+                    int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<V3Entities.CommissionV3Ledger>()
+                            .in(V3Entities.CommissionV3Ledger::getId, batch)
+                            .eq(V3Entities.CommissionV3Ledger::getTenantId, payee.tenantId())
+                            .apply("payroll_claim_month IS NULL").setSql("payroll_claim_month={0}", settleMonth));
+                    if (updated != batch.size()) throw new BizException("计提来源状态已变化，请重新汇总");
+                }
+            }
         }
-        return Map.of(
-                "calendarNode", "DAY_16_ZHIREN_COMMISSION_OUTBOX",
-                "settleMonth", settleMonth,
-                "directStaffCount", byPayee.size(),
-                "outboxEnqueued", enqueued
-        );
+        return Map.of("calendarNode", "DAY_16_ZHIREN_COMMISSION_OUTBOX", "settleMonth", settleMonth,
+                "directStaffCount", payees.size(), "outboxEnqueued", enqueued, "heldForOffset", heldForOffset);
+    }
+
+    private LambdaQueryWrapper<V3Entities.CommissionV3Ledger> payrollSources(String settleMonth) {
+        return new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
+                .le(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
+                .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
+                .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER")
+                .apply("payroll_claim_month IS NULL")
+                .apply("""
+                    (hold_status='REVERSAL' OR receipt_released_at IS NOT NULL OR NOT EXISTS (
+                        SELECT 1 FROM crm_zhiren_outbox z
+                        WHERE z.tenant_id=crm_commission_v3_ledger.tenant_id AND z.bill_type='commission-bill'
+                          AND z.message_id=CONCAT('ZHIREN-COMM-',
+                              IF(crm_commission_v3_ledger.tenant_id=1,'',CONCAT(crm_commission_v3_ledger.tenant_id,'-')),
+                              crm_commission_v3_ledger.settle_month,'-',crm_commission_v3_ledger.payee_id)))
+                    """);
     }
 
     private static String hmacSha256Hex(String payload, String secret) {

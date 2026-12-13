@@ -34,6 +34,46 @@ class V3Phase2DailyBatchTest {
     private static final LocalDate DATE = LocalDate.of(2026, 12, 10);
 
     @Test
+    void refundReplaysBothWarehousesAndOnlyPostsTheLatestIncrementalDifference() throws Exception {
+        var service = new MktV3DailyAccrualService(null, null, null, null);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        ReflectionTestUtils.setField(service, "objectMapper", json);
+        var snapshots = List.of(replayWarehouse(11L, 101L, 4000, 91L), replayWarehouse(12L, 102L, 2000, 92L));
+        List<V3Entities.CommissionV3Ledger> originals = new ArrayList<>();
+        for (var line : service.replayWarehouseDay(snapshots, java.util.Map.of())) {
+            var row = payrollRow(7, line.payeeId(), line.amount().toString());
+            row.setId((long) originals.size() + 1);
+            row.setContractId(line.contractId());
+            row.setWarehouseId(line.warehouseId());
+            row.setPayeeRole(line.role());
+            row.setPoolType(line.pool());
+            var snapshot = snapshots.stream().filter(s -> s.warehouseId().equals(line.warehouseId())).findFirst().orElseThrow();
+            row.setCalcTraceJson(json.writeValueAsString(java.util.Map.of("refundReplay", snapshot)));
+            originals.add(row);
+        }
+        var first = service.computeRefundDifferences(originals, java.util.Map.of(), java.util.Map.of(101L, 500));
+        assertEquals(new BigDecimal("-550.00"), first.stream().map(MktV3DailyAccrualService.RefundDifference::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertEquals(new BigDecimal("7.58"), first.stream().filter(change -> change.warehouseId().equals(102L))
+                .map(MktV3DailyAccrualService.RefundDifference::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertEquals(new BigDecimal("-19.00"), first.stream().filter(change -> change.payeeId().equals(91L)
+                && "BASE_POOL1".equals(change.originalPool())).findFirst().orElseThrow().amount());
+        var second = service.computeRefundDifferences(originals, java.util.Map.of(101L, 500),
+                java.util.Map.of(101L, 600));
+        assertEquals(new BigDecimal("-110.00"), second.stream().map(MktV3DailyAccrualService.RefundDifference::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        originals.get(0).setAmount(originals.get(0).getAmount().add(new BigDecimal("0.01")));
+        org.junit.jupiter.api.Assertions.assertNull(service.computeRefundDifferences(originals, java.util.Map.of(),
+                java.util.Map.of(101L, 500)));
+    }
+
+    private static MktV3DailyAccrualService.WarehouseReplay replayWarehouse(long contract, long warehouse, int raw, long d) {
+        return new MktV3DailyAccrualService.WarehouseReplay(contract, warehouse, raw, BigDecimal.ONE,
+                BigDecimal.ONE, warehouse + 100, "DIRECT_SOLO", false, null, false, d, false,
+                java.util.Map.of("DIRECT_D", d), java.util.Map.of("topology", BigDecimal.ONE));
+    }
+
+    @Test
     void receiptGateRequiresEveryCountedTicketToBelongToAPaidBillInTheSameScope() {
         var ledger = mock(V3Mappers.CommissionV3LedgerMapper.class);
         var svc = new MktV3DailyAccrualService(null, null, ledger, null);
@@ -59,22 +99,30 @@ class V3Phase2DailyBatchTest {
         row.setBizDate(DATE);
         row.setWarehouseId(101L);
         row.setCalcTraceJson("{\"rawTickets\":1}");
-        when(ledger.selectList(any())).thenReturn(List.of(row));
+        var disputed = payrollRow(7, 92, "12.00");
+        disputed.setBizDate(DATE);
+        disputed.setWarehouseId(102L);
+        disputed.setCalcTraceJson("{\"rawTickets\":1}");
+        when(ledger.selectList(any())).thenReturn(List.of(row, disputed));
         var month = java.time.YearMonth.from(DATE);
         var contract = contract(11, 101);
         db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1)", DATE.atStartOfDay());
         db.update("INSERT INTO crm_service_fee_bill VALUES(1,7,0,11,101,3,100,NULL,NULL,NULL,?,?)",
                 month.atDay(1), month.atEndOfMonth());
         db.update("INSERT INTO crm_service_fee_bill_line VALUES(1,7,0,1,2)");
+        db.update("INSERT INTO crm_referral_order VALUES(3,7,11,55,2,2,0,?,'ERP-3','TRACK-3',102,1)", DATE.atStartOfDay());
+        db.update("INSERT INTO crm_service_fee_bill VALUES(2,7,0,11,102,5,100,NULL,NULL,NULL,?,?)",
+                month.atDay(1), month.atEndOfMonth());
+        db.update("INSERT INTO crm_service_fee_bill_line VALUES(2,7,0,3,2)");
         try {
-            org.junit.jupiter.api.Assertions.assertFalse(svc.confirmedReceiptsCoverLedger(contract, month));
-            db.update("UPDATE crm_service_fee_bill SET status=4,received_at=CURRENT_TIMESTAMP,receipt_no='R1',receipt_proof='P1'");
-            org.junit.jupiter.api.Assertions.assertTrue(svc.confirmedReceiptsCoverLedger(contract, month));
+            assertEquals(List.of(), svc.verifiedReceiptRows(contract, month));
+            db.update("UPDATE crm_service_fee_bill SET status=4,received_at=CURRENT_TIMESTAMP,receipt_no='R1',receipt_proof='P1' WHERE id=1");
+            assertEquals(List.of(row), svc.verifiedReceiptRows(contract, month));
             db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1)", DATE.atStartOfDay());
-            org.junit.jupiter.api.Assertions.assertFalse(svc.confirmedReceiptsCoverLedger(contract, month));
+            assertEquals(List.of(), svc.verifiedReceiptRows(contract, month));
             db.update("DELETE FROM crm_referral_order WHERE id=2");
             db.update("UPDATE crm_service_fee_bill SET tenant_id=8");
-            org.junit.jupiter.api.Assertions.assertFalse(svc.confirmedReceiptsCoverLedger(contract, month));
+            assertEquals(List.of(), svc.verifiedReceiptRows(contract, month));
         } finally {
             db.execute("SHUTDOWN");
         }
@@ -201,6 +249,39 @@ class V3Phase2DailyBatchTest {
         row.setPayeeId(payee);
         row.setAmount(new BigDecimal(amount));
         return row;
+    }
+
+    @Test
+    void negativeBalanceCarriesAndOnlyTheRemainingPayIsEnqueuedAndClaimed() {
+        var ledger = mock(V3Mappers.CommissionV3LedgerMapper.class);
+        var outbox = mock(V3Mappers.ZhirenOutboxMapper.class);
+        var db = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var calendar = new MktV3CalendarAndTaxOrchestrator(null, null, null, null, null, null, ledger);
+        ReflectionTestUtils.setField(calendar, "zhirenOutboxMapper", outbox);
+        ReflectionTestUtils.setField(calendar, "jdbc", db);
+        when(db.queryForList(anyString(), eq(Long.class), eq(91L), eq(7L))).thenReturn(List.of(91L));
+        var latePaid = payrollRow(7, 91, "10.00");
+        latePaid.setId(1L);
+        var reversal = payrollRow(7, 91, "-16.00");
+        reversal.setId(2L);
+        reversal.setHoldStatus("REVERSAL");
+        var nextPaid = payrollRow(7, 91, "30.00");
+        nextPaid.setId(3L);
+        when(ledger.selectList(any())).thenReturn(List.of(latePaid, reversal), List.of(latePaid, reversal),
+                List.of(latePaid, reversal, nextPaid), List.of(latePaid, reversal, nextPaid), List.of());
+        when(ledger.update(isNull(), any())).thenReturn(3);
+
+        var first = calendar.enqueueDay16DirectCommissionBillsToOutbox("2026-11");
+        assertEquals(1, first.get("heldForOffset"));
+        assertEquals(0, first.get("outboxEnqueued"));
+        verifyNoInteractions(outbox);
+        verify(ledger, never()).update(any(), any());
+        assertEquals(1, calendar.enqueueDay16DirectCommissionBillsToOutbox("2026-12").get("outboxEnqueued"));
+        var sent = org.mockito.ArgumentCaptor.forClass(V3Entities.ZhirenOutbox.class);
+        verify(outbox).insert(sent.capture());
+        org.junit.jupiter.api.Assertions.assertTrue(sent.getValue().getPayloadJson().contains("\"commissionAmount\":24.00"));
+        verify(ledger).update(isNull(), any());
+        assertEquals(0, calendar.enqueueDay16DirectCommissionBillsToOutbox("2026-12").get("outboxEnqueued"));
     }
 
     @Test
