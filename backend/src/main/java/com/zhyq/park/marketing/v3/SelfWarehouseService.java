@@ -97,8 +97,8 @@ public class SelfWarehouseService {
             }
             if (node == null || !node.path("refundReplay").path("selfWarehouse").asBoolean(false)) continue;
             String key = row.getContractId() + "|" + row.getWarehouseId() + "|" + row.getBizDate();
-            // 剔除记录按真实出库票数统计；分口径之前的流水没有票数，沿用计佣单量
-            int rawTickets = node.has("shippedTickets") ? node.path("shippedTickets").asInt(0) : node.path("rawTickets").asInt(0);
+            // 剔除记录按出库单数统计，与计提时的取数口径一致
+            int rawTickets = node.path("rawTickets").asInt(0);
             BigDecimal pool1 = decimal(node, "selfWarehouseZeroedPool1");
             BigDecimal pool2 = decimal(node, "selfWarehouseZeroedPool2");
             ShipDay day = days.get(key);

@@ -177,35 +177,28 @@ class V3Phase2DailyBatchTest {
     }
 
     @Test
-    @DisplayName("一单两票：池一按 100 单折算不变，池二按 180 票核算，痕迹记录单数、票数与口径")
-    void poolTwoFollowsTicketsWhilePoolOneFollowsOrders() throws Exception {
-        var split = externalTeamAccrue("P4_P1", 1, 4, true,
-                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false, 180)));
-        assertEquals(new BigDecimal("15.00"), total(split, "BASE_POOL1"));
-        assertEquals(new BigDecimal("180.00"), total(split, "BONUS_POOL2"));
-        var trace = new com.fasterxml.jackson.databind.ObjectMapper().readTree(split.get(0).getCalcTraceJson());
+    @DisplayName("两池统一按出库单核算：池一与池二同以出库单数为基数，痕迹记录取数口径")
+    void bothPoolsFollowTheSameOrderCount() throws Exception {
+        var byOrder = externalTeamAccrue("P4_P1", 1, 4, true,
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)));
+        assertEquals(new BigDecimal("15.00"), total(byOrder, "BASE_POOL1"));
+        assertEquals(new BigDecimal("100.00"), total(byOrder, "BONUS_POOL2"));
+        var trace = new com.fasterxml.jackson.databind.ObjectMapper().readTree(byOrder.get(0).getCalcTraceJson());
         assertEquals(100, trace.path("rawTickets").asInt());
-        assertEquals(180, trace.path("shippedTickets").asInt());
-        assertEquals(TicketBasis.PACKAGE, trace.path("ticketBasis").asText());
-        assertEquals(180, trace.path("refundReplay").path("tickets").asInt());
+        assertEquals(OrderBasis.UNIQUE_OUTBOUND_ORDER, trace.path("orderBasis").asText());
+        assertEquals(100, trace.path("refundReplay").path("raw").asInt());
 
-        // 开关关闭时单数与票数都按计佣单量，行为与改动前一致
+        // 开关关闭时取计佣单量并留下标记，实收解冻与退款重放据此按同一口径核对
         var legacy = externalTeamAccrue("P4_P1", 1, 4, false,
-                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false, 180)));
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)));
         assertEquals(new BigDecimal("100.00"), total(legacy, "BONUS_POOL2"));
         var legacyTrace = new com.fasterxml.jackson.databind.ObjectMapper().readTree(legacy.get(0).getCalcTraceJson());
-        assertEquals(100, legacyTrace.path("shippedTickets").asInt());
-        assertEquals(TicketBasis.LEGACY, legacyTrace.path("ticketBasis").asText());
-
-        // 票数少于单数说明取数有误，拒绝计提
-        org.junit.jupiter.api.Assertions.assertThrows(com.zhyq.park.common.exception.BizException.class,
-                () -> externalTeamAccrue("P4_P1", 1, 4, true,
-                        List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false, 80))));
+        assertEquals(OrderBasis.COMMISSION_ORDER_COUNT, legacyTrace.path("orderBasis").asText());
     }
 
-    /** 外部团队形态日结：固定溢价 1.00 元/票，返回本次写入的全部台账行。 */
+    /** 外部团队形态日结：固定溢价 1.00 元/单，返回本次写入的全部台账行。 */
     private static List<V3Entities.CommissionV3Ledger> externalTeamAccrue(String topology, long lead, long supervisor,
-                                                                          boolean packageBasis,
+                                                                          boolean orderBasis,
                                                                           List<MktV3DailyAccrualService.WarehouseDailyShipments> shipments) {
         var extMapper = mock(V3Mappers.ContractV3ExtMapper.class);
         var pricing = mock(V3Mappers.ContractSubWarehouseMapper.class);
@@ -218,7 +211,7 @@ class V3Phase2DailyBatchTest {
         ReflectionTestUtils.setField(service, "serviceContractMapper", contracts);
         ReflectionTestUtils.setField(service, "promoterMapper", promoters);
         ReflectionTestUtils.setField(service, "trackExtMapper", tracks);
-        ReflectionTestUtils.setField(service, "ticketBasisEnabled", packageBasis);
+        ReflectionTestUtils.setField(service, "orderBasisEnabled", orderBasis);
 
         var config = extension(11, 90, "1.00");
         config.setChainTopology(topology);
