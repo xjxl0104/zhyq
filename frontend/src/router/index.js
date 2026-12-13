@@ -65,6 +65,9 @@ const routes = [
       { path: 'crm/marketing/withdrawal', meta: { title: '发放审核' }, component: () => import('@/views/crm/marketing/Withdrawal.vue') },
       { path: 'crm/marketing/setting', meta: { title: '规则与字典' }, component: () => import('@/views/crm/marketing/Setting.vue') },
       { path: 'crm/marketing/audit', meta: { title: '审计日志' }, component: () => import('@/views/crm/marketing/AuditLog.vue') },
+      { path: 'crm/marketing/v3-finance', meta: { title: '外部发放与履约款' }, component: () => import('@/views/crm/marketing/FinancePayout.vue') },
+      { path: 'crm/marketing/v3-warehouse-score', meta: { title: '云仓服务分评定' }, component: () => import('@/views/crm/marketing/WarehouseScoreEval.vue') },
+      { path: 'crm/marketing/v3-self-warehouse', meta: { title: '自拓自接登记' }, component: () => import('@/views/crm/marketing/SelfWarehouse.vue') },
       { path: 'crm/marketing/erp', meta: { title: '单量与ERP对接' }, component: () => import('@/views/crm/marketing/Erp.vue') },
 
       // 租客

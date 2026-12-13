@@ -30,5 +30,45 @@ export const marketingV3Api = {
   resolveSpotCheck: (id, payload) => request.post(`${base}/actions/spot-checks/${id}/resolve`, payload),
   actionLedgers: (params) => request.get(`${base}/actions/monthly-ledgers`, { params }),
   lockActionLedgers: (bizMonth, minWageFloor) =>
-    request.post(`${base}/actions/monthly-ledgers/lock`, null, { params: { bizMonth, minWageFloor } })
+    request.post(`${base}/actions/monthly-ledgers/lock`, null, { params: { bizMonth, minWageFloor } }),
+  // 动作计件硬校验新增
+  myActionProgress: promoterId => request.get(`${base}/actions/my-progress`, { params: { promoterId } }),
+  actionFraudRecoveries: bizMonth => request.get(`${base}/actions/fraud-recoveries`, { params: { bizMonth } }),
+  exportActionPayslips: bizMonth =>
+    request.get(`${base}/actions/payslips/export`, { params: { bizMonth }, responseType: 'blob' }),
+  // 云仓月度服务分评定
+  warehouseScoreBoard: (projectId, month) =>
+    request.get(`${base}/warehouse/score-board`, { params: { projectId, month } }),
+  saveWarehouseScoreInput: payload => request.post(`${base}/warehouse/score-input`, payload),
+  evaluateWarehouseScores: payload => request.post(`${base}/warehouse/score-evaluate`, payload),
+  // 云仓自拓自接
+  markSelfWarehouse: payload => request.post(`${base}/contract/sub-warehouse/self-flag`, payload),
+  selfWarehouseFlags: contractId =>
+    request.get(`${base}/contract/sub-warehouse/self-flag`, { params: { contractId } }),
+  selfWarehouseStatement: month => request.get(`${base}/warehouse/self-warehouse-statement`, { params: { month } }),
+  // 财务：外部发放
+  registerPayeeEntity: payload => request.post(`${base}/finance/payee-entity`, payload),
+  payeeEntity: promoterId => request.get(`${base}/finance/payee-entity`, { params: { promoterId } }),
+  registerExternalInvoice: payload => request.post(`${base}/finance/external-invoice`, payload),
+  voidExternalInvoice: payload => request.post(`${base}/finance/external-invoice/void`, payload),
+  externalInvoices: params => request.get(`${base}/finance/external-invoice`, { params }),
+  externalPayoutPreview: settleMonth => request.get(`${base}/finance/external-payout/preview`, { params: { settleMonth } }),
+  prepareExternalPayout: settleMonth =>
+    request.post(`${base}/finance/external-payout/prepare`, { settleMonth }),
+  confirmExternalPayoutPaid: payload => request.post(`${base}/finance/external-payout/confirm-paid`, payload),
+  externalPayouts: params => request.get(`${base}/finance/external-payout`, { params }),
+  externalBalance: promoterId => request.get(`${base}/finance/external-balance`, { params: { promoterId } }),
+  exportTaxDeclaration: settleMonth =>
+    request.get(`${base}/finance/external-tax-declaration/export`, { params: { settleMonth }, responseType: 'blob' }),
+  // 财务：云仓差额履约款
+  registerWarehouseInvoice: payload => request.post(`${base}/finance/warehouse-invoice`, payload),
+  voidWarehouseInvoice: payload => request.post(`${base}/finance/warehouse-invoice/void`, payload),
+  warehouseInvoices: params => request.get(`${base}/finance/warehouse-invoice`, { params }),
+  warehousePaymentPreview: settleMonth => request.get(`${base}/finance/warehouse-payment/preview`, { params: { settleMonth } }),
+  prepareWarehousePayment: settleMonth => request.post(`${base}/finance/warehouse-payment/prepare`, { settleMonth }),
+  confirmWarehousePaymentPaid: payload => request.post(`${base}/finance/warehouse-payment/confirm-paid`, payload),
+  warehousePayments: params => request.get(`${base}/finance/warehouse-payment`, { params }),
+  // 换仓到期切换
+  cutoverDueRelocations: today =>
+    request.post('/crm/marketing/warehouse/scale/relocations/cutover-due', null, { params: { today } })
 }
