@@ -113,6 +113,26 @@ export function uploadParkPhoto(filePath, purpose) {
   })
 }
 
+// 营销伙伴端文件上传（动作证据），返回接口数据；失败时 reject 带服务端原因的 Error。
+export function uploadMpFile(filePath, url, formData = {}) {
+  const sentToken = token.get()
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: BASE + url, filePath, name: 'file', formData,
+      header: { Authorization: 'Bearer ' + sentToken },
+      success: ({ statusCode, data }) => {
+        let body
+        try { body = typeof data === 'string' ? JSON.parse(data) : data } catch (_) { /* handled below */ }
+        const authError = sessionError(token, sentToken, '/pages/login/index', statusCode, body?.code)
+        if (authError) return reject(authError)
+        if (statusCode === 200 && body?.code === 0) return resolve(body.data)
+        reject(new Error(body?.message || `上传失败 ${statusCode}`))
+      },
+      fail: e => reject(createNetworkError(e))
+    })
+  })
+}
+
 export function uploadWarehouseFile(filePath, name) {
   const sentToken = warehouseToken.get()
   return new Promise((resolve, reject) => {

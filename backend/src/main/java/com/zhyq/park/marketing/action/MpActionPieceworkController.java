@@ -58,6 +58,12 @@ public class MpActionPieceworkController {
         return Result.ok(evidenceService.upload(file, MpAuthService.currentPromoterId(), kind));
     }
 
+    @Operation(summary = "查询本人可见客户的地址坐标；未登记时现场动作不能提交")
+    @GetMapping("/customer-location/{customerId}")
+    public Result<Map<String, Object>> customerLocation(@PathVariable Long customerId) {
+        return Result.ok(evidenceService.customerLocationFor(customerId, MpAuthService.currentPromoterId()));
+    }
+
     @Operation(summary = "查看本人当月动作提报明细")
     @GetMapping("/mine")
     public Result<List<ActionPieceworkEntities.ActionRecord>> mine(@RequestParam(required = false) String bizMonth) {

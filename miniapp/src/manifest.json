@@ -13,8 +13,12 @@
       "minified": true
     },
     "usingComponents": true,
-    "permission": {},
-    "requiredPrivateInfos": []
+    "permission": {
+      "scope.userLocation": {
+        "desc": "用于现场拜访时核对您是否在客户地址 500 米以内"
+      }
+    },
+    "requiredPrivateInfos": ["getLocation"]
   },
   "h5": {
     "router": {

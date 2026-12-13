@@ -25,6 +25,56 @@
       </template>
     </view>
     <view v-if="!loading && !error" class="card">
+      <view class="heading">提交动作</view>
+      <view class="muted">证据齐全才计件；同一客户同一阶段 90 天内只计一次。</view>
+      <view v-if="!customers.length" class="muted block">您名下还没有可选的客户，请先报备客户。</view>
+      <block v-else>
+        <picker :range="stageNames" @change="onStageChange">
+          <view class="field"><text>动作阶段</text><text>{{ stageName }} ›</text></view>
+        </picker>
+        <picker :range="customerNames" @change="onCustomerChange">
+          <view class="field"><text>客户</text><text>{{ customerName }} ›</text></view>
+        </picker>
+        <view v-if="form.stage === 'S3' && form.customerId" class="muted block">{{ locationHint }}</view>
+        <input v-model="form.contactPhone" class="input" type="number" maxlength="11" placeholder="决策人电话" />
+        <input v-if="form.stage !== 'S2'" v-model="form.brandShopName" class="input" placeholder="品牌 / 店铺名" />
+        <input v-if="form.stage !== 'S2'" v-model="form.creditCode" class="input" maxlength="18" placeholder="统一社会信用代码（选填）" />
+        <template v-if="form.stage === 'S1'">
+          <input v-model="form.callDurationSec" class="input" type="number" placeholder="通话时长（秒，不少于 90）" />
+          <view class="field">
+            <text>通话录音</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickRecording">{{ form.callRecording ? '已上传，重新选择' : '从聊天选择录音' }}</button>
+          </view>
+        </template>
+        <template v-if="form.stage === 'S2'">
+          <input v-for="field in profileFields" :key="field.key" v-model="form.profile[field.key]" class="input" :placeholder="field.label" />
+          <view class="field">
+            <text>微信沟通截图</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('wechatScreenshot')">{{ form.wechatScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+          </view>
+          <view class="field">
+            <text>店铺或单量截图</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('shopScreenshot')">{{ form.shopScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+          </view>
+        </template>
+        <template v-if="form.stage === 'S3'">
+          <view class="field">
+            <text>实时定位</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="locate">{{ form.deviceLocation ? '已定位，重新定位' : '获取实时定位' }}</button>
+          </view>
+          <view class="field">
+            <text>水印照（不少于 2 张）</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickWatermarkPhotos">已选 {{ form.watermarkPhotos.length }} 张</button>
+          </view>
+          <view class="field">
+            <text>名片 / 执照 / 面单</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('auxEvidenceFile')">{{ form.auxEvidenceFile ? '已上传，重新选择' : '选择图片' }}</button>
+          </view>
+        </template>
+        <button class="btn primary block" :disabled="busy || !customers.length" :loading="busy" @click="submit">{{ busy ? '处理中…' : '提交动作' }}</button>
+      </block>
+    </view>
+    <view v-if="!loading && !error" class="card">
       <view class="heading">计件规则</view>
       <view class="line muted"><text>动作</text><text>小客 / 中客 / 大客（元）</text></view>
       <view v-for="rule in rules" :key="rule.stageCode" class="line">
@@ -40,9 +90,11 @@ import { appShareMixin } from '@/utils/share'
 export default { mixins: [appShareMixin] }
 </script>
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
-import { v3WorkbenchApi } from '@/api'
+import { bizApi, meApi, v3WorkbenchApi } from '@/api'
+import { ACTION_STAGES, S2_PROFILE_FIELDS, validateActionDraft, buildActionPayload, watermarkText, normalizeLocation, haversineMeters, describeActionError } from '@/utils/action-evidence.mjs'
+import { watermarkPhoto } from '@/utils/action-watermark.js'
 
 const records = ref([])
 const rules = ref([])
@@ -77,9 +129,153 @@ async function load() {
 onShow(load)
 onHide(clear)
 onUnload(clear)
+
+const customers = ref([])
+const busy = ref(false)
+const profileFields = S2_PROFILE_FIELDS
+const stageNames = ACTION_STAGES.map(item => `${item.code} ${item.name}`)
+const form = reactive({
+  stage: 'S1',
+  customerId: null,
+  customerName: '',
+  contactPhone: '',
+  brandShopName: '',
+  creditCode: '',
+  callDurationSec: '',
+  callRecording: '',
+  profile: Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, ''])),
+  wechatScreenshot: '',
+  shopScreenshot: '',
+  deviceLocation: null,
+  watermarkPhotos: [],
+  auxEvidenceFile: ''
+})
+const customerNames = computed(() => customers.value.map(item => item.name || `客户 #${item.id}`))
+const stageName = computed(() => stageNames[ACTION_STAGES.findIndex(item => item.code === form.stage)])
+const customerName = computed(() => customerNames.value[customers.value.findIndex(item => item.id === form.customerId)] || '请选择客户')
+const customerLocation = ref(null)
+const locationHint = computed(() => {
+  if (customerLocation.value === null) return '请先选择客户'
+  if (!customerLocation.value.registered) return '该客户尚未登记地址坐标，运营登记后才能提交现场动作'
+  if (!form.deviceLocation) return '提交前请到客户地址附近获取实时定位'
+  const distance = Math.round(haversineMeters(form.deviceLocation.latitude, form.deviceLocation.longitude,
+    Number(customerLocation.value.latitude), Number(customerLocation.value.longitude)))
+  return distance <= 500 ? `当前位置距客户地址约 ${distance} 米，在 500 米以内（计件以服务端计算为准）` : `当前位置距客户地址约 ${distance} 米，超过 500 米不能计件`
+})
+async function loadCustomers() {
+  try {
+    const page = await bizApi.customers({ pageNo: 1, pageSize: 50 })
+    customers.value = Array.isArray(page?.records) ? page.records : []
+  } catch (_) {
+    customers.value = []
+  }
+}
+loadCustomers()
+const operatorName = ref('')
+meApi.me().then(me => { operatorName.value = me?.name || '' }).catch(() => {})
+let locationRequest = 0
+watch([() => form.customerId, () => form.stage], async ([customerId, stage]) => {
+  const seq = ++locationRequest
+  customerLocation.value = null
+  form.deviceLocation = null
+  form.watermarkPhotos = []
+  if (!customerId || stage !== 'S3') return
+  try {
+    const location = await v3WorkbenchApi.customerLocation(customerId)
+    if (seq === locationRequest) customerLocation.value = location
+  } catch (_) { /* 读取不到坐标时保持未登记提示 */ }
+})
+function onStageChange(event) {
+  form.stage = ACTION_STAGES[Number(event.detail.value)].code
+}
+function onCustomerChange(event) {
+  const item = customers.value[Number(event.detail.value)]
+  form.customerId = item ? item.id : null
+  form.customerName = item ? item.name : ''
+  if (item && !form.brandShopName) form.brandShopName = item.brandName || ''
+}
+function chooseFile(options) {
+  return new Promise((resolve, reject) => uni.chooseMessageFile({ count: 1, type: 'file', ...options, success: resolve, fail: reject }))
+}
+function chooseImage() {
+  return new Promise((resolve, reject) => uni.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: resolve, fail: reject }))
+}
+function choosePhotos(count) {
+  return new Promise((resolve, reject) => uni.chooseImage({ count, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: resolve, fail: reject }))
+}
+async function run(task) {
+  busy.value = true
+  try { await task() } catch (error) {
+    if (error?.message) uni.showToast({ title: describeActionError(error), icon: 'none', duration: 3000 })
+  } finally { busy.value = false }
+}
+function pickRecording() {
+  return run(async () => {
+    const picked = await chooseFile({ extension: ['mp3', 'm4a', 'aac', 'amr', 'wav'] })
+    const uploaded = await v3WorkbenchApi.uploadActionEvidence(picked.tempFiles[0].path, 'audio')
+    form.callRecording = uploaded.reference
+  })
+}
+function pickImage(field) {
+  return run(async () => {
+    const picked = await chooseImage()
+    const uploaded = await v3WorkbenchApi.uploadActionEvidence(picked.tempFilePaths[0], 'image')
+    form[field] = uploaded.reference
+  })
+}
+function pickWatermarkPhotos() {
+  return run(async () => {
+    const picked = await choosePhotos(3)
+    if (!form.deviceLocation) throw new Error('请先获取实时定位，再拍摄水印照')
+    const text = watermarkText({ time: form.deviceLocation.recordedAt, latitude: form.deviceLocation.latitude,
+      longitude: form.deviceLocation.longitude, operator: operatorName.value || '招商业务员', customerName: form.customerName })
+    const references = []
+    for (const path of picked.tempFilePaths) {
+      const marked = await watermarkPhoto(path, text)
+      const uploaded = await v3WorkbenchApi.uploadActionEvidence(marked, 'image')
+      references.push(uploaded.reference)
+    }
+    form.watermarkPhotos = references
+  })
+}
+function locate() {
+  return run(async () => {
+    const result = await new Promise((resolve, reject) => uni.getLocation({
+      type: 'gcj02', isHighAccuracy: true, highAccuracyExpireTime: 4000, success: resolve,
+      fail: error => reject(new Error(/auth|deny|denied/.test(error?.errMsg || '')
+        ? '未授权定位，请在小程序设置中允许定位后再试' : '未能获取实时定位，未定位不计件'))
+    }))
+    const location = normalizeLocation(result)
+    if (!location) throw new Error('未能获取实时定位，未定位不计件')
+    form.deviceLocation = location
+    form.watermarkPhotos = []
+  })
+}
+function submit() {
+  const check = validateActionDraft(form.stage, form)
+  if (!check.ok) return uni.showToast({ title: check.error, icon: 'none', duration: 3000 })
+  return run(async () => {
+    const saved = await v3WorkbenchApi.submitAction(buildActionPayload(form.stage, form))
+    uni.showToast({ title: `已提交，等待审核（#${saved?.id ?? ''}）`, icon: 'none' })
+    form.contactPhone = ''
+    form.callDurationSec = ''
+    form.callRecording = ''
+    form.profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, '']))
+    form.wechatScreenshot = ''
+    form.shopScreenshot = ''
+    form.deviceLocation = null
+    form.watermarkPhotos = []
+    form.auxEvidenceFile = ''
+    await load()
+  })
+}
 </script>
 <style scoped>
 .heading { font-size:34rpx; font-weight:700; margin-bottom:16rpx }
+.block { display:block; margin:16rpx 0 }
+.btn.primary { background:var(--park-blue); color:#fff; font-size:28rpx }
+.field { display:flex; align-items:center; justify-content:space-between; gap:20rpx; padding:20rpx 0; font-size:26rpx; border-top:1rpx solid #e8edf4 }
+.input { box-sizing:border-box; width:100%; margin:14rpx 0; padding:18rpx 22rpx; border-radius:14rpx; background:#f1f7ff; font-size:27rpx }
 .stats,.line { display:flex; align-items:center; justify-content:space-between; gap:20rpx; padding:24rpx 0 }
 .stats { text-align:center; background:#f1f7ff; margin:24rpx 0; border-radius:18rpx; padding:24rpx 32rpx; font-size:25rpx }
 .value { font-size:40rpx; color:var(--park-blue); font-weight:700; margin-top:12rpx }

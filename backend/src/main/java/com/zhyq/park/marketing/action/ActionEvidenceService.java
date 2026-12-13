@@ -174,6 +174,22 @@ public class ActionEvidenceService {
         return saved;
     }
 
+    /** 小程序端查询本人可见客户（本人推荐或本人团队成员推荐）的地址坐标。 */
+    public Map<String, Object> customerLocationFor(Long customerId, Long promoterId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT c.longitude, c.latitude FROM crm_customer c
+                  LEFT JOIN crm_promoter p ON p.id=c.referrer_id
+                 WHERE c.id=? AND c.deleted=0 AND (c.referrer_id=? OR p.parent_id=?)
+                """, customerId, promoterId, promoterId);
+        if (rows.isEmpty()) throw new BizException(404, "客户不存在或不属于您或您的团队");
+        Map<String, Object> location = new LinkedHashMap<>();
+        location.put("customerId", customerId);
+        location.put("longitude", rows.get(0).get("longitude"));
+        location.put("latitude", rows.get(0).get("latitude"));
+        location.put("registered", rows.get(0).get("longitude") != null && rows.get(0).get("latitude") != null);
+        return location;
+    }
+
     public Map<String, Object> customerLocation(Long customerId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT longitude, latitude FROM crm_customer WHERE id=? AND deleted=0", customerId);

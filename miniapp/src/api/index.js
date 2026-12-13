@@ -1,4 +1,4 @@
-import { get, post, put, request } from '@/utils/request'
+import { get, post, put, request, uploadMpFile } from '@/utils/request'
 export const shipmentApi = {
   report: params => get('/shipments', params),
   trend: params => get('/shipments/trend', params)
@@ -90,6 +90,8 @@ export const v3WorkbenchApi = {
   submitVisitCheckin: data => post('/v3/visit-checkin', data),
   actionRules: () => get('/actions/rules'),
   submitAction: data => post('/actions/submit', data),
+  uploadActionEvidence: (filePath, kind) => uploadMpFile(filePath, '/actions/evidence', { kind }),
+  customerLocation: customerId => get(`/actions/customer-location/${customerId}`),
   myActions: bizMonth => get('/actions/mine', bizMonth ? { bizMonth } : undefined),
   auditAction: (id, data) => post(`/actions/${id}/audit`, data)
 }
