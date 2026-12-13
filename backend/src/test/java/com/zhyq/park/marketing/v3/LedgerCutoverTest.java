@@ -54,6 +54,20 @@ class LedgerCutoverTest {
     }
 
     @Test
+    @DisplayName("打包配置把切账日固定在全部业务日之前：全部出库自始只进 V3 账本")
+    void packagedConfigurationKeepsEveryOutboundOnV3Ledger() throws Exception {
+        String yml = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/application.yml"));
+        var matcher = java.util.regex.Pattern.compile(
+                "^\\s*ledger-cutover-date:\\s*\\$\\{ZHYQ_MKT_LEDGER_CUTOVER_DATE:(\\d{4}-\\d{2}-\\d{2})\\}\\s*$",
+                java.util.regex.Pattern.MULTILINE).matcher(yml);
+        assertTrue(matcher.find(), "application.yml 必须配置账本切账日，否则主仓出库会从两个账本各付一次");
+        // 切账日必须早于任何真实业务日，晚于它的出库之前才算切到 V3 账本
+        assertTrue(LedgerCutover.parse(matcher.group(1)).orElseThrow().isBefore(LocalDate.of(2020, 1, 1)),
+                "切账日 " + matcher.group(1) + " 必须早于全部业务日");
+        assertTrue(LedgerCutover.onV3Ledger(LocalDate.of(2020, 1, 1), LedgerCutover.parse(matcher.group(1))));
+    }
+
+    @Test
     @DisplayName("切账日之前的流水即使对应账单已收款也不解冻")
     void ledgerRowsBeforeCutoverAreNeverReleasedEvenWhenTheirBillIsPaid() {
         var ledger = mock(V3Mappers.CommissionV3LedgerMapper.class);
@@ -66,7 +80,7 @@ class LedgerCutoverTest {
         db.execute("""
                 CREATE TABLE crm_referral_order(id BIGINT, tenant_id BIGINT, source_id BIGINT, customer_id BIGINT,
                   source_type INT, status INT, deleted INT, event_time TIMESTAMP, source_no VARCHAR,
-                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT, packages INT)
+                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT)
                 """);
         db.execute("""
                 CREATE TABLE crm_service_fee_bill(id BIGINT, tenant_id BIGINT, deleted INT, contract_id BIGINT,
@@ -88,8 +102,8 @@ class LedgerCutoverTest {
         var month = java.time.YearMonth.from(DATE);
         var contract = new MktServiceContract();
         contract.setId(11L); contract.setTenantId(7L); contract.setCustomerId(55L);
-        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1,NULL)", DATE.minusDays(1).atStartOfDay());
-        db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1,NULL)", DATE.atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1)", DATE.minusDays(1).atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1)", DATE.atStartOfDay());
         db.update("INSERT INTO crm_service_fee_bill VALUES(1,7,0,11,101,4,100,CURRENT_TIMESTAMP,'R1','P1',?,?)",
                 month.atDay(1), month.atEndOfMonth());
         db.update("INSERT INTO crm_service_fee_bill_line VALUES(1,7,0,1,2)");

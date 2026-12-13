@@ -78,6 +78,11 @@ zhyq:
     auto-withdraw-enabled: ${ZHYQ_MKT_AUTO_WITHDRAW_ENABLED:false}
     v3:
       strict-cloud-isolation: ${ZHYQ_MKT_V3_STRICT_ISOLATION:true}
+    v31:
+      # 出库订单只进 V3 双池账本，只从这一个账本付款。系统尚未正式上线，没有需要留在原佣金账本的历史出库，
+      # 所以切账日固定早于全部业务日：全部出库自始按 V3 最新规则核算，不存在只作影子核算的流水。
+      # 不要改晚：切账日之前的出库会写入原佣金表，与 V3 日结重复付款。
+      ledger-cutover-date: ${ZHYQ_MKT_LEDGER_CUTOVER_DATE:2000-01-01}
 
 mybatis-plus:
   configuration:

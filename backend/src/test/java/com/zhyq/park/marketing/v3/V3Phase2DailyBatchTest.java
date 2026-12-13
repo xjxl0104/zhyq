@@ -13,7 +13,6 @@ import com.zhyq.park.marketing.mapper.MktYunshanDailyVolumeMapper;
 import com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService;
 import com.zhyq.park.marketing.v3.persistence.V3Entities;
 import com.zhyq.park.marketing.v3.persistence.V3Mappers;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -85,7 +84,7 @@ class V3Phase2DailyBatchTest {
         db.execute("""
                 CREATE TABLE crm_referral_order(id BIGINT, tenant_id BIGINT, source_id BIGINT, customer_id BIGINT,
                   source_type INT, status INT, deleted INT, event_time TIMESTAMP, source_no VARCHAR,
-                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT, packages INT)
+                  logistics_no VARCHAR, warehouse_id BIGINT, commission_order_count INT)
                 """);
         db.execute("""
                 CREATE TABLE crm_service_fee_bill(id BIGINT, tenant_id BIGINT, deleted INT, contract_id BIGINT,
@@ -107,11 +106,11 @@ class V3Phase2DailyBatchTest {
         when(ledger.selectList(any())).thenReturn(List.of(row, disputed));
         var month = java.time.YearMonth.from(DATE);
         var contract = contract(11, 101);
-        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1,NULL)", DATE.atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(1,7,11,55,2,2,0,?,'ERP-1','TRACK-1',101,1)", DATE.atStartOfDay());
         db.update("INSERT INTO crm_service_fee_bill VALUES(1,7,0,11,101,3,100,NULL,NULL,NULL,?,?)",
                 month.atDay(1), month.atEndOfMonth());
         db.update("INSERT INTO crm_service_fee_bill_line VALUES(1,7,0,1,2)");
-        db.update("INSERT INTO crm_referral_order VALUES(3,7,11,55,2,2,0,?,'ERP-3','TRACK-3',102,1,NULL)", DATE.atStartOfDay());
+        db.update("INSERT INTO crm_referral_order VALUES(3,7,11,55,2,2,0,?,'ERP-3','TRACK-3',102,1)", DATE.atStartOfDay());
         db.update("INSERT INTO crm_service_fee_bill VALUES(2,7,0,11,102,5,100,NULL,NULL,NULL,?,?)",
                 month.atDay(1), month.atEndOfMonth());
         db.update("INSERT INTO crm_service_fee_bill_line VALUES(2,7,0,3,2)");
@@ -119,7 +118,7 @@ class V3Phase2DailyBatchTest {
             assertEquals(List.of(), svc.verifiedReceiptRows(contract, month));
             db.update("UPDATE crm_service_fee_bill SET status=4,received_at=CURRENT_TIMESTAMP,receipt_no='R1',receipt_proof='P1' WHERE id=1");
             assertEquals(List.of(row), svc.verifiedReceiptRows(contract, month));
-            db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1,NULL)", DATE.atStartOfDay());
+            db.update("INSERT INTO crm_referral_order VALUES(2,7,11,55,2,2,0,?,'ERP-2','TRACK-2',101,1)", DATE.atStartOfDay());
             assertEquals(List.of(), svc.verifiedReceiptRows(contract, month));
             db.update("DELETE FROM crm_referral_order WHERE id=2");
             db.update("UPDATE crm_service_fee_bill SET tenant_id=8");
@@ -164,42 +163,6 @@ class V3Phase2DailyBatchTest {
             "P4_P3_P2_P1,1,2,2.09"
     })
     void externalTeamPostsToEightActualRoleChains(String topology, long lead, long supervisor, String p4Residual) {
-        List<V3Entities.CommissionV3Ledger> rows = externalTeamAccrue(topology, lead, supervisor, false,
-                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)));
-
-        assertEquals(new BigDecimal("15.00"), total(rows, "BASE_POOL1"));
-        assertEquals(new BigDecimal("100.00"), total(rows, "BONUS_POOL2"));
-        assertEquals(new BigDecimal(p4Residual), amount(rows, 4, "EXT_P4", "BASE_POOL1"));
-        assertEquals(new BigDecimal("35.00"), amount(rows, lead, "EXT_DIRECT", "BONUS_POOL2"));
-        assertEquals(supervisor == 0 ? BigDecimal.ZERO : new BigDecimal("10.00"),
-                amount(rows, supervisor, "EXT_SUPERVISOR", "BONUS_POOL2"));
-        assertEquals(new BigDecimal("2.00"), amount(rows, 90, "INTERNAL_BUTLER", "BONUS_POOL2"));
-    }
-
-    @Test
-    @DisplayName("两池统一按出库单核算：池一与池二同以出库单数为基数，痕迹记录取数口径")
-    void bothPoolsFollowTheSameOrderCount() throws Exception {
-        var byOrder = externalTeamAccrue("P4_P1", 1, 4, true,
-                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)));
-        assertEquals(new BigDecimal("15.00"), total(byOrder, "BASE_POOL1"));
-        assertEquals(new BigDecimal("100.00"), total(byOrder, "BONUS_POOL2"));
-        var trace = new com.fasterxml.jackson.databind.ObjectMapper().readTree(byOrder.get(0).getCalcTraceJson());
-        assertEquals(100, trace.path("rawTickets").asInt());
-        assertEquals(OrderBasis.UNIQUE_OUTBOUND_ORDER, trace.path("orderBasis").asText());
-        assertEquals(100, trace.path("refundReplay").path("raw").asInt());
-
-        // 开关关闭时取计佣单量并留下标记，实收解冻与退款重放据此按同一口径核对
-        var legacy = externalTeamAccrue("P4_P1", 1, 4, false,
-                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)));
-        assertEquals(new BigDecimal("100.00"), total(legacy, "BONUS_POOL2"));
-        var legacyTrace = new com.fasterxml.jackson.databind.ObjectMapper().readTree(legacy.get(0).getCalcTraceJson());
-        assertEquals(OrderBasis.COMMISSION_ORDER_COUNT, legacyTrace.path("orderBasis").asText());
-    }
-
-    /** 外部团队形态日结：固定溢价 1.00 元/单，返回本次写入的全部台账行。 */
-    private static List<V3Entities.CommissionV3Ledger> externalTeamAccrue(String topology, long lead, long supervisor,
-                                                                          boolean orderBasis,
-                                                                          List<MktV3DailyAccrualService.WarehouseDailyShipments> shipments) {
         var extMapper = mock(V3Mappers.ContractV3ExtMapper.class);
         var pricing = mock(V3Mappers.ContractSubWarehouseMapper.class);
         var ledger = mock(V3Mappers.CommissionV3LedgerMapper.class);
@@ -211,7 +174,6 @@ class V3Phase2DailyBatchTest {
         ReflectionTestUtils.setField(service, "serviceContractMapper", contracts);
         ReflectionTestUtils.setField(service, "promoterMapper", promoters);
         ReflectionTestUtils.setField(service, "trackExtMapper", tracks);
-        ReflectionTestUtils.setField(service, "orderBasisEnabled", orderBasis);
 
         var config = extension(11, 90, "1.00");
         config.setChainTopology(topology);
@@ -244,8 +206,16 @@ class V3Phase2DailyBatchTest {
             return 1;
         });
 
-        service.accrueContractDailyShipments(11L, DATE, shipments, false);
-        return rows;
+        service.accrueContractDailyShipments(11L, DATE,
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)), false);
+
+        assertEquals(new BigDecimal("15.00"), total(rows, "BASE_POOL1"));
+        assertEquals(new BigDecimal("100.00"), total(rows, "BONUS_POOL2"));
+        assertEquals(new BigDecimal(p4Residual), amount(rows, 4, "EXT_P4", "BASE_POOL1"));
+        assertEquals(new BigDecimal("35.00"), amount(rows, lead, "EXT_DIRECT", "BONUS_POOL2"));
+        assertEquals(supervisor == 0 ? BigDecimal.ZERO : new BigDecimal("10.00"),
+                amount(rows, supervisor, "EXT_SUPERVISOR", "BONUS_POOL2"));
+        assertEquals(new BigDecimal("2.00"), amount(rows, 90, "INTERNAL_BUTLER", "BONUS_POOL2"));
     }
 
     @Test

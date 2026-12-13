@@ -107,9 +107,11 @@ public class MktPositionReviewService {
                         .eq(MktReferralOrder::getPromoterId, p.getId())
                         .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
                         .ge(MktReferralOrder::getEventTime, since90d));
-        // 岗位晋升看出库单数：一条唯一出库单号计 1 单，云山汇总单按计佣单量计；不得拿商品件数兜底
+        // 出库量按开发手册口径统计：实际出库揽收有效订单数（须带真实物流单号），逐单出库计 1、云山汇总单按计佣单量计；
+        // 商品件数不是出库量，任何情况下都不得拿件数兜底
         long orders90d = recentOrders.stream()
-                .mapToLong(o -> com.zhyq.park.marketing.v3.OrderBasis.count(o, true))
+                .mapToLong(o -> o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0
+                        ? o.getCommissionOrderCount() : 1)
                 .sum();
         int distinctClients = (int) recentOrders.stream()
                 .map(MktReferralOrder::getCustomerId)
