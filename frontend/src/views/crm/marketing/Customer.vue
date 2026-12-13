@@ -69,7 +69,7 @@
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
               <el-button link type="primary" class="more-action">更多</el-button>
-              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
+              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="location">登记坐标</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
             </el-dropdown>
             <el-button v-if="canDelete" link type="danger" :disabled="removal.busy" @click="openDelete(row)">删除</el-button>
           </template>
@@ -175,6 +175,25 @@
       <template #footer><el-button @click="grade.visible = false">取消</el-button><el-button type="primary" @click="submitGrade">确定</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="location.visible" title="登记客户地址坐标" width="min(720px, 94vw)" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" class="mb">
+        业务员提交现场拜访或实地看仓时，系统按这里的坐标核对实时定位是否在 500 米以内。请在地图上选择客户实际经营地址。
+      </el-alert>
+      <el-form label-width="90px">
+        <el-form-item label="当前坐标">
+          <span v-if="location.current && location.current.longitude != null">{{ Number(location.current.longitude).toFixed(6) }}, {{ Number(location.current.latitude).toFixed(6) }}</span>
+          <span v-else>尚未登记，该客户的现场动作暂不能提交</span>
+        </el-form-item>
+        <el-form-item label="地图选点">
+          <AmapLocationPicker v-model:lng="location.lng" v-model:lat="location.lat" v-model:address="location.address" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="location.visible = false">取消</el-button>
+        <el-button type="primary" :loading="location.busy" :disabled="location.lng == null || location.lat == null" @click="submitLocation">保存坐标</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 推荐人 -->
     <el-dialog v-model="referrer.visible" title="设置推荐伙伴" width="460px">
       <el-form label-width="90px">
@@ -277,6 +296,8 @@ import CustomerQuotePanel from './CustomerQuotePanel.vue'
 import { quoteApi } from '@/api/warehouseQuotes'
 import CustomerProgressHistory from './CustomerProgressHistory.vue'
 import PromoterSelect from './PromoterSelect.vue'
+import AmapLocationPicker from '@/views/crm/AmapLocationPicker.vue'
+import { marketingV3Api } from '@/api/marketingV3'
 
 const projectStore = useProjectStore()
 const creationVisible = ref(false)
@@ -431,6 +452,7 @@ function handleMore(action, row) {
   if (action === 'assign') return openAssignment(row)
   if (action === 'lock') return openLock(row)
   if (action === 'grade') return openGrade(row)
+  if (action === 'location') return openLocation(row)
   if (action === 'referrer') return openReferrer(row)
   if (action === 'sign') return openSignMode(row)
   if (action === 'lose' || action === 'restore') return changeCustomerStatus(row, action)
@@ -450,6 +472,28 @@ const grade = reactive({ visible: false, row: null, value: 'D', reason: '', sugg
 async function openGrade(row) {
   Object.assign(grade, { visible: true, row, value: row.grade || 'D', reason: '', suggest: null })
   try { grade.suggest = await mktCustomerApi.suggestGrade(row.id) } catch (e) { /* 无建议也能评 */ }
+}
+const location = reactive({ visible: false, row: null, current: null, lng: null, lat: null, address: '', busy: false })
+async function openLocation(row) {
+  Object.assign(location, { visible: true, row, current: null, lng: null, lat: null, address: '', busy: false })
+  try {
+    const current = await marketingV3Api.customerLocation(row.id)
+    location.current = current
+    if (current.longitude != null && current.latitude != null) {
+      location.lng = Number(current.longitude)
+      location.lat = Number(current.latitude)
+    }
+  } catch (e) { ElMessage.error(e?.message || '读取客户坐标失败') }
+}
+async function submitLocation() {
+  if (location.lng == null || location.lat == null) return ElMessage.error('请在地图上选择客户地址')
+  location.busy = true
+  try {
+    await marketingV3Api.saveCustomerLocation(location.row.id, { longitude: location.lng, latitude: location.lat })
+    ElMessage.success('客户地址坐标已登记'); location.visible = false
+  } catch (e) {
+    ElMessage.error(e?.message || '登记失败')
+  } finally { location.busy = false }
 }
 async function submitGrade() {
   if (!grade.reason.trim()) return ElMessage.error('请填写依据')

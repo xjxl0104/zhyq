@@ -67,6 +67,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if (warehousePaymentEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && Set.of("registerWarehouseInvoice", "voidWarehouseInvoice", "prepareWarehousePayment",
                         "confirmWarehousePaymentPaid").contains(endpoint.getMethod().getName())) return true;
+        if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == MpActionPieceworkController.class
+                && Set.of("submit", "uploadEvidence").contains(endpoint.getMethod().getName())) return true;
         if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class
                 && Set.of("fraudRecoveries", "exportPayslips").contains(endpoint.getMethod().getName())) return true;
         if (endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class

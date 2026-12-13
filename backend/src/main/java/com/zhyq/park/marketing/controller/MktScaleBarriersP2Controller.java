@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +23,7 @@ public class MktScaleBarriersP2Controller {
 
     private final MktScaleBarriersP2Service service;
     private final com.zhyq.park.marketing.governance.WarehouseGradeActionService gradeActionService;
+    private final com.zhyq.park.marketing.action.ActionEvidenceService evidenceService;
 
     @Operation(summary = "第十章 10.1 云仓等级联动待处理清单：整改中的整改单与待指定新仓的换仓计划")
     @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
@@ -68,6 +70,37 @@ public class MktScaleBarriersP2Controller {
     @PostMapping("/grade-actions/relocations/{id}/switch-contract")
     public Result<Map<String, Object>> switchContract(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         return Result.ok(gradeActionService.switchContract(id, body));
+    }
+
+    @Operation(summary = "查询客户地址坐标（现场动作按此坐标核对实时定位）")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    @GetMapping("/customer-location/{customerId}")
+    public Result<Map<String, Object>> customerLocation(@PathVariable Long customerId) {
+        return Result.ok(evidenceService.customerLocation(customerId));
+    }
+
+    @Operation(summary = "运营用地图选点登记客户地址坐标")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit')")
+    @PutMapping("/customer-location/{customerId}")
+    public Result<Map<String, Object>> saveCustomerLocation(@PathVariable Long customerId,
+                                                            @RequestBody Map<String, Object> body) {
+        BigDecimal longitude = decimal(body.get("longitude"));
+        BigDecimal latitude = decimal(body.get("latitude"));
+        if (longitude == null || latitude == null) {
+            throw new com.zhyq.park.common.exception.BizException(400, "请在地图上选择客户地址");
+        }
+        var authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return Result.ok(evidenceService.saveCustomerLocation(customerId, longitude, latitude,
+                authentication == null ? null : String.valueOf(authentication.getName())));
+    }
+
+    private static BigDecimal decimal(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) return null;
+        try {
+            return new BigDecimal(String.valueOf(value).trim());
+        } catch (NumberFormatException notNumber) {
+            throw new com.zhyq.park.common.exception.BizException(400, "坐标须为数字");
+        }
     }
 
     @Operation(summary = "STD-11 查询换仓移库与0等待强切调度工单")

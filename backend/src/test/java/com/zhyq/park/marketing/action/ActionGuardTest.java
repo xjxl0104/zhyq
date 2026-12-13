@@ -67,7 +67,8 @@ class ActionGuardTest {
     }
 
     private static Map<String, Object> s3Evidence() {
-        return Map.of("watermarkPhotos", List.of("a.jpg", "b.jpg"), "auxEvidenceFile", "card.jpg");
+        return Map.of("watermarkPhotos", List.of("a.jpg", "b.jpg"), "auxEvidenceFile", "card.jpg",
+                "deviceLocation", Map.of("latitude", 23.129110, "longitude", 113.264385, "accuracy", 18, "recordedAt", "2026-12-13 10:00:00"));
     }
 
     private static ActionPieceworkService.SubmitActionCommand s3(Map<String, Object> evidence, Integer distance) {
@@ -116,6 +117,11 @@ class ActionGuardTest {
                 Map.of("watermarkPhotos", List.of("a.jpg"), "auxEvidenceFile", "card.jpg")));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 120,
                 Map.of("watermarkPhotos", List.of("a.jpg", "b.jpg"))));
+        assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 120,
+                Map.of("watermarkPhotos", List.of("a.jpg", "b.jpg"), "auxEvidenceFile", "card.jpg")));
+        assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 120,
+                Map.of("watermarkPhotos", List.of("a.jpg", "b.jpg"), "auxEvidenceFile", "card.jpg",
+                        "deviceLocation", Map.of("latitude", 23.1, "longitude", 113.26))));
 
         when(ruleMapper.selectOne(any())).thenReturn(rule("S3", 1, 1));
         assertThrows(BizException.class, () -> service.submitAction(s3(Map.of(), 120)));

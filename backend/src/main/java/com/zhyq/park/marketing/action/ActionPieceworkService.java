@@ -59,6 +59,9 @@ public class ActionPieceworkService {
     private final V3Mappers.WhInquiryShowingMapper showingMapper;
     private final MktV3CalendarAndTaxOrchestrator calendarOrchestrator;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ActionEvidenceService actionEvidence;
+
     public List<ActionPieceworkEntities.ActionPieceRule> listRules() {
         return ruleMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
                 .orderByAsc(ActionPieceworkEntities.ActionPieceRule::getStageCode));
@@ -121,7 +124,19 @@ public class ActionPieceworkService {
         LocalDateTime now = LocalDateTime.now();
         if (actionGuardEnabled) {
             // 证据不全的动作不进入审核；须定位的动作没有实时定位同样拒绝
-            ActionEvidenceGuard.requireEvidence(stage, cmd.gpsDistanceM(), cmd.evidence());
+            Map<String, Object> verifiedEvidence = cmd.evidence();
+            Integer distance = cmd.gpsDistanceM();
+            if (actionEvidence != null) {
+                // 证据文件须为本人上传；S3 的距离由服务端按设备定位与客户登记坐标计算，不采信客户端上报的距离
+                verifiedEvidence = actionEvidence.verifyOwnership(stage, cmd.evidence(), cmd.promoterId());
+                if ("S3".equals(stage)) {
+                    distance = actionEvidence.distanceToCustomer(cmd.customerId(),
+                            ActionEvidenceService.requireDeviceLocation(verifiedEvidence));
+                }
+            }
+            ActionEvidenceGuard.requireEvidence(stage, distance, verifiedEvidence);
+            cmd = new SubmitActionCommand(cmd.promoterId(), cmd.customerId(), cmd.customerName(), cmd.brandShopName(),
+                    cmd.creditCode(), cmd.contactPhone(), cmd.stageCode(), distance, cmd.showingCode(), verifiedEvidence);
             if (Integer.valueOf(1).equals(rule.getRequireLbs500m()) && cmd.gpsDistanceM() == null) {
                 throw new BizException(400, "该动作须上传实时定位，未定位不计件");
             }

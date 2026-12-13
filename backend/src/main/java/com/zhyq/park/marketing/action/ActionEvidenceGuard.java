@@ -54,6 +54,7 @@ public final class ActionEvidenceGuard {
                 if (isBlank(ev.get("shopScreenshot"))) throw new BizException(400, "S2 校验未通过：须上传店铺主页或发货后台单量截图");
             }
             case "S3" -> {
+                ActionEvidenceService.requireDeviceLocation(ev);
                 if (gpsDistanceM == null) throw new BizException(400, "S3 校验未通过：须上传实时定位，未定位不计费");
                 if (gpsDistanceM < 0 || gpsDistanceM > LBS_MAX_METERS) {
                     throw new BizException(400, "S3 校验未通过：实时定位距客户地址超过 " + LBS_MAX_METERS + " 米");

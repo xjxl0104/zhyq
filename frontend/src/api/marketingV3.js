@@ -83,5 +83,9 @@ export const marketingV3Api = {
   pendingContractSwitches: projectId =>
     request.get('/crm/marketing/warehouse/scale/grade-actions/pending-contract-switches', { params: { projectId } }),
   switchRelocationContract: (id, payload) =>
-    request.post(`/crm/marketing/warehouse/scale/grade-actions/relocations/${id}/switch-contract`, payload)
+    request.post(`/crm/marketing/warehouse/scale/grade-actions/relocations/${id}/switch-contract`, payload),
+  // 客户地址坐标：现场动作按此坐标核对实时定位
+  customerLocation: customerId => request.get(`/crm/marketing/warehouse/scale/customer-location/${customerId}`),
+  saveCustomerLocation: (customerId, payload) =>
+    request.put(`/crm/marketing/warehouse/scale/customer-location/${customerId}`, payload)
 }

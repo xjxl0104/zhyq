@@ -5,6 +5,7 @@ import com.zhyq.park.marketing.mp.MpAuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,6 +25,7 @@ import java.util.Map;
 public class MpActionPieceworkController {
 
     private final ActionPieceworkService actionService;
+    private final ActionEvidenceService evidenceService;
 
     @Operation(summary = "查询 S1~S6 独立计件单价表")
     @GetMapping("/rules")
@@ -47,6 +49,13 @@ public class MpActionPieceworkController {
         Map<String, Object> evidence = body.get("evidence") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
         return Result.ok(actionService.submitAction(new ActionPieceworkService.SubmitActionCommand(
                 me, customerId, customerName, brandShopName, creditCode, contactPhone, stageCode, gpsDistanceM, showingCode, evidence)));
+    }
+
+    @Operation(summary = "上传动作证据文件（图片或通话录音），返回文件引用；提交动作时填入对应的证据项")
+    @PostMapping(value = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Map<String, Object>> uploadEvidence(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+                                                     @RequestParam(defaultValue = "image") String kind) {
+        return Result.ok(evidenceService.upload(file, MpAuthService.currentPromoterId(), kind));
     }
 
     @Operation(summary = "查看本人当月动作提报明细")
