@@ -70,5 +70,18 @@ export const marketingV3Api = {
   warehousePayments: params => request.get(`${base}/finance/warehouse-payment`, { params }),
   // 换仓到期切换
   cutoverDueRelocations: today =>
-    request.post('/crm/marketing/warehouse/scale/relocations/cutover-due', null, { params: { today } })
+    request.post('/crm/marketing/warehouse/scale/relocations/cutover-due', null, { params: { today } }),
+  // 第十章 10.1 云仓等级联动
+  gradeActionBoard: projectId =>
+    request.get('/crm/marketing/warehouse/scale/grade-actions/board', { params: { projectId } }),
+  runGradeActions: evalMonth =>
+    request.post('/crm/marketing/warehouse/scale/grade-actions/run', null, { params: { evalMonth } }),
+  gradeActionTargets: (fromWarehouseId, projectId) =>
+    request.get('/crm/marketing/warehouse/scale/grade-actions/target-warehouses', { params: { fromWarehouseId, projectId } }),
+  issueRelocationPlan: (id, toWarehouseId) =>
+    request.post(`/crm/marketing/warehouse/scale/grade-actions/relocation-plans/${id}/issue`, { toWarehouseId }),
+  pendingContractSwitches: projectId =>
+    request.get('/crm/marketing/warehouse/scale/grade-actions/pending-contract-switches', { params: { projectId } }),
+  switchRelocationContract: (id, payload) =>
+    request.post(`/crm/marketing/warehouse/scale/grade-actions/relocations/${id}/switch-contract`, payload)
 }

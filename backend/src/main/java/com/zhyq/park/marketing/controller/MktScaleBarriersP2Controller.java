@@ -21,6 +21,54 @@ import java.util.Map;
 public class MktScaleBarriersP2Controller {
 
     private final MktScaleBarriersP2Service service;
+    private final com.zhyq.park.marketing.governance.WarehouseGradeActionService gradeActionService;
+
+    @Operation(summary = "第十章 10.1 云仓等级联动待处理清单：整改中的整改单与待指定新仓的换仓计划")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    @GetMapping("/grade-actions/board")
+    public Result<Map<String, Object>> gradeActionBoard(@RequestParam(required = false) Long projectId) {
+        return Result.ok(gradeActionService.pendingBoard(projectId));
+    }
+
+    @Operation(summary = "第十章 10.1 按某个月的终评结果执行等级联动：B 级下发整改单，C 级生成换仓计划")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit')")
+    @PostMapping("/grade-actions/run")
+    public Result<Map<String, Object>> runGradeActions(@RequestParam String evalMonth,
+                                                      @RequestParam(required = false) String today) {
+        return Result.ok(gradeActionService.runAfterFinalEvaluation(evalMonth,
+                today == null || today.isBlank() ? java.time.LocalDate.now() : java.time.LocalDate.parse(today)));
+    }
+
+    @Operation(summary = "第十章 10.1 可作为迁入新仓的云仓：已过四关、S 或 A 级、未冻结、实缴保证金大于 0")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    @GetMapping("/grade-actions/target-warehouses")
+    public Result<List<Map<String, Object>>> eligibleTargetWarehouses(@RequestParam Long fromWarehouseId,
+                                                                       @RequestParam(required = false) Long projectId) {
+        return Result.ok(gradeActionService.eligibleTargetWarehouses(fromWarehouseId, projectId));
+    }
+
+    @Operation(summary = "第十章 10.1 为换仓计划指定迁入新仓并下达换仓工单")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit')")
+    @PostMapping("/grade-actions/relocation-plans/{id}/issue")
+    public Result<Map<String, Object>> issueRelocationPlan(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        long toWarehouseId = body.get("toWarehouseId") == null ? 0L : Long.parseLong(String.valueOf(body.get("toWarehouseId")));
+        if (toWarehouseId <= 0) throw new com.zhyq.park.common.exception.BizException(400, "请选择迁入新仓");
+        return Result.ok(gradeActionService.assignTargetAndIssue(id, toWarehouseId));
+    }
+
+    @Operation(summary = "已到期换仓工单中仍挂在原仓的合同分仓清单，由运营确认价格与驻仓客户经理后办理切换")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    @GetMapping("/grade-actions/pending-contract-switches")
+    public Result<List<Map<String, Object>>> pendingContractSwitches(@RequestParam(required = false) Long projectId) {
+        return Result.ok(gradeActionService.pendingContractSwitches(projectId));
+    }
+
+    @Operation(summary = "办理合同分仓切换：原仓分仓迁出，按确认的新仓价格与驻仓客户经理新开分仓，主合同不重签")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit')")
+    @PostMapping("/grade-actions/relocations/{id}/switch-contract")
+    public Result<Map<String, Object>> switchContract(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        return Result.ok(gradeActionService.switchContract(id, body));
+    }
 
     @Operation(summary = "STD-11 查询换仓移库与0等待强切调度工单")
     @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")

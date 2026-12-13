@@ -197,7 +197,14 @@ public class MktV3CalendarJobs {
             log.info("[mkt-v3-job] 8日 24:00 {} 争议账单拆出 {} 笔", month, calendarOrchestrator.captureMonthlyBillDisputes(month));
         }
         evaluateWarehouseScores(month.toString(), com.zhyq.park.marketing.v3.WarehouseMonthlyScoreService.STAGE_FINAL);
+        if (gradeActionService != null) {
+            Map<String, Object> grade = gradeActionService.runAfterFinalEvaluation(month.toString(), LocalDate.now(SHANGHAI));
+            if (Boolean.TRUE.equals(grade.get("enabled"))) log.info("[mkt-v3-job] 8日 24:00 {} 云仓等级联动结果: {}", month, grade);
+        }
     }
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.governance.WarehouseGradeActionService gradeActionService;
 
     /** 每月 15 日 24:00：仅解冻对得上已收款凭证及出库明细的上月提成。 */
     @Scheduled(cron = "0 0 0 16 * ?", zone = BUSINESS_ZONE)

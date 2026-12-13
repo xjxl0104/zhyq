@@ -65,6 +65,68 @@
         <el-table-column prop="cutoverDate" label="切换基准日" width="115" />
         <el-table-column prop="fromWhDeductTotal" label="原仓合计直扣(元)" align="right" />
       </el-table>
+
+      <!-- 第十章 10.1 云仓等级联动 -->
+      <div class="grade-title">等级联动：B 级 15 天整改单 / C 级熔断换仓</div>
+      <div class="action-bar">
+        <span class="grade-hint">按某个月的终评结果执行：B 级下发整改单，C 级为名下客户生成换仓计划。</span>
+        <input v-model="gradeEvalMonth" type="month" class="cell-in" />
+        <el-button :loading="saving" :disabled="!gradeEvalMonth" @click="runGradeActions">执行等级联动</el-button>
+      </div>
+      <el-table :data="gradeBoard.rectifications" size="small" border stripe empty-text="暂无整改单">
+        <el-table-column prop="warehouseName" label="云仓" min-width="120" />
+        <el-table-column prop="evalMonth" label="评定月份" width="95" />
+        <el-table-column prop="totalScore" label="终评分" width="80" align="right" />
+        <el-table-column prop="deadlineDate" label="整改截止日" width="115" />
+        <el-table-column label="状态" width="170">
+          <template #default="{ row }">{{ row.status === 'RESTORED' ? `已恢复（${row.restoredMonth} ${row.restoredScore} 分）` : '整改中，已冻结新客派单' }}</template>
+        </el-table-column>
+      </el-table>
+      <el-table :data="gradeBoard.relocationPlans" size="small" border stripe empty-text="暂无换仓计划" class="mb">
+        <el-table-column prop="warehouseName" label="熔断仓" min-width="110" />
+        <el-table-column prop="customerName" label="客户" min-width="120" />
+        <el-table-column prop="evalMonth" label="评定月份" width="95" />
+        <el-table-column prop="planCutoverDate" label="计划切换日" width="110" />
+        <el-table-column label="迁入新仓" min-width="260">
+          <template #default="{ row }">
+            <span v-if="row.status === 'ISSUED'">已下达换仓工单 #{{ row.relocationOrderId }}</span>
+            <template v-else>
+              <select v-model.number="planTargets[row.id]" class="cell-in">
+                <option :value="null">请选择新仓</option>
+                <option v-for="wh in targetsFor(row.warehouseId)" :key="wh.warehouseId" :value="wh.warehouseId">
+                  {{ wh.warehouseName }}（{{ wh.tierGrade }} 级 {{ wh.serviceScore }} 分）
+                </option>
+              </select>
+              <el-button size="small" :loading="saving" :disabled="!planTargets[row.id]" @click="issuePlan(row)">下达换仓工单</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="grade-title">已到期换仓工单中仍挂在原仓的合同分仓</div>
+      <el-table :data="contractSwitches" size="small" border stripe empty-text="没有待切换的合同分仓">
+        <el-table-column prop="relocNo" label="换仓工单" width="150" />
+        <el-table-column prop="customerName" label="客户" min-width="120" />
+        <el-table-column label="原仓 → 新仓" width="130">
+          <template #default="{ row }">{{ row.fromWarehouseId }} → {{ row.toWarehouseId }}</template>
+        </el-table-column>
+        <el-table-column label="新仓标准价 / 成交价 / 结算底价（元/单）" min-width="330">
+          <template #default="{ row }">
+            <input v-model.number="switchForms[row.subWarehouseId].stdPrice" type="number" step="0.01" placeholder="标准价" class="cell-in price-in" />
+            <input v-model.number="switchForms[row.subWarehouseId].dealPrice" type="number" step="0.01" placeholder="成交价" class="cell-in price-in" />
+            <input v-model.number="switchForms[row.subWarehouseId].whCostFloor" type="number" step="0.01" placeholder="结算底价" class="cell-in price-in" />
+          </template>
+        </el-table-column>
+        <el-table-column label="驻仓客户经理ID" width="150">
+          <template #default="{ row }">
+            <input v-model.number="switchForms[row.subWarehouseId].newP0PromoterId" type="number" class="cell-in" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130">
+          <template #default="{ row }">
+            <el-button size="small" :loading="saving" @click="switchContract(row)">办理切换</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </div>
 
     <!-- ==================== Sheet 12: STD-13 大促30天锁量 ==================== -->
@@ -212,6 +274,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { quoteApi } from '@/api/warehouseQuotes'
+import { marketingV3Api } from '@/api/marketingV3'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -258,6 +321,73 @@ const privForm = reactive({
 })
 
 const esignForm = reactive({ contractId: 1, provider: 'ESIGN' })
+
+const gradeBoard = ref({ rectifications: [], relocationPlans: [] })
+const contractSwitches = ref([])
+const gradeEvalMonth = ref('')
+const planTargets = reactive({})
+const switchForms = reactive({})
+const targetCache = reactive({})
+async function targetsFor(warehouseId) {
+  if (!targetCache[warehouseId]) {
+    targetCache[warehouseId] = await marketingV3Api.gradeActionTargets(warehouseId, props.projectId)
+  }
+  return targetCache[warehouseId]
+}
+async function loadGradeActions() {
+  const [board, switches] = await Promise.all([
+    marketingV3Api.gradeActionBoard(props.projectId),
+    marketingV3Api.pendingContractSwitches(props.projectId)
+  ])
+  gradeBoard.value = board || { rectifications: [], relocationPlans: [] }
+  contractSwitches.value = switches || []
+  for (const row of contractSwitches.value) {
+    if (!switchForms[row.subWarehouseId]) {
+      switchForms[row.subWarehouseId] = { stdPrice: null, dealPrice: null, whCostFloor: null, newP0PromoterId: null }
+    }
+  }
+  const pending = (gradeBoard.value.relocationPlans || []).filter(row => row.status === 'PENDING_TARGET')
+  await Promise.all([...new Set(pending.map(row => row.warehouseId))].map(targetsFor))
+}
+async function runGradeActions() {
+  saving.value = true
+  error.value = ''
+  try {
+    const res = await marketingV3Api.runGradeActions(gradeEvalMonth.value)
+    if (!res?.enabled) throw new Error('云仓等级联动未启用（zhyq.marketing.v31.grade-action-enabled）')
+    ElMessage.success(`${res.evalMonth}：新增整改单 ${res.rectificationNotices}，恢复 ${res.restoredNotices}，新增换仓计划 ${res.relocationPlans}`)
+    await loadGradeActions()
+  } catch (e) {
+    error.value = e?.message || '等级联动执行失败'
+  } finally { saving.value = false }
+}
+async function issuePlan(row) {
+  saving.value = true
+  error.value = ''
+  try {
+    const res = await marketingV3Api.issueRelocationPlan(row.id, planTargets[row.id])
+    ElMessage.success(`已下达换仓工单 #${res.relocationOrderId}`)
+    await loadGradeActions()
+    relocs.value = await quoteApi.relocations(props.projectId)
+  } catch (e) {
+    error.value = e?.message || '下达失败'
+  } finally { saving.value = false }
+}
+async function switchContract(row) {
+  const form = switchForms[row.subWarehouseId]
+  saving.value = true
+  error.value = ''
+  try {
+    await marketingV3Api.switchRelocationContract(row.relocationId, {
+      toWarehouseId: row.toWarehouseId, contractId: row.contractId, subWarehouseId: row.subWarehouseId, ...form
+    })
+    ElMessage.success('合同分仓已切换，主合同未重签')
+    delete switchForms[row.subWarehouseId]
+    await loadGradeActions()
+  } catch (e) {
+    error.value = e?.message || '切换失败'
+  } finally { saving.value = false }
+}
 
 const hqForm = reactive({
   planCode: 'HQ-YTO-05KG',
@@ -322,6 +452,7 @@ async function loadLists() {
     relocs.value = r || []
     peaks.value = p || []
     hqPlans.value = h || []
+    await loadGradeActions()
   } catch (e) {
     error.value = e?.message || '规模化工作簿数据读取失败'
   } finally {
@@ -400,4 +531,7 @@ watch(() => [props.modelValue, props.projectId], ([vis]) => { if (vis) loadLists
 .cell-in { width: 100%; height: 28px; padding: 0 6px; border: 1.5px solid #60a5fa; border-radius: 4px; background: #fff; font-size: 12px; }
 .action-bar { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
 .mb { margin-bottom: 10px; }
+.grade-title { font-weight: 600; margin: 14px 0 8px; }
+.grade-hint { margin-right: 12px; color: var(--el-text-color-secondary); }
+.price-in { width: 92px; margin-right: 6px; }
 </style>
