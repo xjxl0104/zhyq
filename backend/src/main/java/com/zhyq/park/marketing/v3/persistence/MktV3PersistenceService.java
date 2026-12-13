@@ -342,6 +342,23 @@ public class MktV3PersistenceService {
         if (!Objects.equals(tenant, contract.getTenantId())) throw new BizException(403, "无权调整该合同分仓");
         if (warehouseId.equals(contract.getWarehouseId())) throw new BizException(409, "主承接仓已在合同中");
         requireEligibleSubWarehouse(warehouseId, contract);
+        requireWarehouseP0(warehouseId, p0PromoterId, tenant);
+        return insertSubWarehouse(tenant, contractId, warehouseId, p0PromoterId, stdPrice, dealPrice, whCostFloor);
+    }
+
+    @Transactional
+    public V3Entities.ContractSubWarehouse initializePrimaryAccrualSnapshot(Long contractId, Long p0PromoterId,
+            BigDecimal stdPrice, BigDecimal dealPrice, BigDecimal whCostFloor) {
+        var contract = requireEffectiveMaster(contractId);
+        long tenant = com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, contract.getProjectId());
+        if (!Objects.equals(tenant, contract.getTenantId())) throw new BizException(403, "无权调整该合同计提配置");
+        Long warehouseId = contract.getWarehouseId();
+        if (warehouseId == null) throw new BizException(409, "合同缺少主承接仓");
+        requireWarehouseP0(warehouseId, p0PromoterId, tenant);
+        return insertSubWarehouse(tenant, contractId, warehouseId, p0PromoterId, stdPrice, dealPrice, whCostFloor);
+    }
+
+    private void requireWarehouseP0(Long warehouseId, Long p0PromoterId, long tenant) {
         var contact = contacts.selectCount(new LambdaQueryWrapper<com.zhyq.park.marketing.entity.MktWarehouseContact>()
                 .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getWarehouseId, warehouseId)
                 .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getPromoterId, p0PromoterId)
@@ -351,7 +368,6 @@ public class MktV3PersistenceService {
         if (contact < 1 || promoter == null || !Objects.equals(tenant, promoter.getTenantId())
                 || !"P0".equals(promoter.getPositionCode()) || !Integer.valueOf(1).equals(promoter.getStatus()))
             throw new BizException(409, "请选择该仓在岗的驻仓业务员");
-        return insertSubWarehouse(tenant, contractId, warehouseId, p0PromoterId, stdPrice, dealPrice, whCostFloor);
     }
 
     public List<Map<String, Object>> expansionOptions(Long contractId) {
@@ -435,7 +451,7 @@ public class MktV3PersistenceService {
                 JOIN crm_customer c ON c.id=sc.customer_id AND c.tenant_id=sc.tenant_id AND c.project_id=sc.project_id
                     AND c.assigned_warehouse_id=sc.warehouse_id AND c.warehouse_assignment_status=2 AND c.deleted=0
                 WHERE s.tenant_id=? AND s.warehouse_id=? AND sc.project_id=? AND (?=1 OR s.p0_promoter_id=?)
-                  AND s.sub_status='ACTIVE' AND s.low_price_approved=1 AND s.effective_at<=?
+                  AND s.warehouse_id<>sc.warehouse_id AND s.sub_status='ACTIVE' AND s.low_price_approved=1 AND s.effective_at<=?
                   AND sc.sign_mode=1 AND sc.status IN (4,5,6)
                   AND sc.signed_at<=? AND sc.effective_at<=? AND sc.start_date<=? AND sc.end_date>=?
                 ORDER BY s.id DESC LIMIT 100

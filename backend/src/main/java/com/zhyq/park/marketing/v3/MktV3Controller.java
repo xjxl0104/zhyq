@@ -207,11 +207,16 @@ public class MktV3Controller {
 
     @Operation(summary = "15号实收穿透核销：确认货主回款后批量解冻该合同当月 HOLD_UNPAID 双池流水")
     @PostMapping("/crm/marketing/v3/settlement/release-paid")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
     public Result<Map<String, Object>> releaseCustomerPaid(@RequestBody Map<String, Object> body) {
         if (dailyAccrualService == null) {
             throw new BizException("日结台账服务未就绪");
         }
         Long contractId = Long.valueOf(String.valueOf(body.get("contractId")));
+        Long projectId = jdbc.query("""
+                SELECT project_id FROM crm_service_contract WHERE id=? AND deleted=0 AND sign_mode=1
+                """, rs -> rs.next() ? rs.getObject(1, Long.class) : null, contractId);
+        QuoteProjectAccess.requireTenant(jdbc, projectId);
         String settleMonth = String.valueOf(body.getOrDefault("settleMonth", YearMonth.now().toString()));
         int released = dailyAccrualService.releasePaidLedgerForContractMonth(contractId, settleMonth);
         return Result.ok(Map.of("contractId", contractId, "settleMonth", settleMonth, "releasedRows", released));
@@ -287,6 +292,7 @@ public class MktV3Controller {
 
     @Operation(summary = "100%平台主签双通道合同绑定（废除两方直签，限定 SETTLE_PARK / SETTLE_TRUST_WH）")
     @PostMapping("/crm/marketing/v3/contract/bind-master")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
     public Result<V3Entities.ContractV3Ext> bindMasterContract(@RequestBody Map<String, Object> body) {
         if (lifecycleService == null) throw new BizException("生命周期服务尚未装配");
         return Result.ok(lifecycleService.bindMasterContractV3(
@@ -299,6 +305,17 @@ public class MktV3Controller {
                 requiredId(body, "internalOwnerId"),
                 body.get("mentorP4Id") == null ? null : Long.valueOf(String.valueOf(body.get("mentorP4Id")))
         ));
+    }
+
+    @PostMapping("/crm/marketing/v3/contract/{id}/primary-accrual-snapshot")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
+    public Result<V3Entities.ContractSubWarehouse> initializePrimaryAccrualSnapshot(
+            @PathVariable Long id, @RequestBody Map<String, Object> body) {
+        requireExpansionEnabled();
+        return Result.ok(persistenceService.initializePrimaryAccrualSnapshot(id, requiredId(body, "p0PromoterId"),
+                new BigDecimal(String.valueOf(body.get("stdPrice"))),
+                new BigDecimal(String.valueOf(body.get("dealPrice"))),
+                new BigDecimal(String.valueOf(body.get("whCostFloor")))));
     }
 
     @Operation(summary = "过渡期授权代收(SETTLE_TRUST_WH)一键收回切统收及72h预存强扣")

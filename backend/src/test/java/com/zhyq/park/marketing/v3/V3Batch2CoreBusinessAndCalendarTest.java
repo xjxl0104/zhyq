@@ -328,6 +328,9 @@ class V3Batch2CoreBusinessAndCalendarTest {
         assertEquals(200, summary.totalStdOrders());
         assertEquals(new BigDecimal("30.00"), summary.totalPool1());
         assertEquals(new BigDecimal("100.00"), summary.totalPool2());
+        assertTrue(captured.stream().anyMatch(r -> "BASE_POOL1".equals(r.getPoolType())
+                && "DIRECT_D".equals(r.getPayeeRole()) && Long.valueOf(601).equals(r.getPayeeId())
+                && new BigDecimal("9.90").equals(r.getAmount())));
         BigDecimal sumP1 = captured.stream()
                 .filter(r -> "BASE_POOL1".equals(r.getPoolType()))
                 .map(V3Entities.CommissionV3Ledger::getAmount)

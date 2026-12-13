@@ -331,7 +331,25 @@ public final class V3DualPoolEngine {
         BigDecimal delta = in.dealPrice().subtract(in.stdPrice()).max(BigDecimal.ZERO);
         BigDecimal exDay = round2(delta.multiply(vRaw));
 
-        BigDecimal whBase = round2(stdGross.subtract(bDay));
+        DirectPoolShares shares = splitDirectPools(in.scenario(), bDay, exDay, in.hasManagerM(), in.managerPersonalSolo());
+        return new DirectSplitResult(
+                bDay, exDay,
+                round2(stdGross.subtract(bDay).add(shares.warehouseBonus())),
+                shares.p0Base().add(shares.p0Bonus()),
+                shares.dBase().add(shares.dBonus()),
+                shares.mBase().add(shares.mBonus()),
+                shares.p1Base().add(shares.p1Bonus()),
+                shares.platformBase().add(shares.platformBonus())
+        );
+    }
+
+    record DirectPoolShares(BigDecimal warehouseBonus, BigDecimal p0Base, BigDecimal p0Bonus,
+                            BigDecimal dBase, BigDecimal dBonus, BigDecimal mBase, BigDecimal mBonus,
+                            BigDecimal p1Base, BigDecimal p1Bonus, BigDecimal platformBase, BigDecimal platformBonus) {}
+
+    /** 分仓已分得的池一和按真实票数计算的池二，使用与试算相同的分账规则。 */
+    static DirectPoolShares splitDirectPools(DirectScenario scenario, BigDecimal bDay, BigDecimal exDay,
+                                            boolean hasManagerM, boolean managerPersonalSolo) {
         BigDecimal whBonus = round2(exDay.multiply(bd("0.25")));
         BigDecimal p01 = round2(bDay.multiply(bd("0.15")));
         BigDecimal p02 = round2(exDay.multiply(bd("0.05")));
@@ -339,48 +357,40 @@ public final class V3DualPoolEngine {
         BigDecimal d1 = ZERO, m1 = ZERO, p1Base = ZERO;
         BigDecimal d2 = ZERO, m2 = ZERO, p1Bonus = ZERO;
 
-        if (in.scenario() == DirectScenario.SYS_20) {
-            if (in.managerPersonalSolo()) {
+        if (scenario == DirectScenario.SYS_20) {
+            if (managerPersonalSolo) {
                 m1 = round2(bDay.multiply(bd("0.20")));
                 m2 = round2(exDay.multiply(bd("0.25")));
             } else {
                 d1 = round2(bDay.multiply(bd("0.16")));
-                m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.04"))) : ZERO;
+                m1 = hasManagerM ? round2(bDay.multiply(bd("0.04"))) : ZERO;
                 d2 = round2(exDay.multiply(bd("0.20")));
-                m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.05"))) : ZERO;
+                m2 = hasManagerM ? round2(exDay.multiply(bd("0.05"))) : ZERO;
             }
-        } else if (in.scenario() == DirectScenario.GROUND_40) {
-            if (in.managerPersonalSolo()) {
+        } else if (scenario == DirectScenario.GROUND_40) {
+            if (managerPersonalSolo) {
                 m1 = round2(bDay.multiply(bd("0.40")));
                 m2 = round2(exDay.multiply(bd("0.25")));
             } else {
                 d1 = round2(bDay.multiply(bd("0.33")));
-                m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.07"))) : ZERO;
+                m1 = hasManagerM ? round2(bDay.multiply(bd("0.07"))) : ZERO;
                 d2 = round2(exDay.multiply(bd("0.20")));
-                m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.05"))) : ZERO;
+                m2 = hasManagerM ? round2(exDay.multiply(bd("0.05"))) : ZERO;
             }
-        } else if (in.scenario() == DirectScenario.COACH_SCATTER_P1) {
+        } else if (scenario == DirectScenario.COACH_SCATTER_P1) {
             p1Base = round2(bDay.multiply(bd("0.49")));
             d1 = round2(bDay.multiply(bd("0.06")));
-            m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.02"))) : ZERO;
+            m1 = hasManagerM ? round2(bDay.multiply(bd("0.02"))) : ZERO;
 
             p1Bonus = round2(exDay.multiply(bd("0.35")));
             d2 = round2(exDay.multiply(bd("0.07")));
-            m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.03"))) : ZERO;
+            m2 = hasManagerM ? round2(exDay.multiply(bd("0.03"))) : ZERO;
         }
 
         BigDecimal plat1 = round2(bDay.subtract(p01).subtract(d1).subtract(m1).subtract(p1Base));
         BigDecimal plat2 = round2(exDay.subtract(whBonus).subtract(p02).subtract(d2).subtract(m2).subtract(p1Bonus));
 
-        return new DirectSplitResult(
-                bDay, exDay,
-                round2(whBase.add(whBonus)),
-                round2(p01.add(p02)),
-                round2(d1.add(d2)),
-                round2(m1.add(m2)),
-                round2(p1Base.add(p1Bonus)),
-                round2(plat1.add(plat2))
-        );
+        return new DirectPoolShares(whBonus, p01, p02, d1, d2, m1, m2, p1Base, p1Bonus, plat1, plat2);
     }
 
     public static BigDecimal round2(BigDecimal v) {

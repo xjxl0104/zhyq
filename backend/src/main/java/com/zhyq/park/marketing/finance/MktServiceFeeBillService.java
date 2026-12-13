@@ -65,11 +65,13 @@ public class MktServiceFeeBillService {
             throw new BizException("存在未计费订单,请先核实订单服务费");
         BigDecimal total = orders.stream().map(MktReferralOrder::getServiceFee).reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2);
         MktServiceFeeBill bill = new MktServiceFeeBill(); bill.setContractId(contractId); bill.setWarehouseId(contract.getWarehouseId());
+        bill.setTenantId(contract.getTenantId());
         bill.setPeriodStart(start); bill.setPeriodEnd(end); bill.setBillingKey(key); bill.setStatus(PENDING_CONFIRM); bill.setAmount(total); bill.setProjectId(contract.getProjectId());
         try { billMapper.insert(bill); }
         catch (DuplicateKeyException duplicate) { throw new BizException("该账期已由其他操作生成,请刷新列表"); }
         for (MktReferralOrder order : orders) {
             MktServiceFeeBillLine line = new MktServiceFeeBillLine(); line.setBillId(bill.getId()); line.setReferralOrderId(order.getId());
+            line.setTenantId(contract.getTenantId());
             line.setSourceType(order.getSourceType()); line.setSourceNo(order.getSourceNo()); line.setAmount(order.getServiceFee());
             line.setSnapshotJson("{\"serviceFee\":" + order.getServiceFee() + "}");
             try { lineMapper.insert(line); } catch (DuplicateKeyException e) { throw new BizException("订单已进入其他账单,本次生成已回滚"); }

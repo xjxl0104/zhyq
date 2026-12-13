@@ -54,6 +54,8 @@ public class MktV3CalendarAndTaxOrchestrator {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
 
+    private record PayrollPayee(Long tenantId, Long promoterId) {}
+
     /**
      * 第八章图 8-1 节点①：每月 1 日 00:01 自动切换当月预约工分方案并输出日历批次执据。
      */
@@ -314,6 +316,11 @@ public class MktV3CalendarAndTaxOrchestrator {
      */
     @Transactional
     public boolean enqueueZhirenOutboxBill(String messageId, String billType, String endpoint, Map<String, Object> payload) {
+        return enqueueZhirenOutboxBill(1L, messageId, billType, endpoint, payload);
+    }
+
+    private boolean enqueueZhirenOutboxBill(Long tenantId, String messageId, String billType, String endpoint,
+                                           Map<String, Object> payload) {
         if (zhirenOutboxMapper == null || !StringUtils.hasText(messageId)) {
             return false;
         }
@@ -324,7 +331,7 @@ public class MktV3CalendarAndTaxOrchestrator {
         }
         String json = MktV3PersistenceService.toJson(payload);
         V3Entities.ZhirenOutbox row = new V3Entities.ZhirenOutbox();
-        row.setTenantId(1L);
+        row.setTenantId(tenantId);
         row.setMessageId(messageId);
         row.setBillType(billType);
         row.setEndpoint(endpoint);
@@ -334,8 +341,12 @@ public class MktV3CalendarAndTaxOrchestrator {
         row.setSyncStatus("QUEUED_RETRY");
         row.setCreatedAt(LocalDateTime.now());
         row.setUpdatedAt(LocalDateTime.now());
-        zhirenOutboxMapper.insert(row);
-        return true;
+        try {
+            zhirenOutboxMapper.insert(row);
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return false;
+        }
     }
 
     /**
@@ -349,23 +360,26 @@ public class MktV3CalendarAndTaxOrchestrator {
                         .eq(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
                         .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID")
                         .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER"));
-        Map<Long, BigDecimal> byPayee = new LinkedHashMap<>();
+        Map<PayrollPayee, BigDecimal> byPayee = new LinkedHashMap<>();
         if (rows != null) {
             for (V3Entities.CommissionV3Ledger r : rows) {
-                if (r.getPayeeId() == null || r.getPayeeId() <= 0 || r.getAmount() == null) continue;
-                byPayee.merge(r.getPayeeId(), r.getAmount(), BigDecimal::add);
+                if (r.getTenantId() == null || r.getPayeeId() == null || r.getPayeeId() <= 0 || r.getAmount() == null) continue;
+                byPayee.merge(new PayrollPayee(r.getTenantId(), r.getPayeeId()), r.getAmount(), BigDecimal::add);
             }
         }
         int enqueued = 0;
-        for (Map.Entry<Long, BigDecimal> e : byPayee.entrySet()) {
+        for (var e : byPayee.entrySet()) {
             if (e.getValue().signum() <= 0) continue;
-            String msgId = "ZHIREN-COMM-" + settleMonth + "-" + e.getKey();
+            var payee = e.getKey();
+            String tenantPrefix = Long.valueOf(1L).equals(payee.tenantId()) ? "" : payee.tenantId() + "-";
+            String msgId = "ZHIREN-COMM-" + tenantPrefix + settleMonth + "-" + payee.promoterId();
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("settleMonth", settleMonth);
-            payload.put("promoterId", e.getKey());
+            payload.put("promoterId", payee.promoterId());
             payload.put("commissionAmount", e.getValue().setScale(2, RoundingMode.HALF_UP));
             payload.put("taxType", "PAYROLL_SALARY");
-            if (enqueueZhirenOutboxBill(msgId, "commission-bill", "/api/zhiren/v1/payroll/commission-bill", payload)) {
+            if (enqueueZhirenOutboxBill(payee.tenantId(), msgId, "commission-bill",
+                    "/api/zhiren/v1/payroll/commission-bill", payload)) {
                 enqueued++;
             }
         }

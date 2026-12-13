@@ -74,14 +74,6 @@ public class MktCommissionService {
     private final ApplicationEventPublisher eventPublisher;
     private final com.zhyq.park.marketing.mapper.MktWithdrawalMapper withdrawalMapper;
 
-    // 尚未核准双池逐人分账时，旧流程不能顺带重写新账。
-    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.shadow-accrual-enabled:false}")
-    private boolean shadowAccrualEnabled;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    @lombok.Setter
-    private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3DailyAccrualService;
-
     /** 非构造注入：读取合同签约时锁定的职级与分佣标准快照（升级前合同不变，升级后新合同按新标准）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @lombok.Setter
@@ -206,18 +198,6 @@ public class MktCommissionService {
                 positionReviewService.reviewPromoter(ev.sellerPromoterId());
             } catch (Exception ex) {
                 log.debug("[mkt] 出库单计佣后自动升级检测跳过: {}", ex.getMessage());
-            }
-        }
-        if (shadowAccrualEnabled && v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
-            try {
-                java.time.LocalDate bizDay = ev.eventTime() != null ? ev.eventTime().toLocalDate() : java.time.LocalDate.now();
-                v3DailyAccrualService.accrueContractDailyShipments(
-                        ev.sourceId(), bizDay,
-                        List.of(new com.zhyq.park.marketing.v3.MktV3DailyAccrualService.WarehouseDailyShipments(
-                                ev.warehouseId(), orderCount, 0, 0, false)),
-                        true);
-            } catch (Exception ex) {
-                log.debug("[mkt-v3] 同步写入 V3 双池台账跳过(未激活 V3 扩展或已锁单): {}", ex.getMessage());
             }
         }
         return order;
