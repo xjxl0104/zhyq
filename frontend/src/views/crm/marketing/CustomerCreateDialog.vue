@@ -5,6 +5,7 @@
       <el-form-item label="品牌名称"><el-input v-model="form.brandName" maxlength="100" placeholder="选填，请填写准确名称" /></el-form-item>
       <el-form-item label="联系人"><el-input v-model="form.contact" maxlength="100" /></el-form-item>
       <el-form-item label="联系手机"><el-input v-model="form.phone" maxlength="11" placeholder="选填" /></el-form-item>
+      <el-form-item v-if="Number(form.serviceType) !== 4" label="统一社会信用代码"><el-input v-model.trim="form.creditCode" maxlength="18" /></el-form-item>
       <el-form-item label="推荐伙伴"><el-select v-model="form.referrerId" clearable filterable remote :remote-method="loadPartners" :loading="partnersLoading" placeholder="选填，可搜索伙伴姓名或邀请码" style="width:100%"><el-option v-for="p in partners" :key="p.id" :value="p.id" :label="`${p.name || '未命名伙伴'}（${p.inviteCode}）`" /></el-select><div class="field-hint">选择伙伴后锁定 90 天，签约成交后长期有效；留空则作为园区直接客户建档。</div></el-form-item>
       <el-form-item label="需求类型"><el-select v-model="form.serviceType" @change="form.warehouseId = null"><el-option v-for="[value, label] in services" :key="value" :value="value" :label="label" /></el-select></el-form-item>
       <el-form-item v-if="form.serviceType !== 4" label="意向云仓"><el-select v-model="form.warehouseId" clearable filterable placeholder="不限" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
@@ -26,7 +27,7 @@ import { emptyRequirements, validateRequirements } from './customerRequirements'
 const props = defineProps({ modelValue: Boolean })
 const emit = defineEmits(['update:modelValue', 'created'])
 const projectStore = useProjectStore()
-const fresh = () => ({ name:'', brandName:'', contact:'', phone:'', referrerId:null, serviceType:2, warehouseId:null, demand:'', remark:'', requirements:emptyRequirements() })
+const fresh = () => ({ name:'', brandName:'', contact:'', phone:'', creditCode:'', referrerId:null, serviceType:2, warehouseId:null, demand:'', remark:'', requirements:emptyRequirements() })
 const form = ref(fresh()), busy = ref(false), error = ref(''), ready = ref(false)
 const partners = ref([]), partnersLoading = ref(false), warehouses = ref([])
 const services = [[2,'一件代发'],[1,'仓储'],[3,'仓配一体'],[4,'园区入驻']]
@@ -56,7 +57,12 @@ async function submit() {
   if (error.value) return
   busy.value = true
   try {
-    await mktCustomerApi.create({ ...form.value, name, phone:phone || null, projectId:projectStore.currentProjectId, warehouseId:form.value.serviceType === 4 ? null : form.value.warehouseId })
+    const { creditCode, ...customer } = form.value
+    await mktCustomerApi.create({
+      ...customer, name, phone: phone || null, projectId: projectStore.currentProjectId,
+      warehouseId: customer.serviceType === 4 ? null : customer.warehouseId,
+      ...(customer.serviceType !== 4 && creditCode ? { creditCode } : {})
+    })
     ElMessage.success('客户已新增'); emit('update:modelValue', false); emit('created')
   } catch (e) { error.value = e?.message || '保存失败，请重试' }
   finally { busy.value = false }

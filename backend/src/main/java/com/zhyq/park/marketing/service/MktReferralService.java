@@ -49,6 +49,11 @@ public class MktReferralService {
     @lombok.Setter
     private boolean strictCloudIsolation;
 
+    /** Enable after both client forms have been released. Existing clients may omit the code during rollout. */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.require-referral-credit-code:false}")
+    @lombok.Setter
+    private boolean requireReferralCreditCode;
+
     /** V3.0 防飞单互斥与带看防撞持久化服务（可选注入保持存量构造器单测兼容）。 */
     @Autowired(required = false)
     @lombok.Setter
@@ -114,6 +119,7 @@ public class MktReferralService {
         String name = text(body, "name", 100, "客户名称");
         if (name == null) throw new BizException(400, "客户名称必填");
         String phone = text(body, "phone", 32, "联系手机");
+        String creditCode = MktCustomerCreditCode.normalize(body.get("creditCode"));
         if (phone != null && !phone.matches("^1\\d{10}$")) throw new BizException(400, "请填写正确的 11 位手机号，或留空");
         if (phone != null && phone.equals(me.getPhone())) throw new BizException(400, "不能自我推荐");
         String resolvedStaffTrack = "EXT_P";
@@ -144,7 +150,8 @@ public class MktReferralService {
             }
         }
         Customer existingByPhone = null;
-        if (phone != null && customers.selectCount(new LambdaQueryWrapper<Customer>().eq(Customer::getPhone, phone)) > 0) {
+        if (phone != null && customers.selectCount(new LambdaQueryWrapper<Customer>()
+                .eq(Customer::getTenantId, tenantId).eq(Customer::getPhone, phone)) > 0) {
             existingByPhone = customers.selectOne(new LambdaQueryWrapper<Customer>()
                     .eq(Customer::getTenantId, tenantId).eq(Customer::getPhone, phone).last("limit 1"));
             if (existingByPhone == null || !isReclaimablePublicCustomer(existingByPhone)) {
@@ -155,6 +162,20 @@ public class MktReferralService {
             throw new BizException(409, "该客户已在系统中(已被推荐)");
         }
         Customer existing = existingByName != null ? existingByName : existingByPhone;
+        if (creditCode != null) {
+            var ids = customers.findActiveByCreditCode(tenantId, creditCode);
+            if (ids.size() > 1 || (!ids.isEmpty() && (existing == null || !ids.get(0).equals(existing.getId())))) {
+                throw new BizException(409, "该企业已在系统中，请由园区核对现有客户档案");
+            }
+            if (existing != null) {
+                var meta = seaMetas == null ? null : seaMetas.selectById(existing.getId());
+                String stored = existing.getCreditCode();
+                String imported = meta == null ? null : MktCustomerCreditCode.validOrNull(meta.getCreditCode());
+                if ((stored != null && !creditCode.equals(stored)) || (imported != null && !creditCode.equals(imported))) {
+                    throw new BizException(409, "客户信息与现有企业档案不一致，请由园区核对");
+                }
+            }
+        }
 
         String contact = text(body, "contact", 100, "联系人");
         String brandName = text(body, "brandName", 100, "品牌名称");
@@ -167,6 +188,9 @@ public class MktReferralService {
         try { type = rawType == null ? 2 : Integer.parseInt(rawType.toString()); }
         catch (NumberFormatException e) { throw new BizException(400, "需求类型不正确"); }
         if (type < 1 || type > 4) throw new BizException(400, "需求类型不正确");
+        if (type != 4 && requireReferralCreditCode && (creditCode == null || phone == null)) {
+            throw new BizException(400, "云仓客户报备须填写联系手机和统一社会信用代码");
+        }
         if (strictCloudIsolation && type == 4) {
             throw new BizException(400, "业务物理隔离拦截：全国云仓供应链系统与自有厂房物业租赁100%物理隔离，请走物业招商通道");
         }
@@ -192,6 +216,7 @@ public class MktReferralService {
                     .set(Customer::getBizLine, type == 4 ? 1 : 2)
                     .set(Customer::getAttributionNote, "公海重报接管，伙伴 " + me.getInviteCode())
                     .set(phone != null, Customer::getPhone, phone)
+                    .set(creditCode != null, Customer::getCreditCode, creditCode)
                     .set(contact != null, Customer::getContact, contact)
                     .set(brandName != null, Customer::getBrandName, brandName)
                     .set(industry != null, Customer::getIndustry, industry)
@@ -214,6 +239,7 @@ public class MktReferralService {
         Customer c = new Customer();
         c.setTenantId(tenantId); c.setProjectId(effectiveProject);
         c.setName(name); c.setPhone(phone); c.setContact(contact);
+        c.setCreditCode(creditCode);
         c.setBrandName(brandName);
         c.setIndustry(industry);
         c.setDemandArea(demand);

@@ -8,6 +8,15 @@ import org.apache.ibatis.annotations.Select;
 import java.time.LocalDateTime;
 
 public interface CustomerMapper extends BaseMapper<Customer> {
+    @Select("""
+            SELECT id FROM crm_customer WHERE tenant_id = #{tenantId} AND active_credit_code = #{code}
+            UNION
+            SELECT c.id FROM crm_public_sea_meta m JOIN crm_customer c
+                ON c.id = m.customer_id AND c.tenant_id = m.tenant_id AND c.deleted = 0
+            WHERE m.tenant_id = #{tenantId} AND m.credit_code = #{code}
+            LIMIT 2
+            """)
+    java.util.List<Long> findActiveByCreditCode(@Param("tenantId") Long tenantId, @Param("code") String code);
     /** 分派、归属与合同激活共享此行锁，避免并发改变同一客户的承接方。 */
     @Select("SELECT * FROM crm_customer WHERE id = #{id} AND deleted = 0 FOR UPDATE")
     Customer selectForUpdate(@Param("id") Long id);

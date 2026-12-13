@@ -116,6 +116,30 @@ class MktPublicReferralWarehouseTenantTest {
         verifyNoInteractions(customers, locks);
     }
 
+    @Test void validatesAndPersistsCreditCode() {
+        body.put("creditCode", "91440101ma5abcdef1");
+        assertThat(links.submit(token, body).get("customerId")).isEqualTo(42L);
+        verify(customers).insert(argThat((Customer c) -> "91440101MA5ABCDEF1".equals(c.getCreditCode())));
+    }
+
+    @Test void crossNameAndPhoneDuplicateCreditCodeIsRejected() {
+        body.put("creditCode", "91440101MA5ABCDEF1");
+        body.put("phone", "13800000042");
+        when(customers.findActiveByCreditCode(2L, "91440101MA5ABCDEF1")).thenReturn(List.of(14L));
+        assertThatThrownBy(() -> links.submit(token, body)).isInstanceOfSatisfying(BizException.class,
+                error -> assertThat(error.getCode()).isEqualTo(409));
+        verify(customers, never()).insert(any(Customer.class));
+    }
+
+    @Test void badChecksumAndMissingRequiredIdentityAreRejected() {
+        body.put("creditCode", "91440101MA5ABCDEF2");
+        assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("有效的 18 位");
+        body.remove("creditCode");
+        referrals.setRequireReferralCreditCode(true);
+        assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("须填写");
+        verify(customers, never()).insert(any(Customer.class));
+    }
+
     @Test void existingHigherLimitDoesNotBypassDailyCeiling() {
         when(settings.getInt("marketing", "daily_referral_cap", 20)).thenReturn(50);
         when(customers.countReferralsSince(eq(7L), any())).thenReturn(20L);

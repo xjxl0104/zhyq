@@ -276,12 +276,13 @@ class MktPublicSeaServiceAndAccessTest {
         when(jdbc.queryForList(contains("SELECT tenant_id"), eq(Long.class), anyLong())).thenReturn(List.of(1L));
         when(jdbc.queryForObject(contains("COUNT(DISTINCT name)"), eq(Integer.class), any(), any(), any())).thenReturn(0);
         when(gateway.alignCompany(anyLong(), anyString(), anyString(), any())).thenReturn(new MktExtDataGateway.CompanyProfile(
-                "API_ALIGNED", "广州衣恋风尚服饰电子商务有限公司", "91440113MA5D88912X", "林晓峰", "200万", 14,
+                "API_ALIGNED", "广州衣恋风尚服饰电子商务有限公司", "91440101MA5ABCDEF1", "林晓峰", "200万", 14,
                 "13826098821", "广东省", "广州市", "番禺区", "广州市番禺区南村万博直播电商大厦802室", 0, List.of()));
-        when(jdbc.queryForList(contains("credit_code = ?"), eq(Long.class), eq(1L), eq("91440113MA5D88912X"))).thenReturn(List.of(555L));
+        when(customers.findActiveByCreditCode(1L, "91440101MA5ABCDEF1")).thenReturn(List.of(555L));
         Customer existing = new Customer();
         existing.setId(555L);
         when(customers.selectById(555L)).thenReturn(existing);
+        when(customers.selectForUpdate(555L)).thenReturn(existing);
 
         MktPublicSeaWashService wash = washWith(jdbc, customers, seaMetas, mock(MktPublicSeaWashBatchMapper.class), gateway);
         Map<String, Object> res = wash.lookupShopAndIngest(1L, "衣恋广派女装旗舰店", "抖音", "女装服饰", false);
@@ -399,6 +400,7 @@ class MktPublicSeaServiceAndAccessTest {
                 Map.of("id", 2L, "name", "东莞虎门二仓", "region", "东莞市虎门镇", "address", "")));
         Customer existDg = new Customer(); existDg.setId(808L);
         when(washCusts.selectOne(any())).thenReturn(existDg);
+        when(washCusts.selectForUpdate(808L)).thenReturn(existDg);
         MktPublicSeaMeta activeDgMeta = new MktPublicSeaMeta();
         activeDgMeta.setCustomerId(808L);
         activeDgMeta.setClaimStatus("CLAIMED_ADMIN");
