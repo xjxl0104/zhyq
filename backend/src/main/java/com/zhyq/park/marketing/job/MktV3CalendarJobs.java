@@ -100,6 +100,21 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 16日 09:00 上月 {} 云仓差额履约款付款记录生成完成: {}", prevMonth, res);
     }
 
+    /** 换仓到期自动切换开关：默认关闭，开启后每日 00:10 按切换日执行到期的换仓工单。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.relocation-cutover-enabled:false}")
+    private boolean relocationCutoverEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.governance.MktScaleBarriersP2Service scaleBarriersService;
+
+    /** 每日 00:10：到了切换日的换仓工单自动把货主承接仓改为新仓。 */
+    @Scheduled(cron = "0 10 0 * * ?", zone = BUSINESS_ZONE)
+    public void runDueRelocationCutover() {
+        if (!relocationCutoverEnabled || scaleBarriersService == null) return;
+        Map<String, Object> res = scaleBarriersService.runDueRelocationCutover(LocalDate.now(SHANGHAI));
+        log.info("[mkt-v3-job] 换仓到期切换结果: {}", res);
+    }
+
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?", zone = BUSINESS_ZONE)
     public void runYesterdayDualPoolAccrual() {

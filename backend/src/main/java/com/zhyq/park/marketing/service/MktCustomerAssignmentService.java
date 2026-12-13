@@ -53,6 +53,13 @@ public class MktCustomerAssignmentService {
         this.seaMetas = seaMetas;
     }
 
+    /** 派单准入开关：默认关闭。开启后承接仓须同时满足准入四关、实缴保证金、未冻结新客、S 或 A 级。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.dispatch-gate-enabled:false}")
+    private boolean dispatchGateEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.WarehouseDispatchExtMapper dispatchExtMapper;
+
     public MktWarehouse requireAvailableWarehouse(Long warehouseId, Long projectId) {
         if (warehouseId == null || warehouseId <= 0) throw new BizException(400, "请选择承接云仓");
         MktWarehouse warehouse = warehouses.selectForUpdate(warehouseId);
@@ -64,6 +71,22 @@ public class MktCustomerAssignmentService {
         }
         if (erpConnections != null && !erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
             throw new BizException(409, "正式 ERP 心跳已失效，暂停派发新客户");
+        }
+        if (dispatchGateEnabled) {
+            // 与询价入口同一道准入：评级为 B 或 C、被冻结新客、未实缴保证金或未过准入四关的仓不能承接新客户
+            if (dispatchExtMapper == null) throw new BizException(503, "云仓准入数据不可用，暂不能分派客户");
+            var ext = dispatchExtMapper.selectById(warehouseId);
+            if (ext == null) throw new BizException(409, "云仓尚未完成准入登记，不能接收客户");
+            boolean yunshan = MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode());
+            boolean gates = yunshan || Integer.valueOf(1).equals(ext.getErpPassed4gates());
+            boolean deposit = ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0;
+            boolean notFrozen = !Integer.valueOf(1).equals(ext.getFreezeNewLeads());
+            String tier = ext.getTierGrade() == null ? "" : ext.getTierGrade().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!gates || !deposit || !notFrozen || !("S".equals(tier) || "A".equals(tier))) {
+                throw new BizException(409, "派单准入拦截：云仓 #" + warehouseId
+                        + " 须同时满足准入四关、实缴保证金、未冻结新客、S 或 A 级（当前评级 " + (tier.isEmpty() ? "未评定" : tier)
+                        + "），暂不能分派新客户");
+            }
         }
         if (projectId != null && warehouse.getProjectId() != null && !projectId.equals(warehouse.getProjectId())) {
             throw new BizException(403, "不能跨园区分派客户");

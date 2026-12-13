@@ -37,6 +37,14 @@ public class MktScaleBarriersP2Controller {
         return Result.ok(service.createRelocationOrder(projectId, body));
     }
 
+    @Operation(summary = "STD-11 执行已到切换日的换仓工单：货主承接仓改为新仓，合同分仓切换列入待确认")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit')")
+    @PostMapping("/relocations/cutover-due")
+    public Result<Map<String, Object>> cutoverDueRelocations(@RequestParam(required = false) String today) {
+        return Result.ok(service.runDueRelocationCutover(
+                today == null || today.isBlank() ? java.time.LocalDate.now() : java.time.LocalDate.parse(today)));
+    }
+
     @Operation(summary = "STD-13 查询大促/春节提前30天产能锁定单")
     @PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
     @GetMapping("/peak-locks")

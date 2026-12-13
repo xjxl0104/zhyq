@@ -311,38 +311,44 @@ public class MktV3PersistenceService {
         return lock;
     }
 
-    /** 私接切单违约重罚真实事务：100% 扣空云仓保证金并冻结拉黑，50% 写入原业务员直赔台账，50% 入平台风控池。 */
+    /**
+     * 私接切单违约重罚的真实裁决：按库内保证金余额罚没，冻结派单并降为 C 级，50% 记原报备业务员直赔，50% 入平台风控池。
+     *
+     * <p>只采信库内数据：保证金余额取云仓扩展档，不使用界面传入的金额；赔付对象取询价单的原报备人。
+     * 同一询价单只能裁决一次；询价单须已由驻仓 P0 现场核销且仍在 180 天保护期内。</p>
+     */
     @Transactional
     public V3WarehouseDispatchEngine.PoachPenaltyResult executePoachPenaltyInDb(
-            Long warehouseId, Long inquiryId, BigDecimal fallbackDeposit) {
+            Long warehouseId, Long inquiryId, String reason) {
+        V3Entities.WhInquiryShowing inq = inquiryId == null ? null : showingMapper.selectById(inquiryId);
+        if (inq == null) throw new BizException(404, "询价单不存在");
+        if (!Objects.equals(inq.getWarehouseId(), warehouseId)) throw new BizException(400, "询价单与被裁决的云仓不一致");
+        if (!"NORMAL".equals(inq.getPoachStatus())) throw new BizException(409, "该询价单已裁决过，不能重复执行罚没");
+        if (!Integer.valueOf(1).equals(inq.getP0RealConfirmed())) throw new BizException(400, "该询价单未经驻仓P0现场核销，不能认定私接");
+        if (inq.getProtectUntil() == null || !inq.getProtectUntil().isAfter(LocalDateTime.now())) {
+            throw new BizException(400, "该询价单已不在 180 天禁私接保护期内，不能按私接罚没");
+        }
+        if (inq.getPromoterId() == null || inq.getPromoterId() <= 0) throw new BizException("询价单没有原报备人，无法确定赔付对象");
         V3Entities.WarehouseDispatchExt ext = whExtMapper.selectById(warehouseId);
-        BigDecimal dep = (ext != null && ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0)
-                ? ext.getDepositBalance()
-                : fallbackDeposit;
-        V3WarehouseDispatchEngine.PoachPenaltyResult pen = V3WarehouseDispatchEngine.executePoachPenalty(dep);
-
-        if (ext != null) {
-            whExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.WarehouseDispatchExt>()
-                    .eq(V3Entities.WarehouseDispatchExt::getWarehouseId, warehouseId)
-                    .set(V3Entities.WarehouseDispatchExt::getDepositBalance, BigDecimal.ZERO)
-                    .set(V3Entities.WarehouseDispatchExt::getTierGrade, "C")
-                    .set(V3Entities.WarehouseDispatchExt::getDispatchWeight, BigDecimal.ZERO)
-                    .set(V3Entities.WarehouseDispatchExt::getFreezeNewLeads, 1));
+        if (ext == null || ext.getDepositBalance() == null || ext.getDepositBalance().signum() <= 0) {
+            throw new BizException(400, "该云仓没有可罚没的保证金余额，请先核对实缴记录");
         }
+        V3WarehouseDispatchEngine.PoachPenaltyResult pen = V3WarehouseDispatchEngine.executePoachPenalty(ext.getDepositBalance());
 
-        Long promoterId = 1L;
-        if (inquiryId != null) {
-            V3Entities.WhInquiryShowing inq = showingMapper.selectById(inquiryId);
-            if (inq != null) {
-                promoterId = inq.getPromoterId();
-                showingMapper.update(null, new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
-                        .eq(V3Entities.WhInquiryShowing::getId, inquiryId)
-                        .set(V3Entities.WhInquiryShowing::getPoachStatus, "PENALIZED_BLACKLISTED")
-                        .set(V3Entities.WhInquiryShowing::getForfeitedDeposit, pen.forfeitedDeposit())
-                        .set(V3Entities.WhInquiryShowing::getPromoterCompAmount, pen.promoterCompensation50Pct())
-                        .set(V3Entities.WhInquiryShowing::getPlatformRiskAmount, pen.platformRiskPool50Pct()));
-            }
-        }
+        showingMapper.update(null, new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
+                .eq(V3Entities.WhInquiryShowing::getId, inquiryId)
+                .eq(V3Entities.WhInquiryShowing::getPoachStatus, "NORMAL")
+                .set(V3Entities.WhInquiryShowing::getPoachStatus, "PENALIZED_BLACKLISTED")
+                .set(V3Entities.WhInquiryShowing::getForfeitedDeposit, pen.forfeitedDeposit())
+                .set(V3Entities.WhInquiryShowing::getPromoterCompAmount, pen.promoterCompensation50Pct())
+                .set(V3Entities.WhInquiryShowing::getPlatformRiskAmount, pen.platformRiskPool50Pct()));
+        whExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.WarehouseDispatchExt>()
+                .eq(V3Entities.WarehouseDispatchExt::getWarehouseId, warehouseId)
+                .set(V3Entities.WarehouseDispatchExt::getDepositBalance, BigDecimal.ZERO)
+                .set(V3Entities.WarehouseDispatchExt::getTierGrade, "C")
+                .set(V3Entities.WarehouseDispatchExt::getDispatchWeight, BigDecimal.ZERO)
+                .set(V3Entities.WarehouseDispatchExt::getFreezeNewLeads, 1));
+        Long promoterId = inq.getPromoterId();
 
         // 生成 50% 原报备业务员防切单直赔流水（已由保证金实扣到账，直接标记 CUSTOMER_PAID 可发放）
         V3Entities.CommissionV3Ledger compRow = new V3Entities.CommissionV3Ledger();
@@ -356,7 +362,8 @@ public class MktV3PersistenceService {
         compRow.setPoolType("DEPOSIT_FORFEIT_50PCT");
         compRow.setAmount(pen.promoterCompensation50Pct());
         compRow.setHoldStatus("CUSTOMER_PAID");
-        compRow.setCalcTraceJson(toJson(Map.of("forfeitedDeposit", pen.forfeitedDeposit(), "split", "50:50")));
+        compRow.setCalcTraceJson(toJson(Map.of("forfeitedDeposit", pen.forfeitedDeposit(), "split", "50:50",
+                "inquiryId", inquiryId, "reason", reason == null ? "" : reason)));
         compRow.setCreatedAt(LocalDateTime.now());
         ledgerMapper.insert(compRow);
 

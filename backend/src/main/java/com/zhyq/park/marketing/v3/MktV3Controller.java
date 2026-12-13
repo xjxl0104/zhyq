@@ -111,12 +111,16 @@ public class MktV3Controller {
     @Operation(summary = "执行异地云仓私接切单违约重罚（真实扣减保证金：50%直赔业务员 + 50%入风控池）")
     @PostMapping("/crm/marketing/v3/warehouse/poach-penalty")
     public Result<V3WarehouseDispatchEngine.PoachPenaltyResult> executePoachPenalty(@RequestBody Map<String, Object> body) {
-        BigDecimal deposit = new BigDecimal(String.valueOf(body.getOrDefault("depositBalance", "0")));
         Long warehouseId = body.get("warehouseId") == null ? null : Long.valueOf(String.valueOf(body.get("warehouseId")));
         Long inquiryId = body.get("inquiryId") == null ? null : Long.valueOf(String.valueOf(body.get("inquiryId")));
-        if (persistenceService != null && warehouseId != null) {
-            return Result.ok(persistenceService.executePoachPenaltyInDb(warehouseId, inquiryId, deposit));
+        String reason = body.get("reason") == null ? null : String.valueOf(body.get("reason"));
+        if (persistenceService != null) {
+            // 真实裁决：只按库内的保证金余额执行，不采信界面传入的金额；同一询价只能裁决一次
+            if (warehouseId == null) throw new BizException(400, "请指定裁决的云仓");
+            if (inquiryId == null) throw new BizException(400, "请指定查实私接的询价单");
+            return Result.ok(persistenceService.executePoachPenaltyInDb(warehouseId, inquiryId, reason));
         }
+        BigDecimal deposit = new BigDecimal(String.valueOf(body.getOrDefault("depositBalance", "0")));
         return Result.ok(V3WarehouseDispatchEngine.executePoachPenalty(deposit));
     }
 
