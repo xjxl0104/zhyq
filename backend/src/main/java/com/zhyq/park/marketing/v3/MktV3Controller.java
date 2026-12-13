@@ -597,4 +597,110 @@ public class MktV3Controller {
         requireExternalPayoutEnabled();
         return Result.ok(externalPayoutService.balance(promoterId));
     }
+
+    @Operation(summary = "某结算月外部个人劳务报酬扣缴申报明细：含身份证号明文，仅供财务申报")
+    @GetMapping("/crm/marketing/v3/finance/external-tax-declaration")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.ExternalPayoutService.TaxDeclarationRow>> externalTaxDeclaration(
+            @RequestParam String settleMonth) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.taxDeclaration(settleMonth));
+    }
+
+    @Operation(summary = "导出某结算月外部个人劳务报酬扣缴申报明细 CSV")
+    @GetMapping("/crm/marketing/v3/finance/external-tax-declaration/export")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public void exportExternalTaxDeclaration(@RequestParam String settleMonth, jakarta.servlet.http.HttpServletResponse response)
+            throws java.io.IOException {
+        requireExternalPayoutEnabled();
+        String csv = com.zhyq.park.marketing.v3.ExternalPayoutService.taxDeclarationCsv(
+                externalPayoutService.taxDeclaration(settleMonth));
+        response.setContentType("text/csv; charset=UTF-8");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=tax-declaration-" + settleMonth + ".csv");
+        response.getWriter().write(csv);
+    }
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.WarehousePerformancePaymentService warehousePaymentService;
+
+    /** 云仓差额履约款开关：默认关闭。开启后财务才能收验云仓物流专票、生成与登记履约款付款。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.warehouse-payment-enabled:false}")
+    private boolean warehousePaymentEnabled;
+
+    private void requireWarehousePaymentEnabled() {
+        if (!warehousePaymentEnabled || warehousePaymentService == null) throw new BizException(403, "云仓差额履约款尚未启用");
+    }
+
+    @Operation(summary = "收验登记云仓物流专票：同一仓销方识别号须一致，同一张发票不能重复登记")
+    @PostMapping("/crm/marketing/v3/finance/warehouse-invoice")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.InvoiceView> registerWarehouseInvoice(
+            @RequestBody Map<String, Object> body) {
+        requireWarehousePaymentEnabled();
+        var draft = new com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.InvoiceView(null,
+                requiredId(body, "warehouseId"), text(body, "settleMonth"), text(body, "invoiceCode"),
+                text(body, "invoiceNo"), text(body, "sellerTaxNo"), decimal(body, "amount"), integer(body, "vatRatePct"),
+                body.get("invoiceDate") == null ? null : java.time.LocalDate.parse(String.valueOf(body.get("invoiceDate"))),
+                text(body, "invoiceFile"), null, null);
+        return Result.ok(warehousePaymentService.registerInvoice(draft,
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "作废云仓物流专票收验登记；已生成付款记录的结算月不能作废")
+    @PostMapping("/crm/marketing/v3/finance/warehouse-invoice/void")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.InvoiceView> voidWarehouseInvoice(
+            @RequestBody Map<String, Object> body) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.voidInvoice(requiredId(body, "invoiceId"), text(body, "reason"),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询云仓物流专票收验登记")
+    @GetMapping("/crm/marketing/v3/finance/warehouse-invoice")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.InvoiceView>> warehouseInvoices(
+            @RequestParam(required = false) Long warehouseId, @RequestParam(required = false) String settleMonth) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.invoices(warehouseId, settleMonth));
+    }
+
+    @Operation(summary = "按结算月预览各云仓应付差额履约款：已解冻履约款净额扣除背靠背理赔，并核对已收验专票")
+    @GetMapping("/crm/marketing/v3/finance/warehouse-payment/preview")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.Bill>> warehousePaymentPreview(
+            @RequestParam String settleMonth) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.preview(settleMonth));
+    }
+
+    @Operation(summary = "按结算月生成云仓差额履约款付款记录（15~20 日）：自动扣除 100% 背靠背理赔，专票与应付金额不一致的不付款")
+    @PostMapping("/crm/marketing/v3/finance/warehouse-payment/prepare")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<Map<String, Object>> prepareWarehousePayment(@RequestBody Map<String, Object> body) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.prepare(String.valueOf(body.get("settleMonth")),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "登记银行付款凭证：付款记录与其并入的台账流水记为已付款")
+    @PostMapping("/crm/marketing/v3/finance/warehouse-payment/confirm-paid")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.PaymentView> confirmWarehousePaymentPaid(
+            @RequestBody Map<String, Object> body) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.confirmPaid(requiredId(body, "paymentId"),
+                text(body, "transferVoucher"), text(body, "transferFile"),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询云仓差额履约款付款记录")
+    @GetMapping("/crm/marketing/v3/finance/warehouse-payment")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.WarehousePerformancePaymentService.PaymentView>> warehousePayments(
+            @RequestParam(required = false) String settleMonth, @RequestParam(required = false) Long warehouseId) {
+        requireWarehousePaymentEnabled();
+        return Result.ok(warehousePaymentService.payments(settleMonth, warehouseId));
+    }
 }

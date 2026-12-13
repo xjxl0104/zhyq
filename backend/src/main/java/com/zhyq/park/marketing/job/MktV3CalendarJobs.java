@@ -84,6 +84,22 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 25日 09:00 上月 {} 外部发放记录生成完成: {}", prevMonth, res);
     }
 
+    /** 云仓差额履约款开关：默认关闭，开启后 16 日 09:00 才生成履约款付款记录。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.warehouse-payment-enabled:false}")
+    private boolean warehousePaymentEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.WarehousePerformancePaymentService warehousePaymentService;
+
+    /** 每月 16 日 09:00：为上月已解冻的云仓履约款生成付款记录；专票对不上或扣除理赔后不大于 0 的不付款。 */
+    @Scheduled(cron = "0 0 9 16 * ?", zone = BUSINESS_ZONE)
+    public void runDay16WarehousePerformancePayment() {
+        if (!warehousePaymentEnabled || warehousePaymentService == null) return;
+        String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
+        Map<String, Object> res = warehousePaymentService.prepare(prevMonth, "system");
+        log.info("[mkt-v3-job] 16日 09:00 上月 {} 云仓差额履约款付款记录生成完成: {}", prevMonth, res);
+    }
+
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?", zone = BUSINESS_ZONE)
     public void runYesterdayDualPoolAccrual() {

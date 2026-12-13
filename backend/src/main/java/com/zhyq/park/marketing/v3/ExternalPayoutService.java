@@ -444,6 +444,67 @@ public class ExternalPayoutService {
                 scale(paid), scale(tax), scale(ledgerReleased), balanced);
     }
 
+    /** 扣缴申报明细的一行：含身份证号明文，只能导给财务用于申报，不得写入日志。 */
+    public record TaxDeclarationRow(Long promoterId, String promoterName, String entityName, String idCardNo,
+                                    String settleMonth, BigDecimal income, BigDecimal taxableIncome,
+                                    int taxRatePct, BigDecimal quickDeduction, BigDecimal withholdingTax,
+                                    String transferVoucher) {}
+
+    /**
+     * 某结算月外部个人的劳务报酬扣缴申报明细。系统不直接对接税务机关的申报接口，
+     * 由财务导出明细后在扣缴客户端申报。只列个人主体的发放记录；身份证号无法解密时列入不了明细，抛错交人工。
+     */
+    public List<TaxDeclarationRow> taxDeclaration(String settleMonth) {
+        requireMonth(settleMonth);
+        List<TaxDeclarationRow> rows = new ArrayList<>();
+        for (var payout : payouts(settleMonth, null)) {
+            if (!INDIVIDUAL.equals(payout.entityType())) continue;
+            var entity = entityMapper.selectOne(new LambdaQueryWrapper<V3Entities.PayeeEntity>()
+                    .eq(V3Entities.PayeeEntity::getPromoterId, payout.promoterId()));
+            if (entity == null) throw new BizException("推广人 " + payout.promoterId() + " 的收款主体登记不存在，无法生成申报明细");
+            String idCardNo;
+            try {
+                idCardNo = encryption.decrypt(entity.getIdNoEnc());
+            } catch (Exception unreadable) {
+                throw new BizException("推广人 " + payout.promoterId() + " 的身份证号无法解密，无法生成申报明细");
+            }
+            var names = jdbc.query("SELECT name FROM crm_promoter WHERE id=? AND deleted=0",
+                    (rs, i) -> rs.getString("name"), payout.promoterId());
+            BigDecimal income = payout.grossAmount().subtract(payout.reversalAmount());
+            var bracket = LaborTaxWithholding.bracket(income);
+            rows.add(new TaxDeclarationRow(payout.promoterId(), names.isEmpty() ? null : names.get(0),
+                    entity.getEntityName(), idCardNo, settleMonth, income, bracket.taxableIncome(),
+                    bracket.taxRatePct(), bracket.quickDeduction(), bracket.tax(), payout.transferVoucher()));
+        }
+        audit.log("finance.external_tax_declaration.export", "external_payout", null,
+                settleMonth + " 导出外部个人劳务报酬扣缴申报明细 " + rows.size() + " 行", null, Map.of("rows", rows.size()));
+        return rows;
+    }
+
+    /** 扣缴申报明细的标准 CSV 文本，供财务导入扣缴客户端。 */
+    public static String taxDeclarationCsv(List<TaxDeclarationRow> rows) {
+        StringBuilder csv = new StringBuilder("\uFEFF");
+        csv.append("所得人姓名,身份证号码,结算月,收入额,应纳税所得额,预扣率(%),速算扣除数,应预扣预缴税额,付款凭证号\r\n");
+        for (var row : rows) {
+            csv.append(csv(row.entityName())).append(',')
+                    .append(csv(row.idCardNo())).append(',')
+                    .append(csv(row.settleMonth())).append(',')
+                    .append(row.income().toPlainString()).append(',')
+                    .append(row.taxableIncome().toPlainString()).append(',')
+                    .append(row.taxRatePct()).append(',')
+                    .append(row.quickDeduction().toPlainString()).append(',')
+                    .append(row.withholdingTax().toPlainString()).append(',')
+                    .append(csv(row.transferVoucher() == null ? "" : row.transferVoucher())).append("\r\n");
+        }
+        return csv.toString();
+    }
+
+    private static String csv(String value) {
+        String text = value == null ? "" : value;
+        return text.indexOf(',') >= 0 || text.indexOf('"') >= 0 || text.indexOf('\n') >= 0
+                ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+    }
+
     /** 外部收款人的台账流水；传入结算月时只取该月及之前已解冻、尚未并入发放的流水。 */
     private LambdaQueryWrapper<V3Entities.CommissionV3Ledger> external(String settleMonth, Long promoterId) {
         return new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()

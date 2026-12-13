@@ -26,26 +26,40 @@ public final class LaborTaxWithholding {
 
     private LaborTaxWithholding() {}
 
-    /** 每次收入应预扣预缴的劳务报酬个人所得税；收入不大于 0 时不产生税款。 */
-    public static BigDecimal withholding(BigDecimal income) {
-        if (income == null || income.signum() <= 0) return ZERO;
+    /** 预扣计算的各项金额，供申报明细与对账使用；应纳税所得额为 0 时不产生税款。 */
+    public record Bracket(BigDecimal taxableIncome, int taxRatePct, BigDecimal quickDeduction, BigDecimal tax) {}
+
+    public static Bracket bracket(BigDecimal income) {
+        if (income == null || income.signum() <= 0) {
+            return new Bracket(ZERO, 20, BigDecimal.ZERO, ZERO);
+        }
         BigDecimal taxable = income.compareTo(THRESHOLD_4000) <= 0
                 ? income.subtract(new BigDecimal("800"))
                 : income.multiply(new BigDecimal("0.80"));
-        if (taxable.signum() <= 0) return ZERO;
+        if (taxable.signum() <= 0) return new Bracket(ZERO, 20, BigDecimal.ZERO, ZERO);
         taxable = taxable.setScale(2, RoundingMode.HALF_UP);
         BigDecimal rate;
         BigDecimal quickDeduction;
+        int ratePct;
         if (taxable.compareTo(THRESHOLD_20000) <= 0) {
             rate = new BigDecimal("0.20");
+            ratePct = 20;
             quickDeduction = BigDecimal.ZERO;
         } else if (taxable.compareTo(THRESHOLD_50000) <= 0) {
             rate = new BigDecimal("0.30");
+            ratePct = 30;
             quickDeduction = new BigDecimal("2000");
         } else {
             rate = new BigDecimal("0.40");
+            ratePct = 40;
             quickDeduction = new BigDecimal("7000");
         }
-        return taxable.multiply(rate).subtract(quickDeduction).setScale(2, RoundingMode.HALF_UP).max(ZERO);
+        BigDecimal tax = taxable.multiply(rate).subtract(quickDeduction).setScale(2, RoundingMode.HALF_UP).max(ZERO);
+        return new Bracket(taxable, ratePct, quickDeduction.setScale(2, RoundingMode.HALF_UP), tax);
+    }
+
+    /** 每次收入应预扣预缴的劳务报酬个人所得税；收入不大于 0 时不产生税款。 */
+    public static BigDecimal withholding(BigDecimal income) {
+        return bracket(income).tax();
     }
 }

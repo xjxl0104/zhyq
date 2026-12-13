@@ -72,4 +72,10 @@ public final class V3Mappers {
 
     @Mapper
     public interface ExternalPayoutMapper extends BaseMapper<V3Entities.ExternalPayout> {}
+
+    @Mapper
+    public interface WarehouseInvoiceMapper extends BaseMapper<V3Entities.WarehouseInvoice> {}
+
+    @Mapper
+    public interface WarehousePaymentMapper extends BaseMapper<V3Entities.WarehousePayment> {}
 }

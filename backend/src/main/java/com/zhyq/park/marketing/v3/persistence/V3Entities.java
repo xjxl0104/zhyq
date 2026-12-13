@@ -231,6 +231,57 @@ public final class V3Entities {
         private LocalDateTime paidAt;
     }
 
+    /** 云仓物流专票收验登记（V188）。 */
+    @Data
+    @TableName("crm_mkt_warehouse_invoice")
+    public static class WarehouseInvoice {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long warehouseId;
+        private String settleMonth;
+        private String invoiceCode;
+        private String invoiceNo;
+        private String sellerTaxNo;
+        private BigDecimal amount;
+        private Integer vatRatePct;
+        private LocalDate invoiceDate;
+        private String invoiceFile;
+        private String status;
+        private String voidReason;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+        private String voidedBy;
+        private LocalDateTime voidedAt;
+    }
+
+    /** 云仓差额履约款付款登记与背靠背理赔扣除（V188）。 */
+    @Data
+    @TableName("crm_mkt_warehouse_payment")
+    public static class WarehousePayment {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long warehouseId;
+        private String settleMonth;
+        private String sellerTaxNo;
+        private Integer sourceCount;
+        private BigDecimal grossAmount;
+        private BigDecimal reversalAmount;
+        private BigDecimal claimDeductAmount;
+        private BigDecimal payableAmount;
+        private BigDecimal carryOver;
+        private String status;
+        private String sourceIdsJson;
+        private String claimIdsJson;
+        private String preparedBy;
+        private LocalDateTime preparedAt;
+        private String transferVoucher;
+        private String transferFile;
+        private String paidBy;
+        private LocalDateTime paidAt;
+    }
+
     @Data
     @TableName("crm_warehouse_claim")
     public static class WarehouseClaim {
