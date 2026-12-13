@@ -44,6 +44,8 @@ public class MktV3OpsSlaAndZhirenGatewayService {
 
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.zhiren.gateway-enabled:false}")
     private boolean zhirenGatewayEnabled;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ZhirenPayrollClient payrollClient;
 
     private final Queue<ZhirenOutboxMessage> zhirenOutboxQueue = new ConcurrentLinkedQueue<>();
 
@@ -265,39 +267,58 @@ public class MktV3OpsSlaAndZhirenGatewayService {
 
     /**
      * V3.1 阶段4：持久化 {@code crm_zhiren_outbox} 定时异步投递与死信重试批处理。
-     * 本地未开启外部网关时按幂等本地闭环确认 DELIVERED_ACK；开启远程网关且投递失败时递增 retryCount，达上限转 DEAD_LETTER。
+     * 正式回执必须对应消息号。远程未启用时队列留待配置验证。
      */
-    @Transactional
     public Map<String, Object> dispatchPendingZhirenOutboxBatch(int maxRetry) {
-        if (zhirenOutboxMapper == null) {
+        if (zhirenOutboxMapper == null || !zhirenGatewayEnabled || payrollClient == null || !payrollClient.configured()) {
             return Map.of("scanned", 0, "delivered", 0, "retried", 0, "deadLetter", 0);
         }
         int limit = Math.max(1, maxRetry);
+        LocalDateTime expiredLease = LocalDateTime.now().minusMinutes(5);
         List<V3Entities.ZhirenOutbox> pending = zhirenOutboxMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<V3Entities.ZhirenOutbox>()
-                        .eq(V3Entities.ZhirenOutbox::getSyncStatus, "QUEUED_RETRY")
-                        .orderByAsc(V3Entities.ZhirenOutbox::getId).last("limit 100"));
+                        .and(q -> q.eq(V3Entities.ZhirenOutbox::getSyncStatus, "QUEUED_RETRY")
+                                .or(x -> x.eq(V3Entities.ZhirenOutbox::getSyncStatus, "SENDING")
+                                        .lt(V3Entities.ZhirenOutbox::getUpdatedAt, expiredLease)))
+                        .orderByAsc(V3Entities.ZhirenOutbox::getId).last("limit 20"));
         if (pending == null || pending.isEmpty()) {
             return Map.of("scanned", 0, "delivered", 0, "retried", 0, "deadLetter", 0);
         }
         int delivered = 0, retried = 0, dead = 0;
-        LocalDateTime now = LocalDateTime.now();
         for (V3Entities.ZhirenOutbox msg : pending) {
-            boolean ok = !zhirenGatewayEnabled; // 本地算薪模式直接闭环确认；远程网关接入时在此替换为 HTTP POST
-            if (ok) {
-                msg.setSyncStatus("DELIVERED_ACK");
-                msg.setLastError(null);
-                msg.setUpdatedAt(now);
-                zhirenOutboxMapper.updateById(msg);
-                delivered++;
-            } else {
-                int nextRetry = (msg.getRetryCount() == null ? 0 : msg.getRetryCount()) + 1;
-                msg.setRetryCount(nextRetry);
-                msg.setLastError("远程知人网关尚未配置正式签名回调地址");
-                msg.setSyncStatus(nextRetry >= limit ? "DEAD_LETTER" : "QUEUED_RETRY");
-                msg.setUpdatedAt(now);
-                zhirenOutboxMapper.updateById(msg);
-                if (nextRetry >= limit) dead++;
+            var lease = LocalDateTime.now().withNano(0);
+            int claimed = zhirenOutboxMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<V3Entities.ZhirenOutbox>()
+                            .eq(V3Entities.ZhirenOutbox::getId, msg.getId())
+                            .eq(V3Entities.ZhirenOutbox::getSyncStatus, msg.getSyncStatus())
+                            .eq(V3Entities.ZhirenOutbox::getUpdatedAt, msg.getUpdatedAt())
+                            .set(V3Entities.ZhirenOutbox::getSyncStatus, "SENDING")
+                            .set(V3Entities.ZhirenOutbox::getUpdatedAt, lease));
+            if (claimed != 1) continue;
+            String failure = null;
+            try {
+                payrollClient.deliver(msg);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (java.io.IOException | IllegalArgumentException ex) {
+                failure = "知人回执校验或投递失败 " + ex.getClass().getSimpleName();
+            }
+            int retries = msg.getRetryCount() == null ? 0 : msg.getRetryCount();
+            if (failure != null) retries++;
+            String status = failure == null ? "DELIVERED_ACK" : retries >= limit ? "DEAD_LETTER" : "QUEUED_RETRY";
+            int updated = zhirenOutboxMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<V3Entities.ZhirenOutbox>()
+                            .eq(V3Entities.ZhirenOutbox::getId, msg.getId())
+                            .eq(V3Entities.ZhirenOutbox::getSyncStatus, "SENDING")
+                            .eq(V3Entities.ZhirenOutbox::getUpdatedAt, lease)
+                            .set(V3Entities.ZhirenOutbox::getSyncStatus, status)
+                            .set(V3Entities.ZhirenOutbox::getRetryCount, retries)
+                            .set(V3Entities.ZhirenOutbox::getLastError, failure)
+                            .set(V3Entities.ZhirenOutbox::getUpdatedAt, LocalDateTime.now()));
+            if (updated == 1) {
+                if (failure == null) delivered++;
+                else if (retries >= limit) dead++;
                 else retried++;
             }
         }

@@ -189,9 +189,20 @@ public class ActionPieceworkService {
     @Transactional
     public Map<String, Object> triggerS6FirstMonthTrueUp(Long customerId, Long promoterId, String customerName,
                                                          String contactPhone, int firstMonthAvgDailyOrders) {
+        return triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, firstMonthAvgDailyOrders, 1L);
+    }
+
+    @Transactional
+    public Map<String, Object> triggerS6FirstMonthTrueUp(Long customerId, Long promoterId, String customerName,
+                                                        String contactPhone, int firstMonthAvgDailyOrders, long tenantId) {
         if (firstMonthAvgDailyOrders < 200) {
             return Map.of("qualified", false, "reason", "首月日均出库不足200单，未达S6破冰奖门槛", "tier", "BELOW_SMALL");
         }
+        Long s6Dup = recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                .eq(ActionPieceworkEntities.ActionRecord::getTenantId, tenantId)
+                .eq(ActionPieceworkEntities.ActionRecord::getCustomerId, customerId)
+                .eq(ActionPieceworkEntities.ActionRecord::getStageCode, "S6"));
+        if (s6Dup != null && s6Dup > 0) return Map.of("qualified", true, "alreadyRecorded", true);
         String tier = firstMonthAvgDailyOrders >= 3000 ? "LARGE"
                 : (firstMonthAvgDailyOrders >= 1000 ? "MID" : "SMALL");
         Map<String, ActionPieceworkEntities.ActionPieceRule> rules = new HashMap<>();
@@ -204,6 +215,7 @@ public class ActionPieceworkService {
         // 1. 回溯该客户名下已审核通过的 S1~S5 动作并计算差额补发
         List<ActionPieceworkEntities.ActionRecord> priors = recordMapper.selectList(
                 new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                        .eq(ActionPieceworkEntities.ActionRecord::getTenantId, tenantId)
                         .eq(ActionPieceworkEntities.ActionRecord::getCustomerId, customerId)
                         .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, promoterId)
                         .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "APPROVED")
@@ -217,34 +229,28 @@ public class ActionPieceworkService {
                 BigDecimal targetPrice = priceForTier(r, tier);
                 BigDecimal diff = targetPrice.subtract(p.getBasePaidAmount()).max(BigDecimal.ZERO);
                 p.setTrueupTier(tier);
-                p.setTrueupDiffAmount(diff);
                 recordMapper.updateById(p);
                 totalDiff = totalDiff.add(diff);
                 trueupCount++;
             }
         }
 
-        // 2. 写入 S6 破冰奖记录（按 customerId + promoterId + S6 幂等）
-        Long s6Dup = recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
-                .eq(ActionPieceworkEntities.ActionRecord::getCustomerId, customerId)
-                .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, promoterId)
-                .eq(ActionPieceworkEntities.ActionRecord::getStageCode, "S6"));
-        if (s6Dup == null || s6Dup == 0) {
-            ActionPieceworkEntities.ActionRecord s6 = new ActionPieceworkEntities.ActionRecord();
-            s6.setTenantId(1L);
-            s6.setBizMonth(YearMonth.now().toString());
-            s6.setPromoterId(promoterId);
-            s6.setCustomerId(customerId);
-            s6.setCustomerName(StringUtils.hasText(customerName) ? customerName : ("客户#" + customerId));
-            s6.setContactPhone(StringUtils.hasText(contactPhone) ? contactPhone : "00000000000");
-            s6.setStageCode("S6");
-            s6.setBasePaidAmount(s6Bonus);
-            s6.setTrueupTier(tier);
-            s6.setTrueupDiffAmount(BigDecimal.ZERO);
-            s6.setAuditStatus("APPROVED");
-            s6.setSubmittedAt(LocalDateTime.now());
-            recordMapper.insert(s6);
-        }
+        // 破冰奖及差额计入定档月，原动作所属月份与历史已锁账单保持原金额。
+        ActionPieceworkEntities.ActionRecord s6 = new ActionPieceworkEntities.ActionRecord();
+        s6.setTenantId(tenantId);
+        var chinaTime = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
+        s6.setBizMonth(YearMonth.from(chinaTime).toString());
+        s6.setPromoterId(promoterId);
+        s6.setCustomerId(customerId);
+        s6.setCustomerName(StringUtils.hasText(customerName) ? customerName : ("客户#" + customerId));
+        s6.setContactPhone(StringUtils.hasText(contactPhone) ? contactPhone : "00000000000");
+        s6.setStageCode("S6");
+        s6.setBasePaidAmount(s6Bonus);
+        s6.setTrueupTier(tier);
+        s6.setTrueupDiffAmount(totalDiff);
+        s6.setAuditStatus("APPROVED");
+        s6.setSubmittedAt(chinaTime);
+        recordMapper.insert(s6);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("qualified", true);

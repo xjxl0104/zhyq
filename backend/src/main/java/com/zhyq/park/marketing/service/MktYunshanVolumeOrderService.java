@@ -189,9 +189,15 @@ public class MktYunshanVolumeOrderService {
     public record BackfillPreview(Long mapId, String customerName, LocalDate windowFrom, LocalDate rangeFrom, LocalDate rangeTo,
                                   int pendingDays, long pendingTickets, int skippedDays, List<BackfillPart> parts) {}
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private MktExpansionWarehouseScope expansionScope;
+
+    private record DailyContract(MktServiceContract contract, MktExpansionWarehouseScope.Terms expansion) {}
+
     private static final class Pending {
         final MktServiceContract contract; int days; long tickets; LocalDate first, last;
-        Pending(MktServiceContract contract) { this.contract = contract; }
+        final boolean expansion;
+        Pending(DailyContract source) { this.contract = source.contract(); this.expansion = source.expansion() != null; }
     }
 
     /**
@@ -213,9 +219,9 @@ public class MktYunshanVolumeOrderService {
             long tickets = row.getConsignNum() == null ? 0 : row.getConsignNum();
             long pending = tickets - done.getOrDefault(row.getStatDate().format(DateTimeFormatter.BASIC_ISO_DATE), new long[2])[0];
             if (pending <= 0) continue;
-            MktServiceContract contract = resolveContract(map, row.getStatDate());
-            if (contract == null || hasOtherCommissionOrders(contract, row.getStatDate())) { skipped++; continue; }
-            Pending part = byContract.computeIfAbsent(contract.getId(), id -> new Pending(contract));
+            DailyContract matched = resolveContract(map, row.getStatDate());
+            if (matched == null || hasOtherCommissionOrders(matched, map.getWarehouseId(), row.getStatDate())) { skipped++; continue; }
+            Pending part = byContract.computeIfAbsent(matched.contract().getId(), id -> new Pending(matched));
             part.days++; part.tickets += pending;
             if (part.first == null) part.first = row.getStatDate();
             part.last = row.getStatDate();
@@ -234,6 +240,9 @@ public class MktYunshanVolumeOrderService {
         Long sellerId = contract.getPartnerId() != null ? contract.getPartnerId() : customer == null ? null : customer.getReferrerId();
         var seller = sellerId == null ? null : promoterMapper.selectById(sellerId);
         BigDecimal tickets = BigDecimal.valueOf(part.tickets);
+        if (part.expansion) return new BackfillPart(contract.getId(), contract.getContractNo(), contract.getSignMode(),
+                seller == null ? null : seller.getName(), part.days, part.tickets, part.first, part.last,
+                null, null, null, List.of(), null, null, "分仓按每日双池计提，回补预览不使用旧版单票分成");
         try {
             MktCustomerPricingService.PricingSnapshot pricing = pricingService.forAccrual(map.getCustomerId(), contract.getId());
             List<MemberShare> members = new ArrayList<>();
@@ -294,13 +303,14 @@ public class MktYunshanVolumeOrderService {
             if (toCreate == 0) return outcome;
         }
 
-        MktServiceContract contract = resolveContract(map, day);
-        if (contract == null) {
+        DailyContract matched = resolveContract(map, day);
+        if (matched == null) {
             if (outcome == Outcome.REBUILT) return outcome;
             return Outcome.SKIPPED;
         }
         // 同一天这份合同已经由手工导入/ERP 推送的出库单计过佣金时，不再按发货票数重复计佣（宁可少算，不能多发）
-        if (hasOtherCommissionOrders(contract, day)) {
+        MktServiceContract contract = matched.contract();
+        if (hasOtherCommissionOrders(matched, map.getWarehouseId(), day)) {
             log.warn("[yunshan-order] 合同 {} {} 已有其他渠道的计佣出库单，跳过按发货量计佣，请业务确认只用一种渠道", contract.getId(), day);
             return outcome == Outcome.REBUILT ? outcome : Outcome.SKIPPED;
         }
@@ -308,15 +318,19 @@ public class MktYunshanVolumeOrderService {
         if (customer == null) return outcome == Outcome.REBUILT ? outcome : Outcome.SKIPPED;
         Long seller = contract.getPartnerId() != null ? contract.getPartnerId() : customer.getReferrerId();
         if (seller == null) return outcome == Outcome.REBUILT ? outcome : Outcome.SKIPPED;
-        MktWarehouse warehouse = warehouseMapper.selectById(contract.getWarehouseId());
+        MktWarehouse warehouse = warehouseMapper.selectById(map.getWarehouseId());
         if (warehouse == null || !Integer.valueOf(5).equals(warehouse.getJoinStatus()))
             return outcome == Outcome.REBUILT ? outcome : Outcome.SKIPPED;
 
         // 客户或合同未配置每单佣金时这里抛出业务异常，记为失败；配置后下次运行会自动补上。
-        MktCustomerPricingService.PricingSnapshot pricing = pricingService.forAccrual(customer.getId(), contract.getId());
         int count = Math.toIntExact(toCreate);
-        BigDecimal pool = pricing.totalPerOrder().subtract(pricing.companyPerOrder()).multiply(BigDecimal.valueOf(count));
-        BigDecimal perOrderFee = parsePerOrderPrice(contract.getPriceTable());
+        BigDecimal pool = BigDecimal.ZERO;
+        if (matched.expansion() == null) {
+            var pricing = pricingService.forAccrual(customer.getId(), contract.getId());
+            pool = pricing.totalPerOrder().subtract(pricing.companyPerOrder()).multiply(BigDecimal.valueOf(count));
+        }
+        BigDecimal perOrderFee = matched.expansion() == null ? parsePerOrderPrice(contract.getPriceTable())
+                : matched.expansion().dealPrice();
         BigDecimal serviceFee = perOrderFee.signum() > 0
                 ? perOrderFee.multiply(BigDecimal.valueOf(count)).setScale(2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
@@ -330,8 +344,9 @@ public class MktYunshanVolumeOrderService {
         MktCommissionService.CommissionEvent event = new MktCommissionService.CommissionEvent(
                 MktCommissionService.SOURCE_OUTBOUND, sourceNo, contract.getId(), customer.getId(), seller, grade,
                 BigDecimal.ZERO, serviceFee, pool, eventTime, eventTime.plusDays(freezeDays), projectId,
-                contract.getWarehouseId(), 0, count, null, null);
-        MktReferralOrder order = commissionService.createAggregatedOutboundInTransaction(event, count);
+                map.getWarehouseId(), 0, count, null, null);
+        MktReferralOrder order = matched.expansion() == null ? commissionService.createAggregatedOutboundInTransaction(event, count)
+                : commissionService.createExpansionOutbound(event, count);
         orderMapper.update(null, new LambdaUpdateWrapper<MktReferralOrder>()
                 .eq(MktReferralOrder::getId, order.getId())
                 .set(MktReferralOrder::getServiceFee, serviceFee)
@@ -343,20 +358,21 @@ public class MktYunshanVolumeOrderService {
     }
 
     /** 该合同当天是否已有“非云山汇总”的已确认出库单且产生了佣金（手工导入或 ERP 推送）。 */
-    private boolean hasOtherCommissionOrders(MktServiceContract contract, LocalDate day) {
+    private boolean hasOtherCommissionOrders(DailyContract matched, Long warehouse, LocalDate day) {
         Long count = orderMapper.selectCount(new LambdaQueryWrapper<MktReferralOrder>()
                 .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
-                .eq(MktReferralOrder::getSourceId, contract.getId())
+                .eq(MktReferralOrder::getSourceId, matched.contract().getId())
+                .eq(MktReferralOrder::getWarehouseId, warehouse)
                 .eq(MktReferralOrder::getStatus, MktCommissionService.ORDER_CONFIRMED)
                 .notLikeRight(MktReferralOrder::getSourceNo, PREFIX)
-                .gt(MktReferralOrder::getPoolAmount, BigDecimal.ZERO)
+                .gt(matched.expansion() == null, MktReferralOrder::getPoolAmount, BigDecimal.ZERO)
                 .ge(MktReferralOrder::getEventTime, day.atStartOfDay())
                 .lt(MktReferralOrder::getEventTime, day.plusDays(1).atStartOfDay()));
         return count != null && count > 0;
     }
 
     /** 该日期覆盖客户与云仓的服务合同（园区签和云仓直签均按发货量计佣）。 */
-    private MktServiceContract resolveContract(MktYunshanVolumeMap map, LocalDate day) {
+    private DailyContract resolveContract(MktYunshanVolumeMap map, LocalDate day) {
         MktServiceContract contract = contractMapper.selectOne(new LambdaQueryWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getCustomerId, map.getCustomerId())
                 .eq(MktServiceContract::getWarehouseId, map.getWarehouseId())
@@ -366,10 +382,20 @@ public class MktYunshanVolumeOrderService {
                 .and(w -> w.isNull(MktServiceContract::getStartDate).or().le(MktServiceContract::getStartDate, day))
                 .and(w -> w.isNull(MktServiceContract::getEndDate).or().ge(MktServiceContract::getEndDate, day))
                 .orderByDesc(MktServiceContract::getId).last("limit 1"));
+        MktExpansionWarehouseScope.Terms expansion = null;
+        if (expansionScope != null && map.getTenantId() != null && map.getProjectId() != null) {
+            // 日汇总无法区分批准前后的票，只有完整落在合同期内的业务日才计入分仓。
+            expansion = expansionScope.resolveShipment(map.getTenantId(), map.getProjectId(),
+                    map.getCustomerId(), map.getWarehouseId(), day.atStartOfDay());
+            if (expansion != null) {
+                if (contract != null) throw new BizException("云山货主同日同仓匹配多个计费合同");
+                contract = contractMapper.selectById(expansion.contractId());
+            }
+        }
         if (contract == null) return null;
         contract = termsService.atDate(contract, day);
         // 防双重计佣(拍板 A3):仅匹配园区签合同(signMode=1);云仓直签(signMode=2)按实收平台费计佣,不按云山日票数生成出库计佣单。
-        return Integer.valueOf(1).equals(contract.getSignMode()) ? contract : null;
+        return Integer.valueOf(1).equals(contract.getSignMode()) ? new DailyContract(contract, expansion) : null;
     }
 
     private static BigDecimal parsePerOrderPrice(String priceTable) {

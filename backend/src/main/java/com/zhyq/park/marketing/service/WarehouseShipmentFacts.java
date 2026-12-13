@@ -44,6 +44,66 @@ public class WarehouseShipmentFacts {
             """;
     }
 
+    public record FirstMonthVolume(LocalDate firstDay, long tickets) {}
+
+    private record ContractWindow(long warehouseId, LocalDate start, LocalDate end) {}
+    private record VerifiedWarehouseDay(LocalDate date, long warehouse) {}
+
+    public FirstMonthVolume firstVerifiedMonth(Long tenant, Long customerId, Long contractId,
+                                               LocalDate qualifiedFrom, LocalDate today) {
+        var params = new MapSqlParameterSource().addValue("tenantId", tenant).addValue("customerId", customerId)
+                .addValue("contractId", contractId).addValue("startDate", qualifiedFrom.toString())
+                .addValue("endExclusive", today.toString());
+        ContractWindow contract = jdbc.query("""
+                SELECT warehouse_id,start_date,end_date FROM crm_service_contract
+                WHERE id=:contractId AND tenant_id=:tenantId AND customer_id=:customerId AND deleted=0
+                """, params, rs -> rs.next() ? new ContractWindow(
+                rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getDate(3).toLocalDate()) : null);
+        if (contract == null) return null;
+        var expansion = jdbc.query("""
+                SELECT warehouse_id,effective_at FROM crm_contract_sub_warehouse
+                WHERE tenant_id=:tenantId AND contract_id=:contractId AND sub_status='ACTIVE' AND low_price_approved=1
+                """, params, rs -> {
+            Map<Long, java.time.LocalDateTime> dates = new java.util.HashMap<>();
+            while (rs.next()) dates.put(rs.getLong(1), rs.getTimestamp(2).toLocalDateTime());
+            return dates;
+        });
+        Map<VerifiedWarehouseDay, Long> volumes = new java.util.HashMap<>();
+        jdbc.query("""
+                SELECT CAST(event_time AS DATE) AS ship_day,COALESCE(warehouse_id,:primaryWarehouse) AS shipping_warehouse,
+                       SUM(GREATEST(COALESCE(commission_order_count,1),0))
+                FROM crm_referral_order
+                WHERE tenant_id=:tenantId AND customer_id=:customerId AND source_id=:contractId
+                  AND deleted=0 AND source_type=2 AND status=2 AND COALESCE(source_no,'') NOT LIKE 'YS-%'
+                  AND NULLIF(TRIM(logistics_no),'') IS NOT NULL
+                  AND event_time>=:shipFrom AND event_time<:shipUntil
+                GROUP BY ship_day,shipping_warehouse
+                """, params.addValue("primaryWarehouse", contract.warehouseId())
+                .addValue("shipFrom", qualifiedFrom.atStartOfDay()).addValue("shipUntil", today.atStartOfDay()),
+                rs -> { volumes.put(new VerifiedWarehouseDay(rs.getDate(1).toLocalDate(), rs.getLong(2)), rs.getLong(3)); });
+        jdbc.query("""
+                SELECT stat_date,warehouse_id,SUM(consign_num)
+                FROM crm_yunshan_daily_volume
+                WHERE tenant_id=:tenantId AND customer_id=:customerId AND deleted=0 AND consign_num>=0
+                  AND stat_date>=:qualifiedFrom AND stat_date<:today
+                GROUP BY stat_date,warehouse_id
+                """, params.addValue("qualifiedFrom", qualifiedFrom).addValue("today", today),
+                rs -> { volumes.put(new VerifiedWarehouseDay(rs.getDate(1).toLocalDate(), rs.getLong(2)), rs.getLong(3)); });
+        Map<LocalDate, Long> daily = new java.util.TreeMap<>();
+        volumes.forEach((day, count) -> {
+            if (count <= 0 || day.date().isBefore(contract.start()) || day.date().isAfter(contract.end())) return;
+            var effective = expansion.get(day.warehouse());
+            if (day.warehouse() == contract.warehouseId() || (effective != null && !effective.isAfter(day.date().atStartOfDay()))) {
+                daily.merge(day.date(), count, Math::addExact);
+            }
+        });
+        if (daily.isEmpty()) return null;
+        var first = daily.keySet().iterator().next();
+        long count = daily.entrySet().stream().filter(e -> e.getKey().isBefore(first.plusDays(30)))
+                .mapToLong(Map.Entry::getValue).reduce(0L, Math::addExact);
+        return new FirstMonthVolume(first, count);
+    }
+
     static String overviewSql() {
         return facts(false) + """
             SELECT f.warehouse_id AS warehouseId,f.customer_id,SUM(f.volume) AS volume

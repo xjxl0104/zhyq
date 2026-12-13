@@ -35,8 +35,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -78,6 +80,38 @@ class MktReferralOrderImportServiceTest {
         var warehouse = new com.zhyq.park.marketing.entity.MktWarehouse(); warehouse.setId(7L); warehouse.setJoinStatus(5); warehouse.setFeeModel("{\"perOrder\":1,\"perItem\":0}");
         lenient().when(warehouseMapper.selectById(7L)).thenReturn(warehouse);
         lenient().when(warehouseMapper.selectForUpdate(7L)).thenReturn(warehouse);
+    }
+
+    @Test
+    void approvedExpansionUsesLockedPriceAndActualWarehouseUnderTheMasterContract() {
+        var scope = mock(MktExpansionWarehouseScope.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "expansionScope", scope);
+        var customer = customer(5L, 99L, "A");
+        customer.setTenantId(1L);
+        customer.setProjectId(3L);
+        when(customerMapper.selectById(5L)).thenReturn(customer);
+        var warehouse = new com.zhyq.park.marketing.entity.MktWarehouse();
+        warehouse.setId(7L);
+        warehouse.setJoinStatus(5);
+        when(warehouseMapper.selectOne(any(Wrapper.class))).thenReturn(warehouse);
+        var contract = new MktServiceContract();
+        contract.setId(20L);
+        contract.setWarehouseId(6L);
+        contract.setSignMode(1);
+        contract.setProjectId(3L);
+        contract.setPartnerId(99L);
+        when(contractMapper.selectById(20L)).thenReturn(contract);
+        var shipped = LocalDateTime.of(2026, 9, 18, 10, 20);
+        when(scope.resolveShipment(1L, 3L, 5L, 7L, shipped)).thenReturn(
+                new MktExpansionWarehouseScope.Terms(20L, new BigDecimal("4.25"), shipped.minusDays(1)));
+        when(commissionService.createExpansionOutbound(any(), eq(1))).thenReturn(new MktReferralOrder());
+        var row = new MktReferralOrderImportService.OutboundRow("SUB-1", null, 6, 3, shipped, "TRACK", "W7", null);
+
+        assertThat(service.ingestOutbound(row, 3L, 5L).created()).isTrue();
+        verify(commissionService).createExpansionOutbound(argThat(event -> event.warehouseId().equals(7L)
+                && event.sourceId().equals(20L) && event.baseAmount().compareTo(new BigDecimal("4.25")) == 0
+                && event.poolAmount().signum() == 0), eq(1));
+        verify(commissionService, never()).createAndSplitInTransaction(any());
     }
 
     @Test

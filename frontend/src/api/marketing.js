@@ -261,6 +261,7 @@ export const mktYunshanApi = {
 }
 
 export const mktBillApi = {
+  warehouses: (contractId) => request.get(`${BASE}/bill/warehouses`, { params: { contractId } }),
   generateFixed: () => request.post(`${BASE}/bill/generate-fixed`),
   receive: (id,data) => request.post(`${BASE}/bill/${id}/receive`, data),
   page: (params) => request.get(`${BASE}/bill/page`, { params }),

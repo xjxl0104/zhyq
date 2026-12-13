@@ -120,6 +120,18 @@ public class MktCommissionService {
     private MktReferralOrder createInternal(CommissionEvent ev) { return createInternal(ev, 1); }
 
     private MktReferralOrder createInternal(CommissionEvent ev, int orderCount) {
+        return createInternal(ev, orderCount, false);
+    }
+
+    /** Expansion warehouse shipments go to the daily dual-pool ledger. */
+    @Transactional
+    public MktReferralOrder createExpansionOutbound(CommissionEvent event, int tickets) {
+        if (event == null || event.sourceType() != SOURCE_OUTBOUND || event.poolAmount() == null
+                || event.poolAmount().signum() != 0 || tickets <= 0) throw new BizException("分仓出库必须通过双池计提");
+        return createInternal(event, tickets, true);
+    }
+
+    private MktReferralOrder createInternal(CommissionEvent ev, int orderCount, boolean expansion) {
         if (ev == null || ev.sourceNo() == null || ev.sourceNo().isBlank() || ev.sourceNo().length() > 64
                 || ev.baseAmount() == null || ev.baseAmount().signum() < 0 || ev.poolAmount() == null
                 || ev.poolAmount().signum() < 0 || ev.poolFactor() == null || ev.poolFactor().signum() < 0)
@@ -134,12 +146,13 @@ public class MktCommissionService {
         if (seller == null) {
             throw new BizException("成交伙伴不存在: " + ev.sellerPromoterId());
         }
-        MktCustomerPricingService.PricingSnapshot pricing = ev.sourceType() == SOURCE_OUTBOUND
+        MktCustomerPricingService.PricingSnapshot pricing = !expansion && ev.sourceType() == SOURCE_OUTBOUND
                 ? pricingService.forAccrual(ev.customerId(), ev.sourceId()) : null;
         if (pricing != null && ev.poolAmount().compareTo(pricing.totalPerOrder().subtract(pricing.companyPerOrder()).multiply(BigDecimal.valueOf(orderCount))) != 0) {
             throw new BizException("客户定价已变化，请按最新定价重试该出库单");
         }
         MktReferralOrder order = newOrder(ev);
+        if (expansion) order.setCommissionOrderCount(orderCount);
         if (pricing != null) {
             order.setBaseMode(2);
             order.setPoolFactor(BigDecimal.ZERO);
@@ -159,6 +172,10 @@ public class MktCommissionService {
             if (raced == null) throw new BizException("订单幂等冲突,请重试");
             requireSameOwner(raced, ev);
             return raced;
+        }
+        if (expansion) {
+            auditService.log("commission.expansion.intake", "referral_order", order.getId(), "分仓出库纳入 V3 双池日结");
+            return order;
         }
         int count = 0;
         if (pricing != null) {

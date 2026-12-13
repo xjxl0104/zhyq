@@ -330,7 +330,11 @@ public class MktV3DailyAccrualService {
                 if (qty > 0) raw.merge(warehouse, qty, Math::addExact);
             }
             for (Long warehouse : relevant) {
-                if (yunshan.containsKey(warehouse)) raw.put(warehouse, yunshan.get(warehouse));
+                var config = wh.get(warehouse);
+                if (yunshan.containsKey(warehouse)
+                        && (config == null || !config.getEffectiveAt().isAfter(date.atStartOfDay()))) {
+                    raw.put(warehouse, yunshan.get(warehouse));
+                }
             }
             Map<Long, Integer> standard = new TreeMap<>();
             for (var shipment : raw.entrySet()) {

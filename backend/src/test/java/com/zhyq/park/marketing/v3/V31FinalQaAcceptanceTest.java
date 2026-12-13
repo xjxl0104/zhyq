@@ -118,6 +118,11 @@ class V31FinalQaAcceptanceTest {
         // S3 补差 20-12=8，S5 补差 250-70=180，合计补差 188.00
         assertEquals(new BigDecimal("188.00"), res.get("priorActionsTrueupDiffTotal"));
         assertEquals(new BigDecimal("1188.00"), res.get("grandTotalAwarded"));
+        assertNull(priorS3.getTrueupDiffAmount());
+        assertNull(priorS5.getTrueupDiffAmount());
+        var inserted = org.mockito.ArgumentCaptor.forClass(ActionPieceworkEntities.ActionRecord.class);
+        org.mockito.Mockito.verify(recordMapper).insert(inserted.capture());
+        assertEquals(new BigDecimal("188.00"), inserted.getValue().getTrueupDiffAmount());
     }
 
     @Test

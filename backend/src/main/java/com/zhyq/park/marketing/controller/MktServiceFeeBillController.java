@@ -19,7 +19,7 @@ public class MktServiceFeeBillController {
     private final MktServiceFeeBillLineMapper lines;
     private final MktServiceFeeBillService service;
     private final com.zhyq.park.marketing.finance.MktFixedFeeBillingService fixedFees;
-    public record Generate(Long contractId, LocalDate periodStart, LocalDate periodEnd) {}
+    public record Generate(Long contractId, Long warehouseId, LocalDate periodStart, LocalDate periodEnd) {}
     public record Receive(String receiptNo, String receiptProof, BigDecimal amount) {}
     public record Reason(String reason) {}
     @GetMapping("/page") @PreAuthorize("hasAuthority('crm:marketing:bill:query')")
@@ -33,7 +33,11 @@ public class MktServiceFeeBillController {
     @PostMapping("/generate-fixed") @PreAuthorize("hasAuthority('crm:marketing:bill:edit')")
     public Result<Integer> generateFixed() { return Result.ok(fixedFees.generateDue(LocalDate.now())); }
     @PostMapping("/generate") @PreAuthorize("hasAuthority('crm:marketing:bill:edit')")
-    public Result<MktServiceFeeBill> generate(@RequestBody Generate body) { return Result.ok(service.generate(body.contractId(),body.periodStart(),body.periodEnd())); }
+    public Result<MktServiceFeeBill> generate(@RequestBody Generate body) { return Result.ok(service.generate(body.contractId(),body.warehouseId(),body.periodStart(),body.periodEnd())); }
+    @GetMapping("/warehouses") @PreAuthorize("hasAuthority('crm:marketing:bill:edit')")
+    public Result<List<java.util.Map<String, Object>>> warehouses(@RequestParam Long contractId) {
+        return Result.ok(service.billingWarehouses(contractId));
+    }
     @GetMapping("/{id}/lines") @PreAuthorize("hasAuthority('crm:marketing:bill:query')")
     public Result<List<MktServiceFeeBillLine>> lines(@PathVariable Long id) { service.requireOwned(id,null); return Result.ok(lines.selectList(new LambdaQueryWrapper<MktServiceFeeBillLine>().eq(MktServiceFeeBillLine::getBillId,id))); }
     @PostMapping("/{id}/resolve") @PreAuthorize("hasAuthority('crm:marketing:bill:edit')")

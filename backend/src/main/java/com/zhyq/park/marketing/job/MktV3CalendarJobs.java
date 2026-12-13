@@ -41,6 +41,11 @@ public class MktV3CalendarJobs {
 
     private final MktV3DailyAccrualService dailyAccrualService;
     private final MktV3CalendarAndTaxOrchestrator calendarOrchestrator;
+    private final com.zhyq.park.marketing.finance.MktServiceFeeBillService serviceFeeBills;
+    private final com.zhyq.park.marketing.action.S6VerifiedTrueUpService s6TrueUp;
+
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.finance-cutover-enabled:false}")
+    private boolean financeCutoverEnabled;
 
     @Autowired(required = false)
     private ActionPieceworkService actionPieceworkService;
@@ -62,6 +67,12 @@ public class MktV3CalendarJobs {
         runYesterdayDualPoolAccrual();
     }
 
+    @Scheduled(cron = "0 15 12 * * ?", zone = BUSINESS_ZONE)
+    public void verifyMatureS6Customers() {
+        if (!financeCutoverEnabled) return;
+        log.info("[mkt-v3-job] 首月出库定档结果: {}", s6TrueUp.runScheduled(LocalDate.now(SHANGHAI)));
+    }
+
     /** 每月 1 日 00:01：仅切换当月预约工分方案。 */
     @Scheduled(cron = "0 1 0 1 * ?", zone = BUSINESS_ZONE)
     public void runDay1SwitchCommissionPlans() {
@@ -79,13 +90,22 @@ public class MktV3CalendarJobs {
         log.info("[mkt-v3-job] 2日 02:00 上月 {} 云仓初评与动作计件15%抽查池完成: {}", prevMonth, spot);
     }
 
-    /** 每月 5 日 23:55：锁死上月直营动作计件账单（含最低工资托底）并幂等入队知人 Outbox。 */
-    @Scheduled(cron = "0 55 23 5 * ?", zone = BUSINESS_ZONE)
+    /** 每月 3 日初算上月各合同、各仓服务费账单。 */
+    @Scheduled(cron = "0 0 2 3 * ?", zone = BUSINESS_ZONE)
+    public void runDay3BillPreview() {
+        if (!financeCutoverEnabled) return;
+        var previous = YearMonth.now(SHANGHAI).minusMonths(1);
+        log.info("[mkt-v3-job] 3日 02:00 对账初算结果: {}", serviceFeeBills.generateV3MonthlyInitial(previous));
+    }
+
+    /** 每月 5 日 24:00：锁定上月直营动作计件账单并写入知人 Outbox。 */
+    @Scheduled(cron = "0 0 0 6 * ?", zone = BUSINESS_ZONE)
     public void runDay5LockDirectBills() {
+        if (!financeCutoverEnabled) return;
         String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
         Map<String, Object> locked = actionPieceworkService == null
                 ? Map.of() : actionPieceworkService.lockDay5MonthlyActionBillsAndEnqueue(prevMonth, null);
-        log.info("[mkt-v3-job] 5日 23:55 上月 {} 直营动作账单锁单并入队知人Outbox完成: {}", prevMonth, locked);
+        log.info("[mkt-v3-job] 5日 24:00 上月 {} 直营动作账单锁单并入队知人Outbox完成: {}", prevMonth, locked);
     }
 
     /** 每月 8 日 23:55：全国云仓对账锁单拆争议与云仓 S/A/B/C 终审窗口。 */
@@ -98,6 +118,7 @@ public class MktV3CalendarJobs {
     /** 每月 15 日 24:00：仅解冻对得上已收款凭证及出库明细的上月提成。 */
     @Scheduled(cron = "0 0 0 16 * ?", zone = BUSINESS_ZONE)
     public void runDay15ReceiptPenetration() {
+        if (!financeCutoverEnabled) return;
         String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
         log.info("[mkt-v3-job] 15日 24:00 实收穿透结果: {}", dailyAccrualService.releaseConfirmedMonth(prevMonth));
     }
@@ -105,6 +126,7 @@ public class MktV3CalendarJobs {
     /** 每月 16 日 09:00：汇总上月自聘直营已实收解冻双池提成写入持久化知人 Outbox。 */
     @Scheduled(cron = "0 0 9 16 * ?", zone = BUSINESS_ZONE)
     public void runDay16EnqueueDirectCommissionOutbox() {
+        if (!financeCutoverEnabled) return;
         String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
         Map<String, Object> res = calendarOrchestrator.enqueueDay16DirectCommissionBillsToOutbox(prevMonth);
         log.info("[mkt-v3-job] 16日 09:00 自聘直营双池提成入队知人Outbox完成: {}", res);
@@ -113,7 +135,7 @@ public class MktV3CalendarJobs {
     /** V3.1 阶段4：每 15 分钟消费持久化 {@code crm_zhiren_outbox} 待投递账单，支持幂等 ACK 与 5 次失败转死信。 */
     @Scheduled(cron = "0 */15 * * * ?", zone = BUSINESS_ZONE)
     public void runZhirenOutboxDispatchRetry() {
-        if (zhirenGatewayService == null) return;
+        if (!financeCutoverEnabled || zhirenGatewayService == null) return;
         Map<String, Object> res = zhirenGatewayService.dispatchPendingZhirenOutboxBatch(5);
         int scanned = Integer.parseInt(String.valueOf(res.getOrDefault("scanned", 0)));
         if (scanned > 0) {

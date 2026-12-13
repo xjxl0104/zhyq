@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
-@Service @RequiredArgsConstructor
+@Service @RequiredArgsConstructor @lombok.extern.slf4j.Slf4j
 public class MktServiceFeeBillService {
     public static final int DRAFT = 1, PENDING_CONFIRM = 2, CONFIRMED = 3, SETTLED = 4, DISPUTED = 5;
     private final MktServiceFeeBillMapper billMapper;
@@ -27,32 +27,59 @@ public class MktServiceFeeBillService {
     private final MktCommissionService commissionService;
     private final MktPaymentProofService proofs;
     private final MktAuditService audit;
+    @org.springframework.beans.factory.annotation.Autowired
+    private MktExpansionWarehouseScope expansionScope;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.transaction.support.TransactionTemplate transactions;
 
     @Transactional
     public MktServiceFeeBill generate(Long contractId, LocalDate start, LocalDate end) {
+        return generate(contractId, null, start, end);
+    }
+
+    @Transactional
+    public MktServiceFeeBill generate(Long contractId, Long requestedWarehouse, LocalDate start, LocalDate end) {
+        return generateBill(contractId, requestedWarehouse, start, end, true);
+    }
+
+    private MktServiceFeeBill generateBill(Long contractId, Long requestedWarehouse, LocalDate start, LocalDate end,
+                                         boolean operatorRequest) {
         validatePeriod(start, end);
         if (contractId == null) throw new BizException("请选择服务合同");
         // Serialize billing for one contract; a replay may append only orders not yet billed.
         MktServiceContract contract = contractMapper.selectOne(new LambdaQueryWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getId, contractId).last("FOR UPDATE"));
-        String key = "contract:" + contractId + ":service:" + start;
-        MktServiceFeeBill existing = billMapper.selectOne(new LambdaQueryWrapper<MktServiceFeeBill>()
-                .eq(MktServiceFeeBill::getContractId, contractId).eq(MktServiceFeeBill::getPeriodStart, start)
-                .eq(MktServiceFeeBill::getPeriodEnd, end).orderByDesc(MktServiceFeeBill::getId).last("limit 1 FOR UPDATE"));
         if (contract == null || contract.getWarehouseId() == null || contract.getStatus() == null || !List.of(4, 5, 6, 7).contains(contract.getStatus()))
             throw new BizException("仅生效/履约或正常到期的合同可生成账单");
         if (!Integer.valueOf(1).equals(contract.getSignMode())) throw new BizException("此入口仅用于园区签服务合同,直签请登记平台费到账");
+        if (operatorRequest && jdbc != null) requireProjectAccess(contract);
+        Long warehouse = requestedWarehouse == null ? contract.getWarehouseId() : requestedWarehouse;
+        boolean primary = warehouse.equals(contract.getWarehouseId());
+        var firstShipment = start.atStartOfDay();
+        if (!primary) {
+            var effective = expansionScope.requireBillable(contract, warehouse, end);
+            if (effective.isAfter(firstShipment)) firstShipment = effective;
+        }
+        String key = "contract:" + contractId + ":service:" + start + (primary ? "" : ":warehouse:" + warehouse);
+        MktServiceFeeBill existing = billMapper.selectOne(new LambdaQueryWrapper<MktServiceFeeBill>()
+                .eq(MktServiceFeeBill::getContractId, contractId).eq(MktServiceFeeBill::getWarehouseId, warehouse)
+                .eq(MktServiceFeeBill::getPeriodStart, start).eq(MktServiceFeeBill::getPeriodEnd, end)
+                .orderByDesc(MktServiceFeeBill::getId).last("limit 1 FOR UPDATE"));
         if (billMapper.selectCount(new LambdaQueryWrapper<MktServiceFeeBill>().eq(MktServiceFeeBill::getContractId, contractId)
+                .eq(MktServiceFeeBill::getWarehouseId, warehouse)
                 .le(MktServiceFeeBill::getPeriodStart, end).ge(MktServiceFeeBill::getPeriodEnd, start)
                 .and(q -> q.ne(MktServiceFeeBill::getPeriodStart, start).or().ne(MktServiceFeeBill::getPeriodEnd, end))) > 0)
             throw new BizException("账期与已有账单重叠,请查看原账单");
         List<MktReferralOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<MktReferralOrder>()
                 .eq(MktReferralOrder::getSourceId, contractId).eq(MktReferralOrder::getCustomerId, contract.getCustomerId())
-                .eq(MktReferralOrder::getWarehouseId, contract.getWarehouseId()).eq(MktReferralOrder::getSourceType, 2)
+                .eq(MktReferralOrder::getWarehouseId, warehouse).eq(MktReferralOrder::getSourceType, 2)
+                .eq(contract.getTenantId() != null, MktReferralOrder::getTenantId, contract.getTenantId())
                 // 普通出库单全量纳入(无服务费在下方报错拦截);云山汇总单(YS- 前缀)在配置了单票服务费(service_fee > 0)时纳入服务费账单
                 .and(q -> q.notLikeRight(MktReferralOrder::getSourceNo, "YS-")
                         .or().gt(MktReferralOrder::getServiceFee, BigDecimal.ZERO))
-                .eq(MktReferralOrder::getStatus, 2).ge(MktReferralOrder::getEventTime, start.atStartOfDay())
+                .eq(MktReferralOrder::getStatus, 2).ge(MktReferralOrder::getEventTime, firstShipment)
                 .lt(MktReferralOrder::getEventTime, end.plusDays(1).atStartOfDay())
                 .notInSql(MktReferralOrder::getId, "SELECT referral_order_id FROM crm_service_fee_bill_line WHERE deleted=0 AND referral_order_id IS NOT NULL")
                 .orderByAsc(MktReferralOrder::getId).last("FOR UPDATE"));
@@ -64,7 +91,7 @@ public class MktServiceFeeBillService {
         if (orders.stream().anyMatch(o -> o.getServiceFee() == null || o.getServiceFee().signum() <= 0))
             throw new BizException("存在未计费订单,请先核实订单服务费");
         BigDecimal total = orders.stream().map(MktReferralOrder::getServiceFee).reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2);
-        MktServiceFeeBill bill = new MktServiceFeeBill(); bill.setContractId(contractId); bill.setWarehouseId(contract.getWarehouseId());
+        MktServiceFeeBill bill = new MktServiceFeeBill(); bill.setContractId(contractId); bill.setWarehouseId(warehouse);
         bill.setTenantId(contract.getTenantId());
         bill.setPeriodStart(start); bill.setPeriodEnd(end); bill.setBillingKey(key); bill.setStatus(PENDING_CONFIRM); bill.setAmount(total); bill.setProjectId(contract.getProjectId());
         try { billMapper.insert(bill); }
@@ -79,6 +106,45 @@ public class MktServiceFeeBillService {
         audit.log("service.bill.generate", "service_bill", bill.getId(), "账期 " + start + " ~ " + end + " 金额 " + total);
         noticeService.push(bill.getWarehouseId(), "bill.ready", "服务费账单待确认", "账单 #" + bill.getId() + " 金额 " + total, "bill", bill.getId());
         return bill;
+    }
+
+    public List<java.util.Map<String, Object>> billingWarehouses(Long contractId) {
+        var contract = contractMapper.selectById(contractId);
+        if (contract == null || !Integer.valueOf(1).equals(contract.getSignMode())) throw new BizException("园区主签合同不存在");
+        requireProjectAccess(contract);
+        return expansionScope.listBillingWarehouses(contract);
+    }
+
+    private record BillCandidate(long contractId, long warehouseId) {}
+
+    /** 3 日初算只生成待确认账单。每仓独立，一仓异常不阻断其他仓。 */
+    public java.util.Map<String, Object> generateV3MonthlyInitial(java.time.YearMonth month) {
+        var candidates = jdbc.query("""
+                SELECT DISTINCT l.contract_id,l.warehouse_id
+                FROM crm_commission_v3_ledger l
+                JOIN crm_contract_v3_ext x ON x.contract_id=l.contract_id AND x.tenant_id=l.tenant_id
+                WHERE l.settle_month=? AND l.hold_status='HOLD_UNPAID'
+                ORDER BY l.contract_id,l.warehouse_id
+                """, (rs, i) -> new BillCandidate(rs.getLong(1), rs.getLong(2)), month.toString());
+        int ready = 0;
+        int held = 0;
+        for (var candidate : candidates) {
+            try {
+                transactions.executeWithoutResult(status -> generateBill(candidate.contractId(), candidate.warehouseId(),
+                        month.atDay(1), month.atEndOfMonth(), false));
+                ready++;
+            } catch (BizException ex) {
+                held++;
+                log.warn("月度初算待核对，合同 {} 云仓 {} 账期 {}：{}",
+                        candidate.contractId(), candidate.warehouseId(), month, ex.getMessage());
+            }
+        }
+        return java.util.Map.of("month", month.toString(), "ready", ready, "held", held);
+    }
+
+    private void requireProjectAccess(MktServiceContract contract) {
+        long tenant = com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, contract.getProjectId());
+        if (!java.util.Objects.equals(tenant, contract.getTenantId())) throw new BizException(403, "无权处理该合同账单");
     }
 
     public static void validatePeriod(LocalDate start, LocalDate end) {

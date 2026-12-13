@@ -77,11 +77,11 @@ public class ActionPieceworkController {
     public Result<Map<String, Object>> s6TrueUp(@RequestBody Map<String, Object> body) {
         Long customerId = Long.valueOf(String.valueOf(body.get("customerId")));
         Long promoterId = Long.valueOf(String.valueOf(body.get("promoterId")));
-        String customerName = String.valueOf(body.getOrDefault("customerName", ""));
-        String contactPhone = String.valueOf(body.getOrDefault("contactPhone", ""));
-        int avgDaily = Integer.parseInt(String.valueOf(body.get("firstMonthAvgDailyOrders")));
-        return Result.ok(actionService.triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, avgDaily));
+        return Result.ok(verifiedTrueUp.trigger(customerId, promoterId));
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private S6VerifiedTrueUpService verifiedTrueUp;
 
     @Operation(summary = "抽取 15% 运营电话抽查池")
     @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")

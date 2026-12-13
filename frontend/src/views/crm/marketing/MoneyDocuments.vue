@@ -34,6 +34,11 @@
     <el-dialog v-model="generation.visible" :title="isBill ? '生成服务费账单' : '生成云仓结算'" width="min(540px, 94vw)">
       <el-form label-position="top">
         <el-form-item :label="isBill ? '服务合同' : '云仓'" required><el-select v-model="generation.targetId" filterable class="full"><el-option v-for="item in isBill ? parkContracts : warehouses" :key="item.id" :label="isBill ? `${item.contractNo} · 合同 #${item.id}` : item.name" :value="item.id" /></el-select></el-form-item>
+        <el-form-item v-if="isBill && generation.targetId" label="计费仓" required>
+          <el-select v-model="generation.warehouseId" :loading="billWarehouseLoading" filterable class="full">
+            <el-option v-for="warehouse in billWarehouses" :key="warehouse.id" :label="warehouse.name" :value="warehouse.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="账期（含起止日）" required><el-date-picker v-model="generation.period" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" class="full" /></el-form-item>
         <p class="hint">{{ isBill ? '仅汇总本合同已确认且未入账的出库单；同一账期再次生成会补充新订单，没有新增则返回原单。' : '只使用已实际收款且未结算的账单；同一账期可补充后续收款，金额按云仓应付费率计算并固定保存。' }}</p>
       </el-form>
@@ -118,7 +123,7 @@
   </div>
 </template>
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getActivePinia } from 'pinia'
 import { mktBillApi, mktSettlementApi, mktWarehouseApi, mktContractApi, mktConnectorHubApi } from '@/api/marketing'
@@ -146,7 +151,29 @@ const warehouseName=id=>warehouses.value.find(w=>w.id===id)?.name||`云仓 #${id
 const requiresReconciliation=row=>!!row.reconcileSnapshotId || warehouses.value.some(w=>w.id===row.warehouseId && !['yunshan','manual'].includes(w.orderMode))
 async function load(){loading.value=true;error.value='';try{const r=await api.value.page(query);rows.value=r.records||[];total.value=r.total||0}catch(e){error.value=e.message||'单据加载失败，请重试'}finally{loading.value=false}}
 function search(){query.pageNo=1;load()} function reset(){Object.assign(query,{pageNo:1,warehouseId:null,status:null});load()}
-const generation=reactive({visible:false,targetId:null,period:[]}),payment=reactive({visible:false,row:null,number:'',files:[]}),direct=reactive({visible:false,contractId:null,amount:'',paymentNo:'',files:[],period:[]})
+const generation=reactive({visible:false,targetId:null,warehouseId:null,period:[]}),payment=reactive({visible:false,row:null,number:'',files:[]}),direct=reactive({visible:false,contractId:null,amount:'',paymentNo:'',files:[],period:[]})
+const billWarehouses = ref([])
+const billWarehouseLoading = ref(false)
+watch(() => generation.targetId, async (contractId, _, onCleanup) => {
+  generation.warehouseId = null
+  billWarehouses.value = []
+  billWarehouseLoading.value = false
+  if (!isBill.value || !contractId) return
+  let active = true
+  onCleanup(() => { active = false })
+  billWarehouseLoading.value = true
+  try {
+    const choices = await mktBillApi.warehouses(contractId)
+    if (active) {
+      billWarehouses.value = choices || []
+      generation.warehouseId = billWarehouses.value[0]?.id ?? null
+    }
+  } catch {
+    // The request client displays the service error and the warehouse remains unselected.
+  } finally {
+    if (active) billWarehouseLoading.value = false
+  }
+})
 async function allChoices(fetchPage){
   const records=[]
   for(let pageNo=1;;pageNo++){
@@ -159,7 +186,20 @@ async function allChoices(fetchPage){
 }
 async function loadChoices(){choicesLoading.value=true;try{const [w,c]=await Promise.all([allChoices(mktWarehouseApi.page),allChoices(mktContractApi.page)]);warehouses.value=w;contracts.value=c}finally{choicesLoading.value=false}}
 async function openGenerate(){if(choicesLoading.value)return;await loadChoices();Object.assign(generation,{visible:true,targetId:null,period:[]})}
-async function generate(){if(!generation.targetId||generation.period?.length!==2)return ElMessage.warning('请选择合同/云仓与完整账期');saving.value=true;try{await api.value.generate({[isBill.value?'contractId':'warehouseId']:generation.targetId,periodStart:generation.period[0],periodEnd:generation.period[1]});generation.visible=false;ElMessage.success('已生成');await load()}finally{saving.value=false}}
+async function generate() {
+  if (!generation.targetId || generation.period?.length !== 2 || (isBill.value && !generation.warehouseId))
+    return ElMessage.warning('请选择合同或云仓及完整账期')
+  const target = isBill.value
+    ? { contractId: generation.targetId, warehouseId: generation.warehouseId }
+    : { warehouseId: generation.targetId }
+  saving.value = true
+  try {
+    await api.value.generate({ ...target, periodStart: generation.period[0], periodEnd: generation.period[1] })
+    generation.visible = false
+    ElMessage.success('已生成')
+    await load()
+  } finally { saving.value = false }
+}
 async function generateFixed(){
   try {
     await ElMessageBox.confirm('按合同固定月费补齐截至今天的到期账单，已生成账期会自动跳过。结果可在“财务管理 → 所有账单”查看。','补齐固定月费',{confirmButtonText:'确认生成',cancelButtonText:'取消'})
