@@ -46,6 +46,8 @@ public class MktCustomerAssignmentService {
     /** 非构造注入保持存量单测兼容；合同签约生效时同步完结公海状态释放专员在跟名额。 */
     @Autowired(required = false)
     private MktPublicSeaMetaMapper seaMetas;
+    @Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService erpConnections;
 
     void setSeaMetas(MktPublicSeaMetaMapper seaMetas) {
         this.seaMetas = seaMetas;
@@ -59,6 +61,9 @@ public class MktCustomerAssignmentService {
         }
         if (!MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode()) && !Integer.valueOf(MktWarehouseOnboardingService.ERP_LIVE).equals(warehouse.getErpStatus())) {
             throw new BizException(409, "云仓尚未配置可用订单模式，请先选择人工导入或完成 ERP 接入");
+        }
+        if (erpConnections != null && !erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
+            throw new BizException(409, "正式 ERP 心跳已失效，暂停派发新客户");
         }
         if (projectId != null && warehouse.getProjectId() != null && !projectId.equals(warehouse.getProjectId())) {
             throw new BizException(403, "不能跨园区分派客户");

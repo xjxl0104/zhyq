@@ -23,6 +23,8 @@ import java.util.Set;
 public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.showing-enabled:false}")
     private boolean showingEnabled;
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.expansion-enabled:false}")
+    private boolean expansionEnabled;
     private static final Set<Class<?>> PILOT = Set.of(
             MktV3Controller.class, ActionPieceworkController.class, MpActionPieceworkController.class);
 
@@ -38,6 +40,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if ("OPTIONS".equals(request.getMethod())) return true;
         if (showingEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && Set.of("createMaskedInquiry", "scanShowingCode").contains(endpoint.getMethod().getName())) return true;
+        if (expansionEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
+                && Set.of("addSubWarehouse", "decideWarehouseExpansion").contains(endpoint.getMethod().getName())) return true;
         if ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) {
             // 未完成按项目分组的全员记录、抽检和工资明细不开放。
             if (endpoint.getMethod().getDeclaringClass() != ActionPieceworkController.class

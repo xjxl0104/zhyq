@@ -24,6 +24,8 @@ import java.util.*;
 public class MktV3Controller {
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.showing-enabled:false}")
     private boolean showingEnabled;
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.expansion-enabled:false}")
+    private boolean expansionEnabled;
 
     private final JdbcTemplate jdbc;
     private final HrSystemPort.HrGatewayRouter hrRouter;
@@ -114,6 +116,7 @@ public class MktV3Controller {
 
     @Operation(summary = "存量主合同免重签追加启用全国外地分仓（真实落库 + 防负毛利硬校验 + 75%折价仓主审标记）")
     @PostMapping("/crm/marketing/v3/contract/add-sub-warehouse")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
     public Result<Map<String, Object>> addSubWarehouse(@RequestBody Map<String, Object> body) {
         if (body.get("contractId") == null || body.get("p0PromoterId") == null || body.get("whCostFloor") == null) {
             throw new BizException(400, "请指定主合同、驻仓经理及核准成本");
@@ -128,8 +131,9 @@ public class MktV3Controller {
 
         String subStatus = lowApproved ? "ACTIVE" : "PENDING_WH_OWNER_75PCT";
         if (persistenceService != null) {
-            V3Entities.ContractSubWarehouse saved = persistenceService.addSubWarehouseInDb(
-                    contractId, warehouseId, p0Id, stdPrice, dealPrice, whCostFloor, lowApproved);
+            requireExpansionEnabled();
+            V3Entities.ContractSubWarehouse saved = persistenceService.requestSubWarehouse(
+                    contractId, warehouseId, p0Id, stdPrice, dealPrice, whCostFloor);
             subStatus = saved.getSubStatus();
         } else {
             V3WarehouseDispatchEngine.assertPositiveDispatchMargin(dealPrice, stdPrice, whCostFloor);
@@ -144,6 +148,41 @@ public class MktV3Controller {
         res.put("inheritOriginalTeamCommission", true);
         res.put("status", subStatus);
         return Result.ok(res);
+    }
+
+    @GetMapping({"/crm/marketing/v3/contract/expansion-enabled", "/wh/v1/v3/expansion-enabled"})
+    public Result<Boolean> expansionEnabled() { return Result.ok(expansionEnabled); }
+
+    @GetMapping("/crm/marketing/v3/contract/{id}/expansion-options")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
+    public Result<List<Map<String, Object>>> expansionOptions(@PathVariable Long id) {
+        requireExpansionEnabled();
+        return Result.ok(persistenceService.expansionOptions(id));
+    }
+
+    @GetMapping("/wh/v1/v3/expansions/pending")
+    public Result<List<V3Entities.ContractSubWarehouse>> pendingWarehouseExpansions() {
+        requireExpansionEnabled();
+        return Result.ok(persistenceService.pendingWarehouseExpansions());
+    }
+
+    @GetMapping("/wh/v1/v3/expansions/customers")
+    public Result<List<Map<String, Object>>> activeExpansionCustomers() {
+        requireExpansionEnabled();
+        return Result.ok(persistenceService.activeExpansionCustomers());
+    }
+
+    @PostMapping("/wh/v1/v3/expansions/{id}/decision")
+    public Result<Void> decideWarehouseExpansion(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        requireExpansionEnabled();
+        if (!(body.get("approved") instanceof Boolean approved))
+            throw new BizException(400, "请选择批准或拒绝");
+        persistenceService.decideWarehouseExpansion(id, approved);
+        return Result.ok();
+    }
+
+    private void requireExpansionEnabled() {
+        if (!expansionEnabled || persistenceService == null) throw new BizException(403, "分仓审批暂未启用");
     }
 
     @Operation(summary = "负责P4配置或预约修改项目组分成方案（首次即时ACTIVE，中途次月生效且年改限2次）")

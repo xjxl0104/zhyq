@@ -7,6 +7,25 @@
       <button size="mini" :disabled="confirmingShowing" @click="scanShowing">扫码</button>
       <button size="mini" :disabled="confirmingShowing" @click="enterShowing">输入带看码</button>
     </view>
+    <view v-if="expansionEnabled && expansionCustomers.length" class="card">
+      <view>分仓承接客户</view>
+      <view v-for="item in expansionCustomers" :key="item.expansionId" class="wh-note">
+        <view>{{ item.customerName }} · {{ item.contractNo }}</view>
+        <view v-if="item.contact || item.phone">{{ item.contact }} {{ item.phone }}</view>
+      </view>
+    </view>
+    <view v-if="expansionEnabled && profile?.isOwner" class="card notice-strip">
+      <view>折价分仓审批</view>
+      <view v-if="expansionError" class="wh-error">{{ expansionError }}</view>
+      <view v-else-if="!pendingExpansions.length" class="wh-note">暂无待审批分仓</view>
+      <view v-for="item in pendingExpansions" :key="item.id" class="wh-note">
+        <view>合同编号 {{ item.contractId }} · 成交价 {{ item.dealPrice }} 元/票</view>
+        <view>标准价 {{ item.stdPriceSnapshot }} 元/票 · 备案底价 {{ item.whCostFloor }} 元/票</view>
+        <button size="mini" :disabled="decidingExpansion" @click="decideExpansion(item.id, true)">批准</button>
+        <button size="mini" :disabled="decidingExpansion" @click="decideExpansion(item.id, false)">拒绝</button>
+      </view>
+      <button size="mini" :disabled="decidingExpansion" @click="loadExpansions">刷新</button>
+    </view>
 
     <button class="wh-secondary sign-out" @click="logout">退出登录</button>
   </view>
@@ -29,6 +48,27 @@ const stats = reactive({})
 const profile = ref(null)
 const loading = ref(false)
 const error = ref('')
+const expansionEnabled = ref(false), pendingExpansions = ref([]), expansionError = ref(''), decidingExpansion = ref(false)
+const expansionCustomers = ref([])
+async function loadExpansions() {
+  try {
+    expansionEnabled.value = Boolean(profile.value) && (await warehouseApi.expansionEnabled()) === true
+    expansionCustomers.value = expansionEnabled.value ? await warehouseApi.expansionCustomers() : []
+    pendingExpansions.value = expansionEnabled.value && profile.value?.isOwner ? await warehouseApi.pendingExpansions() : []
+    expansionError.value = ''
+  } catch (e) { expansionCustomers.value = []; pendingExpansions.value = []; expansionError.value = e.message }
+}
+function decideExpansion(id, approved) {
+  if (decidingExpansion.value) return
+  uni.showModal({ title: approved ? '批准分仓' : '拒绝分仓', content: '确认后将记录仓主审批结果。',
+    success: async result => {
+      if (!result.confirm || decidingExpansion.value) return
+      decidingExpansion.value = true
+      try { await warehouseApi.decideExpansion(id, approved); await loadExpansions() }
+      catch (e) { expansionError.value = e.message }
+      finally { decidingExpansion.value = false }
+    } })
+}
 
 const showingEnabled = ref(false), confirmingShowing = ref(false)
 onShow(async () => {
@@ -59,6 +99,7 @@ async function load() {
   const results = await Promise.allSettled([warehouseApi.dashboard(), warehouseApi.me()])
   if (results[0].status === 'fulfilled') Object.assign(stats, results[0].value)
   profile.value = results[1].status === 'fulfilled' ? results[1].value : null
+  void loadExpansions()
   const failed = results.find(result => result.status === 'rejected')
   if (failed) error.value = failed.reason?.message || '工作台信息读取失败，请重试'
   loading.value = false

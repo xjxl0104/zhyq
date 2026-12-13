@@ -40,6 +40,10 @@ public class MktV3PersistenceService {
     private com.zhyq.park.marketing.mapper.MktPromoterMapper promoters;
     @org.springframework.beans.factory.annotation.Autowired
     private com.zhyq.park.marketing.mapper.MktPublicSeaMetaMapper publicSea;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService erpConnections;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktServiceContractMapper contracts;
 
     private final V3Mappers.WarehouseDispatchExtMapper whExtMapper;
     private final V3Mappers.WarehouseMonthlyScoreMapper whScoreMapper;
@@ -122,11 +126,15 @@ public class MktV3PersistenceService {
     /** 防飞单铁闸二：校验手机号、身份证摘要或设备指纹是否命中内部自聘员工互斥表（含离职 180 天冷却）。 */
     public void assertExternalRegistrationNotInternalMutex(String phone, String idCardHash, String deviceFingerprint) {
         LocalDateTime now = LocalDateTime.now();
+        if (!StringUtils.hasText(phone) && !StringUtils.hasText(idCardHash) && !StringUtils.hasText(deviceFingerprint)) return;
+        String mobile = StringUtils.hasText(phone) ? phone.trim() : "";
+        String hash = mobile.isEmpty() ? "" : sha256(mobile);
         List<V3Entities.InternalDeviceMutexGuard> guards = mutexMapper.selectList(
                 new LambdaQueryWrapper<V3Entities.InternalDeviceMutexGuard>()
-                        .eq(V3Entities.InternalDeviceMutexGuard::getActiveGuard, 1)
+                        .and(q -> q.eq(V3Entities.InternalDeviceMutexGuard::getActiveGuard, 1)
+                                .or().gt(V3Entities.InternalDeviceMutexGuard::getResignedCooldownUntil, now))
                         .and(q -> {
-                            q.eq(V3Entities.InternalDeviceMutexGuard::getPhoneHash, String.valueOf(phone));
+                            q.in(V3Entities.InternalDeviceMutexGuard::getPhoneHash, mobile, hash);
                             if (StringUtils.hasText(idCardHash)) {
                                 q.or().eq(V3Entities.InternalDeviceMutexGuard::getIdCardHash, idCardHash);
                             }
@@ -135,9 +143,19 @@ public class MktV3PersistenceService {
                             }
                         }));
         for (V3Entities.InternalDeviceMutexGuard g : guards) {
-            if (g.getResignedCooldownUntil() == null || g.getResignedCooldownUntil().isAfter(now)) {
+            if (Integer.valueOf(1).equals(g.getActiveGuard())
+                    || (g.getResignedCooldownUntil() != null && g.getResignedCooldownUntil().isAfter(now))) {
                 throw new BizException("内部实名与设备互斥硬拦截：在职或离职未满180天自聘员工严禁注册/代报外部合作序列");
             }
+        }
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 
@@ -171,7 +189,8 @@ public class MktV3PersistenceService {
         boolean depOk = whExt.getDepositBalance() != null && whExt.getDepositBalance().signum() > 0;
         boolean notFrozen = !Integer.valueOf(1).equals(whExt.getFreezeNewLeads());
         boolean tierOk = "S".equalsIgnoreCase(whExt.getTierGrade()) || "A".equalsIgnoreCase(whExt.getTierGrade());
-        if (!Integer.valueOf(5).equals(warehouse.getJoinStatus()) || !erpOk || !depOk || !notFrozen || !tierOk) {
+        if (!Integer.valueOf(5).equals(warehouse.getJoinStatus()) || !erpOk || !depOk || !notFrozen || !tierOk
+                || !erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
             throw new BizException(400, "派单过滤拦截：云仓 #" + warehouseId
                     + " 未同时满足 ERP四关/保证金>0/未限流/S或A级（当前评级 " + whExt.getTierGrade() + "），暂停分配新客户询价");
         }
@@ -312,6 +331,151 @@ public class MktV3PersistenceService {
     public V3Entities.ContractSubWarehouse addSubWarehouseInDb(
             Long contractId, Long warehouseId, Long p0PromoterId,
             BigDecimal stdPrice, BigDecimal dealPrice, BigDecimal whCostFloor, Boolean whLowPriceApproved) {
+        return insertSubWarehouse(1L, contractId, warehouseId, p0PromoterId, stdPrice, dealPrice, whCostFloor);
+    }
+
+    @Transactional
+    public V3Entities.ContractSubWarehouse requestSubWarehouse(Long contractId, Long warehouseId, Long p0PromoterId,
+            BigDecimal stdPrice, BigDecimal dealPrice, BigDecimal whCostFloor) {
+        var contract = requireEffectiveMaster(contractId);
+        long tenant = com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, contract.getProjectId());
+        if (!Objects.equals(tenant, contract.getTenantId())) throw new BizException(403, "无权调整该合同分仓");
+        if (warehouseId.equals(contract.getWarehouseId())) throw new BizException(409, "主承接仓已在合同中");
+        requireEligibleSubWarehouse(warehouseId, contract);
+        var contact = contacts.selectCount(new LambdaQueryWrapper<com.zhyq.park.marketing.entity.MktWarehouseContact>()
+                .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getWarehouseId, warehouseId)
+                .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getPromoterId, p0PromoterId)
+                .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getTenantId, tenant)
+                .eq(com.zhyq.park.marketing.entity.MktWarehouseContact::getStatus, 1));
+        var promoter = promoters.selectById(p0PromoterId);
+        if (contact < 1 || promoter == null || !Objects.equals(tenant, promoter.getTenantId())
+                || !"P0".equals(promoter.getPositionCode()) || !Integer.valueOf(1).equals(promoter.getStatus()))
+            throw new BizException(409, "请选择该仓在岗的驻仓业务员");
+        return insertSubWarehouse(tenant, contractId, warehouseId, p0PromoterId, stdPrice, dealPrice, whCostFloor);
+    }
+
+    public List<Map<String, Object>> expansionOptions(Long contractId) {
+        var contract = requireEffectiveMaster(contractId);
+        long tenant = com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, contract.getProjectId());
+        if (!Objects.equals(tenant, contract.getTenantId())) throw new BizException(403, "无权查看该合同分仓");
+        return jdbc.queryForList("""
+                SELECT DISTINCT w.id AS warehouseId, w.name AS warehouseName, p.id AS p0PromoterId, p.name AS p0Name
+                FROM crm_warehouse w
+                JOIN crm_warehouse_dispatch_ext x ON x.warehouse_id=w.id AND x.tenant_id=w.tenant_id
+                JOIN crm_warehouse_contact wc ON wc.warehouse_id=w.id AND wc.tenant_id=w.tenant_id
+                JOIN crm_promoter p ON p.id=wc.promoter_id AND p.tenant_id=w.tenant_id
+                WHERE w.tenant_id=? AND w.project_id=? AND w.id<>? AND w.deleted=0 AND w.join_status=5
+                  AND x.tier_grade IN ('S','A') AND x.erp_passed_4gates=1 AND x.deposit_balance>0 AND x.freeze_new_leads=0
+                  AND wc.status=1 AND wc.deleted=0 AND p.position_code='P0' AND p.status=1 AND p.deleted=0
+                  AND (w.order_mode IN ('yunshan','manual') OR EXISTS (
+                      SELECT 1 FROM crm_warehouse_erp e WHERE e.warehouse_id=w.id AND e.tenant_id=w.tenant_id
+                        AND e.deleted=0 AND e.env=2 AND e.status=1 AND e.last_heartbeat_at>?
+                        AND e.last_heartbeat_at<=?
+                  ))
+                ORDER BY warehouseName,p0Name LIMIT 200
+                """, tenant, contract.getProjectId(), contract.getWarehouseId(),
+                LocalDateTime.now().minusHours(6), LocalDateTime.now());
+    }
+
+    private com.zhyq.park.marketing.entity.MktServiceContract requireEffectiveMaster(Long contractId) {
+        var c = contracts.selectById(contractId);
+        var now = LocalDateTime.now();
+        if (c == null || c.getTenantId() == null || c.getProjectId() == null
+                || !Integer.valueOf(1).equals(c.getSignMode()) || c.getStatus() == null || !Set.of(4, 5, 6).contains(c.getStatus())
+                || c.getSignedAt() == null || c.getSignedAt().isAfter(now)
+                || c.getEffectiveAt() == null || c.getEffectiveAt().isAfter(now)
+                || c.getStartDate() == null || c.getStartDate().isAfter(now.toLocalDate())
+                || c.getEndDate() == null || c.getEndDate().isBefore(now.toLocalDate()))
+            throw new BizException(409, "找不到有效的园区主签合同");
+        return c;
+    }
+
+    private void requireEligibleSubWarehouse(Long warehouseId, com.zhyq.park.marketing.entity.MktServiceContract contract) {
+        var w = warehouses.selectById(warehouseId);
+        var ext = whExtMapper.selectById(warehouseId);
+        if (w == null || ext == null || !contract.getTenantId().equals(w.getTenantId())
+                || !contract.getProjectId().equals(w.getProjectId()) || !contract.getTenantId().equals(ext.getTenantId())
+                || !Integer.valueOf(5).equals(w.getJoinStatus()) || !Integer.valueOf(1).equals(ext.getErpPassed4gates())
+                || ext.getDepositBalance() == null || ext.getDepositBalance().signum() <= 0
+                || Integer.valueOf(1).equals(ext.getFreezeNewLeads())
+                || !("S".equalsIgnoreCase(ext.getTierGrade()) || "A".equalsIgnoreCase(ext.getTierGrade()))
+                || !erpConnections.canDispatch(w, LocalDateTime.now()))
+            throw new BizException(409, "该分仓未满足当前园区、评级、保证金或 ERP 准入要求");
+    }
+
+    public List<V3Entities.ContractSubWarehouse> pendingWarehouseExpansions() {
+        var wh = requireExpansionOwner();
+        return subWhMapper.selectList(new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
+                .eq(V3Entities.ContractSubWarehouse::getTenantId, wh.getTenantId())
+                .eq(V3Entities.ContractSubWarehouse::getWarehouseId, wh.getId())
+                .eq(V3Entities.ContractSubWarehouse::getSubStatus, "PENDING_WH_OWNER_75PCT")
+                .orderByDesc(V3Entities.ContractSubWarehouse::getId).last("LIMIT 100"));
+    }
+
+    public List<Map<String, Object>> activeExpansionCustomers() {
+        var wh = com.zhyq.park.marketing.wh.WhAuthContext.requireWarehouse(warehouses);
+        var actor = contacts.selectById(com.zhyq.park.marketing.wh.WhAuthContext.currentContactId());
+        if (actor == null || !wh.getId().equals(actor.getWarehouseId()) || !Integer.valueOf(1).equals(actor.getStatus())
+                || !Objects.equals(wh.getTenantId(), actor.getTenantId()))
+            throw new BizException(403, "当前账号没有分仓客户权限");
+        boolean owner = "owner".equals(actor.getRole()) && com.zhyq.park.marketing.wh.WhAuthContext.isOwner();
+        Long promoter = actor.getPromoterId();
+        if (!owner && promoter == null) return List.of();
+        if (!owner) {
+            var staff = promoters.selectById(promoter);
+            if (staff == null || !Objects.equals(staff.getTenantId(), actor.getTenantId())
+                    || !"P0".equals(staff.getPositionCode()) || !Integer.valueOf(1).equals(staff.getStatus())) return List.of();
+        }
+        var now = LocalDateTime.now();
+        return jdbc.queryForList("""
+                SELECT s.id AS expansionId, sc.contract_no AS contractNo, c.name AS customerName,
+                       c.contact AS contact, c.phone AS phone
+                FROM crm_contract_sub_warehouse s
+                JOIN crm_service_contract sc ON sc.id=s.contract_id AND sc.tenant_id=s.tenant_id AND sc.deleted=0
+                JOIN crm_customer c ON c.id=sc.customer_id AND c.tenant_id=sc.tenant_id AND c.project_id=sc.project_id
+                    AND c.assigned_warehouse_id=sc.warehouse_id AND c.warehouse_assignment_status=2 AND c.deleted=0
+                WHERE s.tenant_id=? AND s.warehouse_id=? AND sc.project_id=? AND (?=1 OR s.p0_promoter_id=?)
+                  AND s.sub_status='ACTIVE' AND s.low_price_approved=1 AND s.effective_at<=?
+                  AND sc.sign_mode=1 AND sc.status IN (4,5,6)
+                  AND sc.signed_at<=? AND sc.effective_at<=? AND sc.start_date<=? AND sc.end_date>=?
+                ORDER BY s.id DESC LIMIT 100
+                """, wh.getTenantId(), wh.getId(), wh.getProjectId(), owner ? 1 : 0, promoter,
+                now, now, now, now.toLocalDate(), now.toLocalDate());
+    }
+
+    @Transactional
+    public void decideWarehouseExpansion(Long id, boolean approved) {
+        var wh = requireExpansionOwner();
+        var sub = subWhMapper.selectById(id);
+        if (sub == null || !wh.getId().equals(sub.getWarehouseId()) || !wh.getTenantId().equals(sub.getTenantId()))
+            throw new BizException(403, "无权审批该分仓");
+        if (approved) {
+            var master = requireEffectiveMaster(sub.getContractId());
+            requireEligibleSubWarehouse(wh.getId(), master);
+            V3WarehouseDispatchEngine.assertPositiveDispatchMargin(sub.getDealPrice(), sub.getStdPriceSnapshot(), sub.getWhCostFloor());
+        }
+        int updated = subWhMapper.update(null, new LambdaUpdateWrapper<V3Entities.ContractSubWarehouse>()
+                .eq(V3Entities.ContractSubWarehouse::getId, id)
+                .eq(V3Entities.ContractSubWarehouse::getWarehouseId, wh.getId())
+                .eq(V3Entities.ContractSubWarehouse::getTenantId, wh.getTenantId())
+                .eq(V3Entities.ContractSubWarehouse::getSubStatus, "PENDING_WH_OWNER_75PCT")
+                .set(V3Entities.ContractSubWarehouse::getSubStatus, approved ? "ACTIVE" : "REJECTED")
+                .set(V3Entities.ContractSubWarehouse::getLowPriceApproved, approved ? 1 : 0)
+                .set(approved, V3Entities.ContractSubWarehouse::getEffectiveAt, LocalDateTime.now()));
+        if (updated != 1) throw new BizException(409, "该申请已处理，请刷新");
+    }
+
+    private com.zhyq.park.marketing.entity.MktWarehouse requireExpansionOwner() {
+        com.zhyq.park.marketing.wh.WhAuthContext.requireOwner();
+        return com.zhyq.park.marketing.wh.WhAuthContext.requireWarehouse(warehouses);
+    }
+
+    private V3Entities.ContractSubWarehouse insertSubWarehouse(Long tenantId, Long contractId, Long warehouseId, Long p0PromoterId,
+            BigDecimal stdPrice, BigDecimal dealPrice, BigDecimal whCostFloor) {
+        for (BigDecimal price : List.of(stdPrice, dealPrice, whCostFloor)) {
+            if (price.signum() <= 0 || price.scale() > 4 || price.compareTo(new BigDecimal("100000000")) >= 0)
+                throw new BizException(400, "分仓价格须为正数，最多保留四位小数");
+        }
         V3WarehouseDispatchEngine.assertPositiveDispatchMargin(dealPrice, stdPrice, whCostFloor);
         boolean isDiscount = dealPrice.compareTo(stdPrice) < 0;
         int approvedFlag = isDiscount ? 0 : 1;
@@ -319,6 +483,7 @@ public class MktV3PersistenceService {
         V3Entities.ContractSubWarehouse existing = subWhMapper.selectOne(
                 new LambdaQueryWrapper<V3Entities.ContractSubWarehouse>()
                         .eq(V3Entities.ContractSubWarehouse::getContractId, contractId)
+                        .eq(V3Entities.ContractSubWarehouse::getTenantId, tenantId)
                         .eq(V3Entities.ContractSubWarehouse::getWarehouseId, warehouseId)
                         .last("LIMIT 1"));
 
@@ -330,7 +495,7 @@ public class MktV3PersistenceService {
             throw new BizException(409, "分仓价格已锁定，请通过正式合同变更流程调整");
         }
         V3Entities.ContractSubWarehouse sub = new V3Entities.ContractSubWarehouse();
-        sub.setTenantId(1L);
+        sub.setTenantId(tenantId);
         sub.setContractId(contractId);
         sub.setWarehouseId(warehouseId);
         sub.setP0PromoterId(p0PromoterId == null ? warehouseId : p0PromoterId); // 无子员工时默认仓主兼任兜底
@@ -521,6 +686,18 @@ public class MktV3PersistenceService {
     /** 知人 HR 离职事件真实数据库交接事务：置 RESIGNED 并批量把名下散客 P1 及外部 P4 的 internal_owner_id 移交接替人。 */
     @Transactional
     public int reassignInternalOwnerOnResignInDb(String zhirenEmpNo, Long departedPromoterId, Long replacementOwnerId) {
+        if (departedPromoterId != null || StringUtils.hasText(zhirenEmpNo)) {
+            jdbc.update("""
+                    UPDATE crm_internal_device_mutex_guard g
+                    SET active_guard=0, resigned_cooldown_until=?
+                    WHERE active_guard=1 AND EXISTS (
+                        SELECT 1 FROM crm_promoter_track_ext t
+                        WHERE t.tenant_id=g.tenant_id AND t.sys_user_id=g.sys_user_id
+                          AND t.staff_track IN ('INT_D','INT_M')
+                          AND ((? IS NOT NULL AND t.promoter_id=?) OR (? IS NULL AND t.zhiren_emp_no=?))
+                    )
+                    """, LocalDateTime.now().plusDays(180), departedPromoterId, departedPromoterId, departedPromoterId, zhirenEmpNo);
+        }
         if (departedPromoterId != null) {
             trackExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.PromoterTrackExt>()
                     .eq(V3Entities.PromoterTrackExt::getPromoterId, departedPromoterId)

@@ -493,4 +493,28 @@ class MktPublicSeaServiceAndAccessTest {
         assertThat(service.expireOverdueClaims(LocalDateTime.now())).isEqualTo(1);
         verify(customers).update(isNull(), any());
     }
+    @Test
+    void expiredSystemLeadReassignsToEligibleDirectEmployeeAndPreservesSource() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        var settings = mock(BizSettings.class);
+        var customers = mock(CustomerMapper.class);
+        var metas = mock(MktPublicSeaMetaMapper.class);
+        var audit = mock(MktAuditService.class);
+        var service = new MktPublicSeaService(jdbc, settings, customers, metas, mock(MktWarehouseMapper.class),
+                mock(WhWorkspaceService.class), mock(MktExtDataGateway.class), audit);
+        var lead = meta("CLAIMED_ADMIN", null, false);
+        lead.setCustomerId(905L); lead.setTenantId(1L); lead.setProjectId(2L);
+        lead.setSeaSource("SYSTEM_LEAD"); lead.setClaimHolderName("previous");
+        var customer = new Customer(); customer.setId(905L); customer.setTenantId(1L); customer.setProjectId(2L); customer.setStatus(1);
+        when(jdbc.queryForList(contains("ELSE sla_deadline_at END <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
+        when(metas.selectById(905L)).thenReturn(lead);
+        when(customers.selectForUpdate(905L)).thenReturn(customer);
+        when(jdbc.queryForList(contains("employment_status='ACTIVE'"), eq(String.class), eq(1L), eq(2L), eq("previous")))
+                .thenReturn(List.of("replacement"));
+        when(settings.getInt("marketing", "sea_admin_active_cap", 30)).thenReturn(30);
+        when(metas.update(isNull(), any())).thenReturn(1);
+        assertThat(service.expireOverdueClaims(LocalDateTime.of(2026, 12, 13, 10, 0))).isEqualTo(1);
+        verify(metas, times(2)).update(isNull(), any());
+        verify(audit).log("public_sea.sla_reassign", "customer", 905L, "系统线索超时自动改派", "previous", "replacement");
+    }
 }

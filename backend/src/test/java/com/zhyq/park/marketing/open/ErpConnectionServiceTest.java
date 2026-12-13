@@ -47,6 +47,22 @@ class ErpConnectionServiceTest {
         assertThat(ErpConnectionService.statusOf(credential, NOW)).isEqualTo(3);
     }
 
+    @Test void dispatchUsesSignedHeartbeatAtSixHoursEvenIfCachedWarehouseStatusIsLive() {
+        MktWarehouse w = new MktWarehouse();
+        w.setId(6L); w.setTenantId(1L); w.setOrderMode("erp"); w.setErpStatus(2);
+        MktWarehouseErp credential = credential();
+        when(erps.selectOne(any())).thenReturn(credential);
+        var service = new ErpConnectionService(warehouses, erps);
+        credential.setLastHeartbeatAt(NOW.minusHours(6));
+        assertThat(service.canDispatch(w, NOW)).isFalse();
+        credential.setLastHeartbeatAt(NOW.minusMinutes(1));
+        assertThat(service.canDispatch(w, NOW)).isTrue();
+        credential.setEnv(1);
+        assertThat(service.canDispatch(w, NOW)).isFalse();
+        w.setOrderMode("manual");
+        assertThat(service.canDispatch(w, NOW)).isTrue();
+    }
+
     @Test void disabledCredentialHasNoLiveConnectionEvenWithFreshHeartbeat() {
         MktWarehouseErp credential = credential();
         credential.setLastHeartbeatAt(NOW); credential.setStatus(0);

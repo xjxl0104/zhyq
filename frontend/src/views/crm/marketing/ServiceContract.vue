@@ -66,10 +66,12 @@
               <el-button link type="danger" @click="reasonAct(row, 'void', '作废合同')">作废</el-button>
             </template>
             <template v-else-if="row.status === 4">
+              <el-button v-if="expansionEnabled && row.signMode === 1" link @click="openExpansion(row)">追加分仓</el-button>
               <el-button link type="success" @click="act(row, 'perform', '已进入履约')">开始履约</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'terminate', '终止合同')">终止</el-button>
             </template>
             <template v-else-if="row.status === 5">
+              <el-button v-if="expansionEnabled && row.signMode === 1" link @click="openExpansion(row)">追加分仓</el-button>
               <el-button link type="primary" @click="reasonAct(row, 'amend', '发起变更')">变更</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'terminate', '终止合同')">终止</el-button>
             </template>
@@ -137,6 +139,19 @@
     </el-dialog>
 
     <el-dialog v-model="signing.visible" title="上传签署件并生效" width="560px"><p>{{ signing.row?.contractNo }} · {{ signing.row?.customerName }}</p><WarehouseAttachments v-model="signing.files" :warehouse-id="signing.row?.warehouseId" @busy="uploading=$event" /><template #footer><el-button @click="signing.visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="uploading || !signing.files.length" @click="confirmSign">确认签署并生效</el-button></template></el-dialog>
+    <el-dialog v-model="expansion.visible" title="追加分仓" width="520px">
+      <el-form label-width="110px">
+        <el-form-item label="分仓和驻仓专员">
+          <el-select v-model="expansion.selected" filterable :loading="expansion.loading" placeholder="请选择符合准入要求的云仓">
+            <el-option v-for="(option, index) in expansion.options" :key="index" :value="index" :label="option.warehouseName + ' · ' + option.p0Name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标准价（元/票）"><el-input v-model.trim="expansion.stdPrice" /></el-form-item>
+        <el-form-item label="成交价（元/票）"><el-input v-model.trim="expansion.dealPrice" /></el-form-item>
+        <el-form-item label="备案底价（元/票）"><el-input v-model.trim="expansion.whCostFloor" /></el-form-item>
+      </el-form>
+      <template #footer><el-button type="primary" :disabled="expansion.selected === null" :loading="expansion.saving" @click="submitExpansion">提交分仓</el-button></template>
+    </el-dialog>
     <!-- 详情 -->
     <el-drawer v-model="detail.visible" :title="detail.row?.contractNo" size="640px">
       <el-tabs v-if="detail.row">
@@ -218,6 +233,37 @@ import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktContractApi, mktWarehouseApi, mktTemplateApi, mktCustomerApi } from '@/api/marketing'
+import { marketingV3Api } from '@/api/marketingV3'
+const expansionEnabled = ref(false)
+const expansion = reactive({ visible: false, loading: false, saving: false, contractId: null, selected: null,
+  options: [], stdPrice: '', dealPrice: '', whCostFloor: '' })
+onMounted(async () => {
+  try { expansionEnabled.value = (await marketingV3Api.expansionEnabled()) === true } catch { expansionEnabled.value = false }
+})
+async function openExpansion(row) {
+  Object.assign(expansion, { visible: true, loading: true, contractId: row.id, selected: null,
+    options: [], stdPrice: '', dealPrice: '', whCostFloor: '' })
+  try {
+    const options = await marketingV3Api.expansionOptions(row.id)
+    if (expansion.contractId === row.id) expansion.options = options
+  } finally { if (expansion.contractId === row.id) expansion.loading = false }
+}
+async function submitExpansion() {
+  const option = expansion.options[expansion.selected]
+  if (!option || expansion.saving) return
+  const { contractId, stdPrice, dealPrice, whCostFloor } = expansion
+  if (![stdPrice, dealPrice, whCostFloor].every(value => /^\d+(\.\d{1,4})?$/.test(value) && Number(value) > 0))
+    return ElMessage.error('请填写正数价格，最多保留四位小数')
+  expansion.saving = true
+  try {
+    const result = await marketingV3Api.addSubWarehouse({ contractId, warehouseId: option.warehouseId, p0PromoterId: option.p0PromoterId, stdPrice, dealPrice, whCostFloor })
+    if (result.status === 'ACTIVE') ElMessage.success('分仓已启用')
+    else if (result.status === 'PENDING_WH_OWNER_75PCT') ElMessage.success('已提交，待仓主审批')
+    else if (result.status === 'REJECTED') ElMessage.warning('该申请已被仓主拒绝，分仓未启用')
+    else ElMessage.warning('请核实分仓状态')
+    if (expansion.contractId === contractId) expansion.visible = false
+  } finally { expansion.saving = false }
+}
 import { quoteApi } from '@/api/warehouseQuotes'
 import { money } from '@/utils/format'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'

@@ -33,6 +33,8 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class MktPublicSeaService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService erpConnections;
 
     public static final String MODULE = "marketing";
     public static final String KEY_SLA_HOURS = "sea_sla_hours";
@@ -545,6 +547,7 @@ public class MktPublicSeaService {
     public Map<String, Object> claimByAdmin(Long customerId) {
         String operator = MktAuditService.currentOperator();
         MktPublicSeaMeta meta = seaMetas.selectById(customerId);
+        if (meta != null && directOnly(meta.getSeaSource())) requireDirectLeadOwner(meta, operator);
         Long tenantId = meta == null || meta.getTenantId() == null ? MyMetaObjectHandler.DEFAULT_TENANT_ID : meta.getTenantId();
         assertAdminCapacity(tenantId, operator);
         LocalDateTime now = LocalDateTime.now();
@@ -578,6 +581,7 @@ public class MktPublicSeaService {
         String target = targetUsername.trim();
         MktPublicSeaMeta meta = seaMetas.selectById(customerId);
         if (meta == null) throw new BizException(404, "公海客户记录不存在");
+        if (directOnly(meta.getSeaSource())) requireDirectLeadOwner(meta, target);
         if ("CLAIMED_WH".equals(meta.getClaimStatus()) || "SIGNED".equals(meta.getClaimStatus())) {
             throw new BizException(409, "客户已签约或已由加盟云仓承接，不可改派");
         }
@@ -858,6 +862,17 @@ public class MktPublicSeaService {
         }
         if (current == null) throw new BizException(404, "公海客户不存在");
         requireWarehouseEligibleSource(current);
+        if (erpConnections != null && warehouseIds != null) {
+            for (Long id : new LinkedHashSet<>(warehouseIds)) {
+                if (id == null) throw new BizException(400, "请选择有效的接单仓");
+                var warehouse = warehouses.selectById(id);
+                if (warehouse == null || !Objects.equals(current.getTenantId(), warehouse.getTenantId())
+                        || !Objects.equals(current.getProjectId(), warehouse.getProjectId())
+                        || !Integer.valueOf(MktWarehouseOnboardingService.JS_ONLINE).equals(warehouse.getJoinStatus())
+                        || !erpConnections.canDispatch(warehouse, LocalDateTime.now()))
+                    throw new BizException(409, "指定仓未满足接单或正式 ERP 心跳要求");
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         String joinedIds = (warehouseIds == null || warehouseIds.isEmpty()) ? null
                 : String.join(",", warehouseIds.stream().filter(Objects::nonNull).map(String::valueOf).toList());
@@ -1079,6 +1094,8 @@ public class MktPublicSeaService {
         if (wh == null || !Integer.valueOf(MktWarehouseOnboardingService.JS_ONLINE).equals(wh.getJoinStatus())) {
             throw new BizException(403, "仅已上线的加盟云仓主账号可认领公海热单");
         }
+        if (erpConnections != null && !erpConnections.canDispatch(wh, LocalDateTime.now()))
+            throw new BizException(409, "正式 ERP 心跳已失效，暂不能认领新客户");
         int dailyCap = whDailyCap();
         int activeCap = whActiveCap();
         if (countWhTodayClaims(wh.getId()) >= dailyCap) {
@@ -1178,6 +1195,7 @@ public class MktPublicSeaService {
 
         int count = 0;
         for (Long cid : dueIds) {
+            MktPublicSeaMeta expired = seaMetas.selectById(cid);
             int u = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                     .eq(MktPublicSeaMeta::getCustomerId, cid)
                     .in(MktPublicSeaMeta::getClaimStatus, "CLAIMED_ADMIN", "FEED_WH", "CLAIMED_WH")
@@ -1196,6 +1214,7 @@ public class MktPublicSeaService {
                     .set(MktPublicSeaMeta::getUpdatedAt, now));
             if (u == 1) {
                 count++;
+                if (expired != null && directOnly(expired.getSeaSource()) && reassignExpiredSystemLead(expired, now)) continue;
                 customers.update(null, new LambdaUpdateWrapper<Customer>()
                         .eq(Customer::getId, cid).isNull(Customer::getReferrerId).ne(Customer::getStatus, 2)
                         .set(Customer::getAssignedWarehouseId, null)
@@ -1205,6 +1224,64 @@ public class MktPublicSeaService {
             }
         }
         return count;
+    }
+
+    private boolean reassignExpiredSystemLead(MktPublicSeaMeta lead, LocalDateTime now) {
+        if (lead.getTenantId() == null || lead.getProjectId() == null) return false;
+        Customer customer = customers.selectForUpdate(lead.getCustomerId());
+        if (customer == null || !Objects.equals(customer.getTenantId(), lead.getTenantId())
+                || !Objects.equals(customer.getProjectId(), lead.getProjectId())
+                || customer.getReferrerId() != null || !Integer.valueOf(1).equals(customer.getStatus())) return false;
+        for (String target : eligibleDirectLeadOwners(lead, lead.getClaimHolderName())) {
+            try {
+                assertAdminCapacity(lead.getTenantId(), target);
+            } catch (BizException full) {
+                if (full.getCode() != 429) throw full;
+                continue;
+            }
+            int assigned = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
+                    .eq(MktPublicSeaMeta::getCustomerId, lead.getCustomerId())
+                    .eq(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
+                    .set(MktPublicSeaMeta::getClaimStatus, "CLAIMED_ADMIN")
+                    .set(MktPublicSeaMeta::getClaimHolderType, "ADMIN")
+                    .set(MktPublicSeaMeta::getClaimHolderName, target)
+                    .set(MktPublicSeaMeta::getClaimedAt, now)
+                    .set(MktPublicSeaMeta::getSlaDeadlineAt, now.plusMinutes(30))
+                    .set(MktPublicSeaMeta::getUpdatedAt, now));
+            if (assigned != 1) return false;
+            customers.update(null, new LambdaUpdateWrapper<Customer>()
+                    .eq(Customer::getId, lead.getCustomerId())
+                    .set(Customer::getAssignedWarehouseId, null)
+                    .set(Customer::getWarehouseAssignmentStatus, 0)
+                    .set(Customer::getOwner, target));
+            audit.log("public_sea.sla_reassign", "customer", lead.getCustomerId(), "系统线索超时自动改派", lead.getClaimHolderName(), target);
+            return true;
+        }
+        return false;
+    }
+
+    private void requireDirectLeadOwner(MktPublicSeaMeta lead, String username) {
+        if (!eligibleDirectLeadOwners(lead, null).contains(username))
+            throw new BizException(403, "系统线索仅限同园区在岗直营人员领取");
+    }
+
+    private List<String> eligibleDirectLeadOwners(MktPublicSeaMeta lead, String excluded) {
+        if (lead.getTenantId() == null || lead.getProjectId() == null) return List.of();
+        return jdbc.queryForList("""
+                SELECT DISTINCT u.username
+                FROM crm_promoter_track_ext t
+                JOIN crm_promoter p ON p.id=t.promoter_id AND p.tenant_id=t.tenant_id
+                JOIN sys_user u ON u.id=t.sys_user_id AND u.tenant_id=t.tenant_id
+                WHERE t.tenant_id=? AND p.project_id=? AND t.staff_track='INT_D'
+                  AND t.employment_status='ACTIVE' AND p.status=1 AND p.deleted=0
+                  AND u.deleted=0 AND u.status=1 AND u.username<>?
+                  AND EXISTS (
+                      SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id AND r.deleted=0 AND r.status=1
+                      JOIN sys_role_menu rm ON rm.role_id=r.id JOIN sys_menu sm ON sm.id=rm.menu_id AND sm.deleted=0
+                      WHERE ur.user_id=u.id AND sm.perm IN ('crm:marketing:public-sea:edit','crm:marketing:customer:edit')
+                  )
+                ORDER BY u.username
+                """, String.class, lead.getTenantId(), lead.getProjectId(), Objects.toString(excluded, ""));
     }
 
     /** 外部伙伴锁客释放回流联动（已在内部专员/云仓跟进或已签约的记录不打断，重置时完整清空旧持有人）。 */

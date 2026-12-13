@@ -30,6 +30,11 @@
             <text class="caption">分派云仓</text>
             <text class="matrix-val">{{ c.assignedWarehouseName || '待园区分派' }}</text>
             <button v-if="showingEnabled && c.assignedWarehouseId && c.status !== 2" class="inline-btn" :disabled="issuing" @click="issueShowingCode">生成带看码</button>
+            <view v-if="showingQr" class="showing-code">
+              <image :src="showingQr" mode="aspectFit" class="showing-qr" />
+              <text class="caption">24 小时内可核销一次</text>
+              <button class="inline-btn" @click="copyShowingCode">复制带看码</button>
+            </view>
           </view>
           <view class="matrix-cell">
             <text class="caption">承接状态</text>
@@ -84,6 +89,7 @@ export default { mixins: [appShareMixin] }
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { bizApi, meApi, v3WorkbenchApi } from '@/api'
+import qrcode from 'qrcode-generator'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
 import DeleteCustomerButton from '@/components/DeleteCustomerButton.vue'
 import CustomerRequirements from '@/components/CustomerRequirements.vue'
@@ -93,6 +99,7 @@ const STATUS = {1:'跟进中',2:'已签约',3:'已流失'}
 const ASSIGN = {0:'待分派',1:'待商家确认',2:'已承接',3:'商家已拒绝，等待重新分派'}
 const c = ref(null), me = ref({}), error = ref(''), loading = ref(false)
 const showingEnabled = ref(false), issuing = ref(false)
+const showingQr = ref(''), currentShowingCode = ref('')
 let id, refreshTimer, requestSequence = 0, visible = false
 onLoad(q => { id = q.id })
 onShow(() => {
@@ -107,13 +114,16 @@ async function issueShowingCode() {
   issuing.value = true
   try {
     const { showingCode } = await v3WorkbenchApi.issueShowingCode(c.value.id, c.value.assignedWarehouseId)
-    uni.showModal({ title: '带看码 · 24 小时有效', content: showingCode, confirmText: '复制', success: result => {
-      if (result.confirm) uni.setClipboardData({ data: showingCode })
-    } })
+    const code = qrcode(0, 'M')
+    code.addData(showingCode)
+    code.make()
+    currentShowingCode.value = showingCode
+    showingQr.value = code.createDataURL(5, 20)
   } catch (e) {
     uni.showModal({ title: '生成失败', content: e.message, showCancel: false })
   } finally { issuing.value = false }
 }
+function copyShowingCode() { uni.setClipboardData({ data: currentShowingCode.value }) }
 function stopRefresh() { visible = false; requestSequence++; loading.value = false; clearInterval(refreshTimer) }
 onHide(stopRefresh)
 onUnload(stopRefresh)
@@ -137,6 +147,8 @@ const lockText = computed(() => {
 </script>
 
 <style scoped>
+.showing-code { display: flex; flex-direction: column; align-items: center; }
+.showing-qr { width: 240rpx; height: 240rpx; }
 .cust-hero { padding: 30rpx 28rpx 26rpx; }
 .hero-top { display: flex; align-items: center; gap: 20rpx; }
 .hero-avatar {
