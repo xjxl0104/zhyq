@@ -69,7 +69,7 @@ SET lc.biz_contract_id = (
     JOIN biz_tenant bt ON bt.id = bc.tenant_ref_id AND bt.deleted = 0
     WHERE bc.deleted = 0
       AND bc.contract_type = 1
-      AND bt.name = lc.tenant_name
+      AND bt.name COLLATE utf8mb4_general_ci = lc.tenant_name COLLATE utf8mb4_general_ci
       AND bc.start_date = lc.start_date
       AND bc.end_date = lc.end_date
       AND ABS(COALESCE(bc.rent_area, 0) - COALESCE(lc.lease_area, 0)) < 0.05
@@ -81,7 +81,7 @@ WHERE lc.deleted = 0 AND lc.biz_contract_id IS NULL;
 -- 4) 将合同基础台账中正确的协议编号同步覆盖到已关联的正式合同编号(跳过空值/待补充/重复编号)
 UPDATE biz_contract bc
 JOIN eng_lease_contract lc ON lc.biz_contract_id = bc.id AND lc.deleted = 0
-LEFT JOIN biz_contract dup ON dup.code = TRIM(lc.agreement_no) AND dup.deleted = 0 AND dup.id <> bc.id
+LEFT JOIN biz_contract dup ON dup.code COLLATE utf8mb4_general_ci = TRIM(lc.agreement_no) COLLATE utf8mb4_general_ci AND dup.deleted = 0 AND dup.id <> bc.id
 SET bc.code = TRIM(lc.agreement_no)
 WHERE bc.deleted = 0
   AND lc.agreement_no IS NOT NULL
