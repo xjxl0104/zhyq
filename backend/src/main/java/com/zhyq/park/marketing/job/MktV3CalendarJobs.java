@@ -68,6 +68,22 @@ public class MktV3CalendarJobs {
     @Autowired(required = false)
     private com.zhyq.park.marketing.v3.SelfWarehouseService selfWarehouseService;
 
+    /** 外部付款开关：默认关闭，开启后 25 日 09:00 才生成外部发放记录。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.external-payout-enabled:false}")
+    private boolean externalPayoutEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.ExternalPayoutService externalPayoutService;
+
+    /** 每月 25 日 09:00：为上月已解冻的外部流水生成发放记录；未登记主体、专票对不上或净余额不大于 0 的不发放。 */
+    @Scheduled(cron = "0 0 9 25 * ?", zone = BUSINESS_ZONE)
+    public void runDay25ExternalPayout() {
+        if (!externalPayoutEnabled || externalPayoutService == null) return;
+        String prevMonth = YearMonth.now(SHANGHAI).minusMonths(1).toString();
+        Map<String, Object> res = externalPayoutService.prepare(prevMonth, "system");
+        log.info("[mkt-v3-job] 25日 09:00 上月 {} 外部发放记录生成完成: {}", prevMonth, res);
+    }
+
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?", zone = BUSINESS_ZONE)
     public void runYesterdayDualPoolAccrual() {

@@ -161,6 +161,76 @@ public final class V3Entities {
         private LocalDateTime selfWarehouseAt;
     }
 
+    /** 外部收款主体登记（V187）：企业还是个人由财务凭主体证明登记，系统不自动判定。 */
+    @Data
+    @TableName("crm_mkt_payee_entity")
+    public static class PayeeEntity {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String entityType;
+        private String entityName;
+        private String taxNo;
+        private String idNoEnc;
+        private String idNoMasked;
+        private String proofFile;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+    }
+
+    /** 外部企业 6% 增值税专用发票收验登记（V187）。 */
+    @Data
+    @TableName("crm_mkt_external_invoice")
+    public static class ExternalInvoice {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String settleMonth;
+        private String invoiceCode;
+        private String invoiceNo;
+        private String sellerTaxNo;
+        private BigDecimal amount;
+        private Integer vatRatePct;
+        private String itemName;
+        private LocalDate invoiceDate;
+        private String invoiceFile;
+        private String status;
+        private String voidReason;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+        private String voidedBy;
+        private LocalDateTime voidedAt;
+    }
+
+    /** 外部双轨集中发放登记与余额结转（V187）。 */
+    @Data
+    @TableName("crm_mkt_external_payout")
+    public static class ExternalPayout {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String settleMonth;
+        private String entityType;
+        private Integer sourceCount;
+        private BigDecimal grossAmount;
+        private BigDecimal reversalAmount;
+        private BigDecimal withholdingTax;
+        private BigDecimal netTransfer;
+        private BigDecimal carryOver;
+        private String bankTransferMemo;
+        private String status;
+        private String sourceIdsJson;
+        private String preparedBy;
+        private LocalDateTime preparedAt;
+        private String transferVoucher;
+        private String transferFile;
+        private String paidBy;
+        private LocalDateTime paidAt;
+    }
+
     @Data
     @TableName("crm_warehouse_claim")
     public static class WarehouseClaim {

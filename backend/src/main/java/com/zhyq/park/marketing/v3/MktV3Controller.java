@@ -481,4 +481,120 @@ public class MktV3Controller {
                 new BigDecimal(String.valueOf(body.getOrDefault("grossPayable", "10000.00")))
         ));
     }
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.ExternalPayoutService externalPayoutService;
+
+    /** 外部付款开关：默认关闭。开启后财务才能登记收款主体、收验专票、生成与登记外部发放。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.external-payout-enabled:false}")
+    private boolean externalPayoutEnabled;
+
+    private void requireExternalPayoutEnabled() {
+        if (!externalPayoutEnabled || externalPayoutService == null) throw new BizException(403, "外部付款尚未启用");
+    }
+
+    private static String text(Map<String, Object> body, String field) {
+        return body.get(field) == null ? null : String.valueOf(body.get(field));
+    }
+
+    @Operation(summary = "登记外部收款主体（企业或个人）并上传主体证明；未登记的主体不进入发放")
+    @PostMapping("/crm/marketing/v3/finance/payee-entity")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.PayeeEntityView> registerPayeeEntity(
+            @RequestBody Map<String, Object> body) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.registerEntity(requiredId(body, "promoterId"),
+                text(body, "entityType"), text(body, "entityName"), text(body, "taxNo"), text(body, "idCardNo"),
+                text(body, "proofFile"), com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询外部收款主体登记")
+    @GetMapping("/crm/marketing/v3/finance/payee-entity")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.PayeeEntityView> payeeEntity(
+            @RequestParam Long promoterId) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.entityOf(promoterId));
+    }
+
+    @Operation(summary = "收验登记外部企业 6% 专票：硬校验税率、法定品目、销方识别号与金额")
+    @PostMapping("/crm/marketing/v3/finance/external-invoice")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.InvoiceView> registerExternalInvoice(
+            @RequestBody Map<String, Object> body) {
+        requireExternalPayoutEnabled();
+        var draft = new com.zhyq.park.marketing.v3.ExternalPayoutService.InvoiceView(null, requiredId(body, "promoterId"),
+                text(body, "settleMonth"), text(body, "invoiceCode"), text(body, "invoiceNo"), text(body, "sellerTaxNo"),
+                decimal(body, "amount"), integer(body, "vatRatePct"), text(body, "itemName"),
+                body.get("invoiceDate") == null ? null : java.time.LocalDate.parse(String.valueOf(body.get("invoiceDate"))),
+                text(body, "invoiceFile"), null, null);
+        return Result.ok(externalPayoutService.registerInvoice(draft,
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "作废专票收验登记；已生成发放记录的结算月不能作废")
+    @PostMapping("/crm/marketing/v3/finance/external-invoice/void")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.InvoiceView> voidExternalInvoice(
+            @RequestBody Map<String, Object> body) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.voidInvoice(requiredId(body, "invoiceId"), text(body, "reason"),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询专票收验登记：可按推广人与结算月筛选")
+    @GetMapping("/crm/marketing/v3/finance/external-invoice")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.ExternalPayoutService.InvoiceView>> externalInvoices(
+            @RequestParam(required = false) Long promoterId, @RequestParam(required = false) String settleMonth) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.invoicesOf(promoterId, settleMonth));
+    }
+
+    @Operation(summary = "按结算月预览外部待发金额与暂不发放的原因；只读，不占用台账")
+    @GetMapping("/crm/marketing/v3/finance/external-payout/preview")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.ExternalPayoutService.PayeeBill>> externalPayoutPreview(
+            @RequestParam String settleMonth) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.preview(settleMonth));
+    }
+
+    @Operation(summary = "按结算月生成外部发放记录（25~30 日）：企业凭已收验专票 0 代扣，个人依法代扣劳务个税，净余额不大于 0 暂停")
+    @PostMapping("/crm/marketing/v3/finance/external-payout/prepare")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<Map<String, Object>> prepareExternalPayout(@RequestBody Map<String, Object> body) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.prepare(String.valueOf(body.get("settleMonth")),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "登记银行付款凭证：发放记录与其并入的台账流水记为已发放")
+    @PostMapping("/crm/marketing/v3/finance/external-payout/confirm-paid")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.PayoutView> confirmExternalPayoutPaid(
+            @RequestBody Map<String, Object> body) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.confirmPaid(requiredId(body, "payoutId"),
+                text(body, "transferVoucher"), text(body, "transferFile"),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询外部发放记录：可按结算月与推广人筛选")
+    @GetMapping("/crm/marketing/v3/finance/external-payout")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<List<com.zhyq.park.marketing.v3.ExternalPayoutService.PayoutView>> externalPayouts(
+            @RequestParam(required = false) String settleMonth, @RequestParam(required = false) Long promoterId) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.payouts(settleMonth, promoterId));
+    }
+
+    @Operation(summary = "外部余额对账：未解冻、待发净额、结转、待发放、已发放、代扣个税与台账是否对得上")
+    @GetMapping("/crm/marketing/v3/finance/external-balance")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:settlement:pay')")
+    public Result<com.zhyq.park.marketing.v3.ExternalPayoutService.Balance> externalBalance(
+            @RequestParam Long promoterId) {
+        requireExternalPayoutEnabled();
+        return Result.ok(externalPayoutService.balance(promoterId));
+    }
 }

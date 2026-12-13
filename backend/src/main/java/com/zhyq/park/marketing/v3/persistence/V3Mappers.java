@@ -63,4 +63,13 @@ public final class V3Mappers {
 
     @Mapper
     public interface ZhirenOutboxMapper extends BaseMapper<V3Entities.ZhirenOutbox> {}
+
+    @Mapper
+    public interface PayeeEntityMapper extends BaseMapper<V3Entities.PayeeEntity> {}
+
+    @Mapper
+    public interface ExternalInvoiceMapper extends BaseMapper<V3Entities.ExternalInvoice> {}
+
+    @Mapper
+    public interface ExternalPayoutMapper extends BaseMapper<V3Entities.ExternalPayout> {}
 }

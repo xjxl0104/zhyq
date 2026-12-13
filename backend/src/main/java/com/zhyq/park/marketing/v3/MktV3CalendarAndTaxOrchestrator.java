@@ -288,6 +288,10 @@ public class MktV3CalendarAndTaxOrchestrator {
     public Map<String, Object> validateTaxAndInvoiceCompliance(
             String payeeEntityType, Integer vatRatePct, String invoiceItemName, BigDecimal grossPayable
     ) {
+        // 收款主体未登记为企业或个人时不估算、不发放，交财务登记后重试
+        if (!"ENTERPRISE".equalsIgnoreCase(payeeEntityType) && !"INDIVIDUAL".equalsIgnoreCase(payeeEntityType)) {
+            throw new BizException("收款主体未登记：须先登记为企业或个人，才能核对专票与代扣个税");
+        }
         if ("ENTERPRISE".equalsIgnoreCase(payeeEntityType)) {
             if (vatRatePct == null || vatRatePct != 6) {
                 throw new BizException("专票税率拦截：外部企业主体须开具等额 6% 增值税专用发票");
@@ -302,17 +306,24 @@ public class MktV3CalendarAndTaxOrchestrator {
                     "netTransferAmount", grossPayable.setScale(2, RoundingMode.HALF_UP)
             );
         }
-        // 外部自然人：依法按个人劳务报酬所得代扣代缴个税（严禁无票私账直转）
-        BigDecimal taxableIncome = grossPayable.compareTo(new BigDecimal("4000")) <= 0
-                ? grossPayable.subtract(new BigDecimal("800")).max(BigDecimal.ZERO)
-                : grossPayable.multiply(new BigDecimal("0.80"));
-        BigDecimal tax = taxableIncome.multiply(new BigDecimal("0.20")).setScale(2, RoundingMode.HALF_UP);
+        // 外部自然人：依法按个人劳务报酬所得预扣预缴个税（严禁无票私账直转）；
+        // 同一人同一次发放并入的全部应付款合并作为一次收入
+        BigDecimal tax = LaborTaxWithholding.withholding(grossPayable);
         return Map.of(
                 "payeeEntityType", "INDIVIDUAL",
                 "invoiceVerified", false,
                 "withholdingTax", tax,
                 "netTransferAmount", grossPayable.subtract(tax).setScale(2, RoundingMode.HALF_UP)
         );
+    }
+
+    /**
+     * 25~30 日发放的银行摘要（开发手册第十三章财务凭证红线第 3 条）：{@code YYYY年MM月招商业务绩效报酬}。
+     * 结算月格式不合法时拒绝生成，不做任何猜测。
+     */
+    public static String bankTransferMemo(String payMonth) {
+        java.time.YearMonth month = java.time.YearMonth.parse(payMonth);
+        return String.format("%04d年%02d月招商业务绩效报酬", month.getYear(), month.getMonthValue());
     }
 
     /**
