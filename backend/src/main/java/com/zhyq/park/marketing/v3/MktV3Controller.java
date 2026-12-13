@@ -162,6 +162,45 @@ public class MktV3Controller {
                 String.valueOf(body.get("evalMonth")), stage, projectId));
     }
 
+    @Autowired(required = false)
+    private SelfWarehouseService selfWarehouseService;
+
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.self-warehouse-guard-enabled:false}")
+    private boolean selfWarehouseGuardEnabled;
+
+    private void requireSelfWarehouseGuardEnabled() {
+        if (!selfWarehouseGuardEnabled || selfWarehouseService == null) throw new BizException(403, "自拓自接登记尚未启用");
+    }
+
+    @Operation(summary = "登记或撤销云仓自拓自接（登记后该仓新发生的日结外部池置 0；须填写依据说明）")
+    @PostMapping("/crm/marketing/v3/contract/sub-warehouse/self-flag")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
+    public Result<SelfWarehouseService.SelfWarehouseBinding> markSelfWarehouse(@RequestBody Map<String, Object> body) {
+        requireSelfWarehouseGuardEnabled();
+        if (body.get("selfWarehouse") == null) throw new BizException(400, "请指定登记或撤销");
+        return Result.ok(selfWarehouseService.mark(requiredId(body, "contractId"), requiredId(body, "warehouseId"),
+                Boolean.parseBoolean(String.valueOf(body.get("selfWarehouse"))),
+                body.get("reason") == null ? null : String.valueOf(body.get("reason")),
+                com.zhyq.park.marketing.service.MktAuditService.currentOperator()));
+    }
+
+    @Operation(summary = "查询自拓自接登记：未传合同时返回全部，传入合同时只返回该合同")
+    @GetMapping("/crm/marketing/v3/contract/sub-warehouse/self-flag")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
+    public Result<List<SelfWarehouseService.SelfWarehouseBinding>> selfWarehouseFlags(
+            @RequestParam(required = false) Long contractId) {
+        requireSelfWarehouseGuardEnabled();
+        return Result.ok(selfWarehouseService.flagged(contractId));
+    }
+
+    @Operation(summary = "按月查询自拓自接剔除记录：各合同各仓的出库日、票数与两个池被置零归平台的金额")
+    @GetMapping("/crm/marketing/v3/warehouse/self-warehouse-statement")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:query')")
+    public Result<SelfWarehouseService.SelfWarehouseStatement> selfWarehouseStatement(@RequestParam String month) {
+        requireSelfWarehouseGuardEnabled();
+        return Result.ok(selfWarehouseService.statement(month));
+    }
+
     private static BigDecimal decimal(Map<String, Object> body, String field) {
         if (body.get(field) == null) return null;
         try {

@@ -154,6 +154,11 @@ public final class V3Entities {
         private String switchMode;
         private Long switchedFromWh;
         private LocalDateTime effectiveAt;
+        /** 自拓自接：1 表示该仓为合同开发商自有仓，日结时外部池置 0。 */
+        private Integer isSelfWarehouse;
+        private String selfWarehouseReason;
+        private String selfWarehouseBy;
+        private LocalDateTime selfWarehouseAt;
     }
 
     @Data

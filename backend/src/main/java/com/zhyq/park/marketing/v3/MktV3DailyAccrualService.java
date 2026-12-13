@@ -69,6 +69,9 @@ public class MktV3DailyAccrualService {
     /** 账本切账日；仅切账日当天及之后的流水可被实收解冻。 */
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
     private String ledgerCutoverDate;
+    /** 自拓自接防套利开关：默认关闭。关闭时即使绑定已登记自拓自接，日结仍按常规分账。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.self-warehouse-guard-enabled:false}")
+    private boolean selfWarehouseGuardEnabled;
 
     private record CustomerDay(Long tenantId, Long customerId) {}
     private record ContractShipments(MktServiceContract contract,
@@ -98,12 +101,21 @@ public class MktV3DailyAccrualService {
      */
     record WarehouseReplay(Long contractId, Long warehouseId, int raw, BigDecimal factor, BigDecimal delta, Long p0Id,
                            String topology, boolean systemLead, Long mentorId, boolean mentorActive, Long internalOwnerId,
-                           boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights) {}
+                           boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights,
+                           boolean selfWarehouse) {
+        /** 兼容未登记自拓自接的常规场景；退款重放读取的旧快照缺少该字段时同样按否处理。 */
+        public WarehouseReplay(Long contractId, Long warehouseId, int raw, BigDecimal factor, BigDecimal delta, Long p0Id,
+                               String topology, boolean systemLead, Long mentorId, boolean mentorActive, Long internalOwnerId,
+                               boolean assistedButler, Map<String, Long> payees, Map<String, BigDecimal> weights) {
+            this(contractId, warehouseId, raw, factor, delta, p0Id, topology, systemLead, mentorId, mentorActive,
+                    internalOwnerId, assistedButler, payees, weights, false);
+        }
+    }
 
     record ReplayLine(Long contractId, Long warehouseId, String role, Long payeeId, String pool, BigDecimal amount) {}
 
     private record LedgerDay(Long tenantId, Long contractId, LocalDate date, String month, Map<Long, Integer> raw,
-                             WarehouseReplay snapshot, List<ReplayLine> replay) {}
+                             WarehouseReplay snapshot, List<ReplayLine> replay, Map<String, Object> trace) {}
 
 
     @Transactional
@@ -209,9 +221,10 @@ public class MktV3DailyAccrualService {
             Long mentor = ext == null ? null : ext.getMentorP4Id();
             boolean assisted = !isDirectOrScatter && resolveAssistedButler(ext, internalOwnerId, chainPayees.get("DIRECT_M"));
             var rules = new WarehouseReplay(contractId, whId, vRawWh, factor, delta, p0Id, topology, isPublicSea,
-                    mentor, mentorSideActiveThisMonth, internalOwnerId, assisted, chainPayees, teamWeights);
+                    mentor, mentorSideActiveThisMonth, internalOwnerId, assisted, chainPayees, teamWeights,
+                    isSelfWarehouse(subCfg, selfWarehouseGuardEnabled));
             Long tenant = ext != null && ext.getTenantId() != null ? ext.getTenantId() : 1L;
-            var day = new LedgerDay(tenant, contractId, bizDate, bizMonth, whRawOrders, rules, null);
+            var day = new LedgerDay(tenant, contractId, bizDate, bizMonth, whRawOrders, rules, null, new LinkedHashMap<>());
             inserted += splitWarehouse(day, rules, bWh, exWh);
         }
         return new DailyAccrualSummary(contractId, bizDate, totalStd,
@@ -240,6 +253,15 @@ public class MktV3DailyAccrualService {
                 ? V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.08")).multiply(kSrc)) : BigDecimal.ZERO;
         BigDecimal butler1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.02")).multiply(kSrc));
         BigDecimal plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1).subtract(extTeam1).subtract(mentor1).subtract(butler1));
+        if (rules.selfWarehouse()) {
+            // 自拓自接：外部团队池、孵化池与归口津贴不发给开发商一侧，全部归平台净额；仅保留 P0 的 15%
+            BigDecimal zeroed = extTeam1.add(mentor1).add(butler1);
+            extTeam1 = BigDecimal.ZERO;
+            mentor1 = BigDecimal.ZERO;
+            butler1 = BigDecimal.ZERO;
+            plat1 = V3DualPoolEngine.round2(bWh.subtract(p0Pool1));
+            day.trace().put("selfWarehouseZeroedPool1", zeroed);
+        }
 
         inserted += insertLedger(day, whId, "P0", rules.p0Id(), "BASE_POOL1", p0Pool1, teamWeights);
         inserted += insertExternalTeamPool1Split(day, whId, extTeam1, teamWeights, chainPayees);
@@ -258,6 +280,14 @@ public class MktV3DailyAccrualService {
             BigDecimal upperBonus = hasUpper ? V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.10"))) : BigDecimal.ZERO;
             BigDecimal butlerBonus = V3DualPoolEngine.round2(exWh.multiply(new BigDecimal("0.02")));
             BigDecimal platBonus = V3DualPoolEngine.round2(exWh.subtract(whBonus).subtract(p0Bonus).subtract(directBonus).subtract(upperBonus).subtract(butlerBonus));
+            if (rules.selfWarehouse()) {
+                // 自拓自接：直拓 35%、上级 10% 与管家 2% 不发给开发商一侧，归平台净额；仓保留 25%Δ，P0 保留 5%Δ
+                day.trace().put("selfWarehouseZeroedPool2", directBonus.add(upperBonus).add(butlerBonus));
+                directBonus = BigDecimal.ZERO;
+                upperBonus = BigDecimal.ZERO;
+                butlerBonus = BigDecimal.ZERO;
+                platBonus = V3DualPoolEngine.round2(exWh.subtract(whBonus).subtract(p0Bonus));
+            }
 
             Long directPayeeId = chainPayees.getOrDefault("PARTNER", 0L);
             Long supervisorPayeeId = hasUpper ? chainPayees.getOrDefault(supervisorRole, 0L) : 0L;
@@ -291,7 +321,7 @@ public class MktV3DailyAccrualService {
         for (var snapshot : snapshots) {
             int raw = netRaw.get(snapshot.warehouseId());
             if (raw == 0) continue;
-            var day = new LedgerDay(null, snapshot.contractId(), null, null, netRaw, snapshot, lines);
+            var day = new LedgerDay(null, snapshot.contractId(), null, null, netRaw, snapshot, lines, new LinkedHashMap<>());
             BigDecimal pool2 = V3DualPoolEngine.round2(snapshot.delta().multiply(BigDecimal.valueOf(raw)));
             splitWarehouse(day, snapshot, perWarehouse.get(snapshot.warehouseId()), pool2);
         }
@@ -442,6 +472,12 @@ public class MktV3DailyAccrualService {
         if (!StringUtils.hasText(topology)) return false;
         String t = topology.trim().toUpperCase(Locale.ROOT);
         return Set.of("DIRECT_SOLO", "DIRECT_M_SOLO", "DIRECT_PUBLIC_SEA", "SCATTER_P1").contains(t);
+    }
+
+    /** 仅在防套利开关开启且合同与分仓的绑定已登记自拓自接时，才按外部池置 0 分账。 */
+    static boolean isSelfWarehouse(V3Entities.ContractSubWarehouse binding, boolean guardEnabled) {
+        return guardEnabled && binding != null && binding.getIsSelfWarehouse() != null
+                && binding.getIsSelfWarehouse() == 1;
     }
 
     private int accrueDirectOrScatterForWarehouse(
@@ -1072,7 +1108,12 @@ public class MktV3DailyAccrualService {
         row.setPoolType(poolType);
         row.setAmount(amt);
         row.setHoldStatus("HOLD_UNPAID");
-        row.setCalcTraceJson(MktV3PersistenceService.toJson(Map.of("weights", weights, "month", day.month(), "rawTickets", day.raw().getOrDefault(whId, 0), "refundReplay", day.snapshot())));
+        Map<String, Object> trace = new LinkedHashMap<>(day.trace());
+        trace.put("weights", weights);
+        trace.put("month", day.month());
+        trace.put("rawTickets", day.raw().getOrDefault(whId, 0));
+        trace.put("refundReplay", day.snapshot());
+        row.setCalcTraceJson(MktV3PersistenceService.toJson(trace));
         row.setCreatedAt(LocalDateTime.now());
         return ledgerMapper.insert(row);
     }

@@ -24,6 +24,7 @@ import java.util.Map;
  *   <li>每日 02:30：聚合昨日全量有效出库单执行双池日结（池一折算标单 / 池二真实票数 V_raw × fixed_delta）；</li>
  *   <li>每月 1 日 00:01：仅切换当月预约工分方案（绝不提前拉取云仓评级，避免跨月数据混叠）；</li>
  *   <li>每月 2 日 02:00：上月云仓 S/A/B/C 服务分初评与动作计件初评/15%抽查池调度窗口；</li>
+ *   <li>每月 3 日 02:00：上月自拓自接剔除记录与各合同、各仓服务费账单初算；</li>
  *   <li>每月 5 日 23:55：直营动作/过程账单锁单窗口；</li>
  *   <li>每月 8 日 23:55：全国云仓对账锁单拆争议与评级终审窗口；</li>
  *   <li>每月 15 日 24:00：通过实收账单及出库明细核对后解冻；</li>
@@ -59,6 +60,13 @@ public class MktV3CalendarJobs {
 
     @Autowired(required = false)
     private com.zhyq.park.marketing.v3.WarehouseMonthlyScoreService warehouseScoreService;
+
+    /** 自拓自接防套利开关：默认关闭，开启后 3 日 02:00 才生成自拓自接剔除记录。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.self-warehouse-guard-enabled:false}")
+    private boolean selfWarehouseGuardEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.SelfWarehouseService selfWarehouseService;
 
     /** 每日 02:30 执行昨日全量出库单双池日结。 */
     @Scheduled(cron = "0 30 2 * * ?", zone = BUSINESS_ZONE)
@@ -106,12 +114,22 @@ public class MktV3CalendarJobs {
                 month, stage, outcome.evaluated(), outcome.keptFinal(), outcome.pending().size(), outcome.pending());
     }
 
-    /** 每月 3 日初算上月各合同、各仓服务费账单。 */
+    /** 每月 3 日 02:00：生成上月自拓自接剔除记录，并初算上月各合同、各仓服务费账单。 */
     @Scheduled(cron = "0 0 2 3 * ?", zone = BUSINESS_ZONE)
     public void runDay3BillPreview() {
-        if (!financeCutoverEnabled) return;
         var previous = YearMonth.now(SHANGHAI).minusMonths(1);
+        recordSelfWarehouseStatement(previous.toString());
+        if (!financeCutoverEnabled) return;
         log.info("[mkt-v3-job] 3日 02:00 对账初算结果: {}", serviceFeeBills.generateV3MonthlyInitial(previous));
+    }
+
+    /** 自拓自接剔除记录：按合同、分仓汇总两个池被置零归平台的金额；痕迹无法解析的出库日列入人工核对，不估算。 */
+    private void recordSelfWarehouseStatement(String month) {
+        if (!selfWarehouseGuardEnabled || selfWarehouseService == null) return;
+        var statement = selfWarehouseService.statement(month);
+        log.info("[mkt-v3-job] 3日 02:00 {} 自拓自接剔除记录: 合同分仓 {} 组，出库票数 {}，池一置零 {}，池二置零 {}，待人工核对 {} 处",
+                month, statement.lines().size(), statement.rawTickets(), statement.zeroedPool1(),
+                statement.zeroedPool2(), statement.pendingManualReview());
     }
 
     /** 每月 5 日 24:00：锁定上月直营动作计件账单并写入知人 Outbox。 */

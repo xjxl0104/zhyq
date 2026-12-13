@@ -199,7 +199,8 @@ public final class V3DualPoolEngine {
         BigDecimal delta = in.dealPrice().subtract(in.stdPrice()).max(BigDecimal.ZERO);
         BigDecimal exDay = round2(delta.multiply(vRaw));
 
-        // 云仓自拓自接防套利硬拦截：外部池、孵化池与归口津贴置 0，仅保留云仓本金与 P0/平台结算
+        // 云仓自拓自接防套利硬拦截：外部池、孵化池与归口津贴置 0，仅保留云仓本金与 P0/平台结算。
+        // 生产日结不经由本方法分账，实际生效的实现是 MktV3DailyAccrualService.splitWarehouse；两处比例须保持一致。
         if (in.selfWarehouseArbitrage()) {
             BigDecimal whBase = round2(stdGross.subtract(bDay));
             BigDecimal exWh = round2(exDay.multiply(bd("0.25")));
