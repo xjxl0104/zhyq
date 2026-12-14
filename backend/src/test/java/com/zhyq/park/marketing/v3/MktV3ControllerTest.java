@@ -43,14 +43,28 @@ class MktV3ControllerTest {
     }
 
     @Test
-    @DisplayName("总控按当前园区取云仓：空园区返回空列表；未评分的云仓不补分数，样本区按固定示例返回")
+    @DisplayName("总控按当前园区取云仓：空园区返回空列表；有评分的用真实评分，未评分的沿用旧版页面的显示值；样本区按固定示例返回")
     void overviewFollowsCurrentProject() {
         JdbcTemplate jdbc = Mockito.mock(JdbcTemplate.class);
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Map<String, Object> unscored = new java.util.LinkedHashMap<>(Map.of(
+                "warehouseId", 5L, "warehouseName", "待验收仓", "tags", "STD_PARCEL", "depositBalance", new BigDecimal("0.00")));
+        Map<String, Object> scored = new java.util.LinkedHashMap<>(Map.of(
+                "warehouseId", 6L, "warehouseName", "已评定仓", "tags", "美妆", "depositBalance", new BigDecimal("80000.00"),
+                "totalScore", new BigDecimal("94.50"), "tierGrade", "S", "dispatchWeight", new BigDecimal("1.50"),
+                "timelyScore", new BigDecimal("34.00")));
         Mockito.when(jdbc.queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"), Mockito.eq(1L), Mockito.eq(7L)))
-                .thenAnswer(invocation -> calls.incrementAndGet() == 1 ? List.of()
-                        : List.of(new java.util.LinkedHashMap<>(Map.of(
-                                "warehouseId", 5L, "warehouseName", "待验收仓"))));
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    // 未评分云仓的显示值在 SQL 里补齐，与旧版 main@4d4624f 的规则一致
+                    assertTrue(sql.contains("COALESCE(s.total_score, e.service_score, 85.00)"));
+                    assertTrue(sql.contains("COALESCE(s.tier_grade, e.tier_grade, 'A')"));
+                    return switch (calls.incrementAndGet()) {
+                        case 1 -> List.of();
+                        case 2 -> List.of(unscored, scored);
+                        default -> List.of(scored);
+                    };
+                });
         Mockito.when(jdbc.queryForObject(Mockito.contains("crm_wh_inquiry_showing"), Mockito.eq(Integer.class), Mockito.eq(1L)))
                 .thenReturn(0);
         Mockito.when(jdbc.queryForObject(Mockito.contains("crm_settlement_dispute"), Mockito.eq(Integer.class),
@@ -68,12 +82,22 @@ class MktV3ControllerTest {
             Mockito.verify(jdbc).queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"),
                     Mockito.eq(1L), Mockito.eq(7L));
 
-            var rated = ctrl.overview(7L, "2026-11").getData();
-            var warehouse = (Map<?, ?>) ((List<?>) rated.get("warehouses")).get(0);
-            assertEquals("待验收仓", warehouse.get("warehouseName"));
-            assertNull(warehouse.get("totalScore"));
-            assertNull(warehouse.get("stdPrice"));
-            assertEquals(false, warehouse.get("triggerSwitch15d"));
+            var both = ctrl.overview(7L, "2026-11").getData();
+            var warehouses = (List<Map<?, ?>>) both.get("warehouses");
+            var plain = warehouses.get(0);
+            assertEquals("待验收仓", plain.get("warehouseName"));
+            assertEquals("A", plain.get("tierGrade"));
+            assertEquals(0, new BigDecimal("2.50").compareTo((BigDecimal) plain.get("stdPrice")));
+            assertEquals(false, plain.get("triggerSwitch15d"));
+            assertEquals(new BigDecimal("35.00"), ((Map<?, ?>) plain.get("drilldown")).get("timelyScore"));
+            var rated = warehouses.get(1);
+            assertEquals("S", rated.get("tierGrade"));
+            assertEquals(new BigDecimal("94.50"), rated.get("totalScore"));
+            assertEquals(new BigDecimal("80000.00"), rated.get("depositBalance"));
+            assertEquals(new BigDecimal("34.00"), ((Map<?, ?>) rated.get("drilldown")).get("timelyScore"));
+
+            var onlyRated = (Map<?, ?>) ((List<?>) ctrl.overview(7L, "2026-11").getData().get("warehouses")).get(0);
+            assertEquals("已评定仓", onlyRated.get("warehouseName"));
             assertThrows(BizException.class, () -> ctrl.overview(7L, "2026-13"));
         }
     }

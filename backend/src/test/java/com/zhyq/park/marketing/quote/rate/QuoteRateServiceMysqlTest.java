@@ -47,6 +47,13 @@ class QuoteRateServiceMysqlTest {
         String adviceMigration = new ClassPathResource("db/migration/V130__quote_advice.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         jdbc.execute(adviceMigration.replaceFirst("CREATE TABLE", "CREATE TEMPORARY TABLE"));
+        // V153 起价卡版本号取自 crm_quote_rate_card_version；这里也要用连接内的临时表，否则版本号会写进测试库的真实表，越跑越大
+        String versionMigration = new ClassPathResource("db/migration/V153__cloud_warehouse_standards_p0.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        int versionTableStart = versionMigration.indexOf("CREATE TABLE IF NOT EXISTS crm_quote_rate_card_version");
+        assertThat(versionTableStart).isNotNegative();
+        jdbc.execute(versionMigration.substring(versionTableStart, versionMigration.indexOf(';', versionTableStart))
+                .replaceFirst("CREATE TABLE IF NOT EXISTS", "CREATE TEMPORARY TABLE"));
         jdbc.update("""
                 INSERT INTO crm_quote_advice(customer_id,project_id,tenant_id,generation,status,suggestions)
                 VALUES (1,11,1,1,'done',JSON_ARRAY()),(2,12,1,1,'done',JSON_ARRAY())

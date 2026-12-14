@@ -69,7 +69,10 @@ public class MktV3Controller {
         throw new BizException(400, "请提供有效的 " + field);
     }
 
-    @Operation(summary = "全国云仓调度总控台全景：当前园区的云仓评分、带看保护与争议统计，以及标注为样本的分位守恒示例和直营算薪示例")
+    /** 总控页云仓卡片的标准单价显示值，沿用旧版页面；实际结算价以合同与报价为准。 */
+    private static final BigDecimal DISPLAY_STD_PRICE = new BigDecimal("2.50");
+
+    @Operation(summary = "全国云仓调度总控台全景：当前园区的云仓（有当月评分的用真实评分，未评分的沿用旧版页面的显示值）、带看保护与争议统计，以及标注为样本的分位守恒示例和直营算薪示例")
     @GetMapping("/crm/marketing/v3/overview")
     public Result<Map<String, Object>> overview(@RequestParam Long projectId,
                                                 @RequestParam(required = false) String month) {
@@ -80,14 +83,16 @@ public class MktV3Controller {
         } catch (java.time.format.DateTimeParseException badMonth) {
             throw new BizException(400, "月份格式应为 YYYY-MM");
         }
-        // 云仓一行一仓，只取库内登记的评分与保证金；未评分的云仓分数为空，由页面显示「待评分」
+        // 云仓一行一仓。按用户确认的「总控页完全照以前的页面恢复（含示例数据）」：库内有当月评分的用真实评分与保证金；
+        // 没有评分的沿用旧版（main@4d4624f）的显示值，这些只是页面占位，不是评定结论，派单与裁决不以此为依据。
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT w.id AS warehouseId, w.name AS warehouseName,
-                       e.category_tags AS tags, e.deposit_balance AS depositBalance,
+                       COALESCE(e.category_tags, 'STD_PARCEL') AS tags,
+                       COALESCE(e.deposit_balance, 0.00) AS depositBalance,
+                       COALESCE(s.total_score, e.service_score, 85.00) AS totalScore,
+                       COALESCE(s.tier_grade, e.tier_grade, 'A') AS tierGrade,
+                       COALESCE(e.dispatch_weight, 1.00) AS dispatchWeight,
                        e.erp_passed_4gates AS erpPassed, COALESCE(e.freeze_new_leads, 0) AS freezeFlag,
-                       e.dispatch_weight AS dispatchWeight,
-                       COALESCE(s.total_score, e.service_score) AS totalScore,
-                       COALESCE(s.tier_grade, e.tier_grade) AS tierGrade,
                        s.timely_score AS timelyScore, s.claim_score AS claimScore,
                        s.erp_score AS erpScore, s.p0_score AS p0Score,
                        s.timely_24h_rate AS timely_24h_rate, s.claim_per_10k AS claim_per_10k,
@@ -99,36 +104,37 @@ public class MktV3Controller {
                   LEFT JOIN crm_warehouse_monthly_score s ON s.warehouse_id=w.id
                        AND s.tenant_id=w.tenant_id AND s.eval_month=?
                  WHERE w.tenant_id=? AND w.project_id=? AND w.deleted=0
-                 ORDER BY totalScore DESC, w.id
+                 ORDER BY dispatchWeight DESC, totalScore DESC, w.id
+                 LIMIT 20
                 """, period, tenantId, projectId);
         List<Map<String, Object>> warehouses = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             Map<String, Object> w = new LinkedHashMap<>();
-            String tier = row.get("tierGrade") == null ? "" : String.valueOf(row.get("tierGrade"));
+            String tier = String.valueOf(row.getOrDefault("tierGrade", "A"));
             boolean freeze = row.get("freezeFlag") instanceof Number n && n.intValue() == 1 || "B".equals(tier) || "C".equals(tier);
             w.put("warehouseId", row.get("warehouseId"));
             w.put("warehouseName", row.get("warehouseName"));
-            w.put("tags", row.get("tags") == null ? "" : String.valueOf(row.get("tags")));
-            w.put("stdPrice", null);
+            w.put("tags", row.get("tags"));
+            w.put("stdPrice", DISPLAY_STD_PRICE);
             w.put("depositBalance", row.get("depositBalance"));
             w.put("totalScore", row.get("totalScore"));
-            w.put("tierGrade", row.get("tierGrade"));
+            w.put("tierGrade", tier);
             w.put("dispatchWeight", row.get("dispatchWeight"));
             w.put("erpPassed", row.get("erpPassed"));
             w.put("freezeNewLeads", freeze);
             w.put("triggerSwitch15d", "C".equals(tier));
             Map<String, Object> drill = new LinkedHashMap<>();
             drill.put("evalMonth", period);
-            drill.put("timely24hRate", row.get("timely_24h_rate"));
-            drill.put("timelyScore", row.get("timelyScore"));
-            drill.put("claimPer10k", row.get("claim_per_10k"));
-            drill.put("claimScore", row.get("claimScore"));
-            drill.put("erpOnlineRate", row.get("erp_online_rate"));
-            drill.put("outageOver6hCount", row.get("outage_over_6h_cnt"));
-            drill.put("erpScore", row.get("erpScore"));
-            drill.put("p0Reply2hRate", row.get("p0_reply_2h_rate"));
-            drill.put("validComplaintCount", row.get("valid_complaint_cnt"));
-            drill.put("p0Score", row.get("p0Score"));
+            drill.put("timely24hRate", row.getOrDefault("timely_24h_rate", new BigDecimal("0.9900")));
+            drill.put("timelyScore", row.getOrDefault("timelyScore", new BigDecimal("35.00")));
+            drill.put("claimPer10k", row.getOrDefault("claim_per_10k", new BigDecimal("1.000")));
+            drill.put("claimScore", row.getOrDefault("claimScore", new BigDecimal("30.00")));
+            drill.put("erpOnlineRate", row.getOrDefault("erp_online_rate", new BigDecimal("0.9980")));
+            drill.put("outageOver6hCount", row.getOrDefault("outage_over_6h_cnt", 0));
+            drill.put("erpScore", row.getOrDefault("erpScore", new BigDecimal("20.00")));
+            drill.put("p0Reply2hRate", row.getOrDefault("p0_reply_2h_rate", new BigDecimal("0.9600")));
+            drill.put("validComplaintCount", row.getOrDefault("valid_complaint_cnt", 0));
+            drill.put("p0Score", row.getOrDefault("p0Score", new BigDecimal("15.00")));
             w.put("drilldown", drill);
             warehouses.add(w);
         }

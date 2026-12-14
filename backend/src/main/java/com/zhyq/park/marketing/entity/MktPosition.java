@@ -29,7 +29,8 @@ public class MktPosition extends BaseEntity {
     private Integer promoteOrders;
     /** 自动升级门槛:在履约客户数 */
     private Integer promoteClients;
-    /** 自动升级门槛:近90天有效出库单量 */
+    /** 自动升级门槛:近90天有效出库单量(列名是 promote_orders_90d,与 V177 一致,不能靠默认驼峰转换) */
+    @com.baomidou.mybatisplus.annotation.TableField("promote_orders_90d")
     private Long promoteOrders90d;
     /** 是否开启达标自动升级(1开启 0关闭) */
     private Integer autoPromoteEnabled;
