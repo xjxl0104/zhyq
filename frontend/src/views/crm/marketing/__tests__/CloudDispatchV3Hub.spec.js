@@ -11,10 +11,24 @@ import {
   buildDirectKpiDrilldownSpec
 } from '../v3DispatchDrilldown'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
+const pushMock = vi.fn()
 const mockOverview = vi.fn()
+const mockAddSubWh = vi.fn()
+const mockPoach = vi.fn()
+const mockZhiren = vi.fn()
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: pushMock }) }))
 vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
-vi.mock('@/api/marketingV3', () => ({ marketingV3Api: { overview: (...args) => mockOverview(...args) } }))
+vi.mock('@/api/marketingV3', () => ({
+  marketingV3Api: {
+    overview: (...args) => mockOverview(...args),
+    addSubWarehouse: (...args) => mockAddSubWh(...args),
+    executePoachPenalty: (...args) => mockPoach(...args),
+    simulateZhirenSync: (...args) => mockZhiren(...args)
+  }
+}))
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 const SAMPLE_OVERVIEW = {
   manualVersion: 'ZHYQ-DEV-MKT-V3.0',
@@ -154,7 +168,21 @@ const SAMPLE_OVERVIEW = {
 }
 
 describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层下钻守卫', () => {
-  beforeEach(() => { mockOverview.mockReset() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockOverview.mockResolvedValue(SAMPLE_OVERVIEW)
+    mockAddSubWh.mockResolvedValue({ warehouseId: 105, stdPriceSnapshotLocked: '2.50', status: 'ACTIVE' })
+    mockPoach.mockResolvedValue({
+      forfeitedDeposit: 80000,
+      promoterCompensation50Pct: 40000,
+      platformRiskPool50Pct: 40000,
+      switchModeForExistingClients: 'BREACH_IMMEDIATE'
+    })
+    mockZhiren.mockResolvedValue({
+      zhirenEmpNo: 'ZR-10086',
+      message: '已接收知人离职事件：名下在途商机及外部P4归口已平滑移交接替人'
+    })
+  })
 
   it('1. 同源下钻纯函数在空数据下优雅兜底，有数据时完整产出 L1/L2/L3 五项物证', () => {
     const emptySpecs = buildV3SummaryDrilldownSpecs({})
@@ -174,24 +202,79 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
     expect(dSpec.rows.length).toBeGreaterThanOrEqual(4)
   })
 
-  it('按园区读取云仓，不为缺失的评分或保证金编造数据', async () => {
-    mockOverview.mockResolvedValue({
-      warehouses: [{ warehouseId: 21, warehouseName: '待验收仓', tierGrade: null, totalScore: null }]
+  it('2. 渲染总控台 4 张结论卡、触发三层下钻抽屉、免重签扩仓、私接50:50罚没与知人同步', async () => {
+    const wrapper = mount(CloudDispatchV3Hub, {
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          ElDrawer: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" class="drawer-stub"><slot /></div>' },
+          ElDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" class="dialog-stub"><slot /><slot name="footer" /></div>' }
+        }
+      }
     })
-    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('全国云仓供应链调度与双轨招商绩效总控台')
+    expect(wrapper.text()).toContain('¥84,120.00')
+
+    // 点击顶层卡下钻展开 L3 五要素物证
+    await wrapper.get('[data-testid="drill-summary-platform-butler"]').trigger('click')
+    expect(wrapper.find('.drawer-stub').exists()).toBe(true)
+    expect(wrapper.text()).toContain('透明度标识')
+    expect(wrapper.text()).toContain('¥23,200.00')
+
+    // 触发 50:50 私接罚没裁决：须指明查实私接的询价单，金额由服务端按库内保证金裁决
+    await wrapper.get('[data-testid="btn-open-poach-modal"]').trigger('click')
+    await wrapper.get('[data-testid="btn-confirm-poach"]').trigger('click')
+    await flushPromises()
+    expect(mockPoach).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('请填写查实私接的询价单号')
+    wrapper.vm.poachDialog.inquiryId = 9
+    await wrapper.get('[data-testid="btn-confirm-poach"]').trigger('click')
+    await flushPromises()
+    expect(mockPoach).toHaveBeenCalledWith({ warehouseId: 104, inquiryId: 9, reason: expect.stringContaining('私接') })
+    expect(wrapper.get('[data-testid="poach-penalty-result"]').text()).toContain('40,000.00')
+
+    // 触发免重签扩仓与知人离职同步
+    await wrapper.get('[data-testid="btn-open-subwh-modal"]').trigger('click')
+    await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
+    await flushPromises()
+    expect(mockAddSubWh).not.toHaveBeenCalled()
+    wrapper.vm.subWhDialog.p0PromoterId = 701
+    await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
+    await flushPromises()
+    expect(mockAddSubWh).toHaveBeenCalledWith(expect.objectContaining({ contractId: 889, p0PromoterId: 701, whCostFloor: '1.95' }))
+    expect(wrapper.get('[data-testid="subwh-submit-feedback"]').text()).toContain('免重签主合同')
+
+    await wrapper.get('[data-testid="btn-sim-zhiren"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="zhiren-sync-result"]').text()).toContain('平滑移交')
+
+    // 反向铁律守卫：纯事实列表区域严禁乱挂下钻按钮
+    const pureTables = wrapper.findAll('.v3-pure-table')
+    expect(pureTables.length).toBeGreaterThanOrEqual(2)
+    for (const tb of pureTables) {
+      expect(tb.findAll('.v3-drill-btn')).toHaveLength(0)
+      expect(tb.text()).not.toContain('下钻 ›')
+    }
+  })
+
+  it('按所选园区读取当月数据；接口失败时提示重试，不回填云仓', async () => {
+    mockOverview.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus], mocks: { $router: { push: pushMock } } } })
     await flushPromises()
     expect(mockOverview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
-    expect(wrapper.text()).toContain('待验收仓')
-    expect(wrapper.text()).toContain('未建档')
-    expect(wrapper.text()).not.toMatch(/模拟|裁决|离职同步/)
+    expect(wrapper.text()).toContain('总控台数据拉取失败')
+    expect(wrapper.findAll('[data-testid^="wh-card-"]')).toHaveLength(0)
     wrapper.unmount()
   })
 
-  it('接口失败时不回填样例', async () => {
-    mockOverview.mockRejectedValue(new Error('offline'))
-    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus] } })
+  it('未评分、未建档保证金的云仓显示待评分与未建档，不补示例分数', async () => {
+    mockOverview.mockResolvedValue({ ...SAMPLE_OVERVIEW, warehouses: [{ ...SAMPLE_OVERVIEW.warehouses[0], totalScore: null, tierGrade: null, depositBalance: null, stdPrice: null }] })
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus], mocks: { $router: { push: pushMock } } } })
     await flushPromises()
-    expect(wrapper.text()).toContain('云仓档案读取失败')
+    expect(wrapper.get('[data-testid="wh-card-101"]').text()).toContain('待评分')
+    expect(wrapper.get('[data-testid="wh-card-101"]').text()).toContain('未建档')
     wrapper.unmount()
   })
 

@@ -37,6 +37,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
     private boolean warehousePaymentEnabled;
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.action-guard-enabled:false}")
     private boolean actionGuardEnabled;
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.poach-penalty-enabled:false}")
+    private boolean poachPenaltyEnabled;
     private static final Set<Class<?>> PILOT = Set.of(
             MktV3Controller.class, ActionPieceworkController.class, MpActionPieceworkController.class);
 
@@ -67,16 +69,16 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if (warehousePaymentEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && Set.of("registerWarehouseInvoice", "voidWarehouseInvoice", "prepareWarehousePayment",
                         "confirmWarehousePaymentPaid").contains(endpoint.getMethod().getName())) return true;
+        if (poachPenaltyEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
+                && "executePoachPenalty".equals(endpoint.getMethod().getName())) return true;
         if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == MpActionPieceworkController.class
-                && Set.of("submit", "uploadEvidence").contains(endpoint.getMethod().getName())) return true;
-        if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class
-                && Set.of("fraudRecoveries", "exportPayslips").contains(endpoint.getMethod().getName())) return true;
+                && Set.of("submit", "uploadEvidence", "customerLocation").contains(endpoint.getMethod().getName())) return true;
+        // 动作计件硬校验开启后，督导页的动作记录、抽查、台账与审核、抽查、锁单一并放行；
+        // 关闭时这些全员记录、抽检和工资明细不开放。
         if (endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class
-                && "myProgress".equals(endpoint.getMethod().getName())) return true;
+                && ("myProgress".equals(endpoint.getMethod().getName()) || actionGuardEnabled)) return true;
         if ("GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod())) {
-            // 未完成按项目分组的全员记录、抽检和工资明细不开放。
-            if (endpoint.getMethod().getDeclaringClass() != ActionPieceworkController.class
-                    || "rules".equals(endpoint.getMethod().getName())) return true;
+            if (endpoint.getMethod().getDeclaringClass() != ActionPieceworkController.class) return true;
         }
         throw new BizException(403, "该功能尚在验收，当前仅开放查询，请刷新后重试");
     }

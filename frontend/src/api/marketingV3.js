@@ -6,6 +6,7 @@ export const marketingV3Api = {
   overview: (month, projectId) => request.get(`${base}/overview`, { params: { month, projectId } }),
   evaluateWarehouseScore: (payload) => request.post(`${base}/warehouse/evaluate-score`, payload),
   executePoachPenalty: (payload) => request.post(`${base}/warehouse/poach-penalty`, payload),
+  simulateZhirenSync: (payload) => request.post('/open/v1/erp/zhiren/staff-sync', payload),
   addSubWarehouse: (payload) => request.post(`${base}/contract/add-sub-warehouse`, payload),
   expansionEnabled: () => request.get(`${base}/contract/expansion-enabled`),
   expansionOptions: id => request.get(`${base}/contract/${id}/expansion-options`),

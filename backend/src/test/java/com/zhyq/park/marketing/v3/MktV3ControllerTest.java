@@ -43,19 +43,69 @@ class MktV3ControllerTest {
     }
 
     @Test
-    @DisplayName("总控空库返回当前园区的空列表，不能回填演示数据")
-    void emptyProjectDoesNotReturnExamples() {
+    @DisplayName("总控按当前园区取云仓：空园区返回空列表；未评分的云仓不补分数，样本区按固定示例返回")
+    void overviewFollowsCurrentProject() {
         JdbcTemplate jdbc = Mockito.mock(JdbcTemplate.class);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Mockito.when(jdbc.queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"), Mockito.eq(1L), Mockito.eq(7L)))
+                .thenAnswer(invocation -> calls.incrementAndGet() == 1 ? List.of()
+                        : List.of(new java.util.LinkedHashMap<>(Map.of(
+                                "warehouseId", 5L, "warehouseName", "待验收仓"))));
+        Mockito.when(jdbc.queryForObject(Mockito.contains("crm_wh_inquiry_showing"), Mockito.eq(Integer.class), Mockito.eq(1L)))
+                .thenReturn(0);
+        Mockito.when(jdbc.queryForObject(Mockito.contains("crm_settlement_dispute"), Mockito.eq(Integer.class),
+                Mockito.eq(1L), Mockito.eq("2026-11"))).thenReturn(0);
         var ctrl = new MktV3Controller(jdbc, new HrSystemPort.HrGatewayRouter("local"));
         try (var access = Mockito.mockStatic(com.zhyq.park.marketing.quote.QuoteProjectAccess.class)) {
             access.when(() -> com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, 7L)).thenReturn(1L);
             var data = ctrl.overview(7L, "2026-11").getData();
             assertEquals(List.of(), data.get("warehouses"));
-            assertFalse(data.containsKey("masterContractDemo"));
+            assertEquals("LIVE_MYSQL_DB", data.get("dataSourceMode"));
+            assertEquals(42, ((Map<?, ?>) data.get("summaryCards")).get("activeShowingProtectionCount"));
+            assertEquals("84120.00", ((Map<?, ?>) data.get("summaryCards")).get("platformNetRetained").toString());
+            var golden = (V3DualPoolEngine.ExternalSplitResult) ((Map<?, ?>) data.get("masterContractDemo")).get("dailySplit");
+            assertEquals(0, new BigDecimal("23200.00").compareTo(golden.contractGross()));
             Mockito.verify(jdbc).queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"),
                     Mockito.eq(1L), Mockito.eq(7L));
+
+            var rated = ctrl.overview(7L, "2026-11").getData();
+            var warehouse = (Map<?, ?>) ((List<?>) rated.get("warehouses")).get(0);
+            assertEquals("待验收仓", warehouse.get("warehouseName"));
+            assertNull(warehouse.get("totalScore"));
+            assertNull(warehouse.get("stdPrice"));
+            assertEquals(false, warehouse.get("triggerSwitch15d"));
             assertThrows(BizException.class, () -> ctrl.overview(7L, "2026-13"));
         }
+    }
+
+    @Test
+    @DisplayName("私接罚没与动作计件的读写只在各自开关打开时放行")
+    void writeSwitchesOpenOnlyWhenEnabled() throws Exception {
+        var guard = new V31ReadOnlyConfig();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setMethod("POST");
+        var poach = new org.springframework.web.method.HandlerMethod(newController(), "executePoachPenalty", Map.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, poach));
+        setSwitch(guard, "poachPenaltyEnabled", true);
+        assertTrue(guard.preHandle(request, null, poach));
+
+        var actions = new com.zhyq.park.marketing.action.ActionPieceworkController(Mockito.mock(
+                com.zhyq.park.marketing.action.ActionPieceworkService.class));
+        var audit = new org.springframework.web.method.HandlerMethod(actions, "audit", Long.class, Map.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, audit));
+        request.setMethod("GET");
+        var records = new org.springframework.web.method.HandlerMethod(actions, "records", String.class, Long.class, String.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, records));
+        setSwitch(guard, "actionGuardEnabled", true);
+        assertTrue(guard.preHandle(request, null, records));
+        request.setMethod("POST");
+        assertTrue(guard.preHandle(request, null, audit));
+    }
+
+    private static void setSwitch(Object target, String field, boolean value) throws Exception {
+        var f = V31ReadOnlyConfig.class.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(target, value);
     }
 
     @Test

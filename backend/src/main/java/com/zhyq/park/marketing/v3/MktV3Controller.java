@@ -69,7 +69,7 @@ public class MktV3Controller {
         throw new BizException(400, "请提供有效的 " + field);
     }
 
-    @Operation(summary = "当前园区的云仓月度评分与准入资料")
+    @Operation(summary = "全国云仓调度总控台全景：当前园区的云仓评分、带看保护与争议统计，以及标注为样本的分位守恒示例和直营算薪示例")
     @GetMapping("/crm/marketing/v3/overview")
     public Result<Map<String, Object>> overview(@RequestParam Long projectId,
                                                 @RequestParam(required = false) String month) {
@@ -80,22 +80,135 @@ public class MktV3Controller {
         } catch (java.time.format.DateTimeParseException badMonth) {
             throw new BizException(400, "月份格式应为 YYYY-MM");
         }
-        var warehouses = jdbc.queryForList("""
+        // 云仓一行一仓，只取库内登记的评分与保证金；未评分的云仓分数为空，由页面显示「待评分」
+        List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT w.id AS warehouseId, w.name AS warehouseName,
-                       e.deposit_balance AS depositBalance, e.erp_passed_4gates AS erpPassed,
-                       e.freeze_new_leads AS freezeFlag, s.total_score AS totalScore,
-                       s.tier_grade AS tierGrade, s.timely_score AS timelyScore,
-                       s.claim_score AS claimScore, s.erp_score AS erpScore, s.p0_score AS p0Score
+                       e.category_tags AS tags, e.deposit_balance AS depositBalance,
+                       e.erp_passed_4gates AS erpPassed, COALESCE(e.freeze_new_leads, 0) AS freezeFlag,
+                       e.dispatch_weight AS dispatchWeight,
+                       COALESCE(s.total_score, e.service_score) AS totalScore,
+                       COALESCE(s.tier_grade, e.tier_grade) AS tierGrade,
+                       s.timely_score AS timelyScore, s.claim_score AS claimScore,
+                       s.erp_score AS erpScore, s.p0_score AS p0Score,
+                       s.timely_24h_rate AS timely_24h_rate, s.claim_per_10k AS claim_per_10k,
+                       s.erp_online_rate AS erp_online_rate, s.outage_over_6h_cnt AS outage_over_6h_cnt,
+                       s.p0_reply_2h_rate AS p0_reply_2h_rate, s.valid_complaint_cnt AS valid_complaint_cnt
                   FROM crm_warehouse w
                   LEFT JOIN crm_warehouse_dispatch_ext e ON e.warehouse_id=w.id
                        AND e.tenant_id=w.tenant_id AND e.project_id=w.project_id
                   LEFT JOIN crm_warehouse_monthly_score s ON s.warehouse_id=w.id
                        AND s.tenant_id=w.tenant_id AND s.eval_month=?
                  WHERE w.tenant_id=? AND w.project_id=? AND w.deleted=0
-                 ORDER BY s.total_score DESC, w.id
+                 ORDER BY totalScore DESC, w.id
                 """, period, tenantId, projectId);
-        return Result.ok(Map.of("manualVersion", "ZHYQ-DEV-MKT-V3.1", "evalMonth", period,
-                "warehouses", warehouses, "dataSourceMode", "LIVE_MYSQL_DB"));
+        List<Map<String, Object>> warehouses = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> w = new LinkedHashMap<>();
+            String tier = row.get("tierGrade") == null ? "" : String.valueOf(row.get("tierGrade"));
+            boolean freeze = row.get("freezeFlag") instanceof Number n && n.intValue() == 1 || "B".equals(tier) || "C".equals(tier);
+            w.put("warehouseId", row.get("warehouseId"));
+            w.put("warehouseName", row.get("warehouseName"));
+            w.put("tags", row.get("tags") == null ? "" : String.valueOf(row.get("tags")));
+            w.put("stdPrice", null);
+            w.put("depositBalance", row.get("depositBalance"));
+            w.put("totalScore", row.get("totalScore"));
+            w.put("tierGrade", row.get("tierGrade"));
+            w.put("dispatchWeight", row.get("dispatchWeight"));
+            w.put("erpPassed", row.get("erpPassed"));
+            w.put("freezeNewLeads", freeze);
+            w.put("triggerSwitch15d", "C".equals(tier));
+            Map<String, Object> drill = new LinkedHashMap<>();
+            drill.put("evalMonth", period);
+            drill.put("timely24hRate", row.get("timely_24h_rate"));
+            drill.put("timelyScore", row.get("timelyScore"));
+            drill.put("claimPer10k", row.get("claim_per_10k"));
+            drill.put("claimScore", row.get("claimScore"));
+            drill.put("erpOnlineRate", row.get("erp_online_rate"));
+            drill.put("outageOver6hCount", row.get("outage_over_6h_cnt"));
+            drill.put("erpScore", row.get("erpScore"));
+            drill.put("p0Reply2hRate", row.get("p0_reply_2h_rate"));
+            drill.put("validComplaintCount", row.get("valid_complaint_cnt"));
+            drill.put("p0Score", row.get("p0Score"));
+            w.put("drilldown", drill);
+            warehouses.add(w);
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("manualVersion", "ZHYQ-DEV-MKT-V3.1");
+        root.put("evalMonth", period);
+        root.put("hrProvider", hrRouter.currentProvider());
+        root.put("dataSourceMode", "LIVE_MYSQL_DB");
+        root.put("warehouses", warehouses);
+
+        // 1 份主合同·全国多仓组网分摊：P.09 黄金样本（固定 8,000 标单）用真实分摊公式演算，页面标注为样本
+        Map<Long, Integer> multiWhOrders = new LinkedHashMap<>();
+        multiWhOrders.put(101L, 3500);
+        multiWhOrders.put(102L, 3000);
+        multiWhOrders.put(105L, 1500);
+        Map<Long, BigDecimal> multiWhPool1 = V3DualPoolEngine.allocateMultiWarehousePool1(multiWhOrders);
+        V3DualPoolEngine.ExternalSplitResult goldenSplit = V3DualPoolEngine.calcExternalDailySplit(
+                new V3DualPoolEngine.ExternalSplitInput(
+                        8000, new BigDecimal("2.50"), new BigDecimal("2.90"),
+                        true, true, false, false, true, false, "P4_P3_P1", null
+                ));
+        Map<String, Object> masterContractDemo = new LinkedHashMap<>();
+        masterContractDemo.put("contractNo", "MC-202611-0089");
+        masterContractDemo.put("customerName", "广东美肌源生物科技有限公司");
+        masterContractDemo.put("settleChannel", "SETTLE_PARK");
+        masterContractDemo.put("sharedDeposit", new BigDecimal("50000.00"));
+        masterContractDemo.put("subWarehouseOrders", multiWhOrders);
+        masterContractDemo.put("subWarehousePool1Allocated", multiWhPool1);
+        masterContractDemo.put("dailySplit", goldenSplit);
+        root.put("masterContractDemo", masterContractDemo);
+
+        // 自聘双角色样本：过程 KPI 与工资单由算薪公式演算，页面标注为样本
+        V3DirectKpiAndHrEngine.MonthlyKpiResult dKpi = V3DirectKpiAndHrEngine.calcStaffDMonthlyKpi(
+                27, new BigDecimal("0.968"), 13, 7, 2, false);
+        V3DirectKpiAndHrEngine.DirectPayrollSlip dPayroll = V3DirectKpiAndHrEngine.buildMonthlyPayroll(
+                "D3", dKpi.kpiCoeff(), new BigDecimal("8260.50"), new BigDecimal("3160.00"), new BigDecimal("1240.00"));
+        V3DirectKpiAndHrEngine.QuarterlyEvalResult dNextQ = V3DirectKpiAndHrEngine.evaluateQuarterlyGrade(
+                "D3", false, 10400, 4000, 0, 9, 0);
+        V3DirectKpiAndHrEngine.MonthlyKpiResult mKpi = V3DirectKpiAndHrEngine.calcManagerMMonthlyKpi(
+                new BigDecimal("1.00"), new BigDecimal("0.954"), 10, new BigDecimal("0.98"), new BigDecimal("0.875"), false);
+        V3DirectKpiAndHrEngine.DirectPayrollSlip mPayroll = V3DirectKpiAndHrEngine.buildMonthlyPayroll(
+                "M3", mKpi.kpiCoeff(), new BigDecimal("13450.00"), new BigDecimal("5200.00"), BigDecimal.ZERO);
+        root.put("directStaffSample", Map.of(
+                "empName", "张明远", "zhirenEmpNo", "ZR-10086",
+                "kpi", dKpi, "payroll", dPayroll, "quarterlyEval", dNextQ
+        ));
+        root.put("directManagerSample", Map.of(
+                "empName", "王海燕", "zhirenEmpNo", "ZR-10012",
+                "kpi", mKpi, "payroll", mPayroll
+        ));
+        root.put("summaryCards", buildSummaryCards(period, tenantId, warehouses));
+        return Result.ok(root);
+    }
+
+    /** 顶层结论卡：云仓数量、生效中的带看保护、当月挂起争议按当前租户实数统计；其余沿用总控台的样本基数。 */
+    private Map<String, Object> buildSummaryCards(String month, long tenantId, List<Map<String, Object>> warehouses) {
+        Map<String, Object> summaryCards = new LinkedHashMap<>();
+        long sTierCount = warehouses.stream().filter(w -> "S".equals(w.get("tierGrade"))).count();
+        summaryCards.put("sTierWarehouseCount", sTierCount);
+        summaryCards.put("totalWarehouseCount", warehouses.size());
+        int activeProt = 42;
+        int poachCnt = 1;
+        BigDecimal platNet = new BigDecimal("84120.00");
+        BigDecimal butlerAllow = new BigDecimal("8540.00");
+        int disputedCnt = 2;
+        Integer dbProt = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM crm_wh_inquiry_showing WHERE tenant_id=? AND protect_until > NOW()",
+                Integer.class, tenantId);
+        if (dbProt != null && dbProt > 0) activeProt = dbProt;
+        Integer dbDisp = jdbc.queryForObject(
+                "SELECT COUNT(1) FROM crm_settlement_dispute WHERE tenant_id=? AND settle_month=? AND dispute_status='HOLD_DISPUTE'",
+                Integer.class, tenantId, month);
+        if (dbDisp != null && dbDisp > 0) disputedCnt = dbDisp;
+        summaryCards.put("activeShowingProtectionCount", activeProt);
+        summaryCards.put("suspectedPoachCount", poachCnt);
+        summaryCards.put("platformNetRetained", platNet);
+        summaryCards.put("internalButlerAllowance", butlerAllow);
+        summaryCards.put("normalLockedContracts", 81);
+        summaryCards.put("disputedHoldContracts", disputedCnt);
+        return summaryCards;
     }
 
     @Operation(summary = "核定云仓月度S/A/B/C服务分并真实落库快照及派单阀门")

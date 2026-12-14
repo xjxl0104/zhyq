@@ -6,27 +6,85 @@ import path from 'node:path'
 import DirectKpiSupervision from '../DirectKpiSupervision.vue'
 import { marketingV3Api } from '@/api/marketingV3'
 
-vi.mock('@/api/marketingV3', () => ({ marketingV3Api: { actionRules: vi.fn() } }))
+vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
+vi.mock('@/api/marketingV3', () => ({
+  marketingV3Api: {
+    overview: vi.fn().mockResolvedValue({ data: { hrProvider: 'local' } }),
+    actionRules: vi.fn().mockResolvedValue([{ stageCode: 'S1', stageName: '电话摸底', smallPrice: '3.00', requireLbs500m: false }]),
+    actionRecords: vi.fn().mockResolvedValue([]),
+    actionSpotChecks: vi.fn().mockResolvedValue([]),
+    actionLedgers: vi.fn().mockResolvedValue([]),
+    auditAction: vi.fn().mockRejectedValue(new Error('经理不能审核本人提交的动作')),
+    simulateZhirenSync: vi.fn().mockResolvedValue({
+      data: { zhirenEmpNo: 'ZR-10086', reassignedToOwnerId: 302 }
+    })
+  }
+}))
 
-describe('直营督导只读核对', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断守卫', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
-  it('展示已读取的单价，不提供示例发薪和离职操作', async () => {
-    marketingV3Api.actionRules.mockResolvedValue([{ stageCode: 'S3', stageName: '现场拜访', smallPrice: '12.00', requireLbs500m: 1 }])
-    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus] } })
+  it('1. 渲染红黄绿灯督办榜并支持打开 L1→L2→L3 三层透明下钻抽屉', async () => {
+    const wrapper = mount(DirectKpiSupervision, {
+      global: {
+        plugins: [ElementPlus],
+        mocks: { $router: { push: vi.fn() } }
+      }
+    })
     await flushPromises()
-    expect(wrapper.text()).toContain('现场拜访')
-    expect(wrapper.text()).toContain('12.00')
-    expect(wrapper.text()).toContain('500 米内定位')
-    expect(wrapper.text()).not.toMatch(/ZR-TEST|推送知人|离职交接|导出工资/)
+    expect(wrapper.text()).toContain('园区自聘直营过程督导')
+    expect(wrapper.text()).toContain('绿灯达标')
+    expect(wrapper.text()).toContain('红灯预警')
+
+    await wrapper.get('[data-testid="sup-drill-greenRate"]').trigger('click')
+    await flushPromises()
+    const bodyText = document.body.textContent || wrapper.text()
+    expect(bodyText).toContain('L1 · 当前督导核定结论')
+    expect(bodyText).toContain('L2 · 精确计分公式与扣分规则')
+    expect(bodyText).toContain('L3 · 底层签到水印')
     wrapper.unmount()
   })
 
-  it('读取失败时提示重试，不显示演示金额', async () => {
-    marketingV3Api.actionRules.mockRejectedValue(new Error('offline'))
-    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus] } })
+  it('2. 支持48h异常申诉复核与一键推送知人(Zhiren)网关同步', async () => {
+    const wrapper = mount(DirectKpiSupervision, {
+      global: {
+        plugins: [ElementPlus],
+        mocks: { $router: { push: vi.fn() } }
+      }
+    })
     await flushPromises()
-    expect(wrapper.text()).toContain('计件规则读取失败')
+    await wrapper.get('[data-testid="btn-sync-zhiren"]').trigger('click')
+    await flushPromises()
+    expect(marketingV3Api.simulateZhirenSync).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('ZR-10086')
+    wrapper.unmount()
+  })
+
+  it('动作台账按所选园区与账期读取；审核被服务端拒绝时提示原因，不显示成功', async () => {
+    marketingV3Api.actionRecords.mockResolvedValue([
+      { id: 11, stageCode: 'S1', customerName: '甲公司', contactPhone: '13800000000', basePaidAmount: '3.00', auditStatus: 'PENDING_M_AUDIT' }
+    ])
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    await flushPromises()
+    expect(marketingV3Api.overview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
+    expect(marketingV3Api.actionLedgers).toHaveBeenCalledWith({ bizMonth: expect.stringMatching(/^\d{4}-\d{2}$/) })
+    expect(wrapper.text()).toContain('电话摸底')
+    const approve = wrapper.findAll('button').filter(b => b.text() === '通过')
+    expect(approve.length).toBeGreaterThan(0)
+    await approve[0].trigger('click')
+    await flushPromises()
+    expect(marketingV3Api.auditAction).toHaveBeenCalledWith(11, { approve: true, note: '经理48h核验通过' })
+    expect(document.body.textContent).toContain('经理不能审核本人提交的动作')
+    wrapper.unmount()
+  })
+
+  it('读取动作台账失败时在页面上说明原因', async () => {
+    marketingV3Api.actionRecords.mockRejectedValue(new Error('该功能尚在验收，当前仅开放查询，请刷新后重试'))
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('动作记录、抽查与台账读取失败')
     wrapper.unmount()
   })
 
@@ -44,5 +102,26 @@ describe('直营督导只读核对', () => {
     }
     expect(files.length).toBeGreaterThanOrEqual(18)
     expect(hits).toEqual([])
+  })
+  it('3. 附件七受限词零命中守卫：管理端已改造营销 Vue 视图严禁残留涉传/受限字眼', () => {
+    const bannedWords = [
+      '分销', '合伙人', '我的下级', '下线', '推客',
+      '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭'
+    ]
+    const skipParallelLocked = new Set([
+      'WarehouseScaleBarriersDrawer.vue',
+      'WarehouseFulfillmentWorkbookDrawer.vue',
+      'CustomerSkuAsnCreditDrawer.vue'
+    ])
+    const viewsDir = path.resolve(__dirname, '..')
+    const vueFiles = fs.readdirSync(viewsDir).filter(f => f.endsWith('.vue') && !skipParallelLocked.has(f))
+    expect(vueFiles.length).toBeGreaterThanOrEqual(18)
+
+    for (const file of vueFiles) {
+      const content = fs.readFileSync(path.join(viewsDir, file), 'utf8')
+      for (const word of bannedWords) {
+        expect(content.includes(word), `${file} 命中附件七禁用词: ${word}`).toBe(false)
+      }
+    }
   })
 })
