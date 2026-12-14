@@ -81,6 +81,13 @@ public class FeeNoticeService {
         public Sheet {
             meterLinks = meterLinks == null ? List.of() : meterLinks;
         }
+
+        public Sheet(FeePeriod period, String energyType, BigDecimal total, String totalSource,
+                     BigDecimal submeterUsage, BigDecimal publicUsage, BigDecimal shareBase,
+                     BigDecimal price, BigDecimal totalFee, List<SheetRow> rows, List<String> warnings) {
+            this(period, energyType, total, totalSource, submeterUsage, publicUsage, shareBase,
+                    price, totalFee, rows, warnings, List.of());
+        }
     }
 
     /** 垃圾费工作表的一行 = 一个单元 */

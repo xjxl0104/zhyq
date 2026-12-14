@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS eng_meter_link (
     deleted         TINYINT      NOT NULL DEFAULT 0,
     INDEX idx_eng_meter_link_source (source_meter_id),
     INDEX idx_eng_meter_link_target (target_meter_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='表计用量关联规则（共用表分摊/子表扣减）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='表计用量关联规则（共用表分摊/子表扣减）';
 
 -- 默认初始化一楼三家水表关联规则（2026-11 起生效，仅匹配 1 楼水表，不关联 2 楼及以上水表，幂等安全）
 -- 规则 1：一楼A区云帕水表（与一楼B区云山共用表）原始用量按 50% 分摊给一楼B区云山水表（云帕留 50%，云山加 50%）
