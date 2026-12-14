@@ -3,6 +3,7 @@ package com.zhyq.park.energy.service;
 import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.FeeNoticeItem;
 import com.zhyq.park.energy.entity.FeePeriod;
+import com.zhyq.park.energy.entity.MeterLink;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -100,8 +101,12 @@ public final class FeeNoticeCalculator {
         private Long readingId;
         private BigDecimal prevReading;
         private BigDecimal currReading;
-        /** 本期用量 = (本期 − 上期) × 倍率,抄表时已算好 */
+        /** 本期用量 = (本期 − 上期) × 倍率,抄表时已算好;若配置了表计关联规则,则为关联核算后的实际用量 */
         private BigDecimal usage;
+        /** 原始表计用量（未做表计关联分摊/扣减前），无关联时为空 */
+        private BigDecimal rawUsage;
+        /** 表计关联核算公式说明，无关联时为空 */
+        private String linkFormula;
         // ---- 计算列
         private BigDecimal coefficient = BigDecimal.ZERO;
         private BigDecimal publicUsage = BigDecimal.ZERO;
@@ -131,6 +136,82 @@ public final class FeeNoticeCalculator {
 
     /** 通知单生成结果 */
     public record NoticeBatch(List<FeeNotice> notices, BigDecimal totalLeaseArea, List<String> warnings) {}
+
+    /**
+     * 应用表计用量关联规则（共用表按比例分摊 SPLIT / 主表扣除子表 DEDUCT）。
+     *
+     * <p>所有规则均基于各表原始读数差值（rawUsage）计算，与规则顺序无关，不修改 eng_reading 原值，
+     * 未参与关联的表计行保持原样不变。</p>
+     */
+    public static void applyMeterLinks(List<SheetRow> rows, List<MeterLink> links) {
+        if (rows == null || rows.isEmpty() || links == null || links.isEmpty()) {
+            return;
+        }
+        Map<Long, SheetRow> byId = new LinkedHashMap<>();
+        Map<Long, BigDecimal> rawMap = new LinkedHashMap<>();
+        for (SheetRow r : rows) {
+            if (r.getMeterId() != null) {
+                byId.put(r.getMeterId(), r);
+                rawMap.put(r.getMeterId(), nz(r.getUsage()).setScale(MONEY_SCALE, RoundingMode.HALF_UP));
+            }
+        }
+        Map<Long, BigDecimal> deltaMap = new LinkedHashMap<>();
+        Map<Long, List<String>> notesMap = new LinkedHashMap<>();
+        for (MeterLink link : links) {
+            if (link == null || (link.getStatus() != null && link.getStatus() != 1)) {
+                continue;
+            }
+            SheetRow src = byId.get(link.getSourceMeterId());
+            SheetRow tgt = byId.get(link.getTargetMeterId());
+            if (src == null || tgt == null || Objects.equals(src.getMeterId(), tgt.getMeterId())) {
+                continue;
+            }
+            BigDecimal ratio = link.getRatio() == null ? BigDecimal.ONE : link.getRatio();
+            if (ratio.signum() <= 0) {
+                continue;
+            }
+            BigDecimal srcRaw = rawMap.getOrDefault(src.getMeterId(), BigDecimal.ZERO);
+            BigDecimal transfer = srcRaw.multiply(ratio).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            String srcLabel = meterShortLabel(src);
+            String tgtLabel = meterShortLabel(tgt);
+            if (MeterLink.TYPE_SPLIT.equalsIgnoreCase(link.getLinkType())) {
+                deltaMap.merge(src.getMeterId(), transfer.negate(), BigDecimal::add);
+                deltaMap.merge(tgt.getMeterId(), transfer, BigDecimal::add);
+                notesMap.computeIfAbsent(src.getMeterId(), k -> new ArrayList<>())
+                        .add("分出" + compactPercent(ratio) + "给" + tgtLabel + "(-" + plain(transfer) + ")");
+                notesMap.computeIfAbsent(tgt.getMeterId(), k -> new ArrayList<>())
+                        .add("含" + srcLabel + "共用表" + compactPercent(ratio) + "(+" + plain(transfer) + ")");
+            } else if (MeterLink.TYPE_DEDUCT.equalsIgnoreCase(link.getLinkType())) {
+                deltaMap.merge(tgt.getMeterId(), transfer.negate(), BigDecimal::add);
+                String ratioSuffix = ratio.compareTo(BigDecimal.ONE) == 0 ? "" : "×" + compactPercent(ratio);
+                notesMap.computeIfAbsent(tgt.getMeterId(), k -> new ArrayList<>())
+                        .add("扣除" + srcLabel + ratioSuffix + "(-" + plain(transfer) + ")");
+            }
+        }
+        for (Map.Entry<Long, List<String>> e : notesMap.entrySet()) {
+            Long id = e.getKey();
+            SheetRow r = byId.get(id);
+            BigDecimal raw = rawMap.getOrDefault(id, BigDecimal.ZERO);
+            BigDecimal adjusted = raw.add(deltaMap.getOrDefault(id, BigDecimal.ZERO))
+                    .max(BigDecimal.ZERO).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            r.setRawUsage(raw);
+            r.setUsage(adjusted);
+            r.setLinkFormula("本表" + plain(raw) + "，" + String.join("，", e.getValue()) + " = " + plain(adjusted));
+        }
+    }
+
+    private static String meterShortLabel(SheetRow r) {
+        String area = r.getArea() == null ? "" : r.getArea().trim();
+        String name = firstNonBlank(r.getCustomerName(), r.getTenantName(), r.getCode());
+        if (area.isEmpty()) {
+            return name;
+        }
+        return name.isEmpty() ? area : area + " " + name;
+    }
+
+    private static String compactPercent(BigDecimal ratio) {
+        return plain(nz(ratio).multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)) + "%";
+    }
 
     /**
      * 按用量占比分摊公摊度数。rows 应只含有读数的分表(TENANT / PROPERTY);
@@ -545,7 +626,9 @@ public final class FeeNoticeCalculator {
         BigDecimal qty = sum(rows, SheetRow::getUsage);
         item.setQuantity(qty);
         item.setAmount(sum(rows, SheetRow::getFee));
-        item.setRemark("本期" + bare(label) + plain(qty.setScale(2, RoundingMode.HALF_UP)) + unit);
+        String linkNote = (rows.size() == 1 && rows.get(0).getLinkFormula() != null && !rows.get(0).getLinkFormula().isBlank())
+                ? "（" + rows.get(0).getLinkFormula() + "）" : "";
+        item.setRemark("本期" + bare(label) + plain(qty.setScale(2, RoundingMode.HALF_UP)) + unit + linkNote);
         items.add(item);
         if (rows.size() > 1) {
             int sub = 0;

@@ -3,6 +3,7 @@ package com.zhyq.park.energy.service;
 import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.FeeNoticeItem;
 import com.zhyq.park.energy.entity.FeePeriod;
+import com.zhyq.park.energy.entity.MeterLink;
 import com.zhyq.park.energy.service.FeeNoticeCalculator.NoticeBatch;
 import com.zhyq.park.energy.service.FeeNoticeCalculator.SheetRow;
 import com.zhyq.park.energy.service.FeeNoticeCalculator.UtilityResult;
@@ -458,5 +459,81 @@ class FeeNoticeCalculatorTest {
         BigDecimal legacy = FeeNoticeCalculator.computeElectricCompositePrice(
                 gridUsage, null, solarUsage, null, new BigDecimal("0.9400"));
         assertThat(legacy).isEqualByComparingTo("0.9400");
+    }
+
+    @Test
+    @DisplayName("一楼云帕/云山/中印物流共用两表关联：云帕云山50%/50%(193-158=35→各17.5)，中印扣云山水表(162-78=84)，其他楼层不变")
+    void firstFloorSharedWaterMeterLinks() {
+        SheetRow yunpa = row(1L, "1层A区", "云帕", 10L, "水", "35", true, "3300");
+        yunpa.setPrevReading(new BigDecimal("158"));
+        yunpa.setCurrReading(new BigDecimal("193"));
+
+        SheetRow yunshan = row(2L, "1层B区", "云山", 20L, "水", "78", true, "3600");
+        yunshan.setPrevReading(new BigDecimal("52"));
+        yunshan.setCurrReading(new BigDecimal("130"));
+
+        SheetRow zhongyin = row(3L, "1层C区", "中印物流", 30L, "水", "162", true, "3500");
+        zhongyin.setPrevReading(new BigDecimal("349"));
+        zhongyin.setCurrReading(new BigDecimal("511"));
+
+        SheetRow otherFloor = row(4L, "2层A区", "其他租户", 40L, "水", "100", true, "13500");
+        otherFloor.setPrevReading(new BigDecimal("200"));
+        otherFloor.setCurrReading(new BigDecimal("300"));
+
+        MeterLink split = new MeterLink();
+        split.setSourceMeterId(1L);
+        split.setTargetMeterId(2L);
+        split.setLinkType(MeterLink.TYPE_SPLIT);
+        split.setRatio(new BigDecimal("0.5000"));
+        split.setStatus(1);
+
+        MeterLink deduct = new MeterLink();
+        deduct.setSourceMeterId(2L);
+        deduct.setTargetMeterId(3L);
+        deduct.setLinkType(MeterLink.TYPE_DEDUCT);
+        deduct.setRatio(new BigDecimal("1.0000"));
+        deduct.setStatus(1);
+
+        List<SheetRow> rows = List.of(yunpa, yunshan, zhongyin, otherFloor);
+        FeeNoticeCalculator.applyMeterLinks(rows, List.of(split, deduct));
+
+        // 1) 云帕 = (193 - 158) × 50% = 17.50
+        assertThat(yunpa.getRawUsage()).isEqualByComparingTo("35.00");
+        assertThat(yunpa.getUsage()).isEqualByComparingTo("17.50");
+        assertThat(yunpa.getLinkFormula()).contains("50%").contains("17.5");
+
+        // 2) 云山 = (130 - 52) + 17.50 = 95.50
+        assertThat(yunshan.getRawUsage()).isEqualByComparingTo("78.00");
+        assertThat(yunshan.getUsage()).isEqualByComparingTo("95.50");
+        assertThat(yunshan.getLinkFormula()).contains("+17.5").contains("95.5");
+
+        // 3) 中印物流 = (511 - 349) - (130 - 52) = 162 - 78 = 84.00
+        assertThat(zhongyin.getRawUsage()).isEqualByComparingTo("162.00");
+        assertThat(zhongyin.getUsage()).isEqualByComparingTo("84.00");
+        assertThat(zhongyin.getLinkFormula()).contains("-78").contains("84");
+
+        // 4) 三家实际用量之和 = 17.50 + 95.50 + 84.00 = 197.00 = 两块总表原始用量之和 (35 + 162)
+        BigDecimal firstFloorSum = yunpa.getUsage().add(yunshan.getUsage()).add(zhongyin.getUsage());
+        assertThat(firstFloorSum).isEqualByComparingTo("197.00");
+
+        // 5) 未关联的 2层A区完全不受影响
+        assertThat(otherFloor.getUsage()).isEqualByComparingTo("100");
+        assertThat(otherFloor.getRawUsage()).isNull();
+        assertThat(otherFloor.getLinkFormula()).isNull();
+
+        // 6) 进入公摊分摊和通知单生成后，总分表用量与备注口径完全一致
+        UtilityResult wr = FeeNoticeCalculator.allocate("水", new BigDecimal("500"), new BigDecimal("5.51"), rows);
+        assertThat(wr.submeterUsage()).isEqualByComparingTo("297.00");
+        assertThat(wr.publicUsage()).isEqualByComparingTo("203.00");
+
+        FeePeriod p = new FeePeriod();
+        p.setId(11L);
+        p.setPeriod("2026-11");
+        p.setNoticePrefix("DIPARK");
+        NoticeBatch batch = FeeNoticeCalculator.buildNotices(p, wr, UtilityResult.empty("电", BigDecimal.ONE), Map.of());
+        FeeNotice zhongyinNotice = batch.notices().stream()
+                .filter(n -> "中印物流有限公司".equals(n.getTenantName())).findFirst().orElseThrow();
+        assertThat(zhongyinNotice.getWaterUsage()).isEqualByComparingTo("84.00");
+        assertThat(zhongyinNotice.getItems().get(0).getRemark()).contains("扣除").contains("84");
     }
 }

@@ -11,11 +11,13 @@ import com.zhyq.park.energy.entity.FeeNoticeItem;
 import com.zhyq.park.energy.entity.FeePeriod;
 import com.zhyq.park.energy.entity.FeeSnapshot;
 import com.zhyq.park.energy.entity.Meter;
+import com.zhyq.park.energy.entity.MeterLink;
 import com.zhyq.park.energy.entity.Reading;
 import com.zhyq.park.energy.mapper.FeeNoticeItemMapper;
 import com.zhyq.park.energy.mapper.FeeNoticeMapper;
 import com.zhyq.park.energy.mapper.FeePeriodMapper;
 import com.zhyq.park.energy.mapper.FeeSnapshotMapper;
+import com.zhyq.park.energy.mapper.MeterLinkMapper;
 import com.zhyq.park.energy.mapper.MeterMapper;
 import com.zhyq.park.energy.mapper.ReadingMapper;
 import com.zhyq.park.energy.service.FeeNoticeCalculator.NoticeBatch;
@@ -68,11 +70,18 @@ public class FeeNoticeService {
     private NoticeHeaderProfileService headerProfiles;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PaymentSummaryAndCarryoverService paymentSummaryService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MeterLinkMapper meterLinkMapper;
 
-    /** 一种能源的工作表:行 + 汇总,给 电费 / 水费 页面 */
+    /** 一种能源的工作表:行 + 汇总 + 生效的表计关联规则,给 电费 / 水费 页面 */
     public record Sheet(FeePeriod period, String energyType, BigDecimal total, String totalSource,
                         BigDecimal submeterUsage, BigDecimal publicUsage, BigDecimal shareBase,
-                        BigDecimal price, BigDecimal totalFee, List<SheetRow> rows, List<String> warnings) {}
+                        BigDecimal price, BigDecimal totalFee, List<SheetRow> rows, List<String> warnings,
+                        List<MeterLink> meterLinks) {
+        public Sheet {
+            meterLinks = meterLinks == null ? List.of() : meterLinks;
+        }
+    }
 
     /** 垃圾费工作表的一行 = 一个单元 */
     public record GarbageRow(String unit, String floorKey, String tenantName, boolean sharePublic,
@@ -263,7 +272,7 @@ public class FeeNoticeService {
             if (frozen != null) {
                 return new Sheet(p, frozen.energyType(), frozen.total(), frozen.totalSource(), frozen.submeterUsage(),
                         frozen.publicUsage(), frozen.shareBase(), frozen.price(), frozen.totalFee(), frozen.rows(),
-                        frozen.warnings());
+                        frozen.warnings(), frozen.meterLinks());
             }
         }
         return sheet(p, energyType);
@@ -271,6 +280,9 @@ public class FeeNoticeService {
 
     private Sheet sheet(FeePeriod p, String energyType) {
         List<SheetRow> rows = loadRows(p, energyType);
+        List<MeterLink> activeLinks = FeeNoticeCalculator.TYPE_WATER.equals(energyType)
+                ? activeLinksFor(p, rows) : List.of();
+        FeeNoticeCalculator.applyMeterLinks(rows, activeLinks);
         BigDecimal total;
         String source;
         BigDecimal price;
@@ -300,7 +312,7 @@ public class FeeNoticeService {
             source = source + "(公摊度数手工填写)";
         }
         return new Sheet(p, energyType, total, source, r.submeterUsage(), r.publicUsage(), r.shareBase(),
-                r.price(), r.totalFee(), r.rows(), r.warnings());
+                r.price(), r.totalFee(), r.rows(), r.warnings(), activeLinks);
     }
 
     /** 该账期内所有在用分表(租户表 + 物业表)及其本期读数;没抄的行读数为空、用量 0 */
@@ -967,9 +979,9 @@ public class FeeNoticeService {
         Sheet w = sheet(p, FeeNoticeCalculator.TYPE_WATER);
         GarbageSheet g = garbageLive(p);
         writeSnapshot(p.getId(), KIND_ELECTRIC, new Sheet(null, e.energyType(), e.total(), e.totalSource(),
-                e.submeterUsage(), e.publicUsage(), e.shareBase(), e.price(), e.totalFee(), e.rows(), e.warnings()));
+                e.submeterUsage(), e.publicUsage(), e.shareBase(), e.price(), e.totalFee(), e.rows(), e.warnings(), e.meterLinks()));
         writeSnapshot(p.getId(), KIND_WATER, new Sheet(null, w.energyType(), w.total(), w.totalSource(),
-                w.submeterUsage(), w.publicUsage(), w.shareBase(), w.price(), w.totalFee(), w.rows(), w.warnings()));
+                w.submeterUsage(), w.publicUsage(), w.shareBase(), w.price(), w.totalFee(), w.rows(), w.warnings(), w.meterLinks()));
         writeSnapshot(p.getId(), KIND_GARBAGE, new GarbageSheet(null, g.totalLeaseArea(), g.rows()));
     }
 
@@ -1623,6 +1635,124 @@ public class FeeNoticeService {
 
     private static String trimToNull(String v) {
         return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    // ------------------------------------------------------------------ 表计关联规则
+
+    /** 查询某账期当前能源工作表生效的表计关联规则 */
+    private List<MeterLink> activeLinksFor(FeePeriod p, List<SheetRow> rows) {
+        if (meterLinkMapper == null || rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        List<Long> meterIds = rows.stream().map(SheetRow::getMeterId).filter(java.util.Objects::nonNull).toList();
+        if (meterIds.isEmpty()) {
+            return List.of();
+        }
+        List<MeterLink> candidates = meterLinkMapper.selectList(new LambdaQueryWrapper<MeterLink>()
+                .eq(MeterLink::getStatus, 1)
+                .in(MeterLink::getSourceMeterId, meterIds)
+                .in(MeterLink::getTargetMeterId, meterIds)
+                .orderByAsc(MeterLink::getId));
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+        String periodStr = p == null ? null : p.getPeriod();
+        return candidates.stream()
+                .filter(l -> !StringUtils.hasText(l.getEffectiveFrom())
+                        || !StringUtils.hasText(periodStr)
+                        || periodStr.compareTo(l.getEffectiveFrom().trim()) >= 0)
+                .toList();
+    }
+
+    /** 查询指定能源类型的全部表计关联规则 */
+    public List<MeterLink> listMeterLinks(String energyType) {
+        if (meterLinkMapper == null) {
+            return List.of();
+        }
+        List<MeterLink> all = meterLinkMapper.selectList(new LambdaQueryWrapper<MeterLink>().orderByAsc(MeterLink::getId));
+        if (!StringUtils.hasText(energyType) || all.isEmpty()) {
+            return all;
+        }
+        List<Long> validIds = meterMapper.selectList(new LambdaQueryWrapper<Meter>()
+                        .eq(Meter::getStatus, 1).eq(Meter::getEnergyType, energyType))
+                .stream().map(Meter::getId).toList();
+        if (validIds.isEmpty()) {
+            return List.of();
+        }
+        var idSet = new java.util.HashSet<>(validIds);
+        return all.stream()
+                .filter(l -> idSet.contains(l.getSourceMeterId()) && idSet.contains(l.getTargetMeterId()))
+                .toList();
+    }
+
+    /** 新增或修改表计关联规则 */
+    @Transactional(rollbackFor = Exception.class)
+    public MeterLink saveMeterLink(MeterLink input) {
+        if (meterLinkMapper == null) {
+            throw new BizException("表计关联服务未启用");
+        }
+        if (input == null || input.getSourceMeterId() == null || input.getTargetMeterId() == null) {
+            throw new BizException("请选择来源表计与目标表计");
+        }
+        if (input.getSourceMeterId().equals(input.getTargetMeterId())) {
+            throw new BizException("来源表计与目标表计不能是同一块表");
+        }
+        String linkType = input.getLinkType() == null ? "" : input.getLinkType().trim().toUpperCase();
+        if (!MeterLink.TYPE_SPLIT.equals(linkType) && !MeterLink.TYPE_DEDUCT.equals(linkType)) {
+            throw new BizException("关联类型只能是 SPLIT（共用分摊）或 DEDUCT（子表扣减）");
+        }
+        BigDecimal ratio = input.getRatio() == null ? BigDecimal.ONE : input.getRatio();
+        if (ratio.signum() <= 0 || ratio.compareTo(BigDecimal.ONE) > 0) {
+            throw new BizException("比例必须在 0 到 1 之间（例如 0.5 表示 50%，1 表示 100%）");
+        }
+        Meter src = meterMapper.selectById(input.getSourceMeterId());
+        Meter tgt = meterMapper.selectById(input.getTargetMeterId());
+        if (src == null || tgt == null) {
+            throw new BizException("所选表计不存在");
+        }
+        if (!java.util.Objects.equals(src.getEnergyType(), tgt.getEnergyType())) {
+            throw new BizException("来源表计与目标表计必须是同一种能源类型");
+        }
+        if (!FeeNoticeCalculator.TYPE_WATER.equals(src.getEnergyType())) {
+            throw new BizException("表计关联规则仅适用于水表，电表无需配置共用表关联");
+        }
+        String effectiveFrom = trimToNull(input.getEffectiveFrom());
+        if (effectiveFrom != null) {
+            parse(effectiveFrom);
+        }
+        MeterLink entity;
+        if (input.getId() != null) {
+            entity = meterLinkMapper.selectById(input.getId());
+            if (entity == null) {
+                throw new BizException("关联规则不存在: " + input.getId());
+            }
+        } else {
+            entity = new MeterLink();
+        }
+        entity.setSourceMeterId(input.getSourceMeterId());
+        entity.setTargetMeterId(input.getTargetMeterId());
+        entity.setLinkType(linkType);
+        entity.setRatio(ratio.setScale(4, RoundingMode.HALF_UP));
+        entity.setEffectiveFrom(effectiveFrom);
+        entity.setRemark(trimToNull(input.getRemark()));
+        entity.setStatus(input.getStatus() == null ? 1 : (input.getStatus() == 0 ? 0 : 1));
+        if (entity.getId() == null) {
+            meterLinkMapper.insert(entity);
+        } else {
+            meterLinkMapper.updateById(entity);
+        }
+        touchDrafts();
+        return entity;
+    }
+
+    /** 删除表计关联规则 */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMeterLink(Long id) {
+        if (meterLinkMapper == null || id == null) {
+            return;
+        }
+        meterLinkMapper.deleteById(id);
+        touchDrafts();
     }
 
     // ------------------------------------------------------------------ 工具

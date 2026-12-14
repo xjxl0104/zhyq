@@ -116,6 +116,9 @@
             保存读数<span v-if="dirtyCount">（{{ dirtyCount }} 块表）</span>
           </el-button>
           <el-button :disabled="locked" @click="openMeter(null)"><el-icon><Plus /></el-icon>新增区域/用户</el-button>
+          <el-button v-if="!isElectric" :disabled="!period" @click="linkDialogVisible = true">
+            <el-icon><Connection /></el-icon>表计关联<span v-if="meterLinks.length">（{{ meterLinks.length }}）</span>
+          </el-button>
           <el-button type="primary" plain :disabled="!period" @click="readingSheetVisible = true">
             <el-icon><Document /></el-icon>水电表抄表单
           </el-button>
@@ -141,14 +144,17 @@
             </template>
           </el-table-column>
           <el-table-column prop="ratio" label="倍率" width="55" align="right" />
-          <el-table-column width="110" align="right">
+          <el-table-column width="115" align="right">
             <template #header>
-              <span class="locked-col-head" title="上期读数已锁定，自动沿用上月本期读数，防止误操作修改">
+              <span class="locked-col-head" title="常规表计上期读数已锁定（自动沿用上月本期读数）；11月一楼云帕/云山/中印物流支持手动录入上期读数">
                 上期读数<el-icon class="lock-ico"><Lock /></el-icon>
               </span>
             </template>
             <template #default="{ row }">
-              <span class="locked-reading" title="上期读数已锁定，自动沿用上月本期读数">
+              <el-input-number v-if="isPrevReadingEditable(row)" v-model="row.prevReading" :precision="2" :controls="false"
+                               size="small" placeholder="上期读数" style="width: 100px"
+                               @change="() => markDirty(row)" />
+              <span v-else class="locked-reading" title="上期读数已锁定，自动沿用上月本期读数">
                 {{ row.prevReading == null ? '-' : num(row.prevReading, 2) }}
               </span>
             </template>
@@ -159,8 +165,13 @@
                                placeholder="填读数" style="width: 100px" @change="() => markDirty(row)" />
             </template>
           </el-table-column>
-          <el-table-column label="本期用量" width="95" align="right">
-            <template #default="{ row }"><strong>{{ num(liveUsage(row)) }}</strong></template>
+          <el-table-column label="本期用量" width="115" align="right">
+            <template #default="{ row }">
+              <div :title="liveLinkFormula(row) || ''">
+                <strong>{{ num(liveUsage(row)) }}</strong>
+                <div v-if="liveLinkFormula(row)" class="cell-sub link-note">已关联</div>
+              </div>
+            </template>
           </el-table-column>
           <!-- 公摊比例 = 本户用量 ÷ 参与公摊租户用量合计;不参与公摊的写「不参与」 -->
           <el-table-column label="公摊比例" width="95" align="right">
@@ -212,6 +223,8 @@
 
     <FeeMeterDialog v-model="meterDialog.visible" :meter="meterDialog.meter" :default-types="[energyType]"
                     :areas="rows.map(r => r.area)" @saved="afterMeterChange" />
+    <MeterLinkDialog v-if="!isElectric" v-model="linkDialogVisible" :energy-type="energyType" :meters="rows"
+                     :current-period="period?.period || month || ''" :locked="locked" @saved="afterMeterChange" />
     <MeterReadingSheetDialog v-model="readingSheetVisible" :period="period" :default-energy-type="energyType" />
   </div>
 </template>
@@ -220,13 +233,14 @@
 import { computed, onActivated, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, Document, Lock, Plus } from '@element-plus/icons-vue'
+import { ArrowLeft, Connection, Document, Lock, Plus } from '@element-plus/icons-vue'
 import { feePeriodApi } from '@/api/energy'
 import { useFeePeriod, money, num, BILL_KINDS, applyFilter, filterOptions, floorBandClass } from './feePeriod'
 import FeeFilterBar from './components/FeeFilterBar.vue'
 import FeeMonthPicker from './components/FeeMonthPicker.vue'
 import FeeCharts from './components/FeeCharts.vue'
 import FeeMeterDialog from './components/FeeMeterDialog.vue'
+import MeterLinkDialog from './components/MeterLinkDialog.vue'
 import MeterReadingSheetDialog from './components/MeterReadingSheetDialog.vue'
 
 const props = defineProps({
@@ -244,9 +258,11 @@ const billKind = computed(() => (isElectric.value ? BILL_KINDS.electric : BILL_K
 
 const sheet = ref(null)
 const rows = ref([])
+const meterLinks = ref([])
 const sheetLoading = ref(false)
 const savingReadings = ref(false)
 const readingSheetVisible = ref(false)
+const linkDialogVisible = ref(false)
 const picker = ref(null)
 const charts = ref(null)
 const chartYear = ref(new Date().getFullYear())
@@ -321,6 +337,7 @@ async function loadSheet() {
   try {
     sheet.value = await feePeriodApi.sheet(period.value.id, energyType.value)
     rows.value = sheet.value.rows || []
+    meterLinks.value = sheet.value.meterLinks || []
     dirty.clear()
   } finally {
     sheetLoading.value = false
@@ -356,10 +373,87 @@ defineExpose({
 // 比例用百分比显示,保留两位;鼠标放上去看 6 位小数
 const ratioText = (v) => `${(Number(v || 0) * 100).toFixed(2)}%`
 
-function liveUsage(row) {
-  if (row.currReading == null || row.prevReading == null) return row.usage
+// 11月1楼（云帕、云山、中印物流）水电费允许手动录入上期读数，其他月份/楼层/租户保持锁定不变
+const FIRST_FLOOR_RE = /^\s*(1|一)\s*[层楼Ff]/
+const MANUAL_PREV_TENANT_RE = /(云帕|云山|中印)/
+function isPrevReadingEditable(row) {
+  if (locked.value || !row) return false
+  const ym = period.value?.period || month.value || ''
+  if (!ym.endsWith('-11')) return false
+  if (!FIRST_FLOOR_RE.test(row.area || '')) return false
+  const tenantText = `${row.customerName || ''} ${row.tenantName || ''}`
+  return MANUAL_PREV_TENANT_RE.test(tenantText)
+}
+
+function round2(v) {
+  return Math.round(Number(v || 0) * 100) / 100
+}
+
+function liveRawUsage(row) {
+  if (row.currReading == null || row.prevReading == null) {
+    return Number(row.rawUsage ?? row.usage ?? 0)
+  }
   const diff = Number(row.currReading) - Number(row.prevReading)
-  return diff < 0 ? 0 : Math.round(diff * Number(row.ratio || 1) * 100) / 100
+  return diff < 0 ? 0 : round2(diff * Number(row.ratio || 1))
+}
+
+// 实时表计关联核算（与后端 FeeNoticeCalculator.applyMeterLinks 同口径）
+const liveLinkState = computed(() => {
+  const usageMap = new Map()
+  const formulaMap = new Map()
+  const links = (meterLinks.value || []).filter(l => l && (l.status == null || l.status === 1))
+  const byId = new Map()
+  const rawMap = new Map()
+  for (const r of rows.value) {
+    byId.set(r.meterId, r)
+    const raw = liveRawUsage(r)
+    rawMap.set(r.meterId, raw)
+    usageMap.set(r.meterId, raw)
+    if (r.linkFormula) formulaMap.set(r.meterId, r.linkFormula)
+  }
+  if (!links.length) return { usageMap, formulaMap }
+  const deltaMap = new Map()
+  const notesMap = new Map()
+  const labelOf = (r) => `${(r.area || '').trim()} ${(r.customerName || r.tenantName || r.code || '').trim()}`.trim()
+  const pctOf = (ratio) => `${round2(Number(ratio || 0) * 100)}%`
+  for (const link of links) {
+    const src = byId.get(link.sourceMeterId)
+    const tgt = byId.get(link.targetMeterId)
+    if (!src || !tgt || src.meterId === tgt.meterId) continue
+    const ratio = Number(link.ratio ?? 1)
+    if (ratio <= 0) continue
+    const srcRaw = rawMap.get(src.meterId) || 0
+    const transfer = round2(srcRaw * ratio)
+    const type = String(link.linkType || '').toUpperCase()
+    if (type === 'SPLIT') {
+      deltaMap.set(src.meterId, (deltaMap.get(src.meterId) || 0) - transfer)
+      deltaMap.set(tgt.meterId, (deltaMap.get(tgt.meterId) || 0) + transfer)
+      if (!notesMap.has(src.meterId)) notesMap.set(src.meterId, [])
+      if (!notesMap.has(tgt.meterId)) notesMap.set(tgt.meterId, [])
+      notesMap.get(src.meterId).push(`分出${pctOf(ratio)}给${labelOf(tgt)}(-${transfer})`)
+      notesMap.get(tgt.meterId).push(`含${labelOf(src)}共用表${pctOf(ratio)}(+${transfer})`)
+    } else if (type === 'DEDUCT') {
+      deltaMap.set(tgt.meterId, (deltaMap.get(tgt.meterId) || 0) - transfer)
+      if (!notesMap.has(tgt.meterId)) notesMap.set(tgt.meterId, [])
+      const suf = Math.abs(ratio - 1) < 1e-6 ? '' : `×${pctOf(ratio)}`
+      notesMap.get(tgt.meterId).push(`扣除${labelOf(src)}${suf}(-${transfer})`)
+    }
+  }
+  for (const [id, notes] of notesMap.entries()) {
+    const raw = rawMap.get(id) || 0
+    const adjusted = Math.max(0, round2(raw + (deltaMap.get(id) || 0)))
+    usageMap.set(id, adjusted)
+    formulaMap.set(id, `本表${raw}，${notes.join('，')} = ${adjusted}`)
+  }
+  return { usageMap, formulaMap }
+})
+
+function liveUsage(row) {
+  return liveLinkState.value.usageMap.get(row.meterId) ?? liveRawUsage(row)
+}
+
+function liveLinkFormula(row) {
+  return liveLinkState.value.formulaMap.get(row.meterId) || row.linkFormula || ''
 }
 function markDirty(row) { dirty.add(row.meterId) }
 // 检索:按公司、楼层筛表格;每一层交替深浅色,一眼分清楼层
@@ -400,9 +494,11 @@ async function saveHeader() {
 }
 
 async function saveReadings() {
-  // 上期读数已锁定，不向后端提交 prevReading，由后端严格沿用上月本期读数
+  // 常规行上期读数已锁定，不向后端提交 prevReading；11月1楼云帕/云山/中印物流允许手动提交 prevReading
   const inputs = rows.value.filter(r => dirty.has(r.meterId) && r.currReading != null)
-    .map(r => ({ meterId: r.meterId, currReading: r.currReading }))
+    .map(r => (isPrevReadingEditable(r)
+      ? { meterId: r.meterId, prevReading: r.prevReading, currReading: r.currReading }
+      : { meterId: r.meterId, currReading: r.currReading }))
   if (!inputs.length) return ElMessage.warning('没有填了本期读数的行')
   savingReadings.value = true
   try {
@@ -507,6 +603,7 @@ function summary({ columns, data }) {
 .cell-main { line-height: 1.4; }
 .cell-sub { margin-top: 2px; font-size: 12px; line-height: 1.3; color: var(--el-text-color-secondary); }
 .cell-sub.warn { color: var(--el-color-warning); }
+.cell-sub.link-note { color: var(--el-color-primary); font-size: 11px; }
 .empty-tip { text-align: center; color: var(--el-text-color-secondary); padding: 20px 0; font-size: 13px; }
 .ratio { font-weight: 600; color: var(--el-color-primary); font-variant-numeric: tabular-nums; }
 .muted { color: var(--el-text-color-placeholder); font-size: 12px; }
