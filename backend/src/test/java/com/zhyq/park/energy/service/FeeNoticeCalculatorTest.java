@@ -189,6 +189,7 @@ class FeeNoticeCalculatorTest {
                 .filter(i -> "GARBAGE_DOMESTIC".equals(i.getItemType())).toList();
         assertThat(domesticRows).extracting(FeeNoticeItem::getFeeItem)
                 .containsExactly("2层A区 生活垃圾清运费", "2层B区 生活垃圾清运费", "2层C区 生活垃圾清运费");
+        assertThat(domesticRows).allSatisfy(it -> assertThat(it.getRemark()).doesNotContain("㎡").contains("按计租面积分摊"));
         assertThat(domesticRows).extracting(FeeNoticeItem::getAmount)
                 .usingComparatorForType(BigDecimal::compareTo, BigDecimal.class)
                 .containsExactly(new BigDecimal("672.21"), new BigDecimal("586.39"), new BigDecimal("672.21"));

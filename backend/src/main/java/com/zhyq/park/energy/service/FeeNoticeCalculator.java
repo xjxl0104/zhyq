@@ -684,12 +684,8 @@ public final class FeeNoticeCalculator {
         if (note != null && !note.isBlank()) {
             remark.append(note.trim());
         }
-        remark.append("总支出").append(plain(money(nz(total)))).append("元,按计租面积分摊(")
-                .append(plain(nz(area).stripTrailingZeros())).append("㎡/")
-                .append(plain(nz(totalArea).stripTrailingZeros())).append("㎡=")
-                .append(percent(totalArea.signum() > 0 ? nz(area).divide(totalArea, COEF_SCALE, RoundingMode.HALF_UP)
-                        : BigDecimal.ZERO))
-                .append(")").append(plain(amount)).append("元");
+        remark.append("总支出").append(plain(money(nz(total)))).append("元,按计租面积分摊")
+                .append(plain(amount)).append("元");
         item.setRemark(remark.toString());
         return item;
     }
