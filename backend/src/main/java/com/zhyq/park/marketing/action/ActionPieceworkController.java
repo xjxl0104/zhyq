@@ -82,6 +82,38 @@ public class ActionPieceworkController {
 
     @org.springframework.beans.factory.annotation.Autowired
     private S6VerifiedTrueUpService verifiedTrueUp;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ActionEvidenceService evidenceService;
+
+    @Operation(summary = "PC 端上传动作计件证据文件（audio 录音 / image 截图与水印照），返回 file:<id> 引用")
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/evidence/upload")
+    public Result<Map<String, Object>> uploadEvidence(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam("kind") String kind,
+            @RequestParam("promoterId") Long promoterId) {
+        if (evidenceService == null) {
+            throw new com.zhyq.park.common.exception.BizException(503, "证据存储服务未就绪");
+        }
+        return Result.ok(evidenceService.upload(file, promoterId, kind));
+    }
+
+    @Operation(summary = "查询 90 天三要素去重池（crm_action_dedup_90d）")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/dedup-90d")
+    public Result<List<ActionPieceworkEntities.ActionDedup90d>> dedup90d(
+            @RequestParam(required = false) String stageCode,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean activeOnly) {
+        return Result.ok(actionService.listDedup90d(stageCode, keyword, activeOnly));
+    }
+
+    @Operation(summary = "查询 S6 首月定级补差候选直营客户清单")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/s6-candidates")
+    public Result<List<Map<String, Object>>> s6Candidates() {
+        return Result.ok(actionService.listS6Candidates());
+    }
 
     @Operation(summary = "抽取 15% 运营电话抽查池")
     @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")

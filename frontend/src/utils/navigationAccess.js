@@ -6,7 +6,7 @@ const SHARED_PATHS = {
   'crm:marketing:promoter:query': ['/crm/marketing/v3-direct-kpi', '/crm/marketing/v3-actions'],
   'crm:marketing:warehouse:query': ['/crm/marketing/quote-rates', '/crm/marketing/v3-warehouse-score', '/crm/marketing/v3-self-warehouse'],
   'crm:marketing:settlement:query': ['/crm/marketing/v3-finance'],
-  'crm:marketing:customer:query': ['/crm/marketing/public-sea'],
+  'crm:marketing:customer:query': ['/crm/marketing/direct-customer', '/crm/marketing/public-sea'],
   budget: ['/budget/annual', '/budget/monthly'],
   'pur:plan': ['/budget/plan-year', '/budget/plan-month'],
   'pur:request': ['/budget/plan-year', '/budget/plan-month'],
@@ -49,7 +49,10 @@ export function allowedNavigationPaths(menus) {
     paths.add('/crm/marketing/v3-actions')
     paths.add('/crm/marketing/v3-direct-kpi')
   }
-  if (paths.has('/crm/marketing/customer')) paths.add('/crm/marketing/public-sea')
+  if (paths.has('/crm/marketing/customer')) {
+    paths.add('/crm/marketing/direct-customer')
+    paths.add('/crm/marketing/public-sea')
+  }
   if (paths.has('/crm/marketing/warehouse')) {
     paths.add('/crm/marketing/quote-rates')
     paths.add('/crm/marketing/v3-warehouse-score')

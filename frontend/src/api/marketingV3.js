@@ -32,7 +32,11 @@ export const marketingV3Api = {
   actionLedgers: (params) => request.get(`${base}/actions/monthly-ledgers`, { params }),
   lockActionLedgers: (bizMonth, minWageFloor) =>
     request.post(`${base}/actions/monthly-ledgers/lock`, null, { params: { bizMonth, minWageFloor } }),
-  // 动作计件硬校验新增
+  // 动作计件硬校验与阶段B可视化新增
+  uploadActionEvidence: (formData) =>
+    request.post(`${base}/actions/evidence/upload`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  actionDedup90d: (params) => request.get(`${base}/actions/dedup-90d`, { params }),
+  s6Candidates: () => request.get(`${base}/actions/s6-candidates`),
   myActionProgress: promoterId => request.get(`${base}/actions/my-progress`, { params: { promoterId } }),
   actionFraudRecoveries: bizMonth => request.get(`${base}/actions/fraud-recoveries`, { params: { bizMonth } }),
   exportActionPayslips: bizMonth =>

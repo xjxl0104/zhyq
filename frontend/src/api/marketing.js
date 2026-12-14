@@ -34,7 +34,10 @@ export const mktPromoterApi = {
   unfreeze: (id) => request.post(`${BASE}/promoter/${id}/unfreeze`),
   remove: (id, data) => request.delete(`${BASE}/promoter/${id}`, { data }),
   resetInvite: (id) => request.post(`${BASE}/promoter/${id}/reset-invite`),
-  bindDirectOwner: (id, data) => request.post(`${BASE}/promoter/${id}/direct-owner`, data)
+  bindDirectOwner: (id, data) => request.post(`${BASE}/promoter/${id}/direct-owner`, data),
+  promotionBoard: () => request.get(`${BASE}/promoter/promotion-board`),
+  reviewPromote: (id) => request.post(`${BASE}/promoter/${id}/review-promote`),
+  grantP4: (id, data) => request.post(`${BASE}/promoter/${id}/grant-p4`, data)
 }
 
 // 直营管理（直营经理 M1-M5 / 直营业务 D1-D5）及 P1-P4 强制归口绑定

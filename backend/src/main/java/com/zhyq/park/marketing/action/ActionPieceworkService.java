@@ -61,6 +61,8 @@ public class ActionPieceworkService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ActionEvidenceService actionEvidence;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public List<ActionPieceworkEntities.ActionPieceRule> listRules() {
         return ruleMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
@@ -746,6 +748,37 @@ public class ActionPieceworkService {
         return ledgerMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
                 .eq(StringUtils.hasText(bizMonth), ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, bizMonth)
                 .orderByDesc(ActionPieceworkEntities.ActionMonthlyLedger::getFinalPayableAmount));
+    }
+
+    /** 阶段 B：查询 90 天三要素去重锁定池（crm_action_dedup_90d）。 */
+    public List<ActionPieceworkEntities.ActionDedup90d> listDedup90d(String stageCode, String keyword, Boolean activeOnly) {
+        LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d> qw =
+                new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                        .eq(StringUtils.hasText(stageCode), ActionPieceworkEntities.ActionDedup90d::getStageCode, stageCode)
+                        .like(StringUtils.hasText(keyword), ActionPieceworkEntities.ActionDedup90d::getDedupKeyValue, keyword)
+                        .gt(Boolean.TRUE.equals(activeOnly), ActionPieceworkEntities.ActionDedup90d::getLockUntil, LocalDateTime.now())
+                        .orderByDesc(ActionPieceworkEntities.ActionDedup90d::getId)
+                        .last("limit 200");
+        return dedupMapper.selectList(qw);
+    }
+
+    /** 阶段 B：查询直营园区主签合同的 S6 首月定级补差候选客户清单。 */
+    public List<Map<String, Object>> listS6Candidates() {
+        if (jdbcTemplate == null) return List.of();
+        return jdbcTemplate.queryForList("""
+                SELECT c.id AS contractId, c.contract_no AS contractNo, c.customer_id AS customerId,
+                       cu.name AS customerName, cu.phone AS contactPhone,
+                       c.partner_id AS promoterId, pr.name AS promoterName, te.direct_grade AS directGrade,
+                       c.start_date AS startDate, c.effective_at AS effectiveAt, c.status AS contractStatus,
+                       (SELECT COUNT(*) FROM crm_action_record r WHERE r.customer_id = c.customer_id AND r.stage_code = 'S6') AS s6Count
+                FROM crm_service_contract c
+                JOIN crm_customer cu ON cu.id = c.customer_id AND cu.deleted = 0
+                JOIN crm_promoter pr ON pr.id = c.partner_id AND pr.deleted = 0
+                JOIN crm_promoter_track_ext te ON te.promoter_id = c.partner_id AND te.staff_track IN ('INT_D', 'INT_M')
+                WHERE c.deleted = 0 AND c.sign_mode = 1 AND c.status IN (4, 5, 6, 7)
+                ORDER BY c.id DESC
+                LIMIT 100
+                """);
     }
 
     private void assertNotDedupBlocked(String stage, String creditCode, String phone, String brandShop, LocalDateTime now) {

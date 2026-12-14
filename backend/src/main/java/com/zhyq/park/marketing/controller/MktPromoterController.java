@@ -339,4 +339,33 @@ public class MktPromoterController {
     public Result<String> resetInvite(@PathVariable Long id) {
         return Result.ok(promoterService.resetInvite(id));
     }
+
+    @Operation(summary = "伙伴达标升级进度看板（V3.1 第三章 P1→P2→P3→P4）")
+    @PreAuthorize("hasAuthority('crm:marketing:promoter:query')")
+    @GetMapping("/promotion-board")
+    public Result<List<MktPositionReviewService.PromotionProgressVO>> promotionBoard() {
+        return Result.ok(reviewService.listPromotionBoard());
+    }
+
+    @Operation(summary = "对单个伙伴立即执行达标升级检测")
+    @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
+    @PostMapping("/{id}/review-promote")
+    public Result<Map<String, Object>> reviewPromote(@PathVariable Long id) {
+        return Result.ok(reviewService.reviewPromoterDetail(id));
+    }
+
+    @Operation(summary = "后台授牌独立建制 P4 招商事业部（绑定单层原孵化 mentor_p4_id 与归口直营）")
+    @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
+    @PostMapping("/{id}/grant-p4")
+    public Result<Void> grantIndependentP4(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        int clients = body.get("performingClients") == null ? 0 : Integer.parseInt(String.valueOf(body.get("performingClients")));
+        long orders90d = body.get("rolling90dOrders") == null ? 0L : Long.parseLong(String.valueOf(body.get("rolling90dOrders")));
+        Long mentorP4Id = body.get("directMentorP4Id") == null || String.valueOf(body.get("directMentorP4Id")).isBlank()
+                ? null : Long.valueOf(String.valueOf(body.get("directMentorP4Id")));
+        Long internalOwnerId = body.get("internalOwnerId") == null || String.valueOf(body.get("internalOwnerId")).isBlank()
+                ? null : Long.valueOf(String.valueOf(body.get("internalOwnerId")));
+        String note = body.get("charterNote") == null ? null : String.valueOf(body.get("charterNote"));
+        reviewService.grantIndependentP4Charter(id, clients, orders90d, mentorP4Id, internalOwnerId, note);
+        return Result.ok();
+    }
 }

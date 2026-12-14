@@ -94,6 +94,112 @@ public class MktPositionReviewService {
         return reviewPromoterEntity(p);
     }
 
+    public record PromotionProgressVO(
+            Long promoterId, String name, String phone, String currentCode, String nextCode,
+            int performingClients, int targetClients, long rolling90dOrders, long targetOrders90d,
+            boolean eligible, boolean inSteadyGuard, LocalDateTime steadyGuardUntil,
+            Long internalOwnerId, Long nearestMentorP4Id, String ruleHint
+    ) {}
+
+    /** 查询全量在职外部伙伴（P1~P3）的达标升级进度看板（V3.1 第三章）。 */
+    public List<PromotionProgressVO> listPromotionBoard() {
+        List<MktPromoter> active = promoterMapper.selectList(
+                new LambdaQueryWrapper<MktPromoter>()
+                        .eq(MktPromoter::getStatus, 1)
+                        .in(MktPromoter::getPositionCode, List.of("P1", "P2", "P3"))
+                        .orderByAsc(MktPromoter::getId));
+        if (active == null || active.isEmpty()) return List.of();
+
+        java.util.Map<String, MktPosition> posMap = loadPositionMap();
+        LocalDateTime since90d = LocalDateTime.now().minusDays(90);
+        List<Long> ids = active.stream().map(MktPromoter::getId).toList();
+        List<MktReferralOrder> allRecent = orderMapper.selectList(
+                new LambdaQueryWrapper<MktReferralOrder>()
+                        .in(MktReferralOrder::getPromoterId, ids)
+                        .eq(MktReferralOrder::getSourceType, MktCommissionService.SOURCE_OUTBOUND)
+                        .ge(MktReferralOrder::getEventTime, since90d));
+        java.util.Map<Long, List<MktReferralOrder>> ordersByPromoter = new java.util.HashMap<>();
+        if (allRecent != null) {
+            for (MktReferralOrder o : allRecent) {
+                ordersByPromoter.computeIfAbsent(o.getPromoterId(), k -> new java.util.ArrayList<>()).add(o);
+            }
+        }
+        java.util.Map<Long, com.zhyq.park.marketing.v3.persistence.V3Entities.PromoterTrackExt> extMap = new java.util.HashMap<>();
+        if (trackExtMapper != null) {
+            try {
+                var exts = trackExtMapper.selectBatchIds(ids);
+                if (exts != null) {
+                    for (var ext : exts) extMap.put(ext.getPromoterId(), ext);
+                }
+            } catch (Exception ignored) { }
+        }
+
+        List<PromotionProgressVO> result = new java.util.ArrayList<>();
+        for (MktPromoter p : active) {
+            var ext = extMap.get(p.getId());
+            if (ext != null && ("INT_D".equals(ext.getStaffTrack()) || "INT_M".equals(ext.getStaffTrack()))) {
+                continue; // 仅统计外部 P1~P3 伙伴，不含内部直营 D/M
+            }
+            List<MktReferralOrder> mine = ordersByPromoter.getOrDefault(p.getId(), List.of());
+            long orders90d = mine.stream()
+                    .mapToLong(o -> o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0
+                            ? o.getCommissionOrderCount() : 1)
+                    .sum();
+            int clients = (int) mine.stream()
+                    .map(MktReferralOrder::getCustomerId)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .count();
+
+            String cur = p.getPositionCode().trim().toUpperCase();
+            String next = "P1".equals(cur) ? "P2" : ("P2".equals(cur) ? "P3" : "P4");
+            int needClients = "P2".equals(next) ? thresholdClients(posMap.get("P2"), P2_MIN_CLIENTS)
+                    : ("P3".equals(next) ? thresholdClients(posMap.get("P3"), P3_MIN_CLIENTS)
+                    : thresholdClients(posMap.get("P4"), P4_MIN_CLIENTS));
+            long needOrders = "P2".equals(next) ? thresholdOrders(posMap.get("P2"), P2_MIN_90D_ORDERS)
+                    : ("P3".equals(next) ? thresholdOrders(posMap.get("P3"), P3_MIN_90D_ORDERS)
+                    : thresholdOrders(posMap.get("P4"), P4_MIN_90D_ORDERS));
+            boolean eligible = "P2".equals(next)
+                    ? ((needClients > 0 && clients >= needClients) || (needOrders > 0 && orders90d >= needOrders))
+                    : (clients >= needClients && orders90d >= needOrders);
+            boolean guard = within180dSteadyPostGuard(p);
+            LocalDateTime guardUntil = p.getPositionSince() == null ? null : p.getPositionSince().plusDays(STEADY_POST_PROTECT_DAYS);
+            String hint = "P2".equals(next)
+                    ? String.format("满足任一：在履约≥%d户 或 近90天≥%d单", needClients, needOrders)
+                    : String.format("须同时满足：在履约≥%d户 且 近90天≥%d单", needClients, needOrders);
+            result.add(new PromotionProgressVO(
+                    p.getId(), p.getName(), p.jsonPhone(), cur, next,
+                    clients, needClients, orders90d, needOrders,
+                    eligible, guard, guardUntil,
+                    ext == null ? null : ext.getInternalOwnerId(),
+                    findNearestUpstreamP4(p),
+                    hint
+            ));
+        }
+        result.sort(Comparator.comparing(PromotionProgressVO::eligible).reversed()
+                .thenComparing(PromotionProgressVO::rolling90dOrders, Comparator.reverseOrder()));
+        return result;
+    }
+
+    /** 单个伙伴立即检测并返回升级详情。 */
+    @Transactional
+    public java.util.Map<String, Object> reviewPromoterDetail(Long promoterId) {
+        MktPromoter p = promoterMapper.selectById(promoterId);
+        if (p == null) throw new BizException("伙伴不存在: " + promoterId);
+        String before = p.getPositionCode();
+        boolean promoted = reviewPromoterEntity(p);
+        String after = p.getPositionCode();
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("promoterId", promoterId);
+        out.put("promoted", promoted);
+        out.put("fromCode", before);
+        out.put("toCode", after);
+        out.put("message", promoted
+                ? String.format("已达标并自动升级：%s → %s（升级前老合同分佣标准保持不变）", before, after)
+                : String.format("当前职级 %s 暂未达到下一级升级条件（或处于稳岗保护期）", before));
+        return out;
+    }
+
     private boolean reviewPromoterEntity(MktPromoter p) {
         if (p == null || !StringUtils.hasText(p.getPositionCode()) || !p.getPositionCode().startsWith("P")) {
             return false;

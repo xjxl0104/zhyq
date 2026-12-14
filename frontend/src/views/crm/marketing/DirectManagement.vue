@@ -1,5 +1,17 @@
 <template>
   <div class="direct-mgmt-wrap">
+    <div class="direct-sub-nav">
+      <el-radio-group v-model="subTab" size="default">
+        <el-radio-button value="staff">直营人员管理</el-radio-button>
+        <el-radio-button value="actions">动作计件</el-radio-button>
+        <el-radio-button value="kpi">直营过程督导</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <ActionPieceworkCenter v-if="subTab === 'actions'" :initial-customer-id="initialCustomerId" :initial-promoter-id="initialPromoterId" />
+    <DirectKpiSupervision v-else-if="subTab === 'kpi'" />
+
+    <template v-else>
     <el-row :gutter="12" class="kpi-row">
       <el-col :xs="12" :sm="6">
         <div class="kpi-card">
@@ -301,17 +313,36 @@
         <el-button type="primary" :loading="rebindDlg.busy" @click="submitRebind">保存</el-button>
       </template>
     </el-dialog>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { mktDirectStaffApi } from '@/api/marketing'
 import { money } from '@/utils/format'
 import PromoterSelect from './PromoterSelect.vue'
+import ActionPieceworkCenter from './ActionPieceworkCenter.vue'
+import DirectKpiSupervision from './DirectKpiSupervision.vue'
 
 const emit = defineEmits(['changed'])
+
+let route = null
+try { route = useRoute() } catch { route = null }
+
+const subTab = ref('staff')
+const initialCustomerId = ref(null)
+const initialPromoterId = ref(null)
+function syncTabFromRoute() {
+  const t = route?.query?.tab
+  if (t === 'actions' || t === 'kpi' || t === 'staff') subTab.value = t
+  initialCustomerId.value = route?.query?.customerId ? Number(route.query.customerId) : null
+  initialPromoterId.value = route?.query?.promoterId ? Number(route.query.promoterId) : null
+}
+syncTabFromRoute()
+if (route) watch(() => route.query, syncTabFromRoute, { deep: true })
 
 const MANAGER_GRADES = ['M1', 'M2', 'M3', 'M4', 'M5']
 const SALES_GRADES = ['D1', 'D2', 'D3', 'D4', 'D5']
@@ -586,6 +617,7 @@ onMounted(async () => {
 
 <style scoped>
 .direct-mgmt-wrap { display: flex; flex-direction: column; gap: 12px; }
+.direct-sub-nav { margin-bottom: 2px; }
 .kpi-row { margin-bottom: 4px; }
 .kpi-card {
   background: var(--el-bg-color-overlay);

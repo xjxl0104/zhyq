@@ -1,12 +1,86 @@
 <template>
   <div class="page-container mkt-page">
     <div class="view-switch">
-      <el-radio-group v-model="view">
+      <el-radio-group v-model="view" @change="onViewChange">
         <el-radio-button value="list">伙伴列表</el-radio-button>
         <el-radio-button value="org">组织架构</el-radio-button>
+        <el-radio-button value="upgrade">达标升级管理</el-radio-button>
       </el-radio-group>
     </div>
     <OrgTree v-if="view === 'org'" />
+    <!-- 达标升级管理（V3.1 第三章 P1→P2→P3→P4） -->
+    <div v-if="view === 'upgrade'" class="table-card">
+      <div class="toolbar" style="margin-bottom:12px">
+        <el-button type="primary" :loading="upgrade.reviewing" @click="runBatchUpgradeReview">立即全量复核升级</el-button>
+        <el-button :loading="upgrade.loading" @click="loadPromotionBoard">刷新进度</el-button>
+        <span class="hint">V3.1 外部伙伴晋升门槛：P1→P2（在履约≥1户 或 近90天≥3万单）；P2→P3（≥3户 且 ≥15万单）；P3→P4（≥6户 且 ≥45万单，支持独立建制授牌）。升级前老合同分佣标准永久锁定不变。</span>
+      </div>
+      <el-table :data="upgrade.rows" v-loading="upgrade.loading" border stripe size="small">
+        <el-table-column prop="promoterId" label="ID" width="65" />
+        <el-table-column prop="name" label="伙伴姓名" min-width="120" />
+        <el-table-column label="当前 → 目标" width="135" align="center">
+          <template #default="{ row }">
+            <el-tag size="small">{{ row.currentCode }}</el-tag>
+            <span style="margin:0 4px">→</span>
+            <el-tag size="small" type="success">{{ row.nextCode }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="在履约户数 / 门槛" width="160" align="center">
+          <template #default="{ row }">
+            <strong :style="{ color: row.performingClients >= row.targetClients ? '#16a34a' : '' }">{{ row.performingClients }}</strong> / {{ row.targetClients }} 户
+          </template>
+        </el-table-column>
+        <el-table-column label="近90天有效单量 / 门槛" min-width="190" align="center">
+          <template #default="{ row }">
+            <strong :style="{ color: row.rolling90dOrders >= row.targetOrders90d ? '#16a34a' : '' }">{{ Number(row.rolling90dOrders || 0).toLocaleString() }}</strong> / {{ Number(row.targetOrders90d || 0).toLocaleString() }} 单
+          </template>
+        </el-table-column>
+        <el-table-column label="达标状态" width="130" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.eligible" type="success" size="small">已达标 · 可升级</el-tag>
+            <el-tag v-else-if="row.inSteadyGuard" type="info" size="small">稳岗保护期</el-tag>
+            <el-tag v-else type="warning" size="small">冲刺中</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="ruleHint" label="晋升规则说明" min-width="200" show-overflow-tooltip />
+        <el-table-column label="操作" width="200" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="runSingleUpgradeReview(row)">检测升级</el-button>
+            <el-button v-if="row.currentCode === 'P3'" link type="success" size="small" @click="openGrantP4(row)">授牌独立P4</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 授牌独立建制 P4 弹窗 -->
+    <el-dialog v-model="grantP4Dlg.visible" title="授牌独立建制 P4 招商事业部" width="500px">
+      <el-alert type="info" :closable="false" style="margin-bottom:12px"
+                title="P3 达标（在履约≥6户且近90天≥45万单）授牌独立 P4 后，系统物理绑定单层原孵化 P4（不跨代传递）与 100% 归口直营管家。" />
+      <el-form label-width="120px" size="small">
+        <el-form-item label="目标伙伴">{{ grantP4Dlg.row?.name }}（当前 {{ grantP4Dlg.row?.currentCode }}）</el-form-item>
+        <el-form-item label="核定在履约户数" required>
+          <el-input-number v-model="grantP4Dlg.form.performingClients" :min="0" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="核定近90天单量" required>
+          <el-input-number v-model="grantP4Dlg.form.rolling90dOrders" :min="0" :step="10000" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="归口直营管理" required>
+          <el-select v-model="grantP4Dlg.form.internalOwnerId" filterable style="width:100%" placeholder="必选：在职直营 M 或 D">
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="原孵化 P4 ID">
+          <el-input-number v-model="grantP4Dlg.form.directMentorP4Id" :min="0" style="width:100%" placeholder="可选，单层孵化奖归属" />
+        </el-form-item>
+        <el-form-item label="授牌说明">
+          <el-input v-model="grantP4Dlg.form.charterNote" placeholder="例如：达标独立建制授牌P4招商事业部" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="grantP4Dlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="grantP4Dlg.busy" @click="submitGrantP4">确认授牌 P4</el-button>
+      </template>
+    </el-dialog>
     <div v-show="view === 'list'" class="search-bar">
       <el-form :inline="true" :model="query">
         <el-form-item label="姓名/手机">
@@ -270,8 +344,69 @@ import CommissionBasis from './CommissionBasis.vue'
 import OrgTree from './OrgTree.vue'
 import PromoterSelect from './PromoterSelect.vue'
 
-// list = 伙伴列表；org = 组织架构
+// list = 伙伴列表；org = 组织架构；upgrade = 达标升级管理
 const view = ref('list')
+const upgrade = reactive({ loading: false, reviewing: false, rows: [] })
+const grantP4Dlg = reactive({
+  visible: false, busy: false, row: null,
+  form: { performingClients: 6, rolling90dOrders: 450000, internalOwnerId: null, directMentorP4Id: null, charterNote: '达标独立建制授牌P4招商事业部' }
+})
+function onViewChange(val) {
+  if (val === 'upgrade') loadPromotionBoard()
+}
+async function loadPromotionBoard() {
+  upgrade.loading = true
+  try {
+    upgrade.rows = (await mktPromoterApi.promotionBoard()) || []
+  } catch (e) {
+    ElMessage.error(e?.message || '达标升级看板加载失败')
+  } finally {
+    upgrade.loading = false
+  }
+}
+async function runBatchUpgradeReview() {
+  upgrade.reviewing = true
+  try {
+    const changed = await mktPositionApi.reviewNow()
+    ElMessage.success(`全量复核完成，本次达标自动升级 ${changed || 0} 人`)
+    await loadPromotionBoard()
+    await load()
+  } finally {
+    upgrade.reviewing = false
+  }
+}
+async function runSingleUpgradeReview(row) {
+  const res = await mktPromoterApi.reviewPromote(row.promoterId)
+  if (res?.promoted) ElMessage.success(res.message || '升级成功')
+  else ElMessage.info(res?.message || '暂未达标')
+  await loadPromotionBoard()
+  await load()
+}
+async function openGrantP4(row) {
+  await loadDirectOptions()
+  grantP4Dlg.row = row
+  grantP4Dlg.form = {
+    performingClients: row.performingClients || 0,
+    rolling90dOrders: row.rolling90dOrders || 0,
+    internalOwnerId: row.internalOwnerId || null,
+    directMentorP4Id: row.nearestMentorP4Id || null,
+    charterNote: '达标独立建制授牌P4招商事业部'
+  }
+  grantP4Dlg.visible = true
+}
+async function submitGrantP4() {
+  if (!grantP4Dlg.form.internalOwnerId) return ElMessage.warning('请选择归口直营管理人员')
+  grantP4Dlg.busy = true
+  try {
+    await mktPromoterApi.grantP4(grantP4Dlg.row.promoterId, grantP4Dlg.form)
+    ElMessage.success(`已授牌 ${grantP4Dlg.row.name} 为独立建制 P4 招商事业部`)
+    grantP4Dlg.visible = false
+    await loadPromotionBoard()
+    await load()
+  } finally {
+    grantP4Dlg.busy = false
+  }
+}
 const directOptions = ref([])
 const directFilter = ref('')
 const DEFAULT_ROLE_TITLES = {

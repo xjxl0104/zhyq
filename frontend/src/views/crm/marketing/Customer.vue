@@ -30,10 +30,29 @@
         <el-table-column prop="name" label="客户 / 品牌 / 联系方式" min-width="180">
           <template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">{{ row.name }}</el-button><div class="project-note">{{ row.contact || '联系人未填写' }} · {{ row.phone || '电话未填写' }}</div><div class="project-note">{{ projectLabel(row.projectId) }}</div></template>
         </el-table-column>
-        <el-table-column label="推荐来源" width="115">
+        <el-table-column :label="isDirectMode ? '直营负责人(D/M)' : '推荐来源'" width="145">
           <template #default="{ row }">
-            <span v-if="row.referrerName || row.referrerId">{{ row.referrerName || `#${row.referrerId}` }}</span>
+            <template v-if="row.referrerName || row.referrerId">
+              <div>{{ row.referrerName || `#${row.referrerId}` }}</div>
+              <el-tag v-if="row.referrerGrade" size="small" :type="row.referrerTrack === 'INT_M' ? 'primary' : 'success'" effect="plain">
+                {{ row.referrerGrade }} · {{ row.referrerTrack === 'INT_M' ? '直营经理' : '直营业务' }}
+              </el-tag>
+            </template>
             <el-tag v-else type="success" size="small" effect="plain">公海可重报</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="isDirectMode" label="S1~S6 动作计件进度" min-width="200">
+          <template #default="{ row }">
+            <div v-if="row.actionStages && row.actionStages.length" style="display:flex;gap:4px;flex-wrap:wrap">
+              <el-tag v-for="(st, idx) in row.actionStages" :key="idx" size="small"
+                      :type="st.auditStatus === 'APPROVED' ? 'success' : (st.auditStatus === 'PENDING_M_AUDIT' ? 'warning' : 'info')">
+                {{ st.stageCode }}<span v-if="st.count > 1">×{{ st.count }}</span>
+              </el-tag>
+            </div>
+            <span v-else class="muted">尚未提报动作</span>
+            <div style="margin-top:4px">
+              <el-button link type="primary" size="small" @click="goDirectActions(row)">+ 提报/查看 S1~S6 动作</el-button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="评级" width="65" align="center">
@@ -283,7 +302,8 @@
 import { hasPermission } from '@/utils/permission'
 const canEdit=hasPermission('crm:marketing:customer:edit')
 
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktCompetitionProtectionApi, mktCustomerApi, mktWarehouseApi } from '@/api/marketing'
 import { useProjectStore } from '@/stores/project'
@@ -300,6 +320,18 @@ import AmapLocationPicker from '@/views/crm/AmapLocationPicker.vue'
 import { marketingV3Api } from '@/api/marketingV3'
 
 const projectStore = useProjectStore()
+let route = null
+let router = null
+try { route = useRoute(); router = useRouter() } catch { route = null; router = null }
+const isDirectMode = computed(() => route?.meta?.trackMode === 'direct')
+const isExternalMode = computed(() => route?.meta?.trackMode === 'external')
+function goDirectActions(row) {
+  if (!router) return
+  router.push({
+    path: '/crm/marketing/direct-mgmt',
+    query: { tab: 'actions', customerId: row.id, promoterId: row.referrerId || '' }
+  })
+}
 const creationVisible = ref(false)
 const SERVICE = { 1:'仓储', 2:'一件代发', 3:'仓配一体', 4:'园区入驻' }
 const progressPercent = row => Math.min(100, Math.max(0, Number(row.progressPercentage) || (row.status === 2 ? 100 : 0)))
@@ -433,9 +465,18 @@ const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', grade: null, refe
 async function load() {
   loading.value = true
   try {
-    const res = await mktCustomerApi.page(query)
+    const params = { ...query }
+    if (isDirectMode.value) params.trackFilter = 'DIRECT'
+    else if (isExternalMode.value) params.trackFilter = 'EXTERNAL'
+    const res = await mktCustomerApi.page(params)
     list.value = res.records; total.value = res.total
   } finally { loading.value = false }
+}
+if (route) {
+  watch(() => route.meta?.trackMode, () => {
+    query.pageNo = 1
+    load()
+  })
 }
 function search() { query.pageNo = 1; load() }
 function reset() { Object.assign(query, { pageNo: 1, keyword: '', grade: null, referredOnly: null, awaitingQuoteDispatch:false }); load() }
