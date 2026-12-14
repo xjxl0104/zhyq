@@ -24,7 +24,7 @@ vi.mock('@/api/energy', () => ({
   }
 }))
 
-describe('UtilityFeeSheet 11月1楼上期读数手动录入与三家共用表关联核算', () => {
+describe('UtilityFeeSheet 上期读数全面锁定与一楼三家共用表关联核算', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     feePeriodApi.open.mockResolvedValue({
@@ -57,7 +57,7 @@ describe('UtilityFeeSheet 11月1楼上期读数手动录入与三家共用表关
     feePeriodApi.saveReadings.mockResolvedValue({ saved: 4 })
   })
 
-  it('仅11月1楼云帕/云山/中印物流可手动编辑上期读数，2楼保持锁定；且实时按关联规则计算三家本期用量', async () => {
+  it('水费所有行上期读数均锁定且不提交 prevReading，同时按关联规则实时计算一楼三家本期用量', async () => {
     const wrapper = mount(UtilityFeeSheet, {
       props: { embedded: true, embeddedMonth: '2026-11', embeddedEnergyType: '水' },
       global: {
@@ -74,18 +74,13 @@ describe('UtilityFeeSheet 11月1楼上期读数手动录入与三家共用表关
     await flushPromises()
 
     const rows = wrapper.vm.rows
-    expect(wrapper.vm.isPrevReadingEditable(rows[0])).toBe(true)
-    expect(wrapper.vm.isPrevReadingEditable(rows[1])).toBe(true)
-    expect(wrapper.vm.isPrevReadingEditable(rows[2])).toBe(true)
-    expect(wrapper.vm.isPrevReadingEditable(rows[3])).toBe(false)
-
     // 实时关联用量：云帕 17.5、云山 95.5、中印 84、2层 100
     expect(wrapper.vm.liveUsage(rows[0])).toBe(17.5)
     expect(wrapper.vm.liveUsage(rows[1])).toBe(95.5)
     expect(wrapper.vm.liveUsage(rows[2])).toBe(84)
     expect(wrapper.vm.liveUsage(rows[3])).toBe(100)
 
-    // 标记 4 行脏数据并保存：仅 1 楼三家提交 prevReading，2 楼不提交 prevReading
+    // 全部行的上期读数均保持锁定，保存读数时不向后端提交 prevReading
     rows.forEach(r => wrapper.vm.markDirty(r))
     await flushPromises()
     const saveBtn = wrapper.findAll('button').find(b => b.text().includes('保存读数'))
@@ -93,44 +88,15 @@ describe('UtilityFeeSheet 11月1楼上期读数手动录入与三家共用表关
     await flushPromises()
 
     expect(feePeriodApi.saveReadings).toHaveBeenCalledWith(21, [
-      { meterId: 1, prevReading: 158, currReading: 193 },
-      { meterId: 2, prevReading: 52, currReading: 130 },
-      { meterId: 3, prevReading: 349, currReading: 511 },
+      { meterId: 1, currReading: 193 },
+      { meterId: 2, currReading: 130 },
+      { meterId: 3, currReading: 511 },
       { meterId: 4, currReading: 300 }
     ])
     wrapper.unmount()
   })
 
-  it('非11月（如12月）1楼上期读数仍保持锁定，不提交 prevReading', async () => {
-    feePeriodApi.open.mockResolvedValue({
-      id: 22,
-      period: '2026-12',
-      status: 'DRAFT',
-      waterTotalUsage: 500,
-      waterPrice: 5.51
-    })
-    const wrapper = mount(UtilityFeeSheet, {
-      props: { embedded: true, embeddedMonth: '2026-12', embeddedEnergyType: '水' },
-      global: {
-        plugins: [ElementPlus],
-        stubs: {
-          FeeMonthPicker: true,
-          FeeCharts: true,
-          FeeMeterDialog: true,
-          MeterLinkDialog: true,
-          MeterReadingSheetDialog: true
-        }
-      }
-    })
-    await flushPromises()
-
-    expect(wrapper.vm.isPrevReadingEditable(wrapper.vm.rows[0])).toBe(false)
-    expect(wrapper.vm.isPrevReadingEditable(wrapper.vm.rows[1])).toBe(false)
-    expect(wrapper.vm.isPrevReadingEditable(wrapper.vm.rows[2])).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('电费页不展示「表计关联」按钮，仅水费页支持共用表关联', async () => {
+  it('电费页不展示「表计关联」按钮，上期读数同样锁定', async () => {
     const wrapper = mount(UtilityFeeSheet, {
       props: { embedded: true, embeddedMonth: '2026-11', embeddedEnergyType: '电' },
       global: {
@@ -147,6 +113,18 @@ describe('UtilityFeeSheet 11月1楼上期读数手动录入与三家共用表关
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('表计关联')
+    wrapper.vm.rows.forEach(r => wrapper.vm.markDirty(r))
+    await flushPromises()
+    const saveBtn = wrapper.findAll('button').find(b => b.text().includes('保存读数'))
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(feePeriodApi.saveReadings).toHaveBeenCalledWith(21, [
+      { meterId: 1, currReading: 193 },
+      { meterId: 2, currReading: 130 },
+      { meterId: 3, currReading: 511 },
+      { meterId: 4, currReading: 300 }
+    ])
     wrapper.unmount()
   })
 })

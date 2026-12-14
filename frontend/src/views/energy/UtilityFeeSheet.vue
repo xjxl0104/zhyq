@@ -144,17 +144,14 @@
             </template>
           </el-table-column>
           <el-table-column prop="ratio" label="倍率" width="55" align="right" />
-          <el-table-column width="115" align="right">
+          <el-table-column width="110" align="right">
             <template #header>
-              <span class="locked-col-head" title="常规表计上期读数已锁定（自动沿用上月本期读数）；11月一楼云帕/云山/中印物流支持手动录入上期读数">
+              <span class="locked-col-head" title="上期读数已锁定，自动沿用上月本期读数，防止误操作修改">
                 上期读数<el-icon class="lock-ico"><Lock /></el-icon>
               </span>
             </template>
             <template #default="{ row }">
-              <el-input-number v-if="isPrevReadingEditable(row)" v-model="row.prevReading" :precision="2" :controls="false"
-                               size="small" placeholder="上期读数" style="width: 100px"
-                               @change="() => markDirty(row)" />
-              <span v-else class="locked-reading" title="上期读数已锁定，自动沿用上月本期读数">
+              <span class="locked-reading" title="上期读数已锁定，自动沿用上月本期读数">
                 {{ row.prevReading == null ? '-' : num(row.prevReading, 2) }}
               </span>
             </template>
@@ -373,18 +370,6 @@ defineExpose({
 // 比例用百分比显示,保留两位;鼠标放上去看 6 位小数
 const ratioText = (v) => `${(Number(v || 0) * 100).toFixed(2)}%`
 
-// 11月1楼（云帕、云山、中印物流）水电费允许手动录入上期读数，其他月份/楼层/租户保持锁定不变
-const FIRST_FLOOR_RE = /^\s*(1|一)\s*[层楼Ff]/
-const MANUAL_PREV_TENANT_RE = /(云帕|云山|中印)/
-function isPrevReadingEditable(row) {
-  if (locked.value || !row) return false
-  const ym = period.value?.period || month.value || ''
-  if (!ym.endsWith('-11')) return false
-  if (!FIRST_FLOOR_RE.test(row.area || '')) return false
-  const tenantText = `${row.customerName || ''} ${row.tenantName || ''}`
-  return MANUAL_PREV_TENANT_RE.test(tenantText)
-}
-
 function round2(v) {
   return Math.round(Number(v || 0) * 100) / 100
 }
@@ -494,11 +479,9 @@ async function saveHeader() {
 }
 
 async function saveReadings() {
-  // 常规行上期读数已锁定，不向后端提交 prevReading；11月1楼云帕/云山/中印物流允许手动提交 prevReading
+  // 上期读数已全面锁定，不向后端提交 prevReading，由后端严格沿用上月本期读数
   const inputs = rows.value.filter(r => dirty.has(r.meterId) && r.currReading != null)
-    .map(r => (isPrevReadingEditable(r)
-      ? { meterId: r.meterId, prevReading: r.prevReading, currReading: r.currReading }
-      : { meterId: r.meterId, currReading: r.currReading }))
+    .map(r => ({ meterId: r.meterId, currReading: r.currReading }))
   if (!inputs.length) return ElMessage.warning('没有填了本期读数的行')
   savingReadings.value = true
   try {
