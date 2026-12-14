@@ -76,6 +76,15 @@
         <el-table-column label="手机号" width="135">
           <template #default="{ row }">{{ maskPhone(row.phone) }}</template>
         </el-table-column>
+        <el-table-column label="专属邀请码（发展散客P1）" width="175">
+          <template #default="{ row }">
+            <div v-if="row.inviteCode" style="display:flex;align-items:center;gap:6px">
+              <el-tag size="small" type="warning" effect="plain" style="font-family:monospace">{{ row.inviteCode }}</el-tag>
+              <el-button link type="primary" size="small" @click="copyInviteCode(row.inviteCode)">复制</el-button>
+            </div>
+            <span v-else class="sub-note">未生成</span>
+          </template>
+        </el-table-column>
         <el-table-column label="直营类型" width="115">
           <template #default="{ row }">
             <el-tag :type="row.staffTrack === 'INT_M' ? 'primary' : 'success'">{{ row.trackLabel }}</el-tag>
@@ -315,6 +324,15 @@ const ROLE_TITLES = {
 }
 const roleTitle = (code) => ROLE_TITLES[code] || code || '-'
 const maskPhone = (p) => (p && p.length === 11 ? p.slice(0, 3) + '****' + p.slice(7) : p || '未录入')
+async function copyInviteCode(code) {
+  if (!code) return
+  try {
+    if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(code)
+    ElMessage.success(`已复制直营专属邀请码 ${code}（散客填码注册将自动进入散客P1通道）`)
+  } catch {
+    ElMessage.info(`邀请码：${code}`)
+  }
+}
 
 const loading = ref(false)
 const staffList = ref([])

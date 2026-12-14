@@ -47,6 +47,7 @@ const routes = [
       { path: 'crm/marketing/dashboard', meta: { title: '营销看板' }, component: () => import('@/views/crm/marketing/Dashboard.vue') },
       { path: 'crm/marketing/v3-dispatch', meta: { title: '全国调度总控' }, component: () => import('@/views/crm/marketing/CloudDispatchV3Hub.vue') },
       { path: 'crm/marketing/v3-direct-kpi', meta: { title: '直营过程督导' }, component: () => import('@/views/crm/marketing/DirectKpiSupervision.vue') },
+      { path: 'crm/marketing/v3-actions', meta: { title: 'S1~S6动作计件' }, component: () => import('@/views/crm/marketing/ActionPieceworkCenter.vue') },
       { path: 'crm/marketing/promoter', meta: { title: '伙伴管理' }, component: () => import('@/views/crm/marketing/Promoter.vue') },
       { path: 'crm/marketing/direct-mgmt', meta: { title: '直营管理' }, component: () => import('@/views/crm/marketing/DirectManagement.vue') },
       { path: 'crm/marketing/position', meta: { title: '角色与称号' }, component: () => import('@/views/crm/marketing/Position.vue') },
