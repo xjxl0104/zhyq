@@ -452,7 +452,7 @@ import { buildTenantChoices, resolveProfileDateForMonth } from './noticeHeaderHe
 import { sealApi } from '@/api/oa'
 import { useFeePeriod, money, num, downloadBlob, BILL_KINDS, applyFilter, filterOptions, floorBandClass, shortName } from './feePeriod'
 import FeeFilterBar from './components/FeeFilterBar.vue'
-import { noticeHtml, NOTICE_CSS, parseHeaderOverride, printNotices } from './noticePrint'
+import { AUTO_FIT_PRINT_SCRIPT, noticeHtml, NOTICE_CSS, parseHeaderOverride, printNotices } from './noticePrint'
 import { downloadNoticesAsSeparatePdfsZip } from './noticePdfBatchDownload'
 import FeeMonthPicker from './components/FeeMonthPicker.vue'
 import FeeBillFiles from './components/FeeBillFiles.vue'
@@ -1002,7 +1002,7 @@ const previewDialog = reactive({ visible: false, title: '', html: '', notice: nu
 function preview(row) {
   previewDialog.notice = row
   previewDialog.title = `${row.noticeNo}  ${row.tenantName}（${row.unitName}）`
-  previewDialog.html = `<!doctype html><html><head><meta charset="utf-8"><style>${NOTICE_CSS}</style></head><body>${noticeHtml(period.value, row, sealPlacement.value)}</body></html>`
+  previewDialog.html = `<!doctype html><html><head><meta charset="utf-8"><style>${NOTICE_CSS}</style></head><body>${noticeHtml(period.value, row, sealPlacement.value)}${AUTO_FIT_PRINT_SCRIPT}</body></html>`
   previewDialog.visible = true
 }
 function doPrint(list) {

@@ -134,21 +134,55 @@ export const NOTICE_CSS = `
   }
 `
 
-/** 打印前自动微调轻微超出一页的通知单缩放比例，使整单(含收费说明与电子印章)完整落在一页内 */
+/** 打印前自动确保电子印章完整落在通知单容器内，并微调轻微超出一页的通知单缩放比例，使整单(含收费说明与完整印章)落在一页内 */
 export const AUTO_FIT_PRINT_SCRIPT = `<script>
 (function () {
+  function ensureSealInside(el) {
+    var seals = el.querySelectorAll('.seal-stamp');
+    if (!seals.length) return;
+    el.style.paddingBottom = '';
+    seals.forEach(function (seal) {
+      if (seal.dataset.origTop) {
+        seal.style.top = seal.dataset.origTop;
+      } else {
+        seal.dataset.origTop = seal.style.top || '';
+      }
+    });
+    var elRect = el.getBoundingClientRect();
+    if (!elRect.height) return;
+    var maxOverflow = 0;
+    var centers = [];
+    seals.forEach(function (seal) {
+      var sr = seal.getBoundingClientRect();
+      if (!sr.height) return;
+      centers.push({ seal: seal, centerY: (sr.top + sr.bottom) / 2 - elRect.top });
+      var ov = sr.bottom - elRect.bottom;
+      if (ov > maxOverflow) maxOverflow = ov;
+    });
+    if (maxOverflow > -4) {
+      centers.forEach(function (c) {
+        c.seal.style.top = c.centerY.toFixed(1) + 'px';
+      });
+      var curPad = parseFloat(window.getComputedStyle(el).paddingBottom) || 0;
+      el.style.paddingBottom = Math.ceil(curPad + maxOverflow + 14) + 'px';
+    }
+  }
   function fitNotices() {
     var maxH = 665;
-    var maxZoomableH = 1060;
+    var maxZoomableH = 1120;
     document.querySelectorAll('section.notice').forEach(function (el) {
       el.style.zoom = '';
+      ensureSealInside(el);
       var h = el.scrollHeight;
       if (h > maxH && h <= maxZoomableH) {
-        var z = Math.max(0.68, Math.floor((maxH / h) * 1000) / 1000);
+        var z = Math.max(0.65, Math.floor((maxH / h) * 1000) / 1000);
         el.style.zoom = String(z);
       }
     });
   }
+  document.querySelectorAll('img.seal-stamp').forEach(function (img) {
+    if (!img.complete) img.addEventListener('load', fitNotices);
+  });
   window.addEventListener('beforeprint', fitNotices);
   window.addEventListener('load', fitNotices);
   setTimeout(fitNotices, 80);
