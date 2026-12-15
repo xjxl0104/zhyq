@@ -30,6 +30,9 @@ public class MktV3LedgerController {
 
     private final JdbcTemplate jdbc;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     @Operation(summary = "V3 双池分账与冲红明细台账（crm_commission_v3_ledger）")
     @PreAuthorize("hasAuthority('crm:marketing:settlement:query') or hasAuthority('crm:marketing:commission:query') or hasRole('admin')")
     @GetMapping("/commission")
@@ -250,6 +253,101 @@ public class MktV3LedgerController {
         }
         sql.append(" ORDER BY id DESC LIMIT 200");
         return Result.ok(jdbc.queryForList(sql.toString(), args.toArray()));
+    }
+
+    @Operation(summary = "阶段 D：V3.1 全部灰度开关实时生效状态与环境就绪自检")
+    @PreAuthorize("hasAuthority('crm:marketing:setting:query') or hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
+    @GetMapping("/feature-flags")
+    public Result<Map<String, Object>> featureFlags() {
+        List<Map<String, Object>> flags = new ArrayList<>();
+        flags.add(flagItem("批次1·动作与过程", "zhyq.marketing.v31.action-guard-enabled", "ZHYQ_MARKETING_V31_ACTION_GUARD_ENABLED",
+                "动作计件硬证据与防刷校验", "直营管理 → 动作计件",
+                "开启后强制校验证据（S1录音≥90s/S2十项画像+双截图/S3距客户≤500m+水印照）、90天零元重复、按人15%抽查与单次托底"));
+        flags.add(flagItem("批次1·动作与过程", "zhyq.marketing.v31.showing-enabled", "ZHYQ_MARKETING_V31_SHOWING_ENABLED",
+                "脱敏询价与电子带看核销", "客户 → 询价带看与180天锁",
+                "开启后启用脱敏询价单、SHOWING_CODE、驻仓P0现场扫码确认与180天防私接锁"));
+        flags.add(flagItem("批次1·动作与过程", "zhyq.marketing.v31.dispatch-gate-enabled", "ZHYQ_MARKETING_V31_DISPATCH_GATE_ENABLED",
+                "云仓派单四关与S/A级准入闸", "客户 → 分派云仓",
+                "开启后分派云仓强制校验ERP四关已过、非B/C级未冻结、实缴保证金>0"));
+        flags.add(flagItem("批次1·动作与过程", "zhyq.marketing.v31.expansion-enabled", "ZHYQ_MARKETING_V31_EXPANSION_ENABLED",
+                "主合同全国多仓扩容分仓", "合同 → 服务合同",
+                "开启后允许一份园区主合同免重签直接新增全国多地分仓协议"));
+
+        flags.add(flagItem("批次2·云仓治理", "zhyq.marketing.v31.warehouse-score-eval-enabled", "ZHYQ_MARKETING_V31_WAREHOUSE_SCORE_EVAL_ENABLED",
+                "云仓月度服务分评定(3‰口径)", "云仓 → 云仓服务分评定",
+                "开启后启用每月2日初评、8日终评与五项评定依据录入"));
+        flags.add(flagItem("批次2·云仓治理", "zhyq.marketing.v31.grade-action-enabled", "ZHYQ_MARKETING_V31_GRADE_ACTION_ENABLED",
+                "云仓B级整改与C级换仓联动", "云仓 → 服务分评定Tab②",
+                "开启后B级自动下发15天整改单并停派新客，C级自动生成换仓计划"));
+        flags.add(flagItem("批次2·云仓治理", "zhyq.marketing.v31.relocation-cutover-enabled", "ZHYQ_MARKETING_V31_RELOCATION_CUTOVER_ENABLED",
+                "换仓工单到期自动切换分仓", "云仓 → 换仓调度",
+                "开启后换仓工单到期时允许办理合同分仓平滑切换（主合同不重签）"));
+        flags.add(flagItem("批次2·云仓治理", "zhyq.marketing.v31.poach-penalty-enabled", "ZHYQ_MARKETING_V31_POACH_PENALTY_ENABLED",
+                "私接挖墙脚保证金罚没裁决", "云仓 / 调度总控",
+                "开启后查实私接按库内实缴保证金真实罚没并赔付受损伙伴"));
+        flags.add(flagItem("批次2·云仓治理", "zhyq.marketing.v31.erp-offline-alert-enabled", "ZHYQ_MARKETING_V31_ERP_OFFLINE_ALERT_ENABLED",
+                "云仓ERP超6小时断连告警", "云仓 → ERP对接",
+                "开启后定时巡检ERP心跳，超6小时断连自动记入月度扣分依据"));
+
+        flags.add(flagItem("批次3·账务与发放", "zhyq.marketing.v31.finance-cutover-enabled", "ZHYQ_MARKETING_V31_FINANCE_CUTOVER_ENABLED",
+                "V3.1月度财务总日历切账", "结算 → V3双池与争议台账",
+                "开启后全面启用3日出账、8日争议拆单、15日按仓按日实收穿透解冻"));
+        flags.add(flagItem("批次3·账务与发放", "zhyq.marketing.v31.external-payout-enabled", "ZHYQ_MARKETING_V31_EXTERNAL_PAYOUT_ENABLED",
+                "外部6%专票与劳务个税集中发放", "结算 → 外部发放与履约款",
+                "开启后启用外部收款主体登记、6%专票三大品目校验与个人三档劳务个税预扣"));
+        flags.add(flagItem("批次3·账务与发放", "zhyq.marketing.v31.warehouse-payment-enabled", "ZHYQ_MARKETING_V31_WAREHOUSE_PAYMENT_ENABLED",
+                "云仓物流专票与差额履约款付款", "结算 → 外部发放与履约款",
+                "开启后启用云仓物流专票收验与扣背靠背理赔后付差额履约款"));
+        flags.add(flagItem("批次3·账务与发放", "zhyq.marketing.v31.self-warehouse-guard-enabled", "ZHYQ_MARKETING_V31_SELF_WAREHOUSE_GUARD_ENABLED",
+                "云仓自拓自接外部佣金置零", "云仓 → 自拓自接登记",
+                "开启后标记为自拓自接的分仓在日结时自动将外部推广池置为0（按需启用）"));
+
+        flags.add(flagItem("批次4·严控合规", "zhyq.marketing.v31.require-referral-credit-code", "ZHYQ_MARKETING_V31_REQUIRE_REFERRAL_CREDIT_CODE",
+                "报备客户强制校验统一信用代码", "客户 → 外部/直营客户管理",
+                "开启后报备新客户须填18位统一信用代码用于全平台防撞"));
+        flags.add(flagItem("批次4·严控合规", "zhyq.marketing.v31.require-paid-contract-deposit", "ZHYQ_MARKETING_V31_REQUIRE_PAID_CONTRACT_DEPOSIT",
+                "合同生效前强制校验保证金实缴", "合同 → 服务合同",
+                "开启后合同须收到实缴保证金后方可正式生效与计佣"));
+
+        String cutoverDate = environment == null ? "2000-01-01"
+                : environment.getProperty("zhyq.marketing.v31.ledger-cutover-date", "2000-01-01");
+        long enabledCount = flags.stream().filter(f -> Boolean.TRUE.equals(f.get("enabled"))).count();
+
+        Map<String, Object> readiness = new LinkedHashMap<>();
+        readiness.put("directStaffCount", safeCount("SELECT COUNT(*) FROM crm_promoter_track_ext WHERE staff_track IN ('INT_D','INT_M') AND employment_status='ACTIVE'"));
+        readiness.put("externalPartnerCount", safeCount("SELECT COUNT(*) FROM crm_promoter WHERE deleted=0 AND status=1 AND position_code IN ('P1','P2','P3','P4')"));
+        readiness.put("onlineWarehouseCount", safeCount("SELECT COUNT(*) FROM crm_warehouse WHERE deleted=0 AND status=1"));
+        readiness.put("actionRuleCount", safeCount("SELECT COUNT(*) FROM crm_action_piece_rule WHERE enabled=1"));
+        readiness.put("ledgerCutoverDate", cutoverDate);
+        readiness.put("enabledFlagCount", enabledCount);
+        readiness.put("totalFlagCount", flags.size());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("flags", flags);
+        out.put("readiness", readiness);
+        return Result.ok(out);
+    }
+
+    private Map<String, Object> flagItem(String batch, String key, String envName, String name, String module, String desc) {
+        boolean enabled = environment != null && Boolean.parseBoolean(environment.getProperty(key, "false"));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("batch", batch);
+        m.put("key", key);
+        m.put("envName", envName);
+        m.put("name", name);
+        m.put("module", module);
+        m.put("desc", desc);
+        m.put("enabled", enabled);
+        return m;
+    }
+
+    private long safeCount(String sql) {
+        try {
+            Long v = jdbc.queryForObject(sql, Long.class);
+            return v == null ? 0L : v;
+        } catch (Exception e) {
+            return 0L;
+        }
     }
 
     private static BigDecimal toDecimal(Object v) {

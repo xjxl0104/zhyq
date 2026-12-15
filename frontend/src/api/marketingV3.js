@@ -102,5 +102,7 @@ export const marketingV3Api = {
   v3Showings: params => request.get(`${base}/ledgers/showings`, { params }),
   v3ZhirenOutbox: params => request.get(`${base}/ledgers/zhiren-outbox`, { params }),
   retryV3ZhirenOutbox: id => request.post(`${base}/ledgers/zhiren-outbox/${id}/retry`),
-  v3MutexGuards: params => request.get(`${base}/ledgers/mutex-guards`, { params })
+  v3MutexGuards: params => request.get(`${base}/ledgers/mutex-guards`, { params }),
+  // 阶段 D：V3.1 灰度开关总览与环境就绪自检
+  v3FeatureFlags: () => request.get(`${base}/ledgers/feature-flags`)
 }

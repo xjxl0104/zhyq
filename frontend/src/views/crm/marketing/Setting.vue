@@ -3,6 +3,7 @@
     <div class="dict-tabs-bar">
       <el-radio-group v-model="activeTab" aria-label="规则与字典页签切换">
         <el-radio-button value="connectors">🔌 外部数据连接器中心 (18通道)</el-radio-button>
+        <el-radio-button value="flags">🚦 V3.1 灰度开关总览</el-radio-button>
         <el-radio-button value="setting">规则参数</el-radio-button>
         <el-radio-button value="position">岗位称号与锁客上限</el-radio-button>
         <el-radio-button value="grade">客户等级字典</el-radio-button>
@@ -11,6 +12,10 @@
 
     <div v-if="activeTab === 'connectors'" class="embedded-dict">
       <ConnectorHubPanel />
+    </div>
+
+    <div v-else-if="activeTab === 'flags'" class="embedded-dict">
+      <V3FeatureFlagsPanel />
     </div>
 
     <div v-else-if="activeTab === 'setting'" class="table-card">
@@ -61,6 +66,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { mktSettingApi } from '@/api/marketing'
 import ConnectorHubPanel from './ConnectorHubPanel.vue'
+import V3FeatureFlagsPanel from './V3FeatureFlagsPanel.vue'
 import Position from './Position.vue'
 import Grade from './Grade.vue'
 
