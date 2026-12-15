@@ -238,6 +238,61 @@ class PaymentSummaryAndCarryoverTest {
         verify(leasePayments).updateStatusAndReceived(301L, FeeNoticePaymentService.STATUS_UNPAID, null);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void overviewDeduplicatesPriorArrearsAlreadyCountedInEarlierMonth() {
+        LeaseFeePeriod p11 = new LeaseFeePeriod();
+        p11.setId(11L);
+        p11.setPeriod("2026-11");
+        LeaseFeePeriod p12 = new LeaseFeePeriod();
+        p12.setId(12L);
+        p12.setPeriod("2026-12");
+
+        when(feePeriodMapper.selectList(any())).thenReturn(List.of());
+        when(leasePeriodMapper.selectList(any())).thenReturn(List.of(p11, p12));
+        when(creditMapper.selectList(any())).thenReturn(List.of());
+
+        // 鑫晨物业管理费：11月应收1.8万未交；12月本期1.8万 + 手工填入前期欠费1.8万 => totalDue=3.6万
+        LeaseFeeNotice nov = makeLeaseNotice(401L, 11L, "2026-11", "PROPERTY", "广州鑫晨供应链有限公司", "18000.00", null, 0);
+        nov.setSubtotal(new BigDecimal("18000.00"));
+        nov.setPriorArrears(BigDecimal.ZERO);
+
+        LeaseFeeNotice dec = makeLeaseNotice(402L, 12L, "2026-12", "PROPERTY", "广州鑫晨供应链有限公司", "36000.00", null, 0);
+        dec.setSubtotal(new BigDecimal("18000.00"));
+        dec.setPriorArrears(new BigDecimal("18000.00"));
+
+        // 另一家租户没有11月系统未缴单，只在12月填了系统上线前历史欠费1.8万 => 不去重，仍保留3.6万
+        LeaseFeeNotice legacyDec = makeLeaseNotice(403L, 12L, "2026-12", "PROPERTY", "历史欠费租户", "36000.00", null, 0);
+        legacyDec.setSubtotal(new BigDecimal("18000.00"));
+        legacyDec.setPriorArrears(new BigDecimal("18000.00"));
+
+        when(leaseNoticeMapper.selectList(any())).thenReturn(List.of(nov, dec, legacyDec));
+
+        Map<String, Object> overview = service.getOverview("2026-12");
+        List<Map<String, Object>> arrears = (List<Map<String, Object>>) overview.get("arrearsByTenant");
+
+        Map<String, Object> xinchen = arrears.stream()
+                .filter(m -> "广州鑫晨供应链有限公司".equals(m.get("tenantName")))
+                .findFirst().orElseThrow();
+        // 累计应收和累计欠费均为 36,000.00（不再重复计算成 54,000.00）
+        assertEquals(new BigDecimal("36000.00"), xinchen.get("totalDue"));
+        assertEquals(new BigDecimal("36000.00"), xinchen.get("arrearsAmount"));
+        List<Map<String, Object>> xcNotices = (List<Map<String, Object>>) xinchen.get("notices");
+        assertEquals(2, xcNotices.size());
+        assertEquals(new BigDecimal("18000.00"), xcNotices.get(0).get("arrearsAmount"));
+        assertEquals(new BigDecimal("18000.00"), xcNotices.get(1).get("arrearsAmount"));
+
+        // 无系统前序未缴单的租户保留完整 36,000.00
+        Map<String, Object> legacy = arrears.stream()
+                .filter(m -> "历史欠费租户".equals(m.get("tenantName")))
+                .findFirst().orElseThrow();
+        assertEquals(new BigDecimal("36000.00"), legacy.get("arrearsAmount"));
+
+        // 2026-12 本月统计：鑫晨只算当月 18,000 + 历史租户 36,000 = 54,000
+        Map<String, Object> monthlyTotal = (Map<String, Object>) ((Map<String, Object>) overview.get("monthly")).get("total");
+        assertEquals(new BigDecimal("54000.00"), monthlyTotal.get("arrearsAmount"));
+    }
+
     private static LeaseFeeNotice makeLeaseNotice(Long id, Long periodId, String period, String cat,
                                                   String tenant, String due, String rec, int st) {
         LeaseFeeNotice n = new LeaseFeeNotice();

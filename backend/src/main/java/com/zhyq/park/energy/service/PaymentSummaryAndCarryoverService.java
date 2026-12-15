@@ -80,6 +80,7 @@ public class PaymentSummaryAndCarryoverService {
             String tenantName,
             String unitName,
             BigDecimal totalDue,
+            BigDecimal priorArrears,
             BigDecimal receivedAmount,
             Integer paymentStatus,
             Integer invoiceStatus
@@ -98,9 +99,19 @@ public class PaymentSummaryAndCarryoverService {
             return scale2(totalDue == null ? BigDecimal.ZERO : totalDue.max(BigDecimal.ZERO));
         }
 
+        BigDecimal priorArrearsSafe() {
+            return scale2(priorArrears == null ? BigDecimal.ZERO : priorArrears.max(BigDecimal.ZERO));
+        }
+
         BigDecimal arrears() {
             BigDecimal diff = dueSafe().subtract(effectiveReceived());
             return diff.compareTo(EPS) > 0 ? scale2(diff) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+
+        UnifiedNotice withAdjustedTotalDue(BigDecimal adjustedDue) {
+            return new UnifiedNotice(mode, feeCategory, categoryLabel, id, period, noticeNo,
+                    tenantName, unitName, scale2(adjustedDue.max(BigDecimal.ZERO)),
+                    priorArrears, receivedAmount, paymentStatus, invoiceStatus);
         }
     }
 
@@ -138,7 +149,7 @@ public class PaymentSummaryAndCarryoverService {
     // =========================================================================
 
     public Map<String, Object> getOverview(String requestedMonth) {
-        List<UnifiedNotice> all = loadAllActiveNotices();
+        List<UnifiedNotice> all = deduplicatePriorArrears(loadAllActiveNotices());
 
         List<String> availableMonths = all.stream()
                 .map(UnifiedNotice::period)
@@ -1084,14 +1095,56 @@ public class PaymentSummaryAndCarryoverService {
             return new UnifiedNotice(MODE_LEASE, cat, categoryLabelOf(cat),
                     n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                     safe(n.getTenantName()), safe(n.getUnitName()),
-                    n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
+                    n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
         }
         FeeNotice n = feeNoticeMapper.selectById(noticeId);
         if (n == null) throw new BizException(404, "水电及垃圾费通知单不存在或已删除");
         return new UnifiedNotice(MODE_UTILITY, CAT_UTILITY, categoryLabelOf(CAT_UTILITY),
                 n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                 safe(n.getTenantName()), safe(n.getUnitName()),
-                n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
+                n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
+    }
+
+    /**
+     * 跨月前期欠费去重：
+     * 通知单上可能手工填入了「前期欠费(priorArrears)」导致 totalDue = 当期费用 + 前期欠费（例如 11 月欠 1.8 万，
+     * 12 月通知单把 1.8 万写进前期欠费导致 12 月 totalDue = 3.6 万）。
+     * 若更早账期（如 11 月）的通知单在系统里本身仍处于未缴/部分缴状态，直接相加会把 1.8 万重复计算两次（算成 5.4 万）。
+     * 本方法按「租户 + 费种」按账期升序扫描，对后续账期中与更早账期系统未缴欠费重叠的 priorArrears 自动扣除，
+     * 避免跨月汇总与当月统计重复计欠；若系统里不存在更早未缴单（如系统上线前历史欠费），则原样保留不丢欠费。
+     */
+    private List<UnifiedNotice> deduplicatePriorArrears(List<UnifiedNotice> raw) {
+        if (raw == null || raw.isEmpty()) return List.of();
+        Map<String, List<UnifiedNotice>> byKey = new LinkedHashMap<>();
+        for (UnifiedNotice n : raw) {
+            byKey.computeIfAbsent(tenantCatKey(n.mode(), n.feeCategory(), n.tenantName()), k -> new ArrayList<>())
+                    .add(n);
+        }
+        List<UnifiedNotice> result = new ArrayList<>(raw.size());
+        for (List<UnifiedNotice> group : byKey.values()) {
+            group.sort(Comparator.comparing(UnifiedNotice::period).thenComparing(UnifiedNotice::id));
+            BigDecimal priorPeriodsUnpaid = BigDecimal.ZERO;
+            String curPeriod = null;
+            BigDecimal curPeriodAddedArrears = BigDecimal.ZERO;
+            for (UnifiedNotice n : group) {
+                if (!Objects.equals(curPeriod, n.period())) {
+                    priorPeriodsUnpaid = priorPeriodsUnpaid.add(curPeriodAddedArrears);
+                    curPeriod = n.period();
+                    curPeriodAddedArrears = BigDecimal.ZERO;
+                }
+                UnifiedNotice effective = n;
+                BigDecimal pa = n.priorArrearsSafe();
+                if (pa.compareTo(EPS) > 0 && priorPeriodsUnpaid.compareTo(EPS) > 0) {
+                    BigDecimal overlap = pa.min(priorPeriodsUnpaid).min(n.dueSafe());
+                    if (overlap.compareTo(EPS) > 0) {
+                        effective = n.withAdjustedTotalDue(n.dueSafe().subtract(overlap));
+                    }
+                }
+                curPeriodAddedArrears = curPeriodAddedArrears.add(effective.arrears());
+                result.add(effective);
+            }
+        }
+        return result;
     }
 
     private List<UnifiedNotice> loadAllActiveNotices() {
@@ -1106,7 +1159,7 @@ public class PaymentSummaryAndCarryoverService {
                 out.add(new UnifiedNotice(MODE_UTILITY, CAT_UTILITY, categoryLabelOf(CAT_UTILITY),
                         n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
-                        n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus()));
+                        n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus()));
             }
         }
 
@@ -1120,7 +1173,7 @@ public class PaymentSummaryAndCarryoverService {
                 out.add(new UnifiedNotice(MODE_LEASE, cat, categoryLabelOf(cat),
                         n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
-                        n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus()));
+                        n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus()));
             }
         }
 
@@ -1148,7 +1201,7 @@ public class PaymentSummaryAndCarryoverService {
                 UnifiedNotice u = new UnifiedNotice(MODE_LEASE, feeCategory, categoryLabelOf(feeCategory),
                         n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
-                        n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
+                        n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
                 if (u.arrears().compareTo(EPS) > 0) list.add(u);
             }
         } else {
@@ -1165,11 +1218,11 @@ public class PaymentSummaryAndCarryoverService {
                 UnifiedNotice u = new UnifiedNotice(MODE_UTILITY, CAT_UTILITY, categoryLabelOf(CAT_UTILITY),
                         n.getId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
-                        n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
+                        n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(), n.getPaymentStatus(), n.getInvoiceStatus());
                 if (u.arrears().compareTo(EPS) > 0) list.add(u);
             }
         }
-        return list;
+        return deduplicatePriorArrears(list).stream().filter(u -> u.arrears().compareTo(EPS) > 0).toList();
     }
 
     private Map<String, Object> buildStatsBlock(List<UnifiedNotice> rows) {
