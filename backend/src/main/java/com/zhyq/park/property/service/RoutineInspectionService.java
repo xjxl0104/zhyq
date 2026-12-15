@@ -547,8 +547,14 @@ public class RoutineInspectionService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (PmRoutineTask t : tasks) {
             Map<String, Object> m = new LinkedHashMap<>();
+            List<PmRoutineTaskItem> taskItems = itemMap.getOrDefault(t.getId(), List.of());
+            enrichItemsWithWorkOrderAndCarryover(t, taskItems);
+            long carryoverCount = taskItems.stream()
+                    .filter(it -> it.getCarryoverIssues() != null && !it.getCarryoverIssues().isEmpty())
+                    .count();
             m.put("task", t);
-            m.put("items", itemMap.getOrDefault(t.getId(), List.of()));
+            m.put("items", taskItems);
+            m.put("carryoverIssueCount", carryoverCount);
             out.add(m);
         }
         return out;
@@ -561,10 +567,123 @@ public class RoutineInspectionService {
                 .eq(PmRoutineTaskItem::getTaskId, taskId)
                 .orderByAsc(PmRoutineTaskItem::getSeqNo)
                 .orderByAsc(PmRoutineTaskItem::getId));
+        enrichItemsWithWorkOrderAndCarryover(task, items);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("task", task);
         m.put("items", items);
         return m;
+    }
+
+    private static String workOrderStatusLabel(Integer st) {
+        if (st == null) return "处理中";
+        return switch (st) {
+            case 1 -> "待派单";
+            case 2 -> "待接单";
+            case 3 -> "处理中";
+            case 4 -> "待验收";
+            case 5 -> "已完成";
+            case 6 -> "已关闭";
+            case 7 -> "已超时";
+            default -> "处理中";
+        };
+    }
+
+    /**
+     * 为巡检点位实时补充：
+     * 1) 本点位已转报修工单的当前状态（用于显示「已上报 · 状态」）；
+     * 2) 同一位置（同 templateItemId 或同 areaPoint+itemName）前期班次已上报但工单尚未处理完成（status NOT IN (5,6)）的遗留问题，
+     *    使其在后续巡检班次持续体现，直至工单处理完成后自动消失。
+     */
+    private void enrichItemsWithWorkOrderAndCarryover(PmRoutineTask currentTask, List<PmRoutineTaskItem> items) {
+        if (currentTask == null || items == null || items.isEmpty() || workOrderMapper == null) return;
+
+        // 1. 回填当前班次点位自身的关联工单状态
+        List<Long> ownWoIds = items.stream()
+                .map(PmRoutineTaskItem::getWorkOrderId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (!ownWoIds.isEmpty()) {
+            List<WorkOrder> ownWos = workOrderMapper.selectBatchIds(ownWoIds);
+            Map<Long, WorkOrder> ownMap = ownWos == null ? Map.of() : ownWos.stream()
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toMap(WorkOrder::getId, w -> w, (a, b) -> a));
+            for (PmRoutineTaskItem it : items) {
+                if (it.getWorkOrderId() != null) {
+                    WorkOrder wo = ownMap.get(it.getWorkOrderId());
+                    if (wo != null) {
+                        it.setWorkOrderStatus(wo.getStatus());
+                        it.setWorkOrderStatusLabel(workOrderStatusLabel(wo.getStatus()));
+                    }
+                }
+            }
+        }
+
+        // 2. 查询同一模板或同一模块前期班次中「已上报但工单未处理完成」的异常点位
+        List<PmRoutineTask> priorTasks = taskMapper.selectList(new LambdaQueryWrapper<PmRoutineTask>()
+                .eq(PmRoutineTask::getModuleType, currentTask.getModuleType())
+                .eq(currentTask.getTemplateId() != null, PmRoutineTask::getTemplateId, currentTask.getTemplateId())
+                .ne(PmRoutineTask::getId, currentTask.getId())
+                .le(currentTask.getScheduledStart() != null, PmRoutineTask::getScheduledStart, currentTask.getScheduledStart())
+                .gt(PmRoutineTask::getIssueCount, 0)
+                .orderByDesc(PmRoutineTask::getScheduledStart)
+                .last("limit 120"));
+        if (priorTasks == null || priorTasks.isEmpty()) return;
+
+        Map<Long, PmRoutineTask> priorTaskMap = priorTasks.stream()
+                .collect(Collectors.toMap(PmRoutineTask::getId, t -> t, (a, b) -> a));
+        List<PmRoutineTaskItem> reportedPriorItems = taskItemMapper.selectList(
+                new LambdaQueryWrapper<PmRoutineTaskItem>()
+                        .in(PmRoutineTaskItem::getTaskId, priorTaskMap.keySet())
+                        .eq(PmRoutineTaskItem::getResult, "ABNORMAL")
+                        .isNotNull(PmRoutineTaskItem::getWorkOrderId)
+                        .orderByDesc(PmRoutineTaskItem::getId));
+        if (reportedPriorItems == null || reportedPriorItems.isEmpty()) return;
+
+        List<Long> priorWoIds = reportedPriorItems.stream()
+                .map(PmRoutineTaskItem::getWorkOrderId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (priorWoIds.isEmpty()) return;
+
+        List<WorkOrder> priorWos = workOrderMapper.selectBatchIds(priorWoIds);
+        // 仅保留未处理完成的工单（status != 5 已完成 且 status != 6 已关闭）
+        Map<Long, WorkOrder> openWoMap = priorWos == null ? Map.of() : priorWos.stream()
+                .filter(Objects::nonNull)
+                .filter(w -> !Integer.valueOf(5).equals(w.getStatus()) && !Integer.valueOf(6).equals(w.getStatus()))
+                .collect(Collectors.toMap(WorkOrder::getId, w -> w, (a, b) -> a));
+        if (openWoMap.isEmpty()) return;
+
+        for (PmRoutineTaskItem cur : items) {
+            List<Map<String, Object>> carryovers = new ArrayList<>();
+            Set<Long> seenWo = new HashSet<>();
+            for (PmRoutineTaskItem prev : reportedPriorItems) {
+                WorkOrder wo = openWoMap.get(prev.getWorkOrderId());
+                if (wo == null || !seenWo.add(wo.getId())) continue;
+                boolean sameLocation = (cur.getTemplateItemId() != null && Objects.equals(cur.getTemplateItemId(), prev.getTemplateItemId()))
+                        || (Objects.equals(nvl(cur.getAreaPoint()), nvl(prev.getAreaPoint()))
+                            && Objects.equals(nvl(cur.getItemName()), nvl(prev.getItemName())));
+                if (!sameLocation) continue;
+                PmRoutineTask pt = priorTaskMap.get(prev.getTaskId());
+                Map<String, Object> c = new LinkedHashMap<>();
+                c.put("sourceItemId", prev.getId());
+                c.put("issueCategory", nvl(prev.getIssueCategory(), wo.getTitle()));
+                c.put("issueDesc", nvl(prev.getIssueDesc()));
+                c.put("workOrderId", wo.getId());
+                c.put("workOrderCode", nvl(wo.getCode(), prev.getWorkOrderCode()));
+                c.put("workOrderStatus", wo.getStatus());
+                c.put("workOrderStatusLabel", workOrderStatusLabel(wo.getStatus()));
+                c.put("capturedBy", nvl(prev.getCapturedBy()));
+                c.put("capturedTime", prev.getCapturedTime());
+                c.put("taskDate", pt != null ? pt.getTaskDate() : null);
+                c.put("slotLabel", pt != null ? pt.getSlotLabel() : "");
+                carryovers.add(c);
+            }
+            if (!carryovers.isEmpty()) {
+                cur.setCarryoverIssues(carryovers);
+            }
+        }
     }
 
     /** 为指定巡检班次选择一名或多名巡检人（班次执行前/执行时现场选定） */
@@ -686,6 +805,7 @@ public class RoutineInspectionService {
         }
         taskMapper.updateById(task);
 
+        enrichItemsWithWorkOrderAndCarryover(task, allItems);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("task", task);
         out.put("items", allItems);
@@ -746,7 +866,10 @@ public class RoutineInspectionService {
         out.put("taskId", item.getTaskId());
         out.put("moduleType", mod);
         out.put("moduleLabel", modLabel);
-        out.put("title", modLabel + "异常：" + item.getItemName());
+        String woTitle = StringUtils.hasText(item.getIssueCategory())
+                ? item.getIssueCategory().trim()
+                : (modLabel + "异常：" + item.getItemName());
+        out.put("title", woTitle);
         out.put("orderType", "巡检");
         out.put("category", moduleCategory(mod));
         out.put("location", location);
@@ -770,6 +893,13 @@ public class RoutineInspectionService {
         item.setWorkOrderId(wo.getId());
         item.setWorkOrderCode(wo.getCode());
         taskItemMapper.updateById(item);
+
+        // 双向关联：将巡检异常记录 ID 写回工单 sourceType / sourceId，便于从工单反查巡检源问题
+        PmRoutineTask task = taskMapper.selectById(item.getTaskId());
+        String mod = task != null ? task.getModuleType() : "PATROL";
+        wo.setSourceType("ROUTINE_ITEM_" + mod);
+        wo.setSourceId(item.getId());
+        workOrderMapper.updateById(wo);
 
         List<Long> targetPhotoIds = copyPhotoIds != null ? copyPhotoIds : parseFileIds(item.getPhotoFileIds());
         copyRoutinePhotosToWorkOrder(targetPhotoIds, wo.getId());
@@ -802,7 +932,12 @@ public class RoutineInspectionService {
         wo.setCode("GD" + System.currentTimeMillis());
         wo.setProjectId(projectId != null ? projectId : 1L);
         wo.setOrderType("巡检");
-        wo.setTitle(modLabel + "异常：" + item.getItemName());
+        String woTitle = StringUtils.hasText(item.getIssueCategory())
+                ? item.getIssueCategory().trim()
+                : (modLabel + "异常：" + item.getItemName());
+        wo.setTitle(woTitle);
+        wo.setSourceType("ROUTINE_ITEM_" + (task != null ? task.getModuleType() : "PATROL"));
+        wo.setSourceId(item.getId());
         wo.setLocation(StringUtils.hasText(item.getAreaPoint()) ? item.getAreaPoint() : (task != null ? task.getArea() : ""));
         wo.setCategory(moduleCategory(task != null ? task.getModuleType() : "EQUIPMENT"));
         wo.setUrgency(2);

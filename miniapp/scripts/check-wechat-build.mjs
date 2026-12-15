@@ -1,3 +1,4 @@
+import { checkMarketingCopy } from './marketing-copy.mjs'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { verifyWechatComponents } from './wechat-components.mjs'
@@ -16,3 +17,5 @@ if (manifest['mp-weixin'].setting?.urlCheck !== true || project.setting?.urlChec
 console.log(`微信构建已核验 AppID：${project.appid}。请在开发者工具重新编译此目录后再真机预览。`)
 const componentCount = verifyWechatComponents(resolve('src'), resolve('dist/build/mp-weixin'))
 console.log(`微信组件已核验：${componentCount} 处自定义组件注册及客户填写表单完整。`)
+
+checkMarketingCopy(resolve('dist/build/mp-weixin'))

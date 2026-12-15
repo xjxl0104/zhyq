@@ -7,6 +7,16 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class BusinessRouteAccessTest {
+    @Test void parkMiniProgramIdentitiesStayInsideTheirOwnApi() {
+        var park = java.util.Set.of("ROLE_PK", "ROLE_PK_STAFF");
+        assertThat(BusinessRouteAccess.allowed("/pk/v1/iot", "GET", park)).isTrue();
+        assertThat(BusinessRouteAccess.allowed("/iot/alarm/page", "GET", park)).isFalse();
+        assertThat(BusinessRouteAccess.allowed("/mp/v1/me", "GET", park)).isFalse();
+        var employee = java.util.Set.of("MENU:/iot/alarm", "iot:alarm:query");
+        assertThat(BusinessRouteAccess.allowed("/iot/alarm/page", "GET", employee)).isTrue();
+        assertThat(BusinessRouteAccess.allowed("/pk/v1/iot", "GET", employee)).isFalse();
+    }
+
     @Test void quotationRoutesUseTheMatchingBusinessPermissions() {
         String card="/crm/marketing/quote/warehouses/2/rate-card";
         String comparison="/crm/marketing/quote/customers/3/comparison";

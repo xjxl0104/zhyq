@@ -17,7 +17,7 @@ test('协议页已注册并包含三类协议内容', () => {
   const pages = JSON.parse(read('../src/pages.json')).pages.map(page => page.path)
   assert.ok(pages.includes('pages/agreement/index'))
   const page = read('../src/pages/agreement/index.vue')
-  for (const title of ['园区伙伴协议', '云仓入驻协议', '隐私协议']) assert.ok(page.includes(`title: '${title}'`), title)
+  for (const title of ['招商合作协议', '云仓入驻协议', '隐私协议']) assert.ok(page.includes(`title: '${title}'`), title)
   const helper = read('../src/utils/agreement.js')
   assert.match(helper, /url: `\/pages\/agreement\/index\?type=\$\{type\}`/)
   assert.match(helper, /openPrivacyContract\(\{ fail: \(\) => openAgreement\('privacy'\) \}\)/)

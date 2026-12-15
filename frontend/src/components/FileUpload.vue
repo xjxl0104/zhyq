@@ -120,6 +120,7 @@ async function onPreview(uploadFile) {
       <span v-if="cameraUploading" style="margin-left: 10px">照片上传中…</span>
     </div>
     <el-upload
+      drag
       :action="uploadUrl"
       :headers="headers"
       :data="uploadData"
@@ -133,7 +134,9 @@ async function onPreview(uploadFile) {
       :on-preview="onPreview"
       multiple
     >
-      <el-button type="primary" :disabled="disabled">{{ photosOnly ? '上传照片' : '选择文件' }}</el-button>
+      <div style="padding: 8px 0">
+        <el-button type="primary" :disabled="disabled">{{ photosOnly ? '点击或拖拽上传照片' : '点击或拖拽文件到此上传' }}</el-button>
+      </div>
       <template #tip>
         <div class="el-upload__tip">
           <template v-if="photosOnly">支持 JPG、PNG；单张不超过20MB，最多20张。点击缩略图放大查看。</template>

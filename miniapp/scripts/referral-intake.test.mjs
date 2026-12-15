@@ -5,6 +5,12 @@ import { readFileSync } from 'node:fs'
 import { newReferralForm, referralPayload, parseReferralToken, referralShare, requirementRows, newSubmissionId, ITEMS_PER_PARCEL_RANGES, itemsPerParcelLabel } from '../src/utils/referral-intake.mjs'
 const TOKEN = '0123456789abcdef0123456789abcdef'
 const form = () => ({ ...newReferralForm(), name: '测试客户' })
+test('cloud referral sends normalized credit code and legacy or property forms can omit it', () => {
+  assert.equal(referralPayload({ ...form(), creditCode: ' 91440101ma5abcdef1 ' }).creditCode, '91440101MA5ABCDEF1')
+  assert.equal(referralPayload(form()).creditCode, undefined)
+  assert.equal(referralPayload({ ...form(), serviceType: 4, creditCode: '91440101MA5ABCDEF1' }).creditCode, undefined)
+  assert.throws(() => referralPayload({ ...form(), creditCode: '1' }), /统一社会信用代码/)
+})
 test('weight percentage precision matches backend before submitting', () => {
   const f = form()
   f.requirements.productWeights = [{ range: '0-0.3', percentage: '33.333' }, { range: '0.3-0.5', percentage: '66.667' }]

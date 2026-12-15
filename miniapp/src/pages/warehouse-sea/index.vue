@@ -12,7 +12,7 @@
         <view>今日剩余：<b>{{ pool.dailyLeft ?? 5 }} / {{ pool.dailyCap ?? 5 }}</b> 户</view>
         <view>在途额度：<b>{{ pool.activeUsed ?? 0 }} / {{ pool.activeCap ?? 10 }}</b> 户</view>
       </view>
-      <view class="sea-rule-tip">⏱ 认领后须在 {{ pool.slaHours ?? 72 }} 小时内登记首通接洽反馈，超时自动弹回园区公海。</view>
+      <view class="sea-rule-tip">⏱ 认领后须在 {{ pool.slaHours ?? 72 }} 小时内登记协同跟进反馈，超时自动弹回园区公海。</view>
     </view>
 
     <view v-if="loading" class="card"><view class="wh-note">正在读取可认领公海热单…</view></view>
@@ -37,7 +37,7 @@
         <text v-if="item.avgWeightKg"> · 均重 {{ item.avgWeightKg }}kg</text>
       </view>
       <view class="block-box">💡 需求与卡点：{{ item.blockNote || '待接洽确认搬仓与试发安排' }}</view>
-      <view class="wh-meta">联系方式：<b>{{ item.contact }} · {{ item.phone }}</b></view>
+      <view class="wh-meta">平台主签生效后，可在客户详情查看联系方式</view>
 
       <view v-if="item.claimedByMe" class="claimed-zone">
         <view v-if="item.firstTouched" class="touch-ok">✔ 已登记首通反馈，已转入「承接客户」持续跟进</view>
@@ -47,7 +47,7 @@
             class="touch-inp"
             v-model="touchNotes[item.customerId]"
             maxlength="300"
-            placeholder="填写首通电话结果（如：已约周四寄样试发）"
+            placeholder="填写与园区协同跟进结果（如：已约周四寄样试发）"
           />
           <button class="wh-primary-btn" :disabled="busyId === item.customerId" @click="submitTouch(item)">
             提交接洽反馈（解除超时回收）
@@ -71,7 +71,7 @@
         :disabled="busyId === item.customerId || (pool.dailyLeft !== undefined && pool.dailyLeft <= 0)"
         @click="claimItem(item)"
       >
-        限时认领并解锁老板电话
+        认领并协同园区跟进
       </button>
     </view>
   </view>
@@ -116,8 +116,8 @@ async function claimItem(item) {
   if (busyId.value) return
   busyId.value = item.customerId
   try {
-    const res = await warehouseApi.claimPublicSea(item.customerId)
-    uni.showToast({ title: `认领成功：${res.phone || ''}`, icon: 'none', duration: 2800 })
+    await warehouseApi.claimPublicSea(item.customerId)
+    uni.showToast({ title: `认领成功，请联系园区协同跟进`, icon: 'none', duration: 2800 })
     await load(page.value)
   } finally {
     busyId.value = null

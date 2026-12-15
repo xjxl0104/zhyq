@@ -806,7 +806,17 @@
         </el-radio-group>
 
         <el-form-item v-if="washDialog.mode === 'file'" label="选择表格文件（支持表头：店铺名、公司名、平台、手机号、类目、月销/日均单量、物流分、地址/地区）">
-          <input type="file" accept=".xlsx,.xls,.csv" @change="onPickWashFile" />
+          <el-upload
+            drag
+            :auto-upload="false"
+            :limit="1"
+            accept=".xlsx,.xls,.csv"
+            :on-change="(uploadFile) => { washDialog.file = uploadFile?.raw || null }"
+            :on-remove="() => { washDialog.file = null }"
+            style="width: 100%"
+          >
+            <div style="padding: 8px 0; color: #475569">将 Excel / CSV 表格拖到此处，或 <span style="color:#4f46e5">点击选择文件</span></div>
+          </el-upload>
         </el-form-item>
         <el-form-item v-else label="每行一条：企业或店铺名,手机号(可留空),类目,日均单量,物流分,广东地址">
           <el-input
@@ -970,11 +980,11 @@
         将
         <b v-if="feedDialog.batchIds.length">所勾选的 {{ feedDialog.batchIds.length }} 户广东货主</b>
         <b v-else>「{{ feedDialog.row?.name }}」</b>
-        开放给已上线加盟云仓主账号限时认领（认领前隐藏电话，认领后 {{ summaryData.slaHours || 72 }}h 内须回填接洽结果，成单免 70% 外部绩效）：
+        开放给已启用加盟云仓主账号限时认领（平台主签生效后方可查看电话，认领后 {{ summaryData.slaHours || 72 }}h 内须回填接洽结果，成单免 70% 外部绩效）：
       </p>
       <el-form label-position="top">
-        <el-form-item label="限定可认领云仓（留空表示开放给本园区全部已上线云仓）">
-          <el-select v-model="feedDialog.warehouseIds" multiple filterable clearable placeholder="全部本园区已上线加盟云仓" style="width: 100%">
+        <el-form-item label="限定可认领云仓（留空表示开放给本园区全部已启用云仓）">
+          <el-select v-model="feedDialog.warehouseIds" multiple filterable clearable placeholder="全部本园区已启用加盟云仓" style="width: 100%">
             <el-option v-for="w in onlineWarehouses" :key="w.id" :value="w.id" :label="w.name" />
           </el-select>
         </el-form-item>

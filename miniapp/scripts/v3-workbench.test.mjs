@@ -11,6 +11,9 @@ import {
   validateManagerCoVisitConfirm,
   validateP4MobilePlanChange
 } from '../src/utils/v3-workbench.mjs'
+import {
+  S2_PROFILE_FIELDS, validateActionDraft, buildActionPayload, watermarkText, normalizeLocation, haversineMeters, describeActionError
+} from '../src/utils/action-evidence.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
@@ -85,4 +88,85 @@ test('4. 多角色过程分下钻（含直营经理M）、陪访GPS双计、P4�
       assert.ok(!content.includes(word), `${file} 不得含附件七禁用词: ${word}`)
     }
   }
+})
+
+test('核对期无模拟写入、无个人支取入口，保留历史结算查询', () => {
+  const read = path => readFileSync(join(root, 'src', path), 'utf8')
+  const pages = JSON.parse(read('pages.json')).pages.map(row => row.path)
+  assert.ok(!pages.includes('pages/withdraw/index'))
+  assert.ok(pages.includes('pages/settlement/history'))
+  assert.match(read('pages/settlement/history.vue'), /bizApi\.withdrawals/)
+  assert.doesNotMatch(read('pages/settlement/history.vue'), /bizApi\.withdraw\(/)
+  const workbench = read('pages/v3-workbench/index.vue')
+  assert.match(workbench, /v3WorkbenchApi\.myActions/)
+  assert.doesNotMatch(workbench, /switchRole|模拟|sample\.jpg|park\.local/)
+  assert.doesNotMatch(read('pages/warehouse-contracts/index.vue'), /newDraft|saveDraft|submitContract/)
+  assert.doesNotMatch(read('pages/warehouse-sea/index.vue'), /解锁老板电话|res\.phone/)
+})
+
+test('动作证据：S1 通话不少于 90 秒并挂录音，S2 十项画像加两张截图，S3 实时定位加水印照加辅证，缺任一项都不能提交', () => {
+  const file = reference => reference
+  const base = { customerId: 17, customerName: '甲公司', contactPhone: '13800000000', brandShopName: '甲店' }
+  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, `填${field.label}`]))
+  const location = normalizeLocation({ latitude: 23.12911, longitude: 113.264385, accuracy: 12 }, new Date(2026, 11, 13, 10, 30, 5))
+  assert.deepEqual(location, { latitude: 23.12911, longitude: 113.264385, accuracy: 12, recordedAt: '2026-12-13 10:30:05' })
+
+  assert.equal(validateActionDraft('S1', { ...base, callDurationSec: 89, callRecording: file('file:1') }).ok, false)
+  assert.equal(validateActionDraft('S1', { ...base, callDurationSec: 90, callRecording: '' }).ok, false)
+  assert.equal(validateActionDraft('S1', { ...base, callDurationSec: 90, callRecording: file('wxfile://tmp/a.mp3') }).ok, false)
+  assert.equal(validateActionDraft('S1', { ...base, callDurationSec: 90, callRecording: file('file:1') }).ok, true)
+
+  assert.equal(validateActionDraft('S2', { ...base, profile, wechatScreenshot: file('file:2'), shopScreenshot: file('file:3') }).error, '')
+  const missingOne = { ...profile, painPoints: '  ' }
+  assert.match(validateActionDraft('S2', { ...base, profile: missingOne, wechatScreenshot: file('file:2'), shopScreenshot: file('file:3') }).error, /第 7 项：核心痛点/)
+  assert.equal(validateActionDraft('S2', { ...base, profile, wechatScreenshot: file('file:2'), shopScreenshot: '' }).ok, false)
+
+  assert.equal(validateActionDraft('S3', { ...base, watermarkPhotos: [file('file:4'), file('file:5')], auxEvidenceFile: file('file:6') }).ok, false)
+  assert.equal(validateActionDraft('S3', { ...base, deviceLocation: location, watermarkPhotos: [file('file:4')], auxEvidenceFile: file('file:6') }).ok, false)
+  assert.equal(validateActionDraft('S3', { ...base, deviceLocation: location, watermarkPhotos: [file('file:4'), ''], auxEvidenceFile: file('file:6') }).ok, false)
+  assert.equal(validateActionDraft('S3', { ...base, deviceLocation: location, watermarkPhotos: [file('file:4'), file('file:5')], auxEvidenceFile: '' }).ok, false)
+  assert.equal(validateActionDraft('S3', { ...base, deviceLocation: location, watermarkPhotos: [file('file:4'), file('file:5')], auxEvidenceFile: file('file:6') }).ok, true)
+  assert.equal(validateActionDraft('S3', { ...base, customerId: null, deviceLocation: location, watermarkPhotos: [file('file:4'), file('file:5')], auxEvidenceFile: file('file:6') }).ok, false)
+  assert.equal(normalizeLocation({ latitude: '', longitude: 113 }), null)
+})
+
+test('动作证据：提交内容只含文件引用，不含本机临时路径；水印文字含时间与经纬度', () => {
+  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, ` ${field.label} `]))
+  const s2 = buildActionPayload('S2', { customerId: 17, customerName: '甲公司', contactPhone: ' 13800000000 ', brandShopName: '甲店',
+    profile, wechatScreenshot: 'file:2', shopScreenshot: 'file:3' })
+  assert.equal(s2.creditCode, '统一社会信用代码')
+  assert.equal(s2.evidence.profile.decisionMakerWechat, '决策人微信')
+  assert.equal(s2.evidence.wechatScreenshot, 'file:2')
+  assert.equal(s2.evidence.shopScreenshot, 'file:3')
+  assert.equal(s2.brandShopName, '甲店')
+
+  const s1 = buildActionPayload('S1', { customerId: 17, customerName: '甲公司', contactPhone: '13800000000', callDurationSec: '95', callRecording: 'file:9' })
+  assert.deepEqual(s1.evidence, { callDurationSec: 95, callRecording: 'file:9' })
+  const s3 = buildActionPayload('S3', { customerId: 17, customerName: '甲公司', contactPhone: '13800000000', deviceLocation: { latitude: 1, longitude: 2 },
+    watermarkPhotos: ['file:4', 'file:5'], auxEvidenceFile: 'file:6' })
+  assert.deepEqual(s3.evidence, { deviceLocation: { latitude: 1, longitude: 2 }, watermarkPhotos: ['file:4', 'file:5'], auxEvidenceFile: 'file:6' })
+  assert.doesNotMatch(JSON.stringify([s1, s2, s3]), /wxfile|tmp|http/)
+  assert.equal(watermarkText({ time: '2026-12-13 10:30:05', latitude: 23.12911, longitude: 113.264385, operator: '张三', customerName: '甲公司' }),
+    '时间 2026-12-13 10:30:05\n东经 113.264385 北纬 23.129110\n张三 · 甲公司')
+  const oneDegree = haversineMeters(23, 113, 24, 113)
+  assert.ok(oneDegree > 111000 && oneDegree < 111400)
+  assert.match(describeActionError(new Error('S3 校验未通过：实时定位距客户地址超过 500 米')), /500 米/)
+  assert.match(describeActionError(new Error('该客户尚未登记地址坐标')), /尚未登记地址坐标/)
+})
+
+test('动作提交页使用真实上传与定位，未加水印的原片不作为证据', () => {
+  const read = path => readFileSync(join(root, 'src', path), 'utf8')
+  const page = read('pages/v3-workbench/index.vue')
+  assert.match(page, /v3WorkbenchApi\.submitAction\(buildActionPayload/)
+  assert.match(page, /v3WorkbenchApi\.uploadActionEvidence/)
+  assert.match(page, /uni\.getLocation\(/)
+  assert.match(page, /watermarkPhoto\(path, text\)/)
+  assert.match(page, /v3WorkbenchApi\.customerLocation\(/)
+  assert.match(read('api/index.js'), /uploadMpFile\(filePath, '\/actions\/evidence'/)
+  const manifest = JSON.parse(read('manifest.json'))
+  assert.deepEqual(manifest['mp-weixin'].requiredPrivateInfos, ['getLocation'])
+  assert.ok(manifest['mp-weixin'].permission['scope.userLocation'].desc)
+  const watermark = read('utils/action-watermark.js')
+  assert.match(watermark, /canvasToTempFilePath/)
+  assert.match(watermark, /水印照片生成失败/)
 })

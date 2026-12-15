@@ -2,6 +2,7 @@ package com.zhyq.park.marketing.v3;
 
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.marketing.action.ActionPieceworkMappers;
 import com.zhyq.park.marketing.mapper.MktPositionMapper;
 import com.zhyq.park.marketing.mapper.MktPromoterMapper;
 import com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService;
@@ -27,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 第十四章 14.2 节全部服务端门禁「真实 SQL 建表 + 零 Mock MyBatis 穿透」集成测试（T92 + 第四批收尾验证）。
- * 直接将 V138 ~ V141 真实迁移脚本加载至内存 SQL 引擎（MySQL 兼容模式），通过真实 SqlSession 读写全部 16 张表。
+ * 直接将 V155–158、V180–181 真实迁移脚本加载至内存 SQL 引擎（MySQL 兼容模式），通过真实 SqlSession 读写营销扩展表。
  */
 @DisplayName("第14.2节全量服务端门禁：V138~V141真实SQL建表零Mock穿透与第四批收尾集成测试")
 class V3Section14RealSqlGateIntegrationTest {
@@ -37,7 +38,7 @@ class V3Section14RealSqlGateIntegrationTest {
     private SqlSession session;
 
     @BeforeAll
-    static void bootRealDatabaseWithV138ToV141Migrations() throws Exception {
+    static void bootRealDatabaseWithMarketingMigrations() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:v3_real_sql_gate;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         ds.setUser("sa");
@@ -45,12 +46,16 @@ class V3Section14RealSqlGateIntegrationTest {
 
         jdbcTemplate = new JdbcTemplate(ds);
 
-        // 加载并执行真实的 V155 ~ V158 迁移脚本（转换为标准兼容 DDL 执行真实物理建表与唯一键约束）
+        // 加载并执行真实的 V155–158、V180–181、V185–186 迁移脚本（转换为标准兼容 DDL 执行真实物理建表与唯一键约束）
         for (String mig : List.of(
                 "V155__wh_service_score_and_anti_poach.sql",
                 "V156__master_contract_multi_wh_claim.sql",
                 "V157__direct_sales_kpi_and_zhiren_gateway.sql",
-                "V158__contract_plan_kpi_appeal_and_device_guard.sql"
+                "V158__contract_plan_kpi_appeal_and_device_guard.sql",
+                "V180__v31_fixed_delta_zhiren_outbox_and_convergence.sql",
+                "V181__v31_action_piecework_tables.sql",
+                "V185__warehouse_monthly_score_eval.sql",
+                "V186__contract_sub_warehouse_self_warehouse.sql"
         )) {
             String rawSql = Files.readString(Path.of("src/main/resources/db/migration", mig));
             String normalized = normalizeMysqlDdlForEmbeddedSql(rawSql);
@@ -72,6 +77,7 @@ class V3Section14RealSqlGateIntegrationTest {
         factoryBean.setDataSource(ds);
         com.baomidou.mybatisplus.core.MybatisConfiguration cfg = new com.baomidou.mybatisplus.core.MybatisConfiguration();
         cfg.setMapUnderscoreToCamelCase(true);
+        cfg.addMapper(ActionPieceworkMappers.ActionPieceRuleMapper.class);
         cfg.addMapper(MktPositionMapper.class);
         cfg.addMapper(MktPromoterMapper.class);
         for (Class<?> inner : V3Mappers.class.getDeclaredClasses()) {
@@ -95,6 +101,15 @@ class V3Section14RealSqlGateIntegrationTest {
                 .replaceAll("(?i)COMMENT\\s*=\\s*'[^']*'", "")
                 .replaceAll("(?i)COMMENT\\s+'[^']*'", "")
                 .replaceAll("(?i)ENGINE=InnoDB[^;]*", "");
+    }
+
+    @Test
+    void queriesAllSixRealActionRulesIncludingTheLbsFlag() {
+        var rules = session.getMapper(ActionPieceworkMappers.ActionPieceRuleMapper.class).selectList(null);
+        assertEquals(6, rules.size());
+        for (var rule : rules) {
+            assertEquals("S3".equals(rule.getStageCode()) ? 1 : 0, rule.getRequireLbs500m());
+        }
     }
 
     @BeforeEach
@@ -164,6 +179,9 @@ class V3Section14RealSqlGateIntegrationTest {
         persistence.saveOrScheduleCommissionPlan(5001L, 802L, "P4_P2_P1",
                 Map.of("P1", new BigDecimal("50"), "P2", new BigDecimal("25")), "第一次下调含说明", YearMonth.of(2026, 11));
         assertEquals(1, persistence.switchPendingPlansOnMonthFirst("2026-12"));
+
+        jdbcTemplate.update("UPDATE crm_contract_sub_warehouse SET effective_at = ? WHERE contract_id = ?",
+                LocalDateTime.of(2026, 11, 1, 0, 0), 5001L);
 
         // 5) 多仓大件折算(1.5x)真实写入 crm_commission_v3_ledger -> 15 号穿透解冻 -> 跨月冲红
         var sum = accrual.accrueContractDailyShipments(5001L, LocalDate.of(2026, 11, 22), List.of(

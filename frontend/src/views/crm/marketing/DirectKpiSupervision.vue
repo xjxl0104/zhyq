@@ -1,20 +1,18 @@
 <template>
-  <div class="page-container v3-supervision-page" data-testid="v3-direct-supervision">
+  <div :class="embedded ? 'v3-supervision-page' : 'page-container v3-supervision-page'" data-testid="v3-direct-supervision">
     <header class="sup-hero">
       <div>
         <div class="sup-badges">
-          <span class="sup-pill sup-pill--gold">直营督导 V3.0</span>
-          <span class="sup-pill">D1~D5 (80:20) · M1~M5 (岗薪+管理绩效补)</span>
+          <span class="sup-pill sup-pill--gold">直营督导 V3.1</span>
+          <span class="sup-pill">零底薪 S1~S6 动作计件 + 劳动法最低工资托底 + 双池提成</span>
           <span class="sup-pill">HR网关：{{ hrProvider === 'zhiren' ? '集团知人(Zhiren)直连' : '本地闭环算薪(支持热切知人)' }}</span>
         </div>
-        <h1 class="sup-title">园区自聘直营过程督导、KPI申诉锁单与知人算薪中心</h1>
-        <p class="sup-sub">LBS ≤500m 同客同日去重签到 · 师徒同场陪访双计 · 48h 日报批阅督办 · 2号初评 48h 申诉 · 15号实收四项并薪</p>
+        <h1 class="sup-title">园区自聘直营过程督导、S1~S6 动作计件与知人算薪中心</h1>
+        <p class="sup-sub">小单先行(3/7/12/8/70元)· S6首月自动定级补差 · 90天三要素去重 · LBS ≤500m · M 48h审核(10%~15%督导津贴，无陪访费)· 15%抽查一票否决</p>
       </div>
       <div class="sup-actions">
-        <el-select v-model="evalMonth" size="small" style="width: 128px" aria-label="督导账期">
-          <el-option label="2026-11 账期" value="2026-11" />
-          <el-option label="2026-10 账期" value="2026-10" />
-        </el-select>
+        <el-date-picker v-model="evalMonth" type="month" value-format="YYYY-MM" :clearable="false" size="small"
+                        style="width: 128px" aria-label="督导账期" @change="loadActionConsole" />
         <el-button size="small" type="success" plain data-testid="btn-export-payroll" @click="exportPayrollCsv">
           导出月度直营薪酬核算表
         </el-button>
@@ -48,7 +46,7 @@
           <div class="sup-panel-head">
             <div>
               <h3>自聘团队月度过程动作红黄绿灯督办榜（同客同日拜访去重计次）</h3>
-              <p>绿灯（≥85分正常）· 黄灯（60~84分需经理陪访帮扶）· 红灯（&lt;60分或连拿2月D档触发待岗/降档约谈）</p>
+              <p>绿灯（动作合规且有转化）· 黄灯（需经理 48h 审核帮扶）· 红灯（触发 15% 抽查造假一票否决或第 3 月转化率熔断）</p>
             </div>
             <el-button size="small" type="primary" data-testid="btn-open-weekly" @click="weeklyDialog.visible = true">
               录入本周例会复盘纪要
@@ -66,7 +64,7 @@
               <el-table-column prop="gradeCode" label="当前定档" width="92" />
               <el-table-column prop="distinctVisits" label="去重有效拜访(≥20)" width="132" align="right" />
               <el-table-column prop="firstRespRate" label="30min首响率" width="105" align="right" />
-              <el-table-column prop="coVisitOrP1" label="陪访 / 实名拓P1" min-width="135" />
+              <el-table-column prop="coVisitOrP1" label="报价 / 实名拓P1" min-width="135" />
               <el-table-column label="初评过程分" width="118" align="right">
                 <template #default="{ row }">
                   <button type="button" class="sup-link-btn" @click="openRowDrilldown(row)">
@@ -93,7 +91,7 @@
           <div class="sup-panel-head">
             <div>
               <h3>每月 2 号系统初评 → 48 小时客观举证申诉 → 5 号 24:00 终审锁单</h3>
-              <p>高德定位漂移、客户临时改约或陪访漏确认须在 48h 内附现场水印照举证；超时系统自动驳回</p>
+              <p>高德定位漂移或客户临时改约须在 48h 内附现场水印照举证；超时系统自动驳回</p>
             </div>
             <el-tag type="warning">本月锁单截止：{{ evalMonth }}-05 24:00</el-tag>
           </div>
@@ -128,8 +126,8 @@
         <div class="sup-panel">
           <div class="sup-panel-head">
             <div>
-              <h3>15 号实收穿透四项并薪总表（HOLD_UNPAID 挂起绝不扣减基本底薪）</h3>
-              <p>应发总额 = ① 档级基本底薪 + ② 月度过程绩效薪 + ③ 已实收池一业务费 + ④ 已实收池二议价激励（统一随薪计税）</p>
+              <h3>15 号实收穿透四项并薪总表（HOLD_UNPAID 挂起绝不扣减最低工资托底）</h3>
+              <p>应发总额 = ① 劳动法最低工资托底 + ② S1~S6 动作计件 + ③ 已实收池一业务费 + ④ 已实收池二议价激励（统一随薪计税）</p>
             </div>
             <el-button size="small" type="primary" :loading="syncingZhiren" data-testid="btn-sync-zhiren" @click="triggerZhirenPush">
               一键推送知人(Zhiren)算薪单与离职交接验活
@@ -149,8 +147,8 @@
             <el-table :data="payrollRows" border stripe size="small">
               <el-table-column prop="empName" label="员工 / 工号" min-width="140" />
               <el-table-column prop="gradeCode" label="季度核定档级" width="110" />
-              <el-table-column prop="basePay" label="① 基本底薪(保障)" width="130" align="right" />
-              <el-table-column prop="processKpiPay" label="② 过程绩效薪" width="120" align="right" />
+              <el-table-column prop="basePay" label="① 最低工资托底" width="130" align="right" />
+              <el-table-column prop="processKpiPay" label="② S1~S6 动作计件" width="130" align="right" />
               <el-table-column prop="paidPool1" label="③ 已实收池一提成" width="135" align="right" />
               <el-table-column prop="paidPool2" label="④ 已实收池二激励" width="135" align="right" />
               <el-table-column prop="unpaidHold" label="未回款挂起(次月滚动)" width="150" align="right" />
@@ -195,7 +193,7 @@
         v-model="reviewDialog.comment"
         type="textarea"
         :rows="3"
-        placeholder="请填写针对客户现仓痛点、S/A云仓匹配建议及下一步联合陪访安排..."
+        placeholder="请填写针对客户现仓痛点、S/A云仓匹配建议及下一步报价看仓推进安排..."
       />
       <template #footer>
         <el-button @click="reviewDialog.visible = false">取消</el-button>
@@ -209,11 +207,51 @@
         v-model="weeklyDialog.note"
         type="textarea"
         :rows="4"
-        placeholder="记录本周外接商机30min首响复盘、重点大客陪访推进卡点及散客P1实名招募进度..."
+        placeholder="记录本周外接商机30min首响复盘、重点大客看仓推进卡点及散客P1实名招募进度..."
       />
       <template #footer>
         <el-button @click="weeklyDialog.visible = false">取消</el-button>
         <el-button type="primary" @click="saveWeeklyNote">保存周复盘存档</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 快捷提报 S1~S5 过程动作弹窗（方便后台联调与实测 90 天去重 / LBS 500m / M 48h 审核） -->
+    <el-dialog v-model="actionSubmitDlg.visible" title="提报 S1~S5 过程动作（小单先行实时入库）" width="min(520px, 92vw)">
+      <el-form label-width="110px" size="small">
+        <el-form-item label="提交人ID" required>
+          <el-input-number v-model="actionSubmitDlg.form.promoterId" :min="1" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="动作阶段" required>
+          <el-select v-model="actionSubmitDlg.form.stageCode" style="width: 100%">
+            <el-option label="S1 有效电话摸底建档（3元）" value="S1" />
+            <el-option label="S2 微信建联+10项深度画像（7元）" value="S2" />
+            <el-option label="S3 有效现场拜访（12元 · LBS≤500m）" value="S3" />
+            <el-option label="S4 定制报价与比价方案（8元）" value="S4" />
+            <el-option label="S5 有效邀约实地看仓（70元 · P0扫码）" value="S5" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="客户/公司名称" required>
+          <el-input v-model="actionSubmitDlg.form.customerName" placeholder="如：广州示范品牌有限公司" />
+        </el-form-item>
+        <el-form-item label="品牌/店铺名">
+          <el-input v-model="actionSubmitDlg.form.brandShopName" placeholder="用于90天三要素去重" />
+        </el-form-item>
+        <el-form-item label="统一信用代码">
+          <el-input v-model="actionSubmitDlg.form.creditCode" placeholder="选填，用于90天三要素去重" />
+        </el-form-item>
+        <el-form-item label="决策人电话" required>
+          <el-input v-model="actionSubmitDlg.form.contactPhone" placeholder="11位手机号" />
+        </el-form-item>
+        <el-form-item v-if="actionSubmitDlg.form.stageCode === 'S3'" label="LBS距离(米)">
+          <el-input-number v-model="actionSubmitDlg.form.gpsDistanceM" :min="0" :max="5000" style="width: 100%" />
+        </el-form-item>
+        <el-form-item v-if="actionSubmitDlg.form.stageCode === 'S5'" label="看仓核销码">
+          <el-input v-model="actionSubmitDlg.form.showingCode" placeholder="需驻仓P0已扫码确认的SHOWING_CODE" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="actionSubmitDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="actionSubmitDlg.busy" @click="confirmActionSubmit">提交并计件</el-button>
       </template>
     </el-dialog>
   </div>
@@ -223,9 +261,12 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { marketingV3Api } from '@/api/marketingV3'
+import { useProjectStore } from '@/stores/project'
 
-const evalMonth = ref('2026-11')
-const activeTab = ref('board')
+const props = defineProps({ embedded: { type: Boolean, default: false } })
+const project = useProjectStore()
+const evalMonth = ref(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit' }).format(new Date()))
+const activeTab = ref('actions')
 const hrProvider = ref('local')
 const syncingZhiren = ref(false)
 const syncFeedback = ref('')
@@ -294,16 +335,12 @@ const appealRows = ref([
 
 const payrollRows = ref([
   {
-    empName: '陈志强 (ZR-201)', gradeCode: 'D3 (80:20)', basePay: '¥5,040.00', processKpiPay: '¥1,260.00',
-    paidPool1: '¥3,680.00', paidPool2: '¥1,420.00', unpaidHold: '¥620.00 (HOLD_UNPAID)', totalPayable: '¥11,400.00'
+    empName: '测试直营专员D (ZR-TEST-D01)', gradeCode: 'D（零底薪计件）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '按S1~S6实绩核算',
+    paidPool1: '按实收池一核算', paidPool2: '按实收池二核算', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
   },
   {
-    empName: '周晓雯 (ZR-208)', gradeCode: 'D2 (80:20)', basePay: '¥4,480.00', processKpiPay: '¥952.00',
-    paidPool1: '¥1,950.00', paidPool2: '¥480.00', unpaidHold: '¥310.00 (HOLD_UNPAID)', totalPayable: '¥7,862.00'
-  },
-  {
-    empName: '林涛 (ZR-102)', gradeCode: 'M3 (岗薪+补贴)', basePay: '¥5,000.00', processKpiPay: '¥3,000.00',
-    paidPool1: '¥4,860.00', paidPool2: '¥1,650.00', unpaidHold: '¥890.00 (HOLD_UNPAID)', totalPayable: '¥14,510.00'
+    empName: '测试直营经理M (ZR-TEST-M01)', gradeCode: 'M（零底薪+督导津贴）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '个人计件+10%~15%津贴',
+    paidPool1: '全组实收池一', paidPool2: '全组实收池二', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
   }
 ])
 
@@ -431,15 +468,114 @@ function exportPayrollCsv() {
   ElMessage.success(`已导出 ${evalMonth.value} 月度直营薪酬核算表`)
 }
 
+const actionRules = ref([])
+const actionRecords = ref([])
+const actionSpotChecks = ref([])
+const actionLedgers = ref([])
+const actionConsoleError = ref('')
+const actionSubmitDlg = reactive({
+  visible: false,
+  busy: false,
+  form: {
+    promoterId: 44,
+    stageCode: 'S1',
+    customerName: '',
+    brandShopName: '',
+    creditCode: '',
+    contactPhone: '',
+    gpsDistanceM: 120,
+    showingCode: ''
+  }
+})
+
+function openActionSubmitDlg() {
+  actionSubmitDlg.visible = true
+}
+
+async function confirmActionSubmit() {
+  actionSubmitDlg.busy = true
+  try {
+    const res = await marketingV3Api.submitAction({ ...actionSubmitDlg.form, evidence: { source: 'pc_console' } })
+    const rec = res?.data || res || {}
+    ElMessage.success(`提交成功（#${rec.id || ''}，小单先行 +¥${rec.basePaidAmount ?? 0} 元）`)
+    actionSubmitDlg.visible = false
+    await loadActionConsole()
+  } catch (err) {
+    ElMessage.error(err?.message || '动作未提交')
+  } finally {
+    actionSubmitDlg.busy = false
+  }
+}
+
+async function loadActionConsole() {
+  actionConsoleError.value = ''
+  try {
+    const [rulesRes, recRes, spotRes, ledRes] = await Promise.all([
+      marketingV3Api.actionRules?.(),
+      marketingV3Api.actionRecords?.({ bizMonth: evalMonth.value }),
+      marketingV3Api.actionSpotChecks?.({ bizMonth: evalMonth.value }),
+      marketingV3Api.actionLedgers?.({ bizMonth: evalMonth.value })
+    ])
+    actionRules.value = rulesRes?.data || rulesRes || []
+    actionRecords.value = recRes?.data || recRes || []
+    actionSpotChecks.value = spotRes?.data || spotRes || []
+    actionLedgers.value = ledRes?.data || ledRes || []
+  } catch (_) {
+    // 读取失败时保留空表，并在页面上说明
+    actionConsoleError.value = '动作记录、抽查与台账读取失败：该功能尚在验收或网络异常，请刷新重试'
+  }
+}
+
+async function runAction(task, successMessage) {
+  try {
+    await task()
+    if (successMessage) ElMessage.success(successMessage)
+  } catch (err) {
+    ElMessage.error(err?.message || '操作未执行')
+  }
+  await loadActionConsole()
+}
+
+async function doAuditAction(row, approve) {
+  await runAction(() => marketingV3Api.auditAction(row.id, { approve, note: approve ? '经理48h核验通过' : '证据不足驳回' }),
+    approve ? '已审核通过' : '已驳回该动作')
+}
+
+async function runSampleSpotChecks() {
+  await runAction(async () => {
+    const res = await marketingV3Api.sampleSpotChecks(evalMonth.value)
+    const d = res?.data || res || {}
+    ElMessage.success(`已完成 15% 抽查池抽取：本次新增 ${d.sampledCount ?? 0} 条待抽查工单`)
+  })
+}
+
+async function doResolveSpotCheck(row, verifiedReal) {
+  await runAction(() => marketingV3Api.resolveSpotCheck(row.id, {
+    verifiedReal,
+    checkerName: '运营稽核',
+    note: verifiedReal ? '电话核实真实有效' : '查实虚假动作，触发一票否决与M 2倍倒扣'
+  }), verifiedReal ? '已核定真实有效' : '已触发造假一票否决与M 2倍倒扣')
+}
+
+async function runLockDay5Actions() {
+  await runAction(async () => {
+    const res = await marketingV3Api.lockActionLedgers(evalMonth.value)
+    const d = res?.data || res || {}
+    ElMessage.success(`已完成 ${evalMonth.value} 5日锁单并入队知人 Outbox（涉及 ${d.staffCount ?? 0} 人，新入队 ${d.enqueuedOutbox ?? 0} 条）`)
+  })
+}
+
 onMounted(async () => {
   if (typeof window !== 'undefined') window.addEventListener('resize', onResize)
   try {
-    const res = await marketingV3Api.overview(evalMonth.value)
+    if (!project.currentProjectId) return
+    const res = await marketingV3Api.overview(evalMonth.value, project.currentProjectId)
     const data = res?.data || res || {}
     if (data.hrProvider) hrProvider.value = data.hrProvider
   } catch (_) {
     // 离线或独立组件单测平滑降级默认视图
   }
+  await loadActionConsole()
 })
 
 onBeforeUnmount(() => {

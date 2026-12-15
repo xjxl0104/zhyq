@@ -52,13 +52,15 @@ describe('营销组织架构', () => {
     expect(wrapper.vm.nextRows).toHaveLength(0)
   })
 
-  it('P2 可调整为 P3：先预览新上级和未保存分配的合同数，确认后提交并刷新', async () => {
+  it('P2 可调整为 P1 或 P3：先预览新上级和未保存分配的合同数，确认后提交并刷新', async () => {
     const wrapper = mount(); await flushPromises()
     const yi = wrapper.vm.roots[0].children[0].children[0]
     await wrapper.vm.select(yi); await flushPromises()
     expect(wrapper.vm.canAdjust).toBe(true)
-    expect(wrapper.vm.adjustOptions).toEqual(['P3'])
+    expect(wrapper.vm.adjustOptions).toEqual(['P1', 'P3'])
     await wrapper.vm.openAdjust(); await flushPromises()
+    wrapper.vm.adjust.code = 'P3'
+    await wrapper.vm.loadPreview(); await flushPromises()
     expect(mktOrgApi.positionPreview).toHaveBeenCalledWith(2, { code: 'P3' })
     expect(wrapper.text()).toContain('丁超')
     expect(wrapper.findAll('el-alert-stub').map(alert => alert.attributes('title')).join('|')).toContain('2 份还没有保存过绩效分配')
@@ -67,12 +69,13 @@ describe('营销组织架构', () => {
     expect(mktOrgApi.tree).toHaveBeenCalledTimes(2)
   })
 
-  it('P3、P4 不能在这里调整；没有编辑权限也看不到调整入口', async () => {
+  it('P3 支持降级回 P1/P2，P4 不能在这里调整；没有编辑权限也看不到调整入口', async () => {
     const wrapper = mount(); await flushPromises()
     await wrapper.vm.select(wrapper.vm.roots[0]); await flushPromises()
     expect(wrapper.vm.canAdjust).toBe(false)
     await wrapper.vm.select(wrapper.vm.roots[0].children[0]); await flushPromises()
-    expect(wrapper.vm.canAdjust).toBe(false)
+    expect(wrapper.vm.canAdjust).toBe(true)
+    expect(wrapper.vm.adjustOptions).toEqual(['P1', 'P2'])
     const readOnly = (permissions.delete('crm:marketing:promoter:edit'), mount()); await flushPromises()
     await readOnly.vm.select(readOnly.vm.roots[0].children[0].children[0]); await flushPromises()
     expect(readOnly.vm.canAdjust).toBe(false)

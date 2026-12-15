@@ -2,7 +2,7 @@
   <view class="page-wrap">
     <view class="card security-card">
       <view class="title">{{ configured ? '修改账号密码' : '设置账号密码' }}</view>
-      <view class="note">账号密码可作为登录{{ warehouse ? '云仓商家端' : '园区伙伴端' }}的备用方式，继续使用当前资料和业务记录。已关联微信的账号仍可使用微信或手机号一键登录。</view>
+      <view class="note">账号密码可作为登录{{ warehouse ? '云仓商家端' : '招商工作台' }}的备用方式，继续使用当前资料和业务记录。已关联微信的账号仍可使用微信或手机号一键登录。</view>
       <view v-if="loading" class="note">正在读取账号信息…</view>
       <template v-else-if="ready">
         <view class="field-label">登录账号</view>

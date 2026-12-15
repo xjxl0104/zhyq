@@ -117,7 +117,7 @@ test('邀请码加载失败可重新读取，未加载前分享不会生成 unde
   fail = false
   await vm.runInContext('loadInfo()', context)
   assert.equal(events.share().path, '/pages/login/index?invite=ABC123')
-  assert.equal(events.share().title, '邀请你成为园区伙伴')
+  assert.equal(events.share().title, '邀请你成为招商专员')
   assert.equal(events.share().imageUrl, '/static/share/app-card.png')
   assert.equal(vm.runInContext('infoError.value', context), '')
   vm.runInContext('copy()', context)

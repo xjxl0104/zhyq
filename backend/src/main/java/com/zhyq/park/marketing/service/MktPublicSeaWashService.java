@@ -71,6 +71,8 @@ public class MktPublicSeaWashService {
     private final MktExtDataGateway extGateway;
     private final MktAuditService audit;
     private final PlatformTransactionManager txManager;
+    @org.springframework.beans.factory.annotation.Autowired
+    private MktCustomerIntakeGuard intakeGuard;
     /** 超过该行数的正式导入转后台执行。 */
     static final int ASYNC_THRESHOLD = 50;
     private final ExecutorService importWorker = new DelegatingSecurityContextExecutorService(
@@ -347,7 +349,14 @@ public class MktPublicSeaWashService {
             existQuery.eq(Customer::getName, name);
         }
         Customer existing = customers.selectOne(existQuery.last("LIMIT 1"));
-        if (existing == null && StringUtils.hasText(creditCode)) {
+        String normalizedCode = MktCustomerCreditCode.validOrNull(creditCode);
+        if (normalizedCode != null) {
+            List<Long> ids = customers.findActiveByCreditCode(tenantId, normalizedCode);
+            if (ids.size() > 1 || (!ids.isEmpty() && existing != null && !ids.get(0).equals(existing.getId()))) {
+                return new GateResult("PRIVATE_LOCK", "企业信用代码与已有客户档案冲突，请人工核对", null);
+            }
+            if (!ids.isEmpty()) existing = customers.selectById(ids.get(0));
+        } else if (existing == null && StringUtils.hasText(creditCode)) {
             List<Long> ids = jdbc.queryForList(
                     "SELECT customer_id FROM crm_public_sea_meta WHERE tenant_id = ? AND credit_code = ? LIMIT 1",
                     Long.class, tenantId, creditCode.trim());
@@ -458,7 +467,22 @@ public class MktPublicSeaWashService {
     private void applyRow(WashContext ctx, RowPlan p, WashStats st) {
         RawLeadRow r = p.row();
         if (ctx.dryRun()) { st.inserted++; return; }
+        String creditCode = MktCustomerCreditCode.validOrNull(p.aligned().creditCode());
+        if (intakeGuard != null) intakeGuard.lock(ctx.tenantId());
+        if (creditCode != null) {
+            List<Long> ids = customers.findActiveByCreditCode(ctx.tenantId(), creditCode);
+            if (ids.size() > 1 || (!ids.isEmpty() && (p.existing() == null || !ids.get(0).equals(p.existing().getId())))) {
+                st.blockedPrivate++;
+                return;
+            }
+        }
         if (p.existing() != null) {
+            Customer existing = customers.selectForUpdate(p.existing().getId());
+            if (existing == null || isPrivateProtected(existing)
+                    || (creditCode != null && existing.getCreditCode() != null && !creditCode.equals(existing.getCreditCode()))) {
+                st.blockedPrivate++;
+                return;
+            }
             upsertSeaMetaAndShop(p.existing().getId(), ctx.tenantId(), ctx.projectId(), ctx.seaSource(), r, p.aligned(),
                     p.finalAddr(), p.zoneCode(), ctx.calcLow(), ctx.calcHigh());
             st.lastCustomerId = p.existing().getId();
@@ -469,6 +493,7 @@ public class MktPublicSeaWashService {
         c.setTenantId(ctx.tenantId());
         c.setProjectId(ctx.projectId());
         c.setName(p.finalName());
+        c.setCreditCode(creditCode);
         c.setBrandName(r.shopName());
         c.setContact(StringUtils.hasText(r.contact()) ? r.contact()
                 : StringUtils.hasText(p.aligned().legalPerson()) ? p.aligned().legalPerson() : "电商负责人");

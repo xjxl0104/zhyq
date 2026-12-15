@@ -233,10 +233,20 @@ class V3Batch2CoreBusinessAndCalendarTest {
         MktV3CalendarAndTaxOrchestrator cal = new MktV3CalendarAndTaxOrchestrator(
                 persistence, accrual, visitMapper, kpiMapper, appealMapper, disputeMapper, ledgerMapper);
 
-        // 表 13.1 精确算分：拜访 18 家次(少2次扣4分=36) + 首响100%(15) + 新建10个(20) + 报价5家(15) + 拓P1 2人(10) = 96 分 A 档
-        var dKpi = cal.evaluateExactDirectDProcessKpi(18, new BigDecimal("100"), 10, 5, 2, false);
+        // 统一后的唯一规则源算分：拜访 22 家次(少2次扣4分=36) + 首响100%(15) + 新建12户(20) + 报价6家(15) + 拓P1 2人(10) = 96 分 A 档
+        var dKpi = cal.evaluateExactDirectDProcessKpi(22, new BigDecimal("100"), 12, 6, 2, false);
         assertEquals(new BigDecimal("96.00"), dKpi.totalScore());
         assertEquals("A", dKpi.kpiGrade());
+
+        // V3.1 CHG-01 防穿仓断言：大件仓 factor=3.0 (100实发单=300标单)，单票溢价 Δ=1.00 元，池一按300标单算(45.00)，池二必须按100实发单算(100.00而非300.00)
+        var bulkySplit = V3DualPoolEngine.calcExternalDailySplit(new V3DualPoolEngine.ExternalSplitInput(
+                300, 100, new BigDecimal("10.00"), new BigDecimal("11.00"),
+                false, false, false, false, true, false, "P4_P1", null));
+        assertEquals(new BigDecimal("45.00"), bulkySplit.pool1Total());
+        assertEquals(new BigDecimal("100.00"), bulkySplit.pool2Total());
+        assertEquals("P4", V3DualPoolEngine.resolvePool2SupervisorRole("P4_P1"));
+        assertEquals("P2", V3DualPoolEngine.resolvePool2SupervisorRole("P4_P3_P2_P1"));
+        assertNull(V3DualPoolEngine.resolvePool2SupervisorRole("P4_SOLO"));
 
         // 48h 申诉超时拦截 vs 窗口内放行；连拿 2 月 D 档预警
         LocalDateTime draftAt = LocalDateTime.of(2026, 11, 2, 8, 0);
@@ -269,5 +279,68 @@ class V3Batch2CoreBusinessAndCalendarTest {
         assertEquals("PAUSED_NEGATIVE_CARRYOVER", pausedVoucher.get("payoutStatus"));
         assertEquals(new BigDecimal("0.00"), pausedVoucher.get("netPayable"));
         assertEquals(new BigDecimal("-300.00"), pausedVoucher.get("carryOverDeficitNextMonth"));
+    }
+
+    @Test
+    @DisplayName("5. V3.1 阶段2：直营 DIRECT_SOLO 与散客 SCATTER_P1 双池日结分位守恒（含 fixed_delta 防穿仓）")
+    void stage2DirectAndScatterDailyAccrualConservation() {
+        MktV3PersistenceService persistence = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        MktV3DailyAccrualService accrual = new MktV3DailyAccrualService(
+                contractExtMapper, subWhMapper, ledgerMapper, persistence);
+
+        // 构造直营自拓 DIRECT_SOLO 合同：factor=2.0，100 实发单 = 200 标单，池一=30.00；fixed_delta=1.00，池二必须按 100 实发单=100.00
+        V3Entities.ContractV3Ext ext = new V3Entities.ContractV3Ext();
+        ext.setContractId(9901L);
+        ext.setStdOrderFactor(new BigDecimal("2.00"));
+        ext.setChainTopology("DIRECT_SOLO");
+        ext.setLeadSourceType("SELF");
+        ext.setInternalOwnerId(601L);
+        when(contractExtMapper.selectById(9901L)).thenReturn(ext);
+
+        V3Entities.ContractSubWarehouse sub = new V3Entities.ContractSubWarehouse();
+        sub.setContractId(9901L);
+        sub.setWarehouseId(101L);
+        sub.setP0PromoterId(701L);
+        sub.setStdPriceSnapshot(new BigDecimal("3.00"));
+        sub.setDealPrice(new BigDecimal("4.00"));
+        sub.setFixedDelta(new BigDecimal("1.0000"));
+        sub.setSubStatus("ACTIVE");
+        sub.setLowPriceApproved(1);
+        sub.setEffectiveAt(LocalDateTime.of(2026, 1, 1, 0, 0));
+        when(subWhMapper.selectList(any())).thenReturn(List.of(sub));
+        when(ledgerMapper.selectCount(any())).thenReturn(0L);
+
+        List<V3Entities.CommissionV3Ledger> captured = new java.util.ArrayList<>();
+        when(ledgerMapper.insert(any(V3Entities.CommissionV3Ledger.class))).thenAnswer(inv -> {
+            captured.add(inv.getArgument(0));
+            return 1;
+        });
+
+        var summary = accrual.accrueContractDailyShipments(
+                9901L,
+                java.time.LocalDate.of(2026, 12, 10),
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)),
+                true
+        );
+
+        assertEquals(200, summary.totalStdOrders());
+        assertEquals(new BigDecimal("30.00"), summary.totalPool1());
+        assertEquals(new BigDecimal("100.00"), summary.totalPool2());
+        assertTrue(captured.stream().anyMatch(r -> "BASE_POOL1".equals(r.getPoolType())
+                && "DIRECT_D".equals(r.getPayeeRole()) && Long.valueOf(601).equals(r.getPayeeId())
+                && new BigDecimal("9.90").equals(r.getAmount())));
+        BigDecimal sumP1 = captured.stream()
+                .filter(r -> "BASE_POOL1".equals(r.getPoolType()))
+                .map(V3Entities.CommissionV3Ledger::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal sumP2 = captured.stream()
+                .filter(r -> "BONUS_POOL2".equals(r.getPoolType()))
+                .map(V3Entities.CommissionV3Ledger::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(new BigDecimal("30.00"), sumP1);
+        assertEquals(new BigDecimal("100.00"), sumP2);
+        assertTrue(captured.stream().anyMatch(r -> "DIRECT_D".equals(r.getPayeeRole()) && Long.valueOf(601L).equals(r.getPayeeId())));
     }
 }

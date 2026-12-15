@@ -3,6 +3,7 @@
     <div class="dict-tabs-bar">
       <el-radio-group v-model="activeTab" aria-label="规则与字典页签切换">
         <el-radio-button value="connectors">🔌 外部数据连接器中心 (18通道)</el-radio-button>
+        <el-radio-button value="flags">🚦 V3.1 灰度开关总览</el-radio-button>
         <el-radio-button value="setting">规则参数</el-radio-button>
         <el-radio-button value="position">岗位称号与锁客上限</el-radio-button>
         <el-radio-button value="grade">客户等级字典</el-radio-button>
@@ -11,6 +12,10 @@
 
     <div v-if="activeTab === 'connectors'" class="embedded-dict">
       <ConnectorHubPanel />
+    </div>
+
+    <div v-else-if="activeTab === 'flags'" class="embedded-dict">
+      <V3FeatureFlagsPanel />
     </div>
 
     <div v-else-if="activeTab === 'setting'" class="table-card">
@@ -41,7 +46,7 @@
       </el-table>
       <p class="hint">云仓按单绩效由 P4 在小程序按客户 / 品牌自定义（上限最多 8 人），可在「计佣订单 › 绩效分配」或「客户管理 › 按单绩效」查看。此处管理全局业务规则参数，已生成流水与锁定记录不受影响。</p>
       <p class="hint">结算支取窗口与自动结算支取说明：<code>withdraw_window_start_day = 0</code> 表示全月随时可申请结算支取；<code>auto_withdraw_day = 0</code> 表示关闭每月自动结算支取。</p>
-      <p class="hint">推荐客户直接锁定三个自然月，签约成交后归属长期有效；到期未签约释放回公海。</p>
+      <p class="hint">推荐客户直接锁定 90 天，签约成交后归属长期有效；到期未签约释放回公海。</p>
       <p class="hint">外部数据接口（高德、企查查、广告回调等）的密钥请在「🔌 外部数据连接器中心」页签填写，统一加密保存。</p>
     </div>
 
@@ -61,6 +66,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { mktSettingApi } from '@/api/marketing'
 import ConnectorHubPanel from './ConnectorHubPanel.vue'
+import V3FeatureFlagsPanel from './V3FeatureFlagsPanel.vue'
 import Position from './Position.vue'
 import Grade from './Grade.vue'
 
@@ -99,11 +105,11 @@ const SETTING_META = {
   },
   daily_referral_cap: {
     label: '单人每日报备客户上限',
-    hint: '防止恶意刷量锁客的每日最大报备户数'
+    hint: '每人每天最多 20 户，可设置更低上限'
   },
   lock_cooldown_days: {
     label: '公海释放后重锁冷却期（天）',
-    hint: '同一伙伴对已释放客户再次报备锁定的冷却天数'
+    hint: '同一伙伴重新报备已释放客户至少需等待 30 天'
   },
   sea_sla_hours: {
     label: '公海认领首触达保活时限（小时）',
@@ -111,11 +117,11 @@ const SETTING_META = {
   },
   sea_wh_daily_cap: {
     label: '加盟云仓每日认领公海上限（户）',
-    hint: '单个上线加盟云仓每日最多可认领的公海热单户数（默认 5 户）'
+    hint: '单个在营加盟云仓每日最多可认领的公海热单户数（默认 5 户）'
   },
   sea_wh_active_cap: {
     label: '加盟云仓在途公海客户上限（户）',
-    hint: '单个上线加盟云仓同时跟进未签约的公海客户上限（默认 10 户）'
+    hint: '单个在营加盟云仓同时跟进未签约的公海客户上限（默认 10 户）'
   },
   sea_admin_active_cap: {
     label: '内部专员在跟公海客户上限（户）',

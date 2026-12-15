@@ -111,8 +111,21 @@ public final class V3DualPoolEngine {
         return m;
     }
 
+    /** V3.1 CHG-02：8 种外部项目协同形态下，池二 10%Δ 督导岗唯一归属（永远发给主拓岗最近一位直接上级；P4 单岗返回 null 归平台）。 */
+    public static String resolvePool2SupervisorRole(String topology) {
+        String code = topology == null ? "P4_P1" : topology.trim().toUpperCase();
+        return switch (code) {
+            case "P4_SOLO" -> null;
+            case "P4_P1", "P4_P2", "P4_P3" -> "P4";
+            case "P4_P3_P1", "P4_P3_P2" -> "P3";
+            case "P4_P2_P1", "P4_P3_P2_P1" -> "P2";
+            default -> throw new BizException("未知项目协同形态编码: " + topology);
+        };
+    }
+
     public record ExternalSplitInput(
             int stdOrders,
+            int rawOrders,
             BigDecimal stdPrice,
             BigDecimal dealPrice,
             boolean spinOffNewP4,
@@ -123,7 +136,26 @@ public final class V3DualPoolEngine {
             boolean butlerAssistedByD,
             String topology,
             Map<String, BigDecimal> customTeamWeightsPct
-    ) {}
+    ) {
+        /** 兼容常规 1.0x 标单场景（rawOrders 默认等于 stdOrders）。 */
+        public ExternalSplitInput(
+                int stdOrders,
+                BigDecimal stdPrice,
+                BigDecimal dealPrice,
+                boolean spinOffNewP4,
+                boolean mentorSideActive,
+                boolean publicSeaLead,
+                boolean selfWarehouseArbitrage,
+                boolean hasUpperSupervisor,
+                boolean butlerAssistedByD,
+                String topology,
+                Map<String, BigDecimal> customTeamWeightsPct
+        ) {
+            this(stdOrders, stdOrders, stdPrice, dealPrice, spinOffNewP4, mentorSideActive,
+                    publicSeaLead, selfWarehouseArbitrage, hasUpperSupervisor, butlerAssistedByD,
+                    topology, customTeamWeightsPct);
+        }
+    }
 
     public record ExternalSplitResult(
             BigDecimal contractGross,
@@ -158,14 +190,17 @@ public final class V3DualPoolEngine {
             return new ExternalSplitResult(ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO,
                     ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, Map.of(), ZERO, ZERO);
         }
-        BigDecimal v = BigDecimal.valueOf(in.stdOrders());
-        BigDecimal stdGross = round2(in.stdPrice().multiply(v));
-        BigDecimal contractGross = round2(in.dealPrice().multiply(v));
+        // V3.1 CHG-01 防穿仓铁律：池一按折算标单 stdOrders(V_day) 算累进；合同额与池二溢价严格按真实出库票数 rawOrders(V_raw) 算
+        int effectiveRaw = in.rawOrders() > 0 ? in.rawOrders() : in.stdOrders();
+        BigDecimal vRaw = BigDecimal.valueOf(effectiveRaw);
+        BigDecimal stdGross = round2(in.stdPrice().multiply(vRaw));
+        BigDecimal contractGross = round2(in.dealPrice().multiply(vRaw));
         BigDecimal bDay = calcProgressivePool1(in.stdOrders());
         BigDecimal delta = in.dealPrice().subtract(in.stdPrice()).max(BigDecimal.ZERO);
-        BigDecimal exDay = round2(delta.multiply(v));
+        BigDecimal exDay = round2(delta.multiply(vRaw));
 
-        // 云仓自拓自接防套利硬拦截：外部池、孵化池与归口津贴置 0，仅保留云仓本金与 P0/平台结算
+        // 云仓自拓自接防套利硬拦截：外部池、孵化池与归口津贴置 0，仅保留云仓本金与 P0/平台结算。
+        // 生产日结不经由本方法分账，实际生效的实现是 MktV3DailyAccrualService.splitWarehouse；两处比例须保持一致。
         if (in.selfWarehouseArbitrage()) {
             BigDecimal whBase = round2(stdGross.subtract(bDay));
             BigDecimal exWh = round2(exDay.multiply(bd("0.25")));
@@ -255,11 +290,24 @@ public final class V3DualPoolEngine {
     public record DirectSplitInput(
             DirectScenario scenario,
             int stdOrders,
+            int rawOrders,
             BigDecimal stdPrice,
             BigDecimal dealPrice,
             boolean hasManagerM,
             boolean managerPersonalSolo
-    ) {}
+    ) {
+        /** 兼容常规 1.0x 标单场景（rawOrders 默认等于 stdOrders）。 */
+        public DirectSplitInput(
+                DirectScenario scenario,
+                int stdOrders,
+                BigDecimal stdPrice,
+                BigDecimal dealPrice,
+                boolean hasManagerM,
+                boolean managerPersonalSolo
+        ) {
+            this(scenario, stdOrders, stdOrders, stdPrice, dealPrice, hasManagerM, managerPersonalSolo);
+        }
+    }
 
     public record DirectSplitResult(
             BigDecimal pool1Total,
@@ -272,18 +320,37 @@ public final class V3DualPoolEngine {
             BigDecimal platformRetainedTotal
     ) {}
 
-    /** 自聘直营双角色（D/M）及直带独立散客 P1 场景精确分账（100% 金额守恒）。 */
+    /** 自聘直营双角色（D/M）及直带独立散客 P1 场景精确分账（100% 金额守恒；池二按真实出库票数 rawOrders 防穿仓）。 */
     public static DirectSplitResult calcDirectSalesDailySplit(DirectSplitInput in) {
         if (in.stdOrders() <= 0) {
             return new DirectSplitResult(ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO);
         }
-        BigDecimal v = BigDecimal.valueOf(in.stdOrders());
-        BigDecimal stdGross = round2(in.stdPrice().multiply(v));
+        int effectiveRaw = in.rawOrders() > 0 ? in.rawOrders() : in.stdOrders();
+        BigDecimal vRaw = BigDecimal.valueOf(effectiveRaw);
+        BigDecimal stdGross = round2(in.stdPrice().multiply(vRaw));
         BigDecimal bDay = calcProgressivePool1(in.stdOrders());
         BigDecimal delta = in.dealPrice().subtract(in.stdPrice()).max(BigDecimal.ZERO);
-        BigDecimal exDay = round2(delta.multiply(v));
+        BigDecimal exDay = round2(delta.multiply(vRaw));
 
-        BigDecimal whBase = round2(stdGross.subtract(bDay));
+        DirectPoolShares shares = splitDirectPools(in.scenario(), bDay, exDay, in.hasManagerM(), in.managerPersonalSolo());
+        return new DirectSplitResult(
+                bDay, exDay,
+                round2(stdGross.subtract(bDay).add(shares.warehouseBonus())),
+                shares.p0Base().add(shares.p0Bonus()),
+                shares.dBase().add(shares.dBonus()),
+                shares.mBase().add(shares.mBonus()),
+                shares.p1Base().add(shares.p1Bonus()),
+                shares.platformBase().add(shares.platformBonus())
+        );
+    }
+
+    record DirectPoolShares(BigDecimal warehouseBonus, BigDecimal p0Base, BigDecimal p0Bonus,
+                            BigDecimal dBase, BigDecimal dBonus, BigDecimal mBase, BigDecimal mBonus,
+                            BigDecimal p1Base, BigDecimal p1Bonus, BigDecimal platformBase, BigDecimal platformBonus) {}
+
+    /** 分仓已分得的池一和按真实票数计算的池二，使用与试算相同的分账规则。 */
+    static DirectPoolShares splitDirectPools(DirectScenario scenario, BigDecimal bDay, BigDecimal exDay,
+                                            boolean hasManagerM, boolean managerPersonalSolo) {
         BigDecimal whBonus = round2(exDay.multiply(bd("0.25")));
         BigDecimal p01 = round2(bDay.multiply(bd("0.15")));
         BigDecimal p02 = round2(exDay.multiply(bd("0.05")));
@@ -291,48 +358,40 @@ public final class V3DualPoolEngine {
         BigDecimal d1 = ZERO, m1 = ZERO, p1Base = ZERO;
         BigDecimal d2 = ZERO, m2 = ZERO, p1Bonus = ZERO;
 
-        if (in.scenario() == DirectScenario.SYS_20) {
-            if (in.managerPersonalSolo()) {
+        if (scenario == DirectScenario.SYS_20) {
+            if (managerPersonalSolo) {
                 m1 = round2(bDay.multiply(bd("0.20")));
                 m2 = round2(exDay.multiply(bd("0.25")));
             } else {
                 d1 = round2(bDay.multiply(bd("0.16")));
-                m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.04"))) : ZERO;
+                m1 = hasManagerM ? round2(bDay.multiply(bd("0.04"))) : ZERO;
                 d2 = round2(exDay.multiply(bd("0.20")));
-                m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.05"))) : ZERO;
+                m2 = hasManagerM ? round2(exDay.multiply(bd("0.05"))) : ZERO;
             }
-        } else if (in.scenario() == DirectScenario.GROUND_40) {
-            if (in.managerPersonalSolo()) {
+        } else if (scenario == DirectScenario.GROUND_40) {
+            if (managerPersonalSolo) {
                 m1 = round2(bDay.multiply(bd("0.40")));
                 m2 = round2(exDay.multiply(bd("0.25")));
             } else {
                 d1 = round2(bDay.multiply(bd("0.33")));
-                m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.07"))) : ZERO;
+                m1 = hasManagerM ? round2(bDay.multiply(bd("0.07"))) : ZERO;
                 d2 = round2(exDay.multiply(bd("0.20")));
-                m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.05"))) : ZERO;
+                m2 = hasManagerM ? round2(exDay.multiply(bd("0.05"))) : ZERO;
             }
-        } else if (in.scenario() == DirectScenario.COACH_SCATTER_P1) {
+        } else if (scenario == DirectScenario.COACH_SCATTER_P1) {
             p1Base = round2(bDay.multiply(bd("0.49")));
             d1 = round2(bDay.multiply(bd("0.06")));
-            m1 = in.hasManagerM() ? round2(bDay.multiply(bd("0.02"))) : ZERO;
+            m1 = hasManagerM ? round2(bDay.multiply(bd("0.02"))) : ZERO;
 
             p1Bonus = round2(exDay.multiply(bd("0.35")));
             d2 = round2(exDay.multiply(bd("0.07")));
-            m2 = in.hasManagerM() ? round2(exDay.multiply(bd("0.03"))) : ZERO;
+            m2 = hasManagerM ? round2(exDay.multiply(bd("0.03"))) : ZERO;
         }
 
         BigDecimal plat1 = round2(bDay.subtract(p01).subtract(d1).subtract(m1).subtract(p1Base));
         BigDecimal plat2 = round2(exDay.subtract(whBonus).subtract(p02).subtract(d2).subtract(m2).subtract(p1Bonus));
 
-        return new DirectSplitResult(
-                bDay, exDay,
-                round2(whBase.add(whBonus)),
-                round2(p01.add(p02)),
-                round2(d1.add(d2)),
-                round2(m1.add(m2)),
-                round2(p1Base.add(p1Bonus)),
-                round2(plat1.add(plat2))
-        );
+        return new DirectPoolShares(whBonus, p01, p02, d1, d2, m1, m2, p1Base, p1Bonus, plat1, plat2);
     }
 
     public static BigDecimal round2(BigDecimal v) {

@@ -29,7 +29,7 @@ test('时间节点包含冻结、自动结算、自动结算支取与指定审�
   for (const raw of [undefined, null, ' ', false, -1, 1.5]) assert.equal(scheduleSteps({ freezeDays: raw })[1].title, '冻结 7 天')
   assert.match(scheduleSteps({ autoWithdrawDay: 0 })[3].desc, /未开启自动结算支取/)
 })
-test('结算空态及节点统一遵守后端25至30号结算支取窗口，不承诺随时申请', () => {
+test('旧结算窗口仍可解析，新版仅提供历史查询', () => {
   const schedule = { autoWithdrawDay: 25, rules: { applicationTime: '每月 25–30 日开放结算支取申请', autoWithdraw: '每月 25 日 10:00 自动提交结算支取申请' } }
   const text = withdrawalScheduleText(schedule)
   assert.match(text, /每月 25–30 日开放结算支取申请/)
@@ -39,7 +39,9 @@ test('结算空态及节点统一遵守后端25至30号结算支取窗口，不�
   assert.match(withdrawalScheduleText({ withdrawalRules: { applicationTime: '每月 20–25 日开放结算支取申请' } }), /每月 20–25 日/)
   assert.equal(withdrawalRuleRows({ withdrawalRules: schedule.rules }).find(row => row.label === '结算支取时间').value, schedule.rules.applicationTime)
   const page = readFileSync(new URL('../src/pages/settlement/index.vue', import.meta.url), 'utf8')
-  assert.match(page, /暂无结算支取记录。\{\{ withdrawalSchedule \}\}/)
+  assert.match(page, /暂无历史结算记录/)
+  assert.match(page, /pages\/settlement\/history/)
+  assert.doesNotMatch(page, /去支取|pages\/withdraw\/index/)
   assert.doesNotMatch(page, /随时手动申请/)
 })
 test('结算支取窗口缺失或异常时保守提示；只有后端明确无限制才显示随时', () => {

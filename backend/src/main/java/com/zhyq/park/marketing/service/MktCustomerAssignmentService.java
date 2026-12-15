@@ -46,10 +46,19 @@ public class MktCustomerAssignmentService {
     /** 非构造注入保持存量单测兼容；合同签约生效时同步完结公海状态释放专员在跟名额。 */
     @Autowired(required = false)
     private MktPublicSeaMetaMapper seaMetas;
+    @Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService erpConnections;
 
     void setSeaMetas(MktPublicSeaMetaMapper seaMetas) {
         this.seaMetas = seaMetas;
     }
+
+    /** 派单准入开关：默认关闭。开启后承接仓须同时满足准入四关、实缴保证金、未冻结新客、S 或 A 级。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.dispatch-gate-enabled:false}")
+    private boolean dispatchGateEnabled;
+
+    @Autowired(required = false)
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.WarehouseDispatchExtMapper dispatchExtMapper;
 
     public MktWarehouse requireAvailableWarehouse(Long warehouseId, Long projectId) {
         if (warehouseId == null || warehouseId <= 0) throw new BizException(400, "请选择承接云仓");
@@ -59,6 +68,25 @@ public class MktCustomerAssignmentService {
         }
         if (!MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode()) && !Integer.valueOf(MktWarehouseOnboardingService.ERP_LIVE).equals(warehouse.getErpStatus())) {
             throw new BizException(409, "云仓尚未配置可用订单模式，请先选择人工导入或完成 ERP 接入");
+        }
+        if (erpConnections != null && !erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
+            throw new BizException(409, "正式 ERP 心跳已失效，暂停派发新客户");
+        }
+        if (dispatchGateEnabled) {
+            // 与询价入口同一道准入：评级为 B 或 C、被冻结新客、未实缴保证金或未过准入四关的仓不能承接新客户
+            if (dispatchExtMapper == null) throw new BizException(503, "云仓准入数据不可用，暂不能分派客户");
+            var ext = dispatchExtMapper.selectById(warehouseId);
+            if (ext == null) throw new BizException(409, "云仓尚未完成准入登记，不能接收客户");
+            boolean yunshan = MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode());
+            boolean gates = yunshan || Integer.valueOf(1).equals(ext.getErpPassed4gates());
+            boolean deposit = ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0;
+            boolean notFrozen = !Integer.valueOf(1).equals(ext.getFreezeNewLeads());
+            String tier = ext.getTierGrade() == null ? "" : ext.getTierGrade().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!gates || !deposit || !notFrozen || !("S".equals(tier) || "A".equals(tier))) {
+                throw new BizException(409, "派单准入拦截：云仓 #" + warehouseId
+                        + " 须同时满足准入四关、实缴保证金、未冻结新客、S 或 A 级（当前评级 " + (tier.isEmpty() ? "未评定" : tier)
+                        + "），暂不能分派新客户");
+            }
         }
         if (projectId != null && warehouse.getProjectId() != null && !projectId.equals(warehouse.getProjectId())) {
             throw new BizException(403, "不能跨园区分派客户");
@@ -287,18 +315,43 @@ public class MktCustomerAssignmentService {
         return out;
     }
 
+    // 接单只赋予跟进权限，客户实名资料必须以本仓的有效平台主签为准。
+    private boolean hasSignedContract(Customer customer) {
+        if (!Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())
+                || customer.getId() == null || customer.getAssignedWarehouseId() == null
+                || customer.getTenantId() == null || customer.getProjectId() == null) return false;
+        return contracts.selectCount(new LambdaQueryWrapper<MktServiceContract>()
+                .eq(MktServiceContract::getTenantId, customer.getTenantId())
+                .eq(MktServiceContract::getProjectId, customer.getProjectId())
+                .eq(MktServiceContract::getCustomerId, customer.getId())
+                .eq(MktServiceContract::getWarehouseId, customer.getAssignedWarehouseId())
+                .eq(MktServiceContract::getSignMode, MktServiceContractService.SIGN_MODE_PARK)
+                .in(MktServiceContract::getStatus, MktServiceContractService.ST_EFFECTIVE,
+                        MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING)
+                .le(MktServiceContract::getSignedAt, LocalDateTime.now())
+                .le(MktServiceContract::getEffectiveAt, LocalDateTime.now())
+                .le(MktServiceContract::getStartDate, java.time.LocalDate.now())
+                .and(q -> q.isNull(MktServiceContract::getEndDate)
+                        .or().ge(MktServiceContract::getEndDate, java.time.LocalDate.now()))) > 0;
+    }
+
     public Map<String, Object> warehouseView(Customer customer) {
         Map<String, Object> out = new HashMap<>();
-        out.put("id", customer.getId()); out.put("name", customer.getName()); out.put("industry", customer.getIndustry());
+        boolean disclosed = hasSignedContract(customer);
+        out.put("identityDisclosed", disclosed);
+        out.put("id", customer.getId());
+        out.put("name", disclosed ? customer.getName() : "待主签客户 #" + customer.getId());
+        out.put("industry", customer.getIndustry());
         out.put("serviceType", customer.getServiceType()); out.put("status", customer.getStatus()); out.put("grade", customer.getGrade());
         out.put("warehouseAssignmentStatus", customer.getWarehouseAssignmentStatus());
         out.put("rebatePolicyType", customer.getRebatePolicyType());
         out.put("rebatePolicyLabel", rebatePolicyLabel(customer.getRebatePolicyType()));
         out.put("rebateUnitPrice", customer.getRebateUnitPrice());
         out.put("rebateConfirmedAt", customer.getRebateConfirmedAt());
-        out.put("publicProgress", customer.getPublicProgress()); out.put("progressUpdatedAt", customer.getProgressUpdatedAt());
-        out.putAll(progress.view(customer));
-        if (Integer.valueOf(PENDING).equals(customer.getWarehouseAssignmentStatus()) || Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())) {
+        out.put("progressUpdatedAt", customer.getProgressUpdatedAt());
+        if (disclosed) {
+            out.put("publicProgress", customer.getPublicProgress());
+            out.putAll(progress.view(customer));
             out.put("contact", customer.getContact());
             out.put("brandName", customer.getBrandName()); out.put("demand", customer.getDemandArea());
             if (customer.getIntakeRemark() != null) out.put("remark", customer.getIntakeRemark());

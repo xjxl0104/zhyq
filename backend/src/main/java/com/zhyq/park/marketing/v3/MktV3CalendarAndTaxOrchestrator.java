@@ -50,6 +50,18 @@ public class MktV3CalendarAndTaxOrchestrator {
     private final V3Mappers.SettlementDisputeMapper disputeMapper;
     private final V3Mappers.CommissionV3LedgerMapper ledgerMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    /** 账本切账日；仅切账日当天及之后的流水（或其冲红）进入并表。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
+
+    /** V3.1 阶段2：持久化知人 Outbox 表（可选注入以保持既有单测构造兼容）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
+
+    private record PayrollPayee(Long tenantId, Long promoterId) {}
+
     /**
      * 第八章图 8-1 节点①：每月 1 日 00:01 自动切换当月预约工分方案并输出日历批次执据。
      */
@@ -64,11 +76,7 @@ public class MktV3CalendarAndTaxOrchestrator {
     }
 
     /**
-     * 第十三章表 13.1 精确字节级过程 KPI 评分器（自聘业务 D1~D5）：
-     * 1. 有效客户拜访 >=20 家次（40分，同客同日仅计1次，每少1次扣2分）；
-     * 2. 系统商机 30min 首响率 100%（15分）+ 月度新建有效商机 >=10 个（20分）= 35分；
-     * 3. 精准报价/带看 >=5 家（15分）+ 实名新拓外部 P1 >=2 人（10分）= 25分；
-     * 飞单/造假一票否决直接 0 分 D 档。
+     * 统一委托 {@link V3DirectKpiAndHrEngine#calcStaffDMonthlyKpi} 核算（消除两套打架公式；百分比入参自动归一化为 0~1）。
      */
     public V3DirectKpiAndHrEngine.MonthlyKpiResult evaluateExactDirectDProcessKpi(
             int distinctValidVisits,
@@ -78,34 +86,17 @@ public class MktV3CalendarAndTaxOrchestrator {
             int monthlyVerifiedNewP1,
             boolean flyOrderOrFakeCheckinVeto
     ) {
-        if (flyOrderOrFakeCheckinVeto) {
-            return new V3DirectKpiAndHrEngine.MonthlyKpiResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "D", BigDecimal.ZERO, Map.of("veto", true));
-        }
-        int missingVisits = Math.max(0, 20 - distinctValidVisits);
-        BigDecimal s1 = BigDecimal.valueOf(Math.max(0, 40 - missingVisits * 2)).setScale(2, RoundingMode.HALF_UP);
-
-        BigDecimal respPart = firstResponse30mRatePct.min(new BigDecimal("100"))
-                .multiply(new BigDecimal("0.15")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal leadPart = BigDecimal.valueOf(Math.min(10, Math.max(0, monthlyNewValidLeads)))
-                .multiply(new BigDecimal("2.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal s2 = respPart.add(leadPart);
-
-        BigDecimal showPart = BigDecimal.valueOf(Math.min(5, Math.max(0, monthlyQuoteOrShowings)))
-                .multiply(new BigDecimal("3.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal p1Part = BigDecimal.valueOf(Math.min(2, Math.max(0, monthlyVerifiedNewP1)))
-                .multiply(new BigDecimal("5.00")).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal s3 = showPart.add(p1Part);
-
-        BigDecimal total = s1.add(s2).add(s3);
-        return gradeProcessScore(s1, s2, s3, total);
+        BigDecimal rate = firstResponse30mRatePct == null ? BigDecimal.ZERO
+                : (firstResponse30mRatePct.compareTo(BigDecimal.ONE) > 0
+                ? firstResponse30mRatePct.divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP)
+                : firstResponse30mRatePct);
+        return V3DirectKpiAndHrEngine.calcStaffDMonthlyKpi(
+                distinctValidVisits, rate, monthlyNewValidLeads, monthlyQuoteOrShowings,
+                monthlyVerifiedNewP1, flyOrderOrFakeCheckinVeto);
     }
 
     /**
-     * 第十三章表 13.1 精确字节级过程 KPI 评分器（直营经理 M1~M5）：
-     * 1. 重点大客师徒联合陪访 >=8 次（35分）；
-     * 2. 全组商机 30min 首响率 >=95%（20分）+ 团队拜访日报 48h 内批阅率 >=90%（20分）= 40分；
-     * 3. 团队成员破零率 >=75%（15分）+ 团队零违规客诉风控（10分）= 25分。
+     * 统一委托 {@link V3DirectKpiAndHrEngine#calcManagerMMonthlyKpi} 核算（消除两套打架公式；百分比入参自动归一化为 0~1）。
      */
     public V3DirectKpiAndHrEngine.MonthlyKpiResult evaluateExactManagerMProcessKpi(
             int coVisitConfirmedCount,
@@ -115,29 +106,19 @@ public class MktV3CalendarAndTaxOrchestrator {
             int teamValidViolationCount,
             boolean flyOrderVeto
     ) {
-        if (flyOrderVeto) {
-            return new V3DirectKpiAndHrEngine.MonthlyKpiResult(
-                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "D", BigDecimal.ZERO, Map.of("veto", true));
-        }
-        BigDecimal s1 = BigDecimal.valueOf(Math.min(8, Math.max(0, coVisitConfirmedCount)))
-                .multiply(new BigDecimal("4.375")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal slaRate = normalizePct(teamFirstResp30mRatePct);
+        BigDecimal revRate = normalizePct(review48hRatePct);
+        BigDecimal breakRate = normalizePct(memberNonZeroRatePct);
+        boolean veto = flyOrderVeto || teamValidViolationCount > 0;
+        return V3DirectKpiAndHrEngine.calcManagerMMonthlyKpi(
+                BigDecimal.ONE, slaRate, coVisitConfirmedCount, revRate, breakRate, veto);
+    }
 
-        BigDecimal slaPart = teamFirstResp30mRatePct.compareTo(new BigDecimal("95")) >= 0
-                ? new BigDecimal("20.00")
-                : teamFirstResp30mRatePct.multiply(new BigDecimal("20")).divide(new BigDecimal("95"), 2, RoundingMode.HALF_UP);
-        BigDecimal revPart = review48hRatePct.compareTo(new BigDecimal("90")) >= 0
-                ? new BigDecimal("20.00")
-                : review48hRatePct.multiply(new BigDecimal("15")).divide(new BigDecimal("90"), 2, RoundingMode.HALF_UP);
-        BigDecimal s2 = slaPart.add(revPart);
-
-        BigDecimal breakZeroPart = memberNonZeroRatePct.compareTo(new BigDecimal("75")) >= 0
-                ? new BigDecimal("15.00")
-                : memberNonZeroRatePct.multiply(new BigDecimal("15")).divide(new BigDecimal("75"), 2, RoundingMode.HALF_UP);
-        BigDecimal riskPart = teamValidViolationCount == 0 ? new BigDecimal("10.00") : BigDecimal.ZERO;
-        BigDecimal s3 = breakZeroPart.add(riskPart);
-
-        BigDecimal total = s1.add(s2).add(s3);
-        return gradeProcessScore(s1, s2, s3, total);
+    private static BigDecimal normalizePct(BigDecimal pct) {
+        if (pct == null) return BigDecimal.ZERO;
+        return pct.compareTo(BigDecimal.ONE) > 0
+                ? pct.divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP)
+                : pct;
     }
 
     /** 第十三章 13.2②：师徒同场 GPS 联合陪访双确认（距离差 <=500m 方可双计入业务与经理陪访）。 */
@@ -244,6 +225,35 @@ public class MktV3CalendarAndTaxOrchestrator {
     }
 
     /**
+     * Capture disputed fee bills with their actual source rows. A retry leaves the first snapshot intact.
+     * Day 15 still checks receipts for each warehouse and business date independently.
+     */
+    @Transactional
+    public int captureMonthlyBillDisputes(java.time.YearMonth month) {
+        return jdbc.update("""
+                INSERT INTO crm_settlement_dispute
+                    (tenant_id,settle_month,warehouse_id,contract_id,disputed_orders,disputed_amount,dispute_reason,
+                     dispute_status,source_bill_id)
+                SELECT b.tenant_id,?,b.warehouse_id,b.contract_id,
+                       SUM(GREATEST(COALESCE(o.commission_order_count,1),0)),SUM(l.amount),
+                       COALESCE(NULLIF(b.dispute_reason,''),'服务费账单待核对'),
+                       'SPLIT_HOLD_FOR_NEXT_MONTH',b.id
+                FROM crm_service_fee_bill b
+                JOIN crm_service_fee_bill_line l ON l.bill_id=b.id AND l.tenant_id=b.tenant_id AND l.deleted=0
+                JOIN crm_referral_order o ON o.id=l.referral_order_id AND o.tenant_id=l.tenant_id
+                    AND o.source_id=b.contract_id AND o.warehouse_id=b.warehouse_id AND o.source_type=2 AND o.deleted=0
+                WHERE b.deleted=0 AND b.status=5 AND b.period_start<=? AND b.period_end>=?
+                  AND o.event_time>=? AND o.event_time<?
+                  AND EXISTS (SELECT 1 FROM crm_commission_v3_ledger v WHERE v.tenant_id=b.tenant_id
+                      AND v.contract_id=b.contract_id AND v.warehouse_id=b.warehouse_id AND v.settle_month=?
+                      AND v.hold_status='HOLD_UNPAID' AND v.biz_date=DATE(o.event_time))
+                GROUP BY b.tenant_id,b.warehouse_id,b.contract_id,b.id,b.dispute_reason
+                ON DUPLICATE KEY UPDATE source_bill_id=VALUES(source_bill_id)
+                """, month.toString(), month.atEndOfMonth(), month.atDay(1),
+                month.atDay(1).atStartOfDay(), month.plusMonths(1).atDay(1).atStartOfDay(), month.toString());
+    }
+
+    /**
      * 第八章 8.1④：每月 15 号 24:00 实收穿透核销 —— 到账则批量解冻 CUSTOMER_PAID，未到账挂起 HOLD_UNPAID 零垫资。
      */
     @Transactional
@@ -278,6 +288,10 @@ public class MktV3CalendarAndTaxOrchestrator {
     public Map<String, Object> validateTaxAndInvoiceCompliance(
             String payeeEntityType, Integer vatRatePct, String invoiceItemName, BigDecimal grossPayable
     ) {
+        // 收款主体未登记为企业或个人时不估算、不发放，交财务登记后重试
+        if (!"ENTERPRISE".equalsIgnoreCase(payeeEntityType) && !"INDIVIDUAL".equalsIgnoreCase(payeeEntityType)) {
+            throw new BizException("收款主体未登记：须先登记为企业或个人，才能核对专票与代扣个税");
+        }
         if ("ENTERPRISE".equalsIgnoreCase(payeeEntityType)) {
             if (vatRatePct == null || vatRatePct != 6) {
                 throw new BizException("专票税率拦截：外部企业主体须开具等额 6% 增值税专用发票");
@@ -292,17 +306,24 @@ public class MktV3CalendarAndTaxOrchestrator {
                     "netTransferAmount", grossPayable.setScale(2, RoundingMode.HALF_UP)
             );
         }
-        // 外部自然人：依法按个人劳务报酬所得代扣代缴个税（严禁无票私账直转）
-        BigDecimal taxableIncome = grossPayable.compareTo(new BigDecimal("4000")) <= 0
-                ? grossPayable.subtract(new BigDecimal("800")).max(BigDecimal.ZERO)
-                : grossPayable.multiply(new BigDecimal("0.80"));
-        BigDecimal tax = taxableIncome.multiply(new BigDecimal("0.20")).setScale(2, RoundingMode.HALF_UP);
+        // 外部自然人：依法按个人劳务报酬所得预扣预缴个税（严禁无票私账直转）；
+        // 同一人同一次发放并入的全部应付款合并作为一次收入
+        BigDecimal tax = LaborTaxWithholding.withholding(grossPayable);
         return Map.of(
                 "payeeEntityType", "INDIVIDUAL",
                 "invoiceVerified", false,
                 "withholdingTax", tax,
                 "netTransferAmount", grossPayable.subtract(tax).setScale(2, RoundingMode.HALF_UP)
         );
+    }
+
+    /**
+     * 25~30 日发放的银行摘要（开发手册第十三章财务凭证红线第 3 条）：{@code YYYY年MM月招商业务绩效报酬}。
+     * 结算月格式不合法时拒绝生成，不做任何猜测。
+     */
+    public static String bankTransferMemo(String payMonth) {
+        java.time.YearMonth month = java.time.YearMonth.parse(payMonth);
+        return String.format("%04d年%02d月招商业务绩效报酬", month.getYear(), month.getMonthValue());
     }
 
     /**
@@ -336,20 +357,160 @@ public class MktV3CalendarAndTaxOrchestrator {
         return out;
     }
 
-    private static V3DirectKpiAndHrEngine.MonthlyKpiResult gradeProcessScore(
-            BigDecimal s1, BigDecimal s2, BigDecimal s3, BigDecimal total
-    ) {
-        String grade;
-        BigDecimal coeff;
-        if (total.compareTo(new BigDecimal("90")) >= 0) {
-            grade = "A"; coeff = new BigDecimal("1.00");
-        } else if (total.compareTo(new BigDecimal("75")) >= 0) {
-            grade = "B"; coeff = new BigDecimal("0.85");
-        } else if (total.compareTo(new BigDecimal("60")) >= 0) {
-            grade = "C"; coeff = new BigDecimal("0.60");
-        } else {
-            grade = "D"; coeff = BigDecimal.ZERO;
+    /**
+     * V3.1 阶段2：写入持久化 {@code crm_zhiren_outbox} 发件箱（按 messageId 幂等防重，支持 5 日动作账单与 16 日双池提成推送）。
+     */
+    @Transactional
+    public boolean enqueueZhirenOutboxBill(String messageId, String billType, String endpoint, Map<String, Object> payload) {
+        return enqueueZhirenOutboxBill(1L, messageId, billType, endpoint, payload);
+    }
+
+    private boolean enqueueZhirenOutboxBill(Long tenantId, String messageId, String billType, String endpoint,
+                                           Map<String, Object> payload) {
+        if (zhirenOutboxMapper == null || !StringUtils.hasText(messageId)) {
+            return false;
         }
-        return new V3DirectKpiAndHrEngine.MonthlyKpiResult(s1, s2, s3, total, grade, coeff, Map.of());
+        Long dup = zhirenOutboxMapper.selectCount(new LambdaQueryWrapper<V3Entities.ZhirenOutbox>()
+                .eq(V3Entities.ZhirenOutbox::getMessageId, messageId));
+        if (dup != null && dup > 0) {
+            return false;
+        }
+        String json = MktV3PersistenceService.toJson(payload);
+        V3Entities.ZhirenOutbox row = new V3Entities.ZhirenOutbox();
+        row.setTenantId(tenantId);
+        row.setMessageId(messageId);
+        row.setBillType(billType);
+        row.setEndpoint(endpoint);
+        row.setPayloadJson(json);
+        row.setHmacSignature(hmacSha256Hex(json, "zhyq-v31-zhiren-outbox"));
+        row.setRetryCount(0);
+        row.setSyncStatus("QUEUED_RETRY");
+        row.setCreatedAt(LocalDateTime.now());
+        row.setUpdatedAt(LocalDateTime.now());
+        try {
+            zhirenOutboxMapper.insert(row);
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return false;
+        }
+    }
+
+    /**
+     * V3.1 第八章节点⑤：每月 16 日将自聘直营员工（DIRECT_D / DIRECT_M / INTERNAL_BUTLER）
+     * 上月已实收解冻（CUSTOMER_PAID）的双池提成按人汇总并幂等写入 {@code crm_zhiren_outbox} 待推「知人」并表发薪。
+     */
+    @Transactional
+    public Map<String, Object> enqueueDay16DirectCommissionBillsToOutbox(String settleMonth) {
+        java.time.YearMonth.parse(settleMonth);
+        var payees = new java.util.TreeSet<>(java.util.Comparator.comparing(PayrollPayee::tenantId)
+                .thenComparing(PayrollPayee::promoterId));
+        List<V3Entities.CommissionV3Ledger> candidates = ledgerMapper.selectList(payrollSources(settleMonth));
+        if (candidates == null) candidates = List.of();
+        for (var row : candidates) {
+            if (row.getTenantId() != null && row.getPayeeId() != null && row.getPayeeId() > 0 && row.getAmount() != null) {
+                payees.add(new PayrollPayee(row.getTenantId(), row.getPayeeId()));
+            }
+        }
+        int enqueued = 0;
+        int heldForOffset = 0;
+        for (var payee : payees) {
+            List<V3Entities.CommissionV3Ledger> sources;
+            if (jdbc == null) {
+                sources = candidates.stream().filter(row -> java.util.Objects.equals(row.getTenantId(), payee.tenantId())
+                        && java.util.Objects.equals(row.getPayeeId(), payee.promoterId())).toList();
+            } else {
+                // Serialize the same person across payroll replays; the lock remains through outbox insert and source claims.
+                var owners = jdbc.queryForList("SELECT id FROM crm_promoter WHERE id=? AND tenant_id=? AND deleted=0 FOR UPDATE",
+                        Long.class, payee.promoterId(), payee.tenantId());
+                if (owners.size() != 1) continue;
+                sources = ledgerMapper.selectList(payrollSources(settleMonth)
+                        .eq(V3Entities.CommissionV3Ledger::getTenantId, payee.tenantId())
+                        .eq(V3Entities.CommissionV3Ledger::getPayeeId, payee.promoterId()).last("FOR UPDATE"));
+            }
+            if (sources.isEmpty()) continue;
+            BigDecimal net = sources.stream().map(V3Entities.CommissionV3Ledger::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (net.signum() < 0) {
+                heldForOffset++;
+                continue;
+            }
+            if (net.signum() > 0) {
+                String tenantPrefix = Long.valueOf(1L).equals(payee.tenantId()) ? "" : payee.tenantId() + "-";
+                String msgId = "ZHIREN-COMM-" + tenantPrefix + settleMonth + "-" + payee.promoterId();
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("settleMonth", settleMonth);
+                payload.put("promoterId", payee.promoterId());
+                // 最低工资托底只补一次：5 日动作工资单已按动作费补足的托底，先由本期提成抵扣，提成单只计超出部分
+                BigDecimal floorTopupOffset = floorTopupOffset(payee.promoterId(), settleMonth, net);
+                payload.put("commissionAmount", net.subtract(floorTopupOffset).setScale(2, RoundingMode.HALF_UP));
+                payload.put("floorTopupOffset", floorTopupOffset);
+                payload.put("taxType", "PAYROLL_SALARY");
+                if (!enqueueZhirenOutboxBill(payee.tenantId(), msgId, "commission-bill",
+                        "/api/zhiren/v1/payroll/commission-bill", payload)) continue;
+                enqueued++;
+            }
+            if (jdbc != null) {
+                var ids = sources.stream().map(V3Entities.CommissionV3Ledger::getId).toList();
+                for (int from = 0; from < ids.size(); from += 500) {
+                    var batch = ids.subList(from, Math.min(ids.size(), from + 500));
+                    int updated = ledgerMapper.update(null, new LambdaUpdateWrapper<V3Entities.CommissionV3Ledger>()
+                            .in(V3Entities.CommissionV3Ledger::getId, batch)
+                            .eq(V3Entities.CommissionV3Ledger::getTenantId, payee.tenantId())
+                            .apply("payroll_claim_month IS NULL").setSql("payroll_claim_month={0}", settleMonth));
+                    if (updated != batch.size()) throw new BizException("计提来源状态已变化，请重新汇总");
+                }
+            }
+        }
+        return Map.of("calendarNode", "DAY_16_ZHIREN_COMMISSION_OUTBOX", "settleMonth", settleMonth,
+                "directStaffCount", payees.size(), "outboxEnqueued", enqueued, "heldForOffset", heldForOffset);
+    }
+
+    /** 动作计件硬校验开关：默认关闭。开启后 16 日提成单先抵扣 5 日已补发的最低工资托底。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.action-guard-enabled:false}")
+    private boolean actionGuardEnabled;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.marketing.action.ActionPieceworkMappers.ActionMonthlyLedgerMapper actionLedgerMapper;
+
+    /**
+     * 本期提成中用于抵扣已发托底差额的部分，不超过提成金额，也不超过 5 日已补发的托底差额。
+     * 找不到该月动作工资单或开关关闭时不抵扣。
+     */
+    private BigDecimal floorTopupOffset(Long promoterId, String settleMonth, BigDecimal net) {
+        if (!actionGuardEnabled || actionLedgerMapper == null) return BigDecimal.ZERO;
+        var ledger = actionLedgerMapper.selectOne(new LambdaQueryWrapper<com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger>()
+                .eq(com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, settleMonth)
+                .eq(com.zhyq.park.marketing.action.ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, promoterId)
+                .last("limit 1"));
+        if (ledger == null || ledger.getFloorTopupAmount() == null || ledger.getFloorTopupAmount().signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return ledger.getFloorTopupAmount().min(net).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private LambdaQueryWrapper<V3Entities.CommissionV3Ledger> payrollSources(String settleMonth) {
+        return new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
+                .le(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
+                .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
+                .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER")
+                .apply("payroll_claim_month IS NULL")
+                .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
+                .apply("""
+                    (hold_status='REVERSAL' OR receipt_released_at IS NOT NULL OR NOT EXISTS (
+                        SELECT 1 FROM crm_zhiren_outbox z
+                        WHERE z.tenant_id=crm_commission_v3_ledger.tenant_id AND z.bill_type='commission-bill'
+                          AND z.message_id=CONCAT('ZHIREN-COMM-',
+                              IF(crm_commission_v3_ledger.tenant_id=1,'',CONCAT(crm_commission_v3_ledger.tenant_id,'-')),
+                              crm_commission_v3_ledger.settle_month,'-',crm_commission_v3_ledger.payee_id)))
+                    """);
+    }
+
+    private static String hmacSha256Hex(String payload, String secret) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            return java.util.HexFormat.of().formatHex(mac.doFinal(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

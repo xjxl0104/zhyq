@@ -56,8 +56,10 @@ public class MktCustomerController {
     private final MktCustomerDeletionService deletionService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zhyq.park.marketing.quote.QuoteIntakeService quoteIntakeService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
-    @Operation(summary = "分页(附推荐人姓名与锁定状态)")
+    @Operation(summary = "分页(附推荐人姓名、轨道、S1~S6动作进度与锁定状态)")
     @PreAuthorize("hasAuthority('crm:marketing:customer:query')")
     @GetMapping("/page")
     public Result<PageResult<Map<String, Object>>> page(@RequestParam(defaultValue = "1") int pageNo,
@@ -67,7 +69,8 @@ public class MktCustomerController {
                                                         @RequestParam(required = false) Integer referredOnly,
                                                         @RequestParam(required = false) Long projectId,
                                                         @RequestParam(required = false) Integer warehouseAssignmentStatus,
-                                                        @RequestParam(defaultValue = "false") boolean awaitingQuoteDispatch) {
+                                                        @RequestParam(defaultValue = "false") boolean awaitingQuoteDispatch,
+                                                        @RequestParam(required = false) String trackFilter) {
         LambdaQueryWrapper<Customer> qw = new LambdaQueryWrapper<Customer>()
                 .and(StringUtils.hasText(keyword), w -> w.like(Customer::getName, keyword).or().like(Customer::getPhone, keyword))
                 .eq(StringUtils.hasText(grade), Customer::getGrade, grade)
@@ -75,6 +78,16 @@ public class MktCustomerController {
                 .and(projectId != null, q -> q.eq(Customer::getProjectId, projectId).or().isNull(Customer::getProjectId))
                 .eq(warehouseAssignmentStatus != null, Customer::getWarehouseAssignmentStatus, warehouseAssignmentStatus)
                 .orderByDesc(Customer::getId);
+        if (StringUtils.hasText(trackFilter)) {
+            String tf = trackFilter.trim().toUpperCase();
+            if ("DIRECT".equals(tf)) {
+                qw.isNotNull(Customer::getReferrerId)
+                  .apply("EXISTS (SELECT 1 FROM crm_promoter_track_ext te WHERE te.promoter_id = crm_customer.referrer_id AND te.staff_track IN ('INT_D', 'INT_M'))");
+            } else if ("EXTERNAL".equals(tf)) {
+                qw.and(q -> q.isNull(Customer::getReferrerId)
+                        .or().apply("NOT EXISTS (SELECT 1 FROM crm_promoter_track_ext te WHERE te.promoter_id = crm_customer.referrer_id AND te.staff_track IN ('INT_D', 'INT_M'))"));
+            }
+        }
         if(awaitingQuoteDispatch) {
             qw.and(q->q.isNull(Customer::getWarehouseAssignmentStatus).or().in(Customer::getWarehouseAssignmentStatus,0,3))
                 .eq(Customer::getStatus,1)
@@ -82,6 +95,7 @@ public class MktCustomerController {
         }
         IPage<Customer> p = customerMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         List<Map<String, Object>> rows = p.getRecords().stream().map(this::enrich).collect(Collectors.toList());
+        enrichDirectTrackAndActions(rows);
         return Result.ok(PageResult.of(p.getTotal(), rows));
     }
 
@@ -155,10 +169,9 @@ public class MktCustomerController {
         if (StringUtils.hasText(c.getPhone()) && c.getPhone().equals(p.getPhone())) throw new BizException("不能自我推荐");
         if (c.getProjectId() != null && p.getProjectId() != null && !c.getProjectId().equals(p.getProjectId())) throw new BizException("不能跨园区调整推荐归属");
         if (c.getReferrerId() != null && !StringUtils.hasText(body.get("reason"))) throw new BizException("更换推荐人必须填写原因");
-        if (c.getReferrerId() == null) {
-            lockService.assertNotInternalSeaProtected(id);
-        }
         if (!p.getId().equals(c.getReferrerId())) {
+            lockService.assertNotInternalSeaProtected(id);
+            lockService.checkCooldown(id, p.getId());
             MktCustomerLock displayed = lockService.displayLockOf(id);
             if (displayed != null && Integer.valueOf(MktLockService.LS_DEAL).equals(displayed.getStatus()))
                 throw new BizException("已成交客户归属长期有效，不能更换推荐伙伴");
@@ -259,11 +272,11 @@ public class MktCustomerController {
         return Result.ok(lockService.displayLockOf(id));
     }
 
-    @Operation(summary = "代伙伴报备(锁定三个月)")
+    @Operation(summary = "代伙伴报备(锁定 90 天)")
     @PreAuthorize("hasAuthority('crm:marketing:customer:edit')")
     @PostMapping("/{id}/lock/prelock")
     public Result<MktCustomerLock> prelock(@PathVariable Long id, @RequestBody Map<String, Long> body) {
-        return Result.ok(lockService.prelock(id, body.get("promoterId")));
+        return Result.ok(lockService.prelockOnBehalf(id, body.get("promoterId")));
     }
 
     @Operation(summary = "专员确认 → 有效锁定")
@@ -326,5 +339,78 @@ public class MktCustomerController {
             m.put("lockDaysLeft", until == null ? null : Math.max(0, (Duration.between(LocalDateTime.now(), until).getSeconds() + 86_399) / 86_400));
         }
         return m;
+    }
+
+    /** 批量补充推荐人直营轨道/等级，以及该客户关联的 S1~S6 动作计件进度摘要。 */
+    private void enrichDirectTrackAndActions(List<Map<String, Object>> rows) {
+        if (jdbcTemplate == null || rows == null || rows.isEmpty()) return;
+        try {
+            List<Long> referrerIds = rows.stream()
+                    .map(r -> r.get("referrerId"))
+                    .filter(Number.class::isInstance)
+                    .map(v -> ((Number) v).longValue())
+                    .distinct()
+                    .toList();
+            if (!referrerIds.isEmpty()) {
+                String ph = referrerIds.stream().map(x -> "?").collect(Collectors.joining(","));
+                List<Map<String, Object>> extRows = jdbcTemplate.queryForList(
+                        "SELECT promoter_id, staff_track, direct_grade FROM crm_promoter_track_ext WHERE promoter_id IN (" + ph + ")",
+                        referrerIds.toArray());
+                Map<Long, Map<String, Object>> extMap = new HashMap<>();
+                for (Map<String, Object> er : extRows) {
+                    Object pid = er.get("promoter_id");
+                    if (pid instanceof Number n) extMap.put(n.longValue(), er);
+                }
+                for (Map<String, Object> r : rows) {
+                    Object rid = r.get("referrerId");
+                    if (rid instanceof Number n) {
+                        Map<String, Object> er = extMap.get(n.longValue());
+                        if (er != null) {
+                            r.put("referrerTrack", er.get("staff_track"));
+                            r.put("referrerGrade", er.get("direct_grade"));
+                        }
+                    }
+                }
+            }
+
+            List<Long> custIds = rows.stream()
+                    .map(r -> r.get("id"))
+                    .filter(Number.class::isInstance)
+                    .map(v -> ((Number) v).longValue())
+                    .distinct()
+                    .toList();
+            if (!custIds.isEmpty()) {
+                String ph = custIds.stream().map(x -> "?").collect(Collectors.joining(","));
+                List<Map<String, Object>> actRows = jdbcTemplate.queryForList(
+                        "SELECT customer_id, stage_code, audit_status, COUNT(*) AS cnt "
+                                + "FROM crm_action_record WHERE customer_id IN (" + ph + ") "
+                                + "GROUP BY customer_id, stage_code, audit_status ORDER BY stage_code ASC",
+                        custIds.toArray());
+                Map<Long, List<Map<String, Object>>> byCust = new HashMap<>();
+                for (Map<String, Object> ar : actRows) {
+                    Object cid = ar.get("customer_id");
+                    if (cid instanceof Number n) {
+                        Map<String, Object> item = new HashMap<>();
+                        item.put("stageCode", ar.get("stage_code"));
+                        item.put("auditStatus", ar.get("audit_status"));
+                        item.put("count", ar.get("cnt"));
+                        byCust.computeIfAbsent(n.longValue(), k -> new java.util.ArrayList<>()).add(item);
+                    }
+                }
+                for (Map<String, Object> r : rows) {
+                    Object cid = r.get("id");
+                    if (cid instanceof Number n) {
+                        List<Map<String, Object>> stages = byCust.getOrDefault(n.longValue(), List.of());
+                        r.put("actionStages", stages);
+                        int totalCnt = stages.stream()
+                                .mapToInt(s -> s.get("count") instanceof Number c ? c.intValue() : 0)
+                                .sum();
+                        r.put("actionRecordCount", totalCnt);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 非关键附加信息，查询失败不阻断客户主列表
+        }
     }
 }

@@ -27,7 +27,7 @@ export function rangeLabel(value, unit = '') {
   return `${min}–＜${max}${unit}`
 }
 export function newReferralForm() {
-  return { name: '', brandName: '', contact: '', phone: '', serviceType: 2, warehouseId: null, demand: '', remark: '',
+  return { name: '', brandName: '', contact: '', phone: '', creditCode: '', serviceType: 2, warehouseId: null, demand: '', remark: '',
     requirements: { contactPosition: '', salesPlatforms: [], salesPlatformOther: '', productWeights: [], productCategories: [], productCategoryOther: '', productCount: '', skuCount: '', dailyOrders: '', itemsPerParcel: '', itemsPerParcelRange: '',
       packaging: '', couriers: [], courierOther: '', invoiceRequired: null,
       warehouseMode: '', currentCouriers: [], currentCourierOther: '', painPoints: [], painPointOther: '' } }
@@ -40,6 +40,8 @@ export function referralPayload(form) {
   if (text(form.brandName).length > 100) throw new Error('品牌名称最多 100 字')
   if (text(form.contact).length > 50) throw new Error('对接人最多 50 字')
   if (phone && !/^1\d{10}$/.test(phone)) throw new Error('手机号格式不对')
+  const creditCode = Number(form.serviceType) === 4 ? '' : text(form.creditCode).toUpperCase()
+  if (creditCode && !/^[0-9ABCDEFGHJKLMNPQRTUWXY]{18}$/.test(creditCode)) throw new Error('请填写有效的 18 位统一社会信用代码')
   const r = form.requirements || newReferralForm().requirements
   if (r.productCategories != null && !Array.isArray(r.productCategories)) throw new Error('请选择有效的销售品类')
   const productCategories = [...new Set(r.productCategories || [])]
@@ -81,6 +83,7 @@ export function referralPayload(form) {
   if (currentCouriers.includes('其他') && !currentCourierOther) throw new Error('请填写目前合作的其他快递')
   if (painPoints.includes('其他') && !painPointOther) throw new Error('请填写其他头疼的问题')
   return { name, brandName: text(form.brandName), contact: text(form.contact), phone: phone || null,
+    ...(creditCode ? { creditCode } : {}),
     // 表单已不再选择意向云仓
     serviceType: form.serviceType, warehouseId: null,
     demand: text(form.demand), remark: text(form.remark), requirements: { ...r, contactPosition, salesPlatforms, salesPlatformOther, productCategories, productCategoryOther, itemsPerParcelRange,

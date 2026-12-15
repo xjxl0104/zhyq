@@ -16,6 +16,8 @@ public class Customer extends BaseEntity {
     private String brandName;
     private String contact;
     private String phone;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String creditCode;
     private String industry;
     /** 需求面积段 */
     private String demandArea;

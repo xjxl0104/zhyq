@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class MktWarehouseOnboardingService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService dispatchConnections;
 
     public static final int JS_APPLIED = 1;
     public static final int JS_QUALIFYING = 2;
@@ -280,7 +282,8 @@ public class MktWarehouseOnboardingService {
     /** 已上线且已选择可用订单模式的云仓可承接客户。 */
     public boolean canAcceptCustomers(MktWarehouse w) {
         return w != null && Integer.valueOf(JS_ONLINE).equals(w.getJoinStatus())
-                && (isYunshanMode(w.getOrderMode()) || Integer.valueOf(ERP_LIVE).equals(w.getErpStatus()));
+                && (isYunshanMode(w.getOrderMode()) || Integer.valueOf(ERP_LIVE).equals(w.getErpStatus()))
+                && (dispatchConnections == null || dispatchConnections.canDispatch(w, java.time.LocalDateTime.now()));
     }
 
     // ---------------- 内部 ----------------

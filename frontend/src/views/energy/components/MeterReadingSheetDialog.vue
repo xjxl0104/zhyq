@@ -179,19 +179,29 @@ watch(scope, (sc, old) => {
 })
 
 function mapSheetRows(list, energyType) {
-  return (list || []).map((r) => ({
-    _uid: rowUid++,
-    included: true,
-    energyType,
-    meterRole: r.meterRole || 'TENANT',
-    area: r.area || '',
-    tenantDisplay: r.tenantName || r.customerName || (r.meterRole === 'PROPERTY' ? '物业自用表' : '-'),
-    code: r.code || '',
-    ratio: Number(r.ratio || 1),
-    prevReading: r.prevReading == null ? '' : String(r.prevReading),
-    currReading: r.currReading == null ? '' : String(r.currReading),
-    remark: r.meterRole === 'PROPERTY' ? '物业表' : (!r.sharePublic ? '不参与公摊' : '')
-  }))
+  return (list || []).map((r) => {
+    const prevStr = r.prevReading == null ? '' : String(r.prevReading)
+    const currStr = r.currReading == null ? '' : String(r.currReading)
+    const baseRemark = r.meterRole === 'PROPERTY' ? '物业表' : (!r.sharePublic ? '不参与公摊' : '')
+    const linkRemark = r.linkFormula ? String(r.linkFormula) : ''
+    const remark = [baseRemark, linkRemark].filter(Boolean).join('；')
+    return {
+      _uid: rowUid++,
+      included: true,
+      energyType,
+      meterRole: r.meterRole || 'TENANT',
+      area: r.area || '',
+      tenantDisplay: r.tenantName || r.customerName || (r.meterRole === 'PROPERTY' ? '物业自用表' : '-'),
+      code: r.code || '',
+      ratio: Number(r.ratio || 1),
+      prevReading: prevStr,
+      currReading: currStr,
+      origPrev: prevStr,
+      origCurr: currStr,
+      linkedUsage: linkRemark && r.usage != null ? Number(r.usage) : null,
+      remark
+    }
+  })
 }
 
 function initMeta() {

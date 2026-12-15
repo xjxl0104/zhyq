@@ -35,7 +35,7 @@
               <el-button :disabled="acting" link type="primary" @click="selectErp(row)">{{ row.orderMode === 'erp' ? '继续配置 ERP' : '选择 ERP 接入' }}</el-button>
               <el-button :disabled="acting || row.erpStatus !== 2 || row.orderMode !== 'erp'" link type="success" @click="act(row, 'confirmErp')">ERP 已联通，继续</el-button>
             </template>
-            <el-button v-else-if="row.joinStatus === 4" link type="success" @click="signAgreement(row)">上传协议并上线</el-button>
+            <el-button v-else-if="row.joinStatus === 4" link type="success" @click="signAgreement(row)">上传协议并启用</el-button>
             <router-link to="/crm/marketing/warehouse" class="link">去云仓管理</router-link>
           </template>
         </el-table-column>
@@ -65,7 +65,7 @@ function openInspect(row) { Object.assign(inspDrawer, { visible: true, row }) }
 const application=reactive({visible:false,loading:false,row:null,steps:[]})
 const router = useRouter()
 const fields={name:'云仓名称',region:'区域',address:'地址',contact:'联系人',phone:'手机号',areaSqm:'面积（㎡）',dailyCapacity:'日处理单量',categories:'经营品类',remark:'补充说明'}
-const STEP={1:'申请材料',2:'资质审核',3:'订单接入方式',4:'加盟协议',5:'上线'}
+const STEP={1:'申请材料',2:'资质审核',3:'订单接入方式',4:'加盟协议',5:'启用'}
 function parseFiles(raw){try{return JSON.parse(raw||'[]').filter(f=>f.id)}catch{return []}}
 async function showApplication(row){application.row=row;application.steps=[];application.visible=true;application.loading=true;try{application.steps=await mktWarehouseApi.steps(row.id)}finally{application.loading=false}}
 

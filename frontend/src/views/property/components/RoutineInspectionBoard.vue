@@ -125,6 +125,7 @@
               <div class="prog-txt">
                 已拍 {{ row.task.completedItems || 0 }} / {{ row.task.totalItems || 0 }} 项
                 <span v-if="row.task.issueCount > 0" class="issue-pill">异常 {{ row.task.issueCount }}</span>
+                <span v-if="row.carryoverIssueCount > 0" class="carryover-pill">遗留未闭环 {{ row.carryoverIssueCount }}</span>
               </div>
             </template>
           </el-table-column>
@@ -334,9 +335,26 @@
                 <el-tag v-if="item.checked !== 1" type="danger" size="small" effect="dark">未拍照（标红）</el-tag>
                 <el-tag v-else-if="item.result === 'ABNORMAL'" type="danger" size="small" effect="plain">已拍照 · 发现异常</el-tag>
                 <el-tag v-else type="success" size="small" effect="plain">已拍照 · 正常</el-tag>
+                <el-tag v-if="item.workOrderId || item.workOrderCode" type="warning" size="small" effect="dark" style="margin-left: 6px">
+                  已上报{{ item.workOrderStatusLabel ? ` · ${item.workOrderStatusLabel}` : '' }}
+                </el-tag>
               </div>
             </div>
             <div v-if="item.standard" class="ci-std">检查标准：{{ item.standard }}</div>
+
+            <!-- 同位置前期班次已上报且工单尚未处理完成的遗留异常（处理完成后自动消失） -->
+            <div v-if="item.carryoverIssues && item.carryoverIssues.length" class="carryover-box">
+              <div class="carryover-head">⚠️ 同位置遗留未闭环异常（已上报 · 工单处理完成后自动消失）</div>
+              <div v-for="(ci, cidx) in item.carryoverIssues" :key="cidx" class="carryover-row">
+                <div class="carryover-main">
+                  <el-tag size="small" type="warning" effect="dark">已上报 · {{ ci.workOrderStatusLabel || '处理中' }}</el-tag>
+                  <strong class="carryover-cat">[{{ ci.issueCategory }}]</strong>
+                  <span>{{ ci.issueDesc || '详见关联工单' }}</span>
+                  <span class="carryover-meta">（{{ ci.taskDate || '' }} {{ ci.slotLabel || '' }} 上报 · 工单 {{ ci.workOrderCode }}）</span>
+                </div>
+                <el-button link type="primary" size="small" @click="viewWorkOrder({ workOrderId: ci.workOrderId })">查看工单</el-button>
+              </div>
+            </div>
 
             <!-- 已上传水印照片缩略图 -->
             <div v-if="parsePhotos(item).length" class="photo-row">
@@ -364,13 +382,13 @@
               </el-button>
               <template v-if="item.checked === 1 && item.result === 'ABNORMAL'">
                 <el-button
-                  v-if="item.workOrderCode"
+                  v-if="item.workOrderCode || item.workOrderId"
                   type="success"
                   size="small"
                   plain
                   @click="viewWorkOrder(item)"
                 >
-                  已转报修工单：{{ item.workOrderCode }}（查看工单）
+                  已上报 · 工单 {{ item.workOrderCode || `#${item.workOrderId}` }}（查看工单）
                 </el-button>
                 <el-button v-else type="warning" size="small" plain @click="convertItemToOrder(item)">
                   转物业报修工单（完善信息）
@@ -1132,6 +1150,23 @@ onBeforeUnmount(() => {
 .m-task-card.done { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
 .mt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mt-prog { margin-top: 2px; }
+.carryover-pill {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 10px;
+  font-size: 11px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fcd34d;
+}
+.carryover-box {
+  margin: 8px 0; padding: 8px 10px; border-radius: 8px;
+  background: #fffbeb; border: 1px solid #f59e0b;
+}
+.carryover-head { font-size: 12px; font-weight: 600; color: #b45309; margin-bottom: 6px; }
+.carryover-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 4px 0; border-top: 1px dashed #fde68a; font-size: 12px; color: #334155;
+}
+.carryover-row:first-of-type { border-top: none; padding-top: 0; }
+.carryover-main { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.carryover-cat { color: #b91c1c; }
+.carryover-meta { color: #64748b; }
 @media (max-width: 767px) {
   .top-left { width: 100%; }
   .top-left :deep(.el-radio-group) { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }

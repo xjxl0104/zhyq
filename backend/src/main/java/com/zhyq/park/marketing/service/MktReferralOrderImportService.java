@@ -184,7 +184,7 @@ public class MktReferralOrderImportService {
             MktWarehouse locked = warehouseMapper.selectForUpdate(found.warehouse().getId());
             if (locked == null || !Integer.valueOf(5).equals(locked.getJoinStatus()))
                 throw new BizException("承接云仓未上线,不能导入出库单");
-            ResolvedOutbound resolved = new ResolvedOutbound(found.customer(), found.contract(), locked);
+            ResolvedOutbound resolved = new ResolvedOutbound(found.customer(), found.contract(), locked, found.expansion());
             MktReferralOrder existing = existingOrder(row, resolved);
             if (existing != null) return new OutboundResult(existing, false,
                     !Integer.valueOf(MktCommissionService.ORDER_CONFIRMED).equals(existing.getStatus()));
@@ -192,8 +192,9 @@ public class MktReferralOrderImportService {
                 return new OutboundResult(null, false, true);
             if (Integer.valueOf(2).equals(resolved.contract().getSignMode()))
                 return saveDirectOutbound(row, resolved, projectId);
-            MktReferralOrder order = commissionService.createAndSplitInTransaction(toParkEvent(row, resolved,
-                    projectId, bizSettings.getInt(MODULE, "freeze_days", 7)));
+            var event = toParkEvent(row, resolved, projectId, bizSettings.getInt(MODULE, "freeze_days", 7));
+            MktReferralOrder order = resolved.expansion() == null ? commissionService.createAndSplitInTransaction(event)
+                    : commissionService.createExpansionOutbound(event, 1);
             return new OutboundResult(order, true, false);
         });
     }
@@ -206,7 +207,11 @@ public class MktReferralOrderImportService {
         return toParkEvent(row, resolve(row, projectId), projectId, freezeDays);
     }
 
-    private record ResolvedOutbound(Customer customer, MktServiceContract contract, MktWarehouse warehouse) {}
+    @org.springframework.beans.factory.annotation.Autowired
+    private MktExpansionWarehouseScope expansionScope;
+
+    private record ResolvedOutbound(Customer customer, MktServiceContract contract, MktWarehouse warehouse,
+                                    MktExpansionWarehouseScope.Terms expansion) {}
 
     /** Both operating records and commission events must reference a real active contract and online warehouse. */
     private ResolvedOutbound resolve(OutboundRow row, Long projectId) {
@@ -244,6 +249,16 @@ public class MktReferralOrderImportService {
                         MktServiceContractService.ST_EFFECTIVE, MktServiceContractService.ST_PERFORMING,
                         MktServiceContractService.ST_AMENDING, MktServiceContractService.ST_EXPIRED)
                 .orderByDesc(MktServiceContract::getId).last("limit 1"));
+        MktExpansionWarehouseScope.Terms expansion = null;
+        if (expansionScope != null && warehouseId != null && customer.getTenantId() != null
+                && customer.getProjectId() != null && (projectId == null || projectId.equals(customer.getProjectId()))) {
+            expansion = expansionScope.resolveShipment(customer.getTenantId(), customer.getProjectId(),
+                    customer.getId(), warehouseId, row.shippedAt());
+            if (expansion != null) {
+                if (contract != null) throw new BizException("云仓同时存在主仓合同与分仓合同，请先核定出库归属");
+                contract = contractMapper.selectById(expansion.contractId());
+            }
+        }
         if (contract == null) {
             throw new BizException("客户 " + customer.getName() + " 没有生效中的服务合同");
         }
@@ -254,7 +269,7 @@ public class MktReferralOrderImportService {
             throw new BizException("发货时间不在合同有效期内");
         if (!Integer.valueOf(1).equals(contract.getSignMode()) && !Integer.valueOf(2).equals(contract.getSignMode()))
             throw new BizException("合同签约方式无效，请核对合同");
-        MktWarehouse warehouse = warehouseMapper.selectById(contract.getWarehouseId());
+        MktWarehouse warehouse = warehouseMapper.selectById(expansion == null ? contract.getWarehouseId() : warehouseId);
         if (warehouse == null || !Integer.valueOf(5).equals(warehouse.getJoinStatus()))
             throw new BizException("承接云仓未上线,不能导入出库单");
         if (projectId != null && contract.getProjectId() != null && !projectId.equals(contract.getProjectId()))
@@ -263,7 +278,7 @@ public class MktReferralOrderImportService {
         if (row.goodsAmount() != null && (row.goodsAmount().signum() < 0 || row.goodsAmount().stripTrailingZeros().scale() > 2
                 || row.goodsAmount().compareTo(new BigDecimal("999999999999.99")) > 0))
             throw new BizException("货值须为非负金额且最多两位小数");
-        return new ResolvedOutbound(customer, contract, warehouse);
+        return new ResolvedOutbound(customer, contract, warehouse, expansion);
     }
 
     private CommissionEvent toParkEvent(OutboundRow row, ResolvedOutbound resolved, Long projectId, int freezeDays) {
@@ -273,23 +288,28 @@ public class MktReferralOrderImportService {
         if (freezeDays < 0) throw new BizException("冻结天数配置不合法");
         if (contract.getPartnerId() == null && customer.getReferrerId() == null)
             throw new BizException("客户 " + customer.getName() + " 无推荐伙伴,不计佣");
-        BigDecimal serviceFee = serviceFee(contract.getPriceTable(), row.qty(), row.packages());
+        BigDecimal serviceFee = resolved.expansion() == null
+                ? serviceFee(contract.getPriceTable(), row.qty(), row.packages())
+                : resolved.expansion().dealPrice().setScale(2, java.math.RoundingMode.HALF_UP);
         String gradeCode = StringUtils.hasText(contract.getGrade()) ? contract.getGrade()
                 : StringUtils.hasText(customer.getGrade()) ? customer.getGrade() : "D";
         // 合同分配版本优先于客户定价(按合同佣金分配)
-        MktCustomerPricingService.PricingSnapshot pricing = pricingService.forAccrual(customer.getId(), contract.getId());
         BigDecimal rate = BigDecimal.ZERO;
         if (serviceFee.signum() <= 0) throw new BizException("合同缺少有效的单票/按件服务单价");
         // 一条唯一出库单号计一单；包裹数、件数只用于服务费和仓库成本。
-        BigDecimal pool = pricing.totalPerOrder().subtract(pricing.companyPerOrder());
+        BigDecimal pool = BigDecimal.ZERO;
+        if (resolved.expansion() == null) {
+            var pricing = pricingService.forAccrual(customer.getId(), contract.getId());
+            pool = pricing.totalPerOrder().subtract(pricing.companyPerOrder());
+        }
         BigDecimal cost = serviceFee(resolved.warehouse().getFeeModel(), row.qty(), row.packages());
-        if (cost.signum() <= 0) throw new BizException("云仓应付费率尚未配置,请先核算成本");
-        if (serviceFee.subtract(cost).subtract(pool).signum() < 0)
+        if (resolved.expansion() == null && cost.signum() <= 0) throw new BizException("云仓应付费率尚未配置,请先核算成本");
+        if (resolved.expansion() == null && serviceFee.subtract(cost).subtract(pool).signum() < 0)
             throw new BizException("本单园区毛利为负(服务费−云仓成本−佣金),请核对合同报价和云仓费率");
         LocalDateTime shipped = (row.shippedAt() == null ? LocalDateTime.now() : row.shippedAt()).withNano(0);
         return new CommissionEvent(MktCommissionService.SOURCE_OUTBOUND, row.orderNo(), contract.getId(),
                 customer.getId(), contract.getPartnerId() == null ? customer.getReferrerId() : contract.getPartnerId(), gradeCode, rate, serviceFee, pool,
-                shipped, shipped.plusDays(freezeDays), contract.getProjectId() == null ? projectId : contract.getProjectId(), contract.getWarehouseId(),
+                shipped, shipped.plusDays(freezeDays), contract.getProjectId() == null ? projectId : contract.getProjectId(), resolved.warehouse().getId(),
                 row.qty(), row.packages(), row.goodsAmount(), row.logisticsNo());
     }
 

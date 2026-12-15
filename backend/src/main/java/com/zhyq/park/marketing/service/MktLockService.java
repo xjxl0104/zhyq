@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 伙伴报备后直接锁定三个自然月；签约成交后归属长期有效。
+ * 伙伴报备后直接锁定 90 天；签约成交后归属长期有效。
  *
  * <p>并发:一个客户同一时刻只能有一把活锁,靠 crm_customer_lock.active_key 生成列 + 唯一键兜底,
  * 后到者撞 {@link DuplicateKeyException} 直接报「该客户已被报备」,不需要 Redis。
@@ -71,10 +71,14 @@ public class MktLockService {
 
     /** 校验内部公海保护态：内部专员/云仓在跟、15天保护期内或公司自投流线索，非超管禁止改挂给外部伙伴。 */
     public void assertNotInternalSeaProtected(Long customerId) {
-        if (seaMetas == null || customerId == null || isSuperAdmin()) return;
+        if (seaMetas == null || customerId == null) return;
         MktPublicSeaMeta meta = seaMetas.selectById(customerId);
         if (meta == null) return;
-        if (PROTECTED_SEA_STATUSES.contains(meta.getClaimStatus())
+        if (MktPublicSeaService.directOnly(meta.getSeaSource())) {
+            throw new BizException(403, "系统及广告线索仅限园区直营跟进，不可挂给外部伙伴");
+        }
+        if (isSuperAdmin()) return;
+        if ((meta.getClaimStatus() != null && PROTECTED_SEA_STATUSES.contains(meta.getClaimStatus()))
                 || (meta.getVisitProtectedUntil() != null && meta.getVisitProtectedUntil().isAfter(LocalDateTime.now()))) {
             throw new BizException(409, "该客户正由园区内部专员或加盟云仓保护跟进中，不可改挂外部推荐伙伴");
         }
@@ -88,13 +92,21 @@ public class MktLockService {
         return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_admin".equals(a.getAuthority()));
     }
 
-    /** 兼容旧报备接口名称，直接锁定三个自然月，不再创建预锁。 */
+    /** 后台直接报备也要在同一伙伴的行锁内检查日限。 */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public MktCustomerLock prelockOnBehalf(Long customerId, Long promoterId) {
+        if (promoterId == null || promoterMapper.selectForUpdate(promoterId) == null) {
+            throw new BizException("请选择有效的推荐伙伴");
+        }
+        MktReferralService.checkDailyLimit(customerMapper, bizSettings, promoterId);
+        return prelock(customerId, promoterId);
+    }
+
+    /** 兼容旧报备接口名称，直接锁定 90 天，不再创建预锁。 */
     @Transactional
     public MktCustomerLock prelock(Long customerId, Long promoterId) {
         Customer customer = requireCustomer(customerId);
-        if (customer.getReferrerId() == null) {
-            assertNotInternalSeaProtected(customerId);
-        }
+        assertNotInternalSeaProtected(customerId);
         MktCustomerLock previous = displayLockOf(customerId);
         if (previous != null && Integer.valueOf(LS_DEAL).equals(previous.getStatus())) {
             throw new BizException("已成交客户归属长期有效，不能重新报备");
@@ -117,7 +129,7 @@ public class MktLockService {
         lock.setCustomerId(customerId);
         lock.setPromoterId(promoterId);
         lock.setStatus(LS_LOCKED);
-        lock.setLockUntil(LocalDateTime.now().plusMonths(3));
+        lock.setLockUntil(LocalDateTime.now().plusDays(90));
         lock.setExtendedCount(0);
         lock.setProjectId(p.getProjectId());
         try {
@@ -126,20 +138,20 @@ public class MktLockService {
             throw new BizException("该客户已被报备");
         }
         publish(lock);
-        auditService.log("lock.create", BIZ_TYPE, lock.getId(), "推荐后直接锁定三个自然月");
+        auditService.log("lock.create", BIZ_TYPE, lock.getId(), "推荐后直接锁定 90 天");
         return lock;
     }
 
     /** 旧客户端不能通过确认接口重置锁定期限。 */
     @Transactional
     public void confirm(Long lockId, String confirmedBy) {
-        throw new BizException("客户推荐后直接锁定三个月，无需再次确认");
+        throw new BizException("客户推荐后直接锁定 90 天，无需再次确认");
     }
 
-    /** 锁定期限统一为三个自然月，签约后自动长期有效，不再提供手工延期。 */
+    /** 锁定期限统一为 90 天，签约后自动长期有效，不再提供手工延期。 */
     @Transactional
     public void extend(Long lockId, String reason) {
-        throw new BizException("客户统一锁定三个月，签约成交后长期有效，无需手工延期");
+        throw new BizException("客户统一锁定 90 天，签约成交后长期有效，无需手工延期");
     }
 
     /** 合同生效 → 已成交，伙伴归属长期有效。 */
@@ -167,6 +179,9 @@ public class MktLockService {
             MktCustomerLock deal = new MktCustomerLock();
             deal.setCustomerId(customerId); deal.setPromoterId(expectedPromoterId);
             deal.setStatus(LS_DEAL); deal.setExtendedCount(0); deal.setProjectId(customer.getProjectId());
+            // 合同生效补建的归属记录不属于本日新报备。
+            deal.setConfirmedAt(LocalDateTime.now());
+            deal.setConfirmedBy(MktAuditService.currentOperator());
             lockMapper.insert(deal);
             auditService.log("lock.deal", BIZ_TYPE, deal.getId(), "合同生效确认归属");
             publish(deal);
@@ -228,6 +243,8 @@ public class MktLockService {
         assignmentService.assertNoActiveContracts(old.getCustomerId());
         if (!Objects.equals(customer.getReferrerId(), old.getPromoterId())) throw new BizException("锁定与客户归属不一致，请先核对");
         if (Objects.equals(old.getPromoterId(), toPromoterId)) throw new BizException("请选择其他伙伴");
+        assertNotInternalSeaProtected(old.getCustomerId());
+        checkCooldown(old.getCustomerId(), toPromoterId);
         releaseInternal(lockId, "转移:" + reason, MktAuditService.currentOperator(), false);
         MktPromoter to = promoterMapper.selectForUpdate(toPromoterId);
         if (to == null || to.getStatus() == null || to.getStatus() != 1) {
@@ -241,7 +258,7 @@ public class MktLockService {
         lock.setPromoterId(toPromoterId);
         lock.setStatus(LS_LOCKED);
         lock.setLockUntil(old.getLockUntil() == null
-                ? LocalDateTime.now().plusMonths(3) : old.getLockUntil());
+                ? LocalDateTime.now().plusDays(90) : old.getLockUntil());
         lock.setConfirmedBy(MktAuditService.currentOperator());
         lock.setConfirmedAt(LocalDateTime.now());
         lock.setExtendedCount(old.getExtendedCount());
@@ -348,13 +365,13 @@ public class MktLockService {
         }
     }
 
-    private void checkCooldown(Long customerId, Long promoterId) {
-        int cooldown = bizSettings.getInt(MODULE, "lock_cooldown_days", 30);
+    public void checkCooldown(Long customerId, Long promoterId) {
+        int cooldown = Math.max(30, bizSettings.getInt(MODULE, "lock_cooldown_days", 30));
         Long recent = lockMapper.selectCount(new LambdaQueryWrapper<MktCustomerLock>()
                 .eq(MktCustomerLock::getCustomerId, customerId)
                 .eq(MktCustomerLock::getPromoterId, promoterId)
                 .eq(MktCustomerLock::getStatus, LS_RELEASED)
-                .ge(MktCustomerLock::getReleasedAt, LocalDateTime.now().minusDays(cooldown)));
+                .gt(MktCustomerLock::getReleasedAt, LocalDateTime.now().minusDays(cooldown)));
         if (recent != null && recent > 0) {
             throw new BizException("该客户释放后 " + cooldown + " 天内不可再次报备");
         }

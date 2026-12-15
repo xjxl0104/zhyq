@@ -153,6 +153,77 @@ public class MktScaleBarriersP2Service {
         return new HqCourierSpreadEval(delta, monthly);
     }
 
+    /** 换仓到期自动切换开关：默认关闭，开启后每日 00:10 与手工入口按切换日执行到期的换仓工单。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.relocation-cutover-enabled:false}")
+    private boolean relocationCutoverEnabled;
+
+    /**
+     * STD-11 换仓工单到期执行：通知期满或违约 0 等待的工单到了切换日，把货主的承接仓从原仓改为新仓，工单记为已切换。
+     *
+     * <p>只做可以确定的部分：货主当前的承接仓是原仓时改为新仓；货主已在目标仓的只把工单记为已切换。
+     * 货主当前在别的仓、或生效中的主合同仍有分仓挂在原仓的，不自动改合同与价格，列入待确认清单交运营，
+     * 由运营按新仓的标准价、成交价与驻仓客户经理确认后办理合同分仓切换。</p>
+     */
+    @Transactional
+    public Map<String, Object> runDueRelocationCutover(LocalDate today) {
+        if (!relocationCutoverEnabled) {
+            return Map.of("enabled", false, "cutoverDone", 0, "customerReassigned", 0, "pendingManualReview", 0);
+        }
+        List<Map<String, Object>> orders = jdbc.queryForList("""
+                SELECT id, reloc_no, customer_id, from_warehouse_id, to_warehouse_id, cutover_date, reloc_mode
+                  FROM crm_warehouse_relocation_order
+                 WHERE status='EXECUTING' AND cutover_date<=?
+                 ORDER BY id ASC
+                """, java.sql.Date.valueOf(today));
+        int done = 0;
+        int moved = 0;
+        List<Map<String, Object>> pending = new ArrayList<>();
+        for (var order : orders) {
+            long id = ((Number) order.get("id")).longValue();
+            long customerId = ((Number) order.get("customer_id")).longValue();
+            long fromWh = ((Number) order.get("from_warehouse_id")).longValue();
+            long toWh = ((Number) order.get("to_warehouse_id")).longValue();
+            Integer changed = jdbc.update("""
+                    UPDATE crm_customer SET assigned_warehouse_id=?, version=version+1, update_time=NOW()
+                     WHERE id=? AND assigned_warehouse_id=? AND deleted=0
+                    """, toWh, customerId, fromWh);
+            if (changed != null && changed > 0) moved++;
+            List<Long> current = jdbc.queryForList("SELECT assigned_warehouse_id FROM crm_customer WHERE id=? AND deleted=0",
+                    Long.class, customerId);
+            boolean atTarget = current.size() == 1 && current.get(0) != null && current.get(0) == toWh;
+            List<Long> subWarehouses = jdbc.queryForList("""
+                    SELECT s.id FROM crm_contract_sub_warehouse s
+                      JOIN crm_service_contract c ON c.id=s.contract_id AND c.deleted=0
+                     WHERE c.customer_id=? AND s.warehouse_id=? AND s.sub_status='ACTIVE' AND s.deleted=0
+                    """, Long.class, customerId, fromWh);
+            if (!atTarget || !subWarehouses.isEmpty()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("relocationOrderId", id);
+                row.put("relocNo", order.get("reloc_no"));
+                row.put("customerId", customerId);
+                row.put("fromWarehouseId", fromWh);
+                row.put("toWarehouseId", toWh);
+                row.put("customerAtTarget", atTarget);
+                row.put("activeSubWarehouseIdsOnOldWarehouse", subWarehouses);
+                pending.add(row);
+            }
+            jdbc.update("UPDATE crm_warehouse_relocation_order SET status='CUTOVER_DONE' WHERE id=? AND status='EXECUTING'", id);
+            done++;
+            auditService.log("warehouse.relocation.cutover", "warehouse", fromWh,
+                    "STD-11 换仓工单 " + order.get("reloc_no") + " 于 " + today + " 到期切换，货主承接仓 "
+                            + (changed != null && changed > 0 ? "已由原仓改为新仓" : atTarget ? "已在目标仓" : "不在原仓，未自动变更")
+                            + "；原仓待确认的合同分仓 " + subWarehouses.size() + " 条");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("enabled", true);
+        result.put("cutoverDate", today.toString());
+        result.put("cutoverDone", done);
+        result.put("customerReassigned", moved);
+        result.put("pendingManualReview", pending.size());
+        result.put("pending", pending);
+        return result;
+    }
+
     /** DEV-20：创建换仓移库调度单，若存在违约车费或超免赔盘亏，自动向迁出原仓挂入 STD-07 背靠背结算直扣单 */
     @Transactional
     public Map<String, Object> createRelocationOrder(Long projectId, Map<String, Object> body) {

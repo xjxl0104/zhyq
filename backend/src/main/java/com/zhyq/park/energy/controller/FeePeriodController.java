@@ -10,6 +10,7 @@ import com.zhyq.park.common.result.Result;
 import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.FeePeriod;
 import com.zhyq.park.energy.entity.Meter;
+import com.zhyq.park.energy.entity.MeterLink;
 import com.zhyq.park.energy.mapper.FeePeriodMapper;
 import com.zhyq.park.energy.service.FeeNoticeExportService;
 import com.zhyq.park.energy.service.FeeNoticeService;
@@ -149,6 +150,27 @@ public class FeePeriodController {
     @PostMapping("/meter/delete")
     public Result<Map<String, Object>> deleteMeters(@RequestBody IdsRequest req) {
         return Result.ok(Map.of("deleted", service.deleteMeters(req.getIds())));
+    }
+
+    @Operation(summary = "查询表计用量关联规则（共用表分摊/子表扣减）")
+    @GetMapping("/meter-links")
+    public Result<List<MeterLink>> listMeterLinks(@RequestParam(required = false) String energyType) {
+        return Result.ok(service.listMeterLinks(energyType));
+    }
+
+    @Operation(summary = "新增或修改表计用量关联规则")
+    @OperationLog(module = "缴费账期", action = "保存表计关联规则")
+    @PostMapping("/meter-links")
+    public Result<MeterLink> saveMeterLink(@RequestBody MeterLink link) {
+        return Result.ok(service.saveMeterLink(link));
+    }
+
+    @Operation(summary = "删除表计用量关联规则")
+    @OperationLog(module = "缴费账期", action = "删除表计关联规则")
+    @DeleteMapping("/meter-links/{id}")
+    public Result<Void> deleteMeterLink(@PathVariable Long id) {
+        service.deleteMeterLink(id);
+        return Result.ok();
     }
 
     @Operation(summary = "删除通知单(单张 / 多选)")

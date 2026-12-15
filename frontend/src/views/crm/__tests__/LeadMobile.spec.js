@@ -14,6 +14,8 @@ vi.mock('@/api/crm', () => ({
   followApi: { list: vi.fn() }
 }))
 vi.mock('@/api/file', () => ({ fileApi: { list: vi.fn(), attach: vi.fn() } }))
+// 线索页按路由参数预填分类与客户，单测挂载时须提供路由
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 
 const row = {
   id: 17, leadNo: 'KH-0017', registerDate: '2026-09-01', contact: '陈总',

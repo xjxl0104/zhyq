@@ -34,7 +34,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { meApi, pricingApi } from '@/api'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
-const POS = { P1: '园区伙伴', P2: '银牌合作顾问', P3: '金牌合作顾问', P4: '钻石合作顾问' }
+const POS = { P0: '驻仓客户经理', P1: '招商专员', P2: '高级招商主管', P3: '资深招商经理', P4: '招商事业部总监' }
 const CODES = ['P1', 'P2', 'P3']
 const positions = ref([])
 const positionOptions = computed(() => positions.value.map(({ code, name }) => `${code} · ${name}`))

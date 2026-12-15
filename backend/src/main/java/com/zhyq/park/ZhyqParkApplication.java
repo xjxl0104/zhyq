@@ -9,7 +9,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * 智慧园区管理系统启动类
  */
 @SpringBootApplication
-@MapperScan({"com.zhyq.park.**.mapper", "com.zhyq.park.marketing.v3.persistence"})
+@MapperScan({"com.zhyq.park.**.mapper", "com.zhyq.park.marketing.v3.persistence", "com.zhyq.park.marketing.action"})
 @EnableScheduling
 public class ZhyqParkApplication {
 

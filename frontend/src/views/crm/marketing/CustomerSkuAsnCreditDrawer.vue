@@ -163,7 +163,7 @@
                   <option :value="0">L0 标准预存7天 (0账期)</option>
                   <option :value="30">L1 白银月结 30 天</option>
                   <option :value="60">L2 黄金月结 60 天</option>
-                  <option :value="90">L3 钻石特批 90 天</option>
+                  <option :value="90">L3 专项审批 90 天</option>
                 </select>
               </td>
               <td class="fx-td">{{ liveCreditPreview }}</td>

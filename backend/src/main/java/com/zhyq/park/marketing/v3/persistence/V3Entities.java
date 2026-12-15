@@ -63,6 +63,31 @@ public final class V3Entities {
         private String tierGrade;
         private String rawEvidenceJson;
         private LocalDateTime evaluatedAt;
+        private String evalStage;
+    }
+
+    /** 云仓月度服务分评定依据（V185）：库内无自动采集点的三维指标由运营按月录入并附凭证。 */
+    @Data
+    @TableName("crm_warehouse_score_input")
+    public static class WarehouseScoreInput {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long projectId;
+        private Long warehouseId;
+        private String evalMonth;
+        @TableField("timely_24h_rate")
+        private BigDecimal timely24hRate;
+        private BigDecimal erpOnlineRate;
+        @TableField("outage_over_6h_cnt")
+        private Integer outageOver6hCnt;
+        @TableField("p0_reply_2h_rate")
+        private BigDecimal p0Reply2hRate;
+        private Integer validComplaintCnt;
+        private String evidenceUrl;
+        private String note;
+        private String enteredBy;
+        private LocalDateTime enteredAt;
     }
 
     @Data
@@ -83,6 +108,7 @@ public final class V3Entities {
         private String showingCode;
         private Long p0ScanUserId;
         private LocalDateTime p0ScannedAt;
+        private Integer p0RealConfirmed;
         private LocalDateTime protectUntil;
         private Integer unmaskedAfterSign;
         private String poachStatus;
@@ -121,12 +147,139 @@ public final class V3Entities {
         private Long p0PromoterId;
         private BigDecimal stdPriceSnapshot;
         private BigDecimal dealPrice;
+        private BigDecimal fixedDelta;
         private BigDecimal whCostFloor;
         private Integer lowPriceApproved;
         private String subStatus;
         private String switchMode;
         private Long switchedFromWh;
         private LocalDateTime effectiveAt;
+        /** 自拓自接：1 表示该仓为合同开发商自有仓，日结时外部池置 0。 */
+        private Integer isSelfWarehouse;
+        private String selfWarehouseReason;
+        private String selfWarehouseBy;
+        private LocalDateTime selfWarehouseAt;
+    }
+
+    /** 外部收款主体登记（V187）：企业还是个人由财务凭主体证明登记，系统不自动判定。 */
+    @Data
+    @TableName("crm_mkt_payee_entity")
+    public static class PayeeEntity {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String entityType;
+        private String entityName;
+        private String taxNo;
+        private String idNoEnc;
+        private String idNoMasked;
+        private String proofFile;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+    }
+
+    /** 外部企业 6% 增值税专用发票收验登记（V187）。 */
+    @Data
+    @TableName("crm_mkt_external_invoice")
+    public static class ExternalInvoice {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String settleMonth;
+        private String invoiceCode;
+        private String invoiceNo;
+        private String sellerTaxNo;
+        private BigDecimal amount;
+        private Integer vatRatePct;
+        private String itemName;
+        private LocalDate invoiceDate;
+        private String invoiceFile;
+        private String status;
+        private String voidReason;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+        private String voidedBy;
+        private LocalDateTime voidedAt;
+    }
+
+    /** 外部双轨集中发放登记与余额结转（V187）。 */
+    @Data
+    @TableName("crm_mkt_external_payout")
+    public static class ExternalPayout {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long promoterId;
+        private String settleMonth;
+        private String entityType;
+        private Integer sourceCount;
+        private BigDecimal grossAmount;
+        private BigDecimal reversalAmount;
+        private BigDecimal withholdingTax;
+        private BigDecimal netTransfer;
+        private BigDecimal carryOver;
+        private String bankTransferMemo;
+        private String status;
+        private String sourceIdsJson;
+        private String preparedBy;
+        private LocalDateTime preparedAt;
+        private String transferVoucher;
+        private String transferFile;
+        private String paidBy;
+        private LocalDateTime paidAt;
+    }
+
+    /** 云仓物流专票收验登记（V188）。 */
+    @Data
+    @TableName("crm_mkt_warehouse_invoice")
+    public static class WarehouseInvoice {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long warehouseId;
+        private String settleMonth;
+        private String invoiceCode;
+        private String invoiceNo;
+        private String sellerTaxNo;
+        private BigDecimal amount;
+        private Integer vatRatePct;
+        private LocalDate invoiceDate;
+        private String invoiceFile;
+        private String status;
+        private String voidReason;
+        private String registeredBy;
+        private LocalDateTime registeredAt;
+        private String voidedBy;
+        private LocalDateTime voidedAt;
+    }
+
+    /** 云仓差额履约款付款登记与背靠背理赔扣除（V188）。 */
+    @Data
+    @TableName("crm_mkt_warehouse_payment")
+    public static class WarehousePayment {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private Long warehouseId;
+        private String settleMonth;
+        private String sellerTaxNo;
+        private Integer sourceCount;
+        private BigDecimal grossAmount;
+        private BigDecimal reversalAmount;
+        private BigDecimal claimDeductAmount;
+        private BigDecimal payableAmount;
+        private BigDecimal carryOver;
+        private String status;
+        private String sourceIdsJson;
+        private String claimIdsJson;
+        private String preparedBy;
+        private LocalDateTime preparedAt;
+        private String transferVoucher;
+        private String transferFile;
+        private String paidBy;
+        private LocalDateTime paidAt;
     }
 
     @Data
@@ -136,6 +289,7 @@ public final class V3Entities {
         private Long id;
         private Long tenantId;
         private String claimNo;
+        private Long sourceClaimOrderId;
         private Long contractId;
         private Long warehouseId;
         private String claimType;
@@ -327,6 +481,24 @@ public final class V3Entities {
         private String deviceFingerprint;
         private LocalDateTime resignedCooldownUntil;
         private Integer activeGuard;
+        private LocalDateTime updatedAt;
+    }
+
+    @Data
+    @TableName("crm_zhiren_outbox")
+    public static class ZhirenOutbox {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+        private Long tenantId;
+        private String messageId;
+        private String billType;
+        private String endpoint;
+        private String payloadJson;
+        private String hmacSignature;
+        private Integer retryCount;
+        private String syncStatus;
+        private String lastError;
+        private LocalDateTime createdAt;
         private LocalDateTime updatedAt;
     }
 }

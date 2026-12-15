@@ -18,6 +18,7 @@ const mockPoach = vi.fn()
 const mockZhiren = vi.fn()
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: pushMock }) }))
+vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
 vi.mock('@/api/marketingV3', () => ({
   marketingV3Api: {
     overview: (...args) => mockOverview(...args),
@@ -222,16 +223,27 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
     expect(wrapper.text()).toContain('透明度标识')
     expect(wrapper.text()).toContain('¥23,200.00')
 
-    // 触发 50:50 私接罚没裁决
+    // 触发 50:50 私接罚没裁决：须指明查实私接的询价单，金额由服务端按库内保证金裁决
     await wrapper.get('[data-testid="btn-open-poach-modal"]').trigger('click')
     await wrapper.get('[data-testid="btn-confirm-poach"]').trigger('click')
     await flushPromises()
+    expect(mockPoach).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('请填写查实私接的询价单号')
+    wrapper.vm.poachDialog.inquiryId = 9
+    await wrapper.get('[data-testid="btn-confirm-poach"]').trigger('click')
+    await flushPromises()
+    expect(mockPoach).toHaveBeenCalledWith({ warehouseId: 104, inquiryId: 9, reason: expect.stringContaining('私接') })
     expect(wrapper.get('[data-testid="poach-penalty-result"]').text()).toContain('40,000.00')
 
     // 触发免重签扩仓与知人离职同步
     await wrapper.get('[data-testid="btn-open-subwh-modal"]').trigger('click')
     await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
     await flushPromises()
+    expect(mockAddSubWh).not.toHaveBeenCalled()
+    wrapper.vm.subWhDialog.p0PromoterId = 701
+    await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
+    await flushPromises()
+    expect(mockAddSubWh).toHaveBeenCalledWith(expect.objectContaining({ contractId: 889, p0PromoterId: 701, whCostFloor: '1.95' }))
     expect(wrapper.get('[data-testid="subwh-submit-feedback"]').text()).toContain('免重签主合同')
 
     await wrapper.get('[data-testid="btn-sim-zhiren"]').trigger('click')
@@ -245,6 +257,25 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
       expect(tb.findAll('.v3-drill-btn')).toHaveLength(0)
       expect(tb.text()).not.toContain('下钻 ›')
     }
+  })
+
+  it('按所选园区读取当月数据；接口失败时提示重试，不回填云仓', async () => {
+    mockOverview.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus], mocks: { $router: { push: pushMock } } } })
+    await flushPromises()
+    expect(mockOverview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
+    expect(wrapper.text()).toContain('总控台数据拉取失败')
+    expect(wrapper.findAll('[data-testid^="wh-card-"]')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('未评分、未建档保证金的云仓显示待评分与未建档，不补示例分数', async () => {
+    mockOverview.mockResolvedValue({ ...SAMPLE_OVERVIEW, warehouses: [{ ...SAMPLE_OVERVIEW.warehouses[0], totalScore: null, tierGrade: null, depositBalance: null, stdPrice: null }] })
+    const wrapper = mount(CloudDispatchV3Hub, { global: { plugins: [ElementPlus], mocks: { $router: { push: pushMock } } } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="wh-card-101"]').text()).toContain('待评分')
+    expect(wrapper.get('[data-testid="wh-card-101"]').text()).toContain('未建档')
+    wrapper.unmount()
   })
 
   it('3. 合规词库红线守卫：新增前端源码零涉传敏感词（含规避子串误触发）', () => {

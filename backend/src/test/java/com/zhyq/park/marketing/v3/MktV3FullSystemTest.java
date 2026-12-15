@@ -147,11 +147,28 @@ class MktV3FullSystemTest {
         assertFalse(s.freezeNewLeads());
 
         var c = V3WarehouseDispatchEngine.evaluateMonthlyScore(new V3WarehouseDispatchEngine.ServiceScoreInput(
-                2L, "2026-11", new BigDecimal("0.960"), new BigDecimal("9.0"),
+                2L, "2026-11", new BigDecimal("0.960"), new BigDecimal("45.0"),
                 new BigDecimal("0.970"), 2, false, new BigDecimal("0.60"), 2));
         assertEquals("C", c.tierGrade());
         assertTrue(c.freezeNewLeads());
         assertTrue(c.triggerSwitch15d());
+    }
+
+    @Test
+    void claimRateUsesManualThreePerThousandAndDeductsFourPerExtraThousandth() {
+        java.util.function.Function<BigDecimal, BigDecimal> claimScore = rate -> V3WarehouseDispatchEngine
+                .evaluateMonthlyScore(new V3WarehouseDispatchEngine.ServiceScoreInput(
+                        3L, "2026-11", new BigDecimal("0.995"), rate,
+                        new BigDecimal("0.999"), 0, false, new BigDecimal("0.98"), 0)).claimScore();
+
+        // 3‰ 即每万单 30 笔仍为满分，不再按每万单 3 笔误判
+        assertEquals(new BigDecimal("30.00"), claimScore.apply(new BigDecimal("30.000")));
+        assertEquals(new BigDecimal("30.00"), claimScore.apply(new BigDecimal("9.000")));
+        // 每超 1‰ 即每万单 10 笔扣 4 分，不足一档按一档计
+        assertEquals(new BigDecimal("26.00"), claimScore.apply(new BigDecimal("30.001")));
+        assertEquals(new BigDecimal("26.00"), claimScore.apply(new BigDecimal("40.000")));
+        assertEquals(new BigDecimal("22.00"), claimScore.apply(new BigDecimal("40.001")));
+        assertEquals(new BigDecimal("0.00"), claimScore.apply(new BigDecimal("105.000")));
     }
 
     @Test
@@ -187,6 +204,20 @@ class MktV3FullSystemTest {
                 new BigDecimal("1.90"), new BigDecimal("2.50"), new BigDecimal("1.80")));
         assertDoesNotThrow(() -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
                 new BigDecimal("2.50"), new BigDecimal("2.50"), new BigDecimal("2.10")));
+    }
+
+    @Test
+    void negativeMarginCheckUsesRealOrderFactorInsteadOfFixedFifteenCents() {
+        // 底价 2.00、平价 2.20：折算系数 2 时每实票池一为 0.30，须拦截；系数 1 时 0.15，可放行
+        assertThrows(BizException.class, () -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
+                new BigDecimal("2.20"), new BigDecimal("2.20"), new BigDecimal("2.00"), new BigDecimal("2.00")));
+        assertDoesNotThrow(() -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
+                new BigDecimal("2.20"), new BigDecimal("2.20"), new BigDecimal("2.00"), BigDecimal.ONE));
+        // 折算系数缺失或超出范围时不得按 1 兜底放行
+        assertThrows(BizException.class, () -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
+                new BigDecimal("9.00"), new BigDecimal("2.20"), new BigDecimal("2.00"), null));
+        assertThrows(BizException.class, () -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
+                new BigDecimal("9.00"), new BigDecimal("2.20"), new BigDecimal("2.00"), new BigDecimal("6.00")));
     }
 
     @Test

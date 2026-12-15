@@ -113,6 +113,9 @@ export const METER_READING_PRINT_CSS = `
 
 function calcUsage(row) {
   if (row.currReading === '' || row.currReading == null || row.prevReading === '' || row.prevReading == null) return ''
+  if (row.linkedUsage != null && String(row.prevReading) === String(row.origPrev) && String(row.currReading) === String(row.origCurr)) {
+    return fmtNum(row.linkedUsage, 2)
+  }
   const prev = Number(row.prevReading)
   const curr = Number(row.currReading)
   const ratio = Number(row.ratio || 1)

@@ -6,9 +6,15 @@ import path from 'node:path'
 import DirectKpiSupervision from '../DirectKpiSupervision.vue'
 import { marketingV3Api } from '@/api/marketingV3'
 
+vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
 vi.mock('@/api/marketingV3', () => ({
   marketingV3Api: {
     overview: vi.fn().mockResolvedValue({ data: { hrProvider: 'local' } }),
+    actionRules: vi.fn().mockResolvedValue([{ stageCode: 'S1', stageName: '电话摸底', smallPrice: '3.00', requireLbs500m: false }]),
+    actionRecords: vi.fn().mockResolvedValue([]),
+    actionSpotChecks: vi.fn().mockResolvedValue([]),
+    actionLedgers: vi.fn().mockResolvedValue([]),
+    auditAction: vi.fn().mockRejectedValue(new Error('经理不能审核本人提交的动作')),
     simulateZhirenSync: vi.fn().mockResolvedValue({
       data: { zhirenEmpNo: 'ZR-10086', reassignedToOwnerId: 302 }
     })
@@ -56,6 +62,47 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     wrapper.unmount()
   })
 
+  it('动作台账按所选园区与账期读取；审核被服务端拒绝时提示原因，不显示成功', async () => {
+    marketingV3Api.actionRecords.mockResolvedValue([
+      { id: 11, stageCode: 'S1', customerName: '甲公司', contactPhone: '13800000000', basePaidAmount: '3.00', auditStatus: 'PENDING_M_AUDIT' }
+    ])
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    await flushPromises()
+    expect(marketingV3Api.overview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
+    expect(marketingV3Api.actionLedgers).toHaveBeenCalledWith({ bizMonth: expect.stringMatching(/^\d{4}-\d{2}$/) })
+    expect(wrapper.text()).toContain('电话摸底')
+    const approve = wrapper.findAll('button').filter(b => b.text() === '通过')
+    expect(approve.length).toBeGreaterThan(0)
+    await approve[0].trigger('click')
+    await flushPromises()
+    expect(marketingV3Api.auditAction).toHaveBeenCalledWith(11, { approve: true, note: '经理48h核验通过' })
+    expect(document.body.textContent).toContain('经理不能审核本人提交的动作')
+    wrapper.unmount()
+  })
+
+  it('读取动作台账失败时在页面上说明原因', async () => {
+    marketingV3Api.actionRecords.mockRejectedValue(new Error('该功能尚在验收，当前仅开放查询，请刷新后重试'))
+    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('动作记录、抽查与台账读取失败')
+    wrapper.unmount()
+  })
+
+  it('附件七覆盖全部营销视图、嵌套组件与提示脚本', () => {
+    const root = path.resolve(__dirname, '..')
+    const hits = []
+    const files = fs.readdirSync(root, { recursive: true })
+      .filter(file => !file.includes('__tests__') && /[.](vue|[cm]?[jt]s|json|wxml)$/.test(file))
+    for (const file of files) {
+      const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n')
+      lines.forEach((line, i) => {
+        const match = line.match(/分销|合伙人|我的下级|佣金|提现|邀请赚钱|园区伙伴|银牌|金牌|钻石|团队长|盟主|上线|下线|师恩奖|推客|裂变|拉人头|躺赚|世袭/)
+        if (match) hits.push(file + ':' + (i + 1) + ' ' + match[0])
+      })
+    }
+    expect(files.length).toBeGreaterThanOrEqual(18)
+    expect(hits).toEqual([])
+  })
   it('3. 附件七受限词零命中守卫：管理端已改造营销 Vue 视图严禁残留涉传/受限字眼', () => {
     const bannedWords = [
       '分销', '合伙人', '我的下级', '下线', '推客',

@@ -21,7 +21,7 @@ const props = defineProps({ modelValue: Boolean })
 const emit = defineEmits(['update:modelValue'])
 const visible = computed({ get: () => props.modelValue, set: value => emit('update:modelValue', value) })
 const ACTION = { 'warehouse.apply': '新增云仓', 'warehouse.delete.request': '申请删除并冻结', 'warehouse.delete.cancel': '撤销删除', 'warehouse.delete.complete': '正式删除', 'account.delete': '历史账号删除' }
-const STATUS = { 1: '申请', 2: '资质审核', 3: '待配置订单接入', 4: '待签协议', 5: '已上线', 6: '暂停', 7: '已退出/删除', 8: '冻结待删除' }
+const STATUS = { 1: '申请', 2: '资质审核', 3: '待配置订单接入', 4: '待签协议', 5: '已启用', 6: '暂停', 7: '已退出/删除', 8: '冻结待删除' }
 const query = reactive({ pageNo: 1, pageSize: 20, keyword: '' })
 const rows = ref([]), total = ref(0), loading = ref(false), error = ref('')
 function parse(value) { try { return JSON.parse(value || '{}') || {} } catch { return {} } }

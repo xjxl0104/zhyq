@@ -172,7 +172,7 @@ class RoutineInspectionServiceTest {
 
         Map<String, Object> draft = svc.buildWorkOrderDraft(201L);
         assertEquals(Boolean.FALSE, draft.get("existed"));
-        assertEquals("安防巡更异常：周界围墙照明与监控无死角巡查", draft.get("title"));
+        assertEquals("监控/照明故障", draft.get("title"));
         assertEquals("安防", draft.get("category"));
         assertEquals(7 * 24 * 60, draft.get("slaResolveMin"));
         assertEquals(1, ((List<?>) draft.get("photos")).size());
@@ -187,6 +187,8 @@ class RoutineInspectionServiceTest {
         assertEquals("WO888", bound.get("workOrderCode"));
         assertEquals(88L, item.getWorkOrderId());
         assertEquals("WO888", item.getWorkOrderCode());
+        assertEquals("ROUTINE_ITEM_PATROL", wo.getSourceType());
+        assertEquals(201L, wo.getSourceId());
         verify(sysFileMapper, times(1)).insert(any(com.zhyq.park.file.entity.SysFile.class));
     }
 

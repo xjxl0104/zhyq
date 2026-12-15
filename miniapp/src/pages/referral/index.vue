@@ -13,7 +13,7 @@
       <!-- #endif -->
     </view>
     <view class="card">
-      <view class="muted">推荐后直接锁定 3 个自然月；签约成交后，推荐归属长期有效。</view>
+      <view class="muted">推荐后直接锁定 90 天；签约成交后，推荐归属长期有效。</view>
       <view class="muted qr-note">公司名称必填，仓配现状可在报备时一并勾选。</view>
       <ReferralForm :form="form" :loading="loading" :disabled="submitted" @submit="submit" />
     </view>
@@ -69,7 +69,7 @@ async function submit(body) {
   try {
     const r = await bizApi.referral(body)
     submitted.value = true
-    uni.showModal({ title: '推荐成功', content: `客户已锁定${r.lockUntil ? '至 ' + r.lockUntil.slice(0, 10) : ' 3 个自然月'}，签约成交后长期有效。园区专员将跟进您的客户。`, showCancel: false,
+    uni.showModal({ title: '推荐成功', content: `客户已锁定${r.lockUntil ? '至 ' + r.lockUntil.slice(0, 10) : ' 90 天'}，签约成交后长期有效。园区专员将跟进您的客户。`, showCancel: false,
       success: () => uni.switchTab({ url: '/pages/customers/index' }) })
   } catch (e) { uni.showToast({ title: e.message || '推荐提交失败，请重试', icon: 'none' }) }
   finally { loading.value = false }

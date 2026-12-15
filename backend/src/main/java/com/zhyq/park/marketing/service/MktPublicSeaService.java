@@ -33,6 +33,8 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class MktPublicSeaService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.open.ErpConnectionService erpConnections;
 
     public static final String MODULE = "marketing";
     public static final String KEY_SLA_HOURS = "sea_sla_hours";
@@ -446,7 +448,7 @@ public class MktPublicSeaService {
         boolean isSuperAdmin = hasRole("ROLE_admin");
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("""
-                SELECT c.id AS customerId, c.name, c.contact, c.phone,
+                SELECT c.id AS customerId,
                        m.sea_source AS seaSource, m.category, m.est_daily_orders AS estDailyOrders,
                        m.urgency_level AS urgencyLevel, m.block_note AS blockNote,
                        m.claim_status AS claimStatus, m.claim_holder_name AS claimHolderName,
@@ -545,10 +547,12 @@ public class MktPublicSeaService {
     public Map<String, Object> claimByAdmin(Long customerId) {
         String operator = MktAuditService.currentOperator();
         MktPublicSeaMeta meta = seaMetas.selectById(customerId);
+        if (meta != null && directOnly(meta.getSeaSource())) requireDirectLeadOwner(meta, operator);
         Long tenantId = meta == null || meta.getTenantId() == null ? MyMetaObjectHandler.DEFAULT_TENANT_ID : meta.getTenantId();
         assertAdminCapacity(tenantId, operator);
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime deadline = now.plusHours(slaHours());
+        boolean directOnlyClaim = meta != null && directOnly(meta.getSeaSource());
+        LocalDateTime deadline = directOnlyClaim ? now.plusMinutes(30) : now.plusHours(slaHours());
         int updated = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
                 .in(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED", "FEED_WH")
@@ -564,9 +568,10 @@ public class MktPublicSeaService {
                 .eq(Customer::getId, customerId).isNull(Customer::getReferrerId)
                 .set(Customer::getOwner, operator));
         Customer c = customers.selectById(customerId);
-        audit.log("public_sea.claim.admin", "customer", customerId, "内部招商认领公海客户，启动 " + slaHours() + "h 保活");
+        audit.log("public_sea.claim.admin", "customer", customerId, directOnlyClaim
+                ? "系统线索启动30分钟首响与24小时未触达回收" : "内部招商认领公海客户，启动 " + slaHours() + "h 保活");
         return Map.of("customerId", customerId, "phone", c == null ? "" : Optional.ofNullable(c.getPhone()).orElse(""),
-                "claimStatus", "CLAIMED_ADMIN", "slaDeadlineAt", deadline, "hoursLeft", slaHours());
+                "claimStatus", "CLAIMED_ADMIN", "slaDeadlineAt", deadline, "hoursLeft", directOnlyClaim ? 0.5 : slaHours());
     }
 
     /** 主管/运营将待认领或他人在跟客户定向指派给指定专员。 */
@@ -576,11 +581,12 @@ public class MktPublicSeaService {
         String target = targetUsername.trim();
         MktPublicSeaMeta meta = seaMetas.selectById(customerId);
         if (meta == null) throw new BizException(404, "公海客户记录不存在");
+        if (directOnly(meta.getSeaSource())) requireDirectLeadOwner(meta, target);
         if ("CLAIMED_WH".equals(meta.getClaimStatus()) || "SIGNED".equals(meta.getClaimStatus())) {
             throw new BizException(409, "客户已签约或已由加盟云仓承接，不可改派");
         }
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime deadline = now.plusHours(slaHours());
+        LocalDateTime deadline = directOnly(meta.getSeaSource()) ? now.plusMinutes(30) : now.plusHours(slaHours());
         int updated = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
                 .eq(MktPublicSeaMeta::getClaimStatus, meta.getClaimStatus())
@@ -831,6 +837,19 @@ public class MktPublicSeaService {
         } catch (Exception ignored) { /* 兼容尚未执行 V135 的单测 Mock */ }
     }
 
+    static final Set<String> DIRECT_ONLY = Set.of("FEIYU_AD", "SYSTEM_LEAD", "PUBLIC_SEA_AD");
+
+    static boolean directOnly(String source) {
+        return source != null && DIRECT_ONLY.contains(source.trim().toUpperCase(Locale.ROOT));
+    }
+
+    private static void requireWarehouseEligibleSource(MktPublicSeaMeta meta) {
+        if (!StringUtils.hasText(meta.getSeaSource())
+                || directOnly(meta.getSeaSource())) {
+            throw new BizException(403, "系统及广告线索仅限园区直营跟进");
+        }
+    }
+
     /** 园区运营将已核实的公海客户定向投喂至加盟云仓限时认领池（他人在跟单仅跟进人本人或管理员可转投）。 */
     @Transactional
     public void feedToWarehouses(Long customerId, List<Long> warehouseIds, String note) {
@@ -841,12 +860,26 @@ public class MktPublicSeaService {
                 throw new BizException(403, "该客户正由「" + current.getClaimHolderName() + "」跟进，仅本人或管理员可转投云仓");
             }
         }
+        if (current == null) throw new BizException(404, "公海客户不存在");
+        requireWarehouseEligibleSource(current);
+        if (erpConnections != null && warehouseIds != null) {
+            for (Long id : new LinkedHashSet<>(warehouseIds)) {
+                if (id == null) throw new BizException(400, "请选择有效的接单仓");
+                var warehouse = warehouses.selectById(id);
+                if (warehouse == null || !Objects.equals(current.getTenantId(), warehouse.getTenantId())
+                        || !Objects.equals(current.getProjectId(), warehouse.getProjectId())
+                        || !Integer.valueOf(MktWarehouseOnboardingService.JS_ONLINE).equals(warehouse.getJoinStatus())
+                        || !erpConnections.canDispatch(warehouse, LocalDateTime.now()))
+                    throw new BizException(409, "指定仓未满足接单或正式 ERP 心跳要求");
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         String joinedIds = (warehouseIds == null || warehouseIds.isEmpty()) ? null
                 : String.join(",", warehouseIds.stream().filter(Objects::nonNull).map(String::valueOf).toList());
         LambdaUpdateWrapper<MktPublicSeaMeta> uw = new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
                 .in(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED", "CLAIMED_ADMIN", "FEED_WH")
+                .notIn(MktPublicSeaMeta::getSeaSource, DIRECT_ONLY)
                 .set(MktPublicSeaMeta::getClaimStatus, "FEED_WH")
                 .set(MktPublicSeaMeta::getClaimHolderType, null)
                 .set(MktPublicSeaMeta::getClaimHolderId, null)
@@ -995,10 +1028,11 @@ public class MktPublicSeaService {
                  WHERE m.tenant_id = ?
                    AND (m.project_id = ? OR m.project_id IS NULL)
                    AND c.referrer_id IS NULL AND c.status = 1
+                   AND m.sea_source NOT IN ('FEIYU_AD','SYSTEM_LEAD','PUBLIC_SEA_AD')
                    AND (
                         (m.claim_status = 'CLAIMED_WH' AND m.claim_holder_id = ?)
                      OR (m.claim_status IN ('FEED_WH', 'UNCLAIMED')
-                         AND (m.claim_status = 'FEED_WH' OR m.sea_source IN ('CALC_HOT', 'FEIYU_AD'))
+                         AND (m.claim_status = 'FEED_WH' OR m.sea_source = 'CALC_HOT')
                          AND (m.feed_warehouse_ids IS NULL OR m.feed_warehouse_ids = '' OR FIND_IN_SET(?, m.feed_warehouse_ids) > 0))
                    )
                 """;
@@ -1007,7 +1041,7 @@ public class MktPublicSeaService {
         int safeSize = Math.min(100, Math.max(1, pageSize));
         int offset = Math.max(0, (Math.max(1, pageNo) - 1) * safeSize);
         List<Map<String, Object>> pageRows = total == 0 ? List.of() : jdbc.queryForList("""
-                SELECT c.id AS customerId, c.name, c.contact, c.phone,
+                SELECT c.id AS customerId,
                        m.sea_source AS seaSource, m.category, m.est_daily_orders AS estDailyOrders,
                        m.avg_weight_kg AS avgWeightKg, m.urgency_level AS urgencyLevel,
                        m.block_note AS blockNote, m.claim_status AS claimStatus,
@@ -1020,13 +1054,10 @@ public class MktPublicSeaService {
         List<Map<String, Object>> records = pageRows.stream().map(r -> {
             boolean mine = "CLAIMED_WH".equals(r.get("claimStatus")) && Objects.equals(asLong(r.get("claimHolderId")), wh.getId());
             String cat = r.get("category") == null ? "电商货主" : String.valueOf(r.get("category"));
-            String rawPhone = r.get("phone") == null ? "" : String.valueOf(r.get("phone"));
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("customerId", r.get("customerId"));
-            item.put("displayName", mine ? r.get("name") : (cat + "准客户 #" + r.get("customerId")));
-            item.put("contact", mine ? r.get("contact") : "认领后解锁负责人");
-            item.put("phone", mine ? rawPhone : maskPhone(rawPhone));
-            item.put("phoneUnlocked", mine);
+            item.put("displayName", cat + "准客户 #" + r.get("customerId"));
+            item.put("phoneUnlocked", false);
             item.put("seaSource", r.get("seaSource"));
             item.put("category", cat);
             item.put("city", r.get("city"));
@@ -1034,7 +1065,6 @@ public class MktPublicSeaService {
             item.put("estDailyOrders", r.get("estDailyOrders"));
             item.put("avgWeightKg", r.get("avgWeightKg"));
             item.put("urgencyLevel", r.get("urgencyLevel"));
-            item.put("blockNote", r.get("blockNote"));
             item.put("claimedByMe", mine);
             item.put("firstTouched", r.get("firstTouchedAt") != null);
             item.put("hoursLeft", calcHoursLeft(r.get("slaDeadlineAt"), r.get("firstTouchedAt"), now));
@@ -1064,6 +1094,8 @@ public class MktPublicSeaService {
         if (wh == null || !Integer.valueOf(MktWarehouseOnboardingService.JS_ONLINE).equals(wh.getJoinStatus())) {
             throw new BizException(403, "仅已上线的加盟云仓主账号可认领公海热单");
         }
+        if (erpConnections != null && !erpConnections.canDispatch(wh, LocalDateTime.now()))
+            throw new BizException(409, "正式 ERP 心跳已失效，暂不能认领新客户");
         int dailyCap = whDailyCap();
         int activeCap = whActiveCap();
         if (countWhTodayClaims(wh.getId()) >= dailyCap) {
@@ -1079,7 +1111,8 @@ public class MktPublicSeaService {
         if (meta.getProjectId() != null && wh.getProjectId() != null && !Objects.equals(meta.getProjectId(), wh.getProjectId())) {
             throw new BizException(403, "不能跨园区认领其他园区的公海客户");
         }
-        if ("UNCLAIMED".equals(meta.getClaimStatus()) && !Set.of("CALC_HOT", "FEIYU_AD").contains(meta.getSeaSource())) {
+        requireWarehouseEligibleSource(meta);
+        if ("UNCLAIMED".equals(meta.getClaimStatus()) && !"CALC_HOT".equals(meta.getSeaSource())) {
             throw new BizException(403, "该客户未开放给加盟云仓自助认领，须由园区运营核实后定向投喂");
         }
         if (StringUtils.hasText(meta.getFeedWarehouseIds())
@@ -1091,7 +1124,9 @@ public class MktPublicSeaService {
         LocalDateTime deadline = now.plusHours(slaHours());
         int updated = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                 .eq(MktPublicSeaMeta::getCustomerId, customerId)
+                .eq(MktPublicSeaMeta::getClaimStatus, meta.getClaimStatus())
                 .in(MktPublicSeaMeta::getClaimStatus, "FEED_WH", "UNCLAIMED")
+                .eq(MktPublicSeaMeta::getSeaSource, meta.getSeaSource())
                 .set(MktPublicSeaMeta::getClaimStatus, "CLAIMED_WH")
                 .set(MktPublicSeaMeta::getClaimHolderType, "WAREHOUSE")
                 .set(MktPublicSeaMeta::getClaimHolderId, wh.getId())
@@ -1107,12 +1142,8 @@ public class MktPublicSeaService {
                 .set(Customer::getAssignedWarehouseId, wh.getId())
                 .set(Customer::getWarehouseAssignmentStatus, 2)
                 .set(Customer::getOwner, wh.getName()));
-        Customer c = customers.selectById(customerId);
         audit.log("public_sea.claim.wh", "customer", customerId, "云仓[" + wh.getName() + "]认领公海热单，启动 " + slaHours() + "h 保活");
-        return Map.of("customerId", customerId,
-                "name", c == null ? "" : Optional.ofNullable(c.getName()).orElse(""),
-                "contact", c == null ? "" : Optional.ofNullable(c.getContact()).orElse(""),
-                "phone", c == null ? "" : Optional.ofNullable(c.getPhone()).orElse(""),
+        return Map.of("customerId", customerId, "phoneUnlocked", false,
                 "hoursLeft", slaHours());
     }
 
@@ -1138,7 +1169,8 @@ public class MktPublicSeaService {
                  WHERE claim_status IN ('CLAIMED_ADMIN', 'FEED_WH', 'CLAIMED_WH')
                    AND first_touched_at IS NULL
                    AND (visit_protected_until IS NULL OR visit_protected_until <= ?)
-                   AND sla_deadline_at IS NOT NULL AND sla_deadline_at <= ?
+                   AND CASE WHEN sea_source IN ('SYSTEM_LEAD','FEIYU_AD','PUBLIC_SEA_AD')
+                            THEN DATE_ADD(claimed_at, INTERVAL 24 HOUR) ELSE sla_deadline_at END <= ?
                 """, Long.class, now, now));
         LocalDateTime staleCutoff = now.minusDays(followupMaxDays());
         try {
@@ -1163,9 +1195,13 @@ public class MktPublicSeaService {
 
         int count = 0;
         for (Long cid : dueIds) {
+            MktPublicSeaMeta expired = seaMetas.selectById(cid);
             int u = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                     .eq(MktPublicSeaMeta::getCustomerId, cid)
                     .in(MktPublicSeaMeta::getClaimStatus, "CLAIMED_ADMIN", "FEED_WH", "CLAIMED_WH")
+                    .and(q -> q.notIn(MktPublicSeaMeta::getSeaSource, DIRECT_ONLY).or()
+                            .and(d -> d.isNull(MktPublicSeaMeta::getFirstTouchedAt)
+                                    .le(MktPublicSeaMeta::getClaimedAt, now.minusHours(24))))
                     .and(q -> q.isNull(MktPublicSeaMeta::getVisitProtectedUntil).or().le(MktPublicSeaMeta::getVisitProtectedUntil, now))
                     .set(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
                     .set(MktPublicSeaMeta::getClaimHolderType, null)
@@ -1178,6 +1214,7 @@ public class MktPublicSeaService {
                     .set(MktPublicSeaMeta::getUpdatedAt, now));
             if (u == 1) {
                 count++;
+                if (expired != null && directOnly(expired.getSeaSource()) && reassignExpiredSystemLead(expired, now)) continue;
                 customers.update(null, new LambdaUpdateWrapper<Customer>()
                         .eq(Customer::getId, cid).isNull(Customer::getReferrerId).ne(Customer::getStatus, 2)
                         .set(Customer::getAssignedWarehouseId, null)
@@ -1187,6 +1224,64 @@ public class MktPublicSeaService {
             }
         }
         return count;
+    }
+
+    private boolean reassignExpiredSystemLead(MktPublicSeaMeta lead, LocalDateTime now) {
+        if (lead.getTenantId() == null || lead.getProjectId() == null) return false;
+        Customer customer = customers.selectForUpdate(lead.getCustomerId());
+        if (customer == null || !Objects.equals(customer.getTenantId(), lead.getTenantId())
+                || !Objects.equals(customer.getProjectId(), lead.getProjectId())
+                || customer.getReferrerId() != null || !Integer.valueOf(1).equals(customer.getStatus())) return false;
+        for (String target : eligibleDirectLeadOwners(lead, lead.getClaimHolderName())) {
+            try {
+                assertAdminCapacity(lead.getTenantId(), target);
+            } catch (BizException full) {
+                if (full.getCode() != 429) throw full;
+                continue;
+            }
+            int assigned = seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
+                    .eq(MktPublicSeaMeta::getCustomerId, lead.getCustomerId())
+                    .eq(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
+                    .set(MktPublicSeaMeta::getClaimStatus, "CLAIMED_ADMIN")
+                    .set(MktPublicSeaMeta::getClaimHolderType, "ADMIN")
+                    .set(MktPublicSeaMeta::getClaimHolderName, target)
+                    .set(MktPublicSeaMeta::getClaimedAt, now)
+                    .set(MktPublicSeaMeta::getSlaDeadlineAt, now.plusMinutes(30))
+                    .set(MktPublicSeaMeta::getUpdatedAt, now));
+            if (assigned != 1) return false;
+            customers.update(null, new LambdaUpdateWrapper<Customer>()
+                    .eq(Customer::getId, lead.getCustomerId())
+                    .set(Customer::getAssignedWarehouseId, null)
+                    .set(Customer::getWarehouseAssignmentStatus, 0)
+                    .set(Customer::getOwner, target));
+            audit.log("public_sea.sla_reassign", "customer", lead.getCustomerId(), "系统线索超时自动改派", lead.getClaimHolderName(), target);
+            return true;
+        }
+        return false;
+    }
+
+    private void requireDirectLeadOwner(MktPublicSeaMeta lead, String username) {
+        if (!eligibleDirectLeadOwners(lead, null).contains(username))
+            throw new BizException(403, "系统线索仅限同园区在岗直营人员领取");
+    }
+
+    private List<String> eligibleDirectLeadOwners(MktPublicSeaMeta lead, String excluded) {
+        if (lead.getTenantId() == null || lead.getProjectId() == null) return List.of();
+        return jdbc.queryForList("""
+                SELECT DISTINCT u.username
+                FROM crm_promoter_track_ext t
+                JOIN crm_promoter p ON p.id=t.promoter_id AND p.tenant_id=t.tenant_id
+                JOIN sys_user u ON u.id=t.sys_user_id AND u.tenant_id=t.tenant_id
+                WHERE t.tenant_id=? AND p.project_id=? AND t.staff_track='INT_D'
+                  AND t.employment_status='ACTIVE' AND p.status=1 AND p.deleted=0
+                  AND u.deleted=0 AND u.status=1 AND u.username<>?
+                  AND EXISTS (
+                      SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id AND r.deleted=0 AND r.status=1
+                      JOIN sys_role_menu rm ON rm.role_id=r.id JOIN sys_menu sm ON sm.id=rm.menu_id AND sm.deleted=0
+                      WHERE ur.user_id=u.id AND sm.perm IN ('crm:marketing:public-sea:edit','crm:marketing:customer:edit')
+                  )
+                ORDER BY u.username
+                """, String.class, lead.getTenantId(), lead.getProjectId(), Objects.toString(excluded, ""));
     }
 
     /** 外部伙伴锁客释放回流联动（已在内部专员/云仓跟进或已签约的记录不打断，重置时完整清空旧持有人）。 */
@@ -1220,7 +1315,7 @@ public class MktPublicSeaService {
         } else if (!Set.of("ARCHIVED_COLD", "CLAIMED_ADMIN", "CLAIMED_WH", "SIGNED").contains(meta.getClaimStatus())) {
             seaMetas.update(null, new LambdaUpdateWrapper<MktPublicSeaMeta>()
                     .eq(MktPublicSeaMeta::getCustomerId, customerId)
-                    .set(MktPublicSeaMeta::getSeaSource, "EXPIRE_RETURN")
+                    .set(!directOnly(meta.getSeaSource()), MktPublicSeaMeta::getSeaSource, "EXPIRE_RETURN")
                     .set(MktPublicSeaMeta::getClaimStatus, "UNCLAIMED")
                     .set(MktPublicSeaMeta::getClaimHolderType, null)
                     .set(MktPublicSeaMeta::getClaimHolderId, null)

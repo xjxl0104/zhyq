@@ -79,6 +79,7 @@ public class MktCustomerCreateController {
         }
         Customer customer = new Customer();
         String name = text(body, "name", 100), phone = text(body, "phone", 11);
+        String creditCode = MktCustomerCreditCode.normalize(body.get("creditCode"));
         if (name == null) throw new BizException("客户名称必填");
         if (phone != null && !phone.matches("^1\\d{10}$")) throw new BizException("请填写正确的 11 位手机号，或留空");
         intakeGuard.lock(tenant(project.getTenantId()));
@@ -86,8 +87,12 @@ public class MktCustomerCreateController {
             q.eq(Customer::getName, name);
             if (phone != null) q.or().eq(Customer::getPhone, phone);
         })) > 0) throw new BizException("该客户已在系统中，请使用已有客户档案");
+        if (creditCode != null && !customers.findActiveByCreditCode(tenant(project.getTenantId()), creditCode).isEmpty()) {
+            throw new BizException(409, "该企业已在系统中，请使用已有客户档案");
+        }
         customer.setTenantId(tenant(project.getTenantId()));
         customer.setProjectId(projectId); customer.setName(name); customer.setPhone(phone);
+        customer.setCreditCode(creditCode);
         customer.setContact(text(body, "contact", 100)); customer.setBrandName(text(body, "brandName", 100));
         protection.assertUnprotected(customer.getTenantId(), name, customer.getBrandName());
         customer.setDemandArea(text(body, "demand", 200)); customer.setRemark(text(body, "remark", 1000));

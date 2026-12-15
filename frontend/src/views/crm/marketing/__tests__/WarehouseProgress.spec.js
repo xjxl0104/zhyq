@@ -32,11 +32,11 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('加盟进度与当前状态一致', () => {
-  it('退出后展示最新退出状态，已完成上线保留为历史，并同步列表', async () => {
+  it('退出后展示最新退出状态，已完成启用保留为历史，并同步列表', async () => {
     mktWarehouseApi.get.mockResolvedValue({ ...row, joinStatus: 7 })
     const w = mount(); await flushPromises(); await w.vm.openSteps(row); await flushPromises()
     expect(w.text()).toContain('当前加盟状态：退出')
-    expect(w.text()).toContain('上线（历史记录）')
+    expect(w.text()).toContain('启用（历史记录）')
     expect(w.text()).toContain('完成于 2026-10-12 14:39:07')
     expect(w.findAll('article').at(-1).text()).toContain('当前状态：退出')
     expect(w.findAll('article').at(-1).attributes('data-status')).toBe('error')
@@ -44,7 +44,7 @@ describe('加盟进度与当前状态一致', () => {
     expect(w.text()).not.toContain('审核后可选择')
     expect(mktWarehouseApi.get).toHaveBeenCalledWith(7)
   })
-  it.each([[6, '暂停'], [8, '冻结待删除']])('状态 %s 显示当前状态而不是仍上线', async (joinStatus, label) => {
+  it.each([[6, '暂停'], [8, '冻结待删除']])('状态 %s 显示当前状态而不是仍启用', async (joinStatus, label) => {
     mktWarehouseApi.get.mockResolvedValue({ ...row, joinStatus, deleteDueAt: '2026-10-23T12:00:00', deleteReason: '误录' })
     const w = mount(); await w.vm.openSteps(row); await flushPromises()
     expect(w.text()).toContain(`当前加盟状态：${label}`)
@@ -62,12 +62,12 @@ describe('加盟进度与当前状态一致', () => {
     expect(w.find('article').attributes('data-status')).toBe('wait')
     expect(w.text()).not.toContain('进行中')
   })
-  it('恢复上线后刷新，移除旧的暂停提示', async () => {
+  it('恢复启用后刷新，移除旧的暂停提示', async () => {
     mktWarehouseApi.get.mockResolvedValueOnce({ ...row, joinStatus: 6 }).mockResolvedValueOnce({ ...row })
     const w = mount(); await w.vm.openSteps(row); await w.vm.openSteps(row); await flushPromises()
-    expect(w.text()).toContain('当前加盟状态：已上线')
+    expect(w.text()).toContain('当前加盟状态：已启用')
     expect(w.findAll('article')).toHaveLength(5)
-    expect(w.text()).not.toContain('上线（历史记录）')
+    expect(w.text()).not.toContain('启用（历史记录）')
     expect(w.text()).not.toContain('云仓已暂停')
   })
   it('读取失败不展示旧进度，可重试恢复', async () => {

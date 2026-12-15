@@ -54,3 +54,64 @@ for (const page of ['login', 'warehouse-login']) {
     assert.match(template, /<PasswordAuthForm[^>]+@busy="busy = \$event"/)
   })
 }
+
+test('云仓看板可直接切换身份且不保留会回跳的首页按钮，切换不清除云仓会话', () => {
+  const routes = []
+  let show
+  let hidden = 0
+  let cleared = 0
+  const context = vm.createContext({
+    reactive: value => value, ref: value => ({ value }), onShow: callback => { show = callback },
+    warehouseApi: { dashboard: async () => ({}), me: async () => ({}) },
+    warehouseToken: { clear: () => { cleared += 1 } },
+    uni: { reLaunch: options => routes.push(options.url), navigateTo: () => {}, hideHomeButton: () => { hidden += 1 } },
+  })
+  vm.runInContext(script('warehouse-dashboard'), context)
+  show()
+  assert.equal(hidden, 1)
+  vm.runInContext('switchRole()', context)
+  assert.deepEqual(routes, ['/pages/entry/index?select=1'])
+  assert.equal(cleared, 0)
+  assert.match(readFileSync(new URL('../src/pages/warehouse-dashboard/index.vue', import.meta.url), 'utf8'), /@click="switchRole"/)
+})
+
+test('服务号菜单按 role 参数直达入口：park 进园区服务，partner/warehouse 进对应身份，优先于已登录自动跳转', () => {
+  for (const [role, expected] of [
+    ['park', [['launch', '/pkg-park/home/index']]],
+    ['partner', [['tab', '/pages/home/index']]],
+    ['warehouse', [['launch', '/pages/warehouse-dashboard/index']]],
+  ]) {
+    const { routes, load } = entry()
+    load({ role })
+    assert.deepEqual(routes, expected, role)
+  }
+  const anon = entry({ mp: false, wh: false })
+  anon.load({ role: 'partner' })
+  assert.deepEqual(anon.routes, [['launch', '/pages/login/index']])
+  const unknown = entry({ mp: false, wh: false })
+  unknown.load({ role: 'other' })
+  assert.deepEqual(unknown.routes, [])
+})
+
+test('园区服务分包注册 7 个页面（含登录页），入口页提供园区服务卡片', () => {
+  const pages = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'))
+  const park = pages.subPackages.find(item => item.root === 'pkg-park')
+  assert.deepEqual(park.pages.map(page => page.path), ['home/index', 'property/index', 'vehicle/index', 'patrol/index', 'patrol/task', 'orders/index', 'login/index'])
+  const template = readFileSync(new URL('../src/pages/entry/index.vue', import.meta.url), 'utf8')
+  assert.match(template, /@click="goPark"[\s\S]*园区服务/)
+})
+
+test('园区服务页面走真实接口并要求园区登录，不再内置演示数据', () => {
+  const read = path => readFileSync(new URL(`../src/pkg-park/${path}`, import.meta.url), 'utf8')
+  const store = read('store.js')
+  assert.match(store, /parkRequest/)
+  assert.doesNotMatch(store, /粤A·86K29挂|ALM-032|WO-1209/)
+  for (const page of ['home', 'vehicle', 'property', 'orders', 'patrol']) {
+    const source = read(`${page}/index.vue`)
+    assert.match(source, /ensureLogin\(\)/, page)
+    assert.match(source, /api\.(get|post)\(/, page)
+  }
+  const request = readFileSync(new URL('../src/utils/request.js', import.meta.url), 'utf8')
+  assert.match(request, /'pk_token'/)
+  assert.match(request, /\/pkg-park\/login\/index/)
+})

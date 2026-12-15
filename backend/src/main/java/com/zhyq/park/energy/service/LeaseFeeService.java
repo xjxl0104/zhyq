@@ -6,11 +6,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.LeaseContract;
 import com.zhyq.park.energy.entity.LeaseFeeEntry;
 import com.zhyq.park.energy.entity.LeaseFeeNotice;
 import com.zhyq.park.energy.entity.LeaseFeeNoticeItem;
 import com.zhyq.park.energy.entity.LeaseFeePeriod;
+import com.zhyq.park.energy.mapper.FeeNoticeMapper;
 import com.zhyq.park.energy.mapper.LeaseContractMapper;
 import com.zhyq.park.energy.mapper.LeaseFeeEntryMapper;
 import com.zhyq.park.energy.mapper.LeaseFeeNoticeItemMapper;
@@ -59,6 +61,10 @@ public class LeaseFeeService {
     private NoticeHeaderProfileService headerProfiles;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PaymentSummaryAndCarryoverService paymentSummaryService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DingTalkInvoiceNotifyService dingTalkNotify;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FeeNoticeMapper utilityNoticeMapper;
 
     public record Sheet(LeaseFeePeriod period, String feeType,
                         BigDecimal totalArea, BigDecimal standardRentTotal, BigDecimal standardPropertyTotal,
@@ -729,6 +735,7 @@ public class LeaseFeeService {
         if (input.getTenantRefId() == null) {
             input.setTenantRefId(lookupTenantRefId(input.getTenantName()));
         }
+        LeaseContract beforeSnapshot = null;
         if (input.getId() == null) {
             if (input.getSeqNo() == null) {
                 Integer maxSeq = contractMapper.selectList(new LambdaQueryWrapper<LeaseContract>())
@@ -758,6 +765,7 @@ public class LeaseFeeService {
         } else {
             LeaseContract existed = contractMapper.selectById(input.getId());
             if (existed == null) throw new BizException("合同不存在: " + input.getId());
+            beforeSnapshot = existed;
             if (input.getRentDepositStatus() == null) input.setRentDepositStatus(existed.getRentDepositStatus());
             if (input.getRentDepositPaid() == null) input.setRentDepositPaid(existed.getRentDepositPaid());
             if (input.getRentDepositPaidDate() == null) input.setRentDepositPaidDate(existed.getRentDepositPaidDate());
@@ -781,7 +789,75 @@ public class LeaseFeeService {
             }
         }
         touchDrafts();
-        return contractMapper.selectById(input.getId());
+        LeaseContract saved = contractMapper.selectById(input.getId());
+        if (saved != null && invoiceInfoUpdated(beforeSnapshot, saved)) {
+            triggerDingTalkOnContractInvoiceUpdated(saved);
+        }
+        return saved;
+    }
+
+    private static boolean invoiceInfoUpdated(LeaseContract before, LeaseContract after) {
+        boolean hasAny = StringUtils.hasText(after.getInvoiceTitle())
+                || StringUtils.hasText(after.getInvoiceTaxNo())
+                || StringUtils.hasText(after.getInvoiceBankAccount());
+        if (!hasAny) return false;
+        if (before == null) return true;
+        return !Objects.equals(s(before.getInvoiceTitle()), s(after.getInvoiceTitle()))
+                || !Objects.equals(s(before.getInvoiceTaxNo()), s(after.getInvoiceTaxNo()))
+                || !Objects.equals(s(before.getInvoiceType()), s(after.getInvoiceType()))
+                || !Objects.equals(s(before.getInvoiceTaxpayerType()), s(after.getInvoiceTaxpayerType()))
+                || !Objects.equals(s(before.getInvoiceBankName()), s(after.getInvoiceBankName()))
+                || !Objects.equals(s(before.getInvoiceBankAccount()), s(after.getInvoiceBankAccount()))
+                || !Objects.equals(s(before.getInvoiceAddress()), s(after.getInvoiceAddress()))
+                || !Objects.equals(s(before.getInvoicePhone()), s(after.getInvoicePhone()))
+                || !Objects.equals(s(before.getInvoiceEmail()), s(after.getInvoiceEmail()));
+    }
+
+    private static String s(String v) {
+        return v == null ? "" : v.trim();
+    }
+
+    /** 合同基础台账补齐或更新开票信息后，自动为该租户「已收款未开票」的非租金账单重推钉钉财务开票通知 */
+    private void triggerDingTalkOnContractInvoiceUpdated(LeaseContract saved) {
+        if (dingTalkNotify == null || !StringUtils.hasText(saved.getTenantName())) return;
+        String tenantName = saved.getTenantName().trim();
+        Runnable task = () -> {
+            if (utilityNoticeMapper != null) {
+                List<FeeNotice> pendingUtility = utilityNoticeMapper.selectList(new LambdaQueryWrapper<FeeNotice>()
+                        .eq(FeeNotice::getTenantName, tenantName)
+                        .in(FeeNotice::getPaymentStatus, FeeNoticePaymentService.STATUS_PAID, FeeNoticePaymentService.STATUS_PARTIAL)
+                        .and(w -> w.isNull(FeeNotice::getInvoiceStatus).or().eq(FeeNotice::getInvoiceStatus, 0))
+                        .orderByDesc(FeeNotice::getPeriod));
+                for (FeeNotice n : pendingUtility) {
+                    dingTalkNotify.notifyAfterReceipt(
+                            "水电及垃圾费", n.getNoticeNo(), n.getPeriod(),
+                            n.getTenantName(), n.getUnitName(),
+                            n.getTotalDue(), n.getReceivedAmount(),
+                            PublicInvoiceUploadTokenService.MODE_UTILITY, n.getId());
+                }
+            }
+            List<LeaseFeeNotice> pendingLease = noticeMapper.selectList(new LambdaQueryWrapper<LeaseFeeNotice>()
+                    .eq(LeaseFeeNotice::getTenantName, tenantName)
+                    .ne(LeaseFeeNotice::getFeeCategory, "RENT")
+                    .in(LeaseFeeNotice::getPaymentStatus, LeaseFeePaymentService.STATUS_PAID, LeaseFeePaymentService.STATUS_PARTIAL)
+                    .and(w -> w.isNull(LeaseFeeNotice::getInvoiceStatus).or().eq(LeaseFeeNotice::getInvoiceStatus, 0))
+                    .orderByDesc(LeaseFeeNotice::getPeriod));
+            for (LeaseFeeNotice n : pendingLease) {
+                dingTalkNotify.notifyAfterReceipt(
+                        n.getFeeCategory(), n.getNoticeNo(), n.getPeriod(),
+                        n.getTenantName(), n.getUnitName(),
+                        n.getTotalDue(), n.getReceivedAmount(),
+                        PublicInvoiceUploadTokenService.MODE_LEASE, n.getId());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { task.run(); }
+                    });
+        } else {
+            task.run();
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)

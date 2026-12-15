@@ -1,6 +1,6 @@
 {
   "pages": [
-    { "path": "pages/entry/index", "style": { "navigationBarTitleText": "选择身份" } },
+    { "path": "pages/entry/index", "style": { "navigationBarTitleText": "选择身份", "navigationBarBackgroundColor": "#f0f1f4" } },
     { "path": "pages/demo/index", "style": { "navigationBarTitleText": "测试体验" } },
     { "path": "pages/home/index", "style": { "navigationBarTitleText": "全民营销" } },
     { "path": "pages/v3-workbench/index", "style": { "navigationBarTitleText": "全国云仓调度工作台" } },
@@ -22,10 +22,10 @@
     { "path": "pages/allocation-detail/index", "style": { "navigationBarTitleText": "客户分佣" } },
     { "path": "pages/admin-customer/index", "style": { "navigationBarTitleText": "客户经营详情" } },
     { "path": "pages/income/index", "style": { "navigationBarTitleText": "收益明细" } },
-    { "path": "pages/withdraw/index", "style": { "navigationBarTitleText": "结算支取" } },
+    { "path": "pages/settlement/history", "style": { "navigationBarTitleText": "历史结算记录" } },
     { "path": "pages/withdrawal-approvals/index", "style": { "navigationBarTitleText": "结算支取审批", "enablePullDownRefresh": true } },
     { "path": "pages/withdrawal-detail/index", "style": { "navigationBarTitleText": "结算支取详情", "enablePullDownRefresh": true } },
-    { "path": "pages/settlement/index", "style": { "navigationBarTitleText": "结算结算支取", "enablePullDownRefresh": true } },
+    { "path": "pages/settlement/index", "style": { "navigationBarTitleText": "结算支取", "enablePullDownRefresh": true } },
     { "path": "pages/settlement/contract", "style": { "navigationBarTitleText": "合同结算" } },
     { "path": "pages/notices/index", "style": { "navigationBarTitleText": "消息通知" } },
     { "path": "pages/invite/index", "style": { "navigationBarTitleText": "邀请伙伴" } },
@@ -49,8 +49,25 @@
     { "path": "pages/warehouse-contracts/index", "style": { "navigationBarTitleText": "合同协议" } },
     { "path": "pages/warehouse-notice/index", "style": { "navigationBarTitleText": "消息通知" } }
   ],
+  "subPackages": [
+    {
+      "root": "pkg-park",
+      "pages": [
+        { "path": "home/index", "style": { "navigationBarTitleText": "数智云仓 · 园区服务", "enablePullDownRefresh": true } },
+        { "path": "property/index", "style": { "navigationBarTitleText": "报修与申请", "enablePullDownRefresh": true } },
+        { "path": "vehicle/index", "style": { "navigationBarTitleText": "访客与车辆", "enablePullDownRefresh": true } },
+        { "path": "patrol/index", "style": { "navigationBarTitleText": "今日巡检", "enablePullDownRefresh": true } },
+        { "path": "patrol/task", "style": { "navigationBarTitleText": "巡检打卡" } },
+        { "path": "orders/index", "style": { "navigationBarTitleText": "我的工单", "enablePullDownRefresh": true } },
+        { "path": "login/index", "style": { "navigationBarTitleText": "园区服务登录" } }
+      ]
+    }
+  ],
+  "preloadRule": {
+    "pages/entry/index": { "network": "all", "packages": ["pkg-park"] }
+  },
   "tabBar": {
-    "color": "#8a93a8", "selectedColor": "#3857f5", "backgroundColor": "#ffffff", "borderStyle": "white",
+    "color": "#8a90a0", "selectedColor": "#1f3fd1", "backgroundColor": "#ffffff", "borderStyle": "white",
     "list": [
       { "pagePath": "pages/home/index", "text": "首页", "iconPath": "static/tabbar/home.png", "selectedIconPath": "static/tabbar/home-active.png" },
       { "pagePath": "pages/customers/index", "text": "客户", "iconPath": "static/tabbar/customers.png", "selectedIconPath": "static/tabbar/customers-active.png" },
@@ -60,7 +77,7 @@
   },
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarBackgroundColor": "#f4f6fb",
-    "backgroundColor": "#f4f6fb"
+    "navigationBarBackgroundColor": "#f0f1f4",
+    "backgroundColor": "#f0f1f4"
   }
 }

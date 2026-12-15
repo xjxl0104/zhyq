@@ -108,6 +108,11 @@ public class MktServiceContractService {
     @lombok.Setter
     private com.zhyq.park.marketing.engine.LadderResolver ladderResolver;
 
+    /** 非构造注入：V3.1 主合同生效后自动解除该客户对应云仓的带看脱敏保护（unmasked_after_sign=1）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.WhInquiryShowingMapper showingMapper;
+
     /** 冻结当前成交伙伴职级与分佣标准快照到合同实体（若已有锁定快照则保持不变）。 */
     private void applyCommissionStandardSnapshot(MktServiceContract c, boolean persistUpdate) {
         if (c == null || c.getPartnerId() == null || promoterMapper == null) return;
@@ -148,6 +153,10 @@ public class MktServiceContractService {
     @lombok.Setter
     private boolean strictCloudIsolation;
 
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.require-paid-contract-deposit:false}")
+    @lombok.Setter
+    private boolean requirePaidContractDeposit;
+
     private void assertDishonestPayCycleSafe(MktServiceContract c) {
         if (seaMetas == null || c == null || c.getCustomerId() == null) return;
         MktPublicSeaMeta meta = seaMetas.selectById(c.getCustomerId());
@@ -178,6 +187,9 @@ public class MktServiceContractService {
         draft.setTermsEffectiveFrom(null);
         if (draft.getSignMode() == null) {
             draft.setSignMode(customer.getSignMode() == null ? SIGN_MODE_PARK : customer.getSignMode());
+        }
+        if (strictCloudIsolation && Integer.valueOf(SIGN_MODE_DIRECT).equals(draft.getSignMode())) {
+            throw new BizException(400, "V3.1 主签红线拦截：已全面废除客户与云仓两方直签，请100%使用平台主签总控合同（SETTLE_PARK / SETTLE_TRUST_WH）");
         }
         if (draft.getAutoRenew() == null) draft.setAutoRenew(0);
         validateTerms(draft);
@@ -262,6 +274,7 @@ public class MktServiceContractService {
             }
             if (Integer.valueOf(SIGN_MODE_DIRECT).equals(c.getSignMode())) { effectDirect(id); return; }
             transition(id, ST_PENDING_SIGN, "contract.audit.pass", reason, ST_PENDING_AUDIT);
+            if (requiresDepositBeforeEffect(c)) prepareDeposit(c);
         } else {
             if (!StringUtils.hasText(reason)) {
                 throw new BizException("驳回必须填写原因");
@@ -282,6 +295,8 @@ public class MktServiceContractService {
         MktServiceContract c = require(id);
         validateFiles(filesJson, true);
         if (isActive(c)) return;
+        if (strictCloudIsolation && !Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode()))
+            throw new BizException(400, "云仓服务合同须由园区平台主签");
         assignmentService.validateContractWarehouse(c);
         validateTerms(c);
         assertDishonestPayCycleSafe(c);
@@ -289,6 +304,7 @@ public class MktServiceContractService {
         if (standardGuardService != null) {
             standardGuardService.assertRedlinesClearedBeforeEffect(c);
         }
+        if (requiresDepositBeforeEffect(c)) assertDepositPaid(c);
         int updated = contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getId, id)
                 .eq(MktServiceContract::getStatus, ST_PENDING_SIGN)
@@ -303,9 +319,49 @@ public class MktServiceContractService {
         afterEffective(c);
     }
 
-    /** 直签备案(§2.3a):云仓上传合同 → 园区审核通过 → 直接已生效。 */
+    @Transactional
+    public void preparePendingDeposit(Long id) {
+        MktServiceContract c = require(id);
+        if (!Integer.valueOf(ST_PENDING_SIGN).equals(c.getStatus()) || !requiresDepositBeforeEffect(c))
+            throw new BizException(409, "当前合同无需在签署前生成保证金账单");
+        prepareDeposit(c);
+    }
+
+    public boolean requiresDepositBeforeEffect(MktServiceContract c) {
+        return (strictCloudIsolation || requirePaidContractDeposit) && Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode());
+    }
+
+    private void prepareDeposit(MktServiceContract c) {
+        requirePositiveDeposit(c);
+        createFirstBill(c);
+    }
+
+    private void requirePositiveDeposit(MktServiceContract c) {
+        if (c.getDeposit() == null || c.getDeposit().signum() <= 0)
+            throw new BizException(400, "请在审核前录入合同保证金");
+    }
+
+    private void assertDepositPaid(MktServiceContract c) {
+        requirePositiveDeposit(c);
+        Bill bill = billMapper.selectOne(new LambdaQueryWrapper<Bill>()
+                .eq(Bill::getContractId, c.getId()).eq(Bill::getProjectId, c.getProjectId())
+                .eq(Bill::getTenantId, c.getTenantId()).eq(Bill::getSource, BILL_SOURCE)
+                .eq(Bill::getDirection, BILL_DIRECTION_RECEIVABLE)
+                .eq(Bill::getBillingKey, "mkt_service:" + c.getId() + ":first")
+                .eq(Bill::getFeeType, BILL_FEE_TYPE_DEPOSIT).last("FOR UPDATE"));
+        if (bill == null || !Integer.valueOf(5).equals(bill.getStatus()) || bill.getAmount() == null
+                || bill.getAmount().compareTo(c.getDeposit()) != 0 || bill.getPaidAmount() == null
+                || bill.getPaidAmount().compareTo(c.getDeposit()) < 0) {
+            throw new BizException(409, "请先核对并收齐该合同保证金，再上传签署件生效");
+        }
+    }
+
+    /** 直签备案(§2.3a):云仓上传合同 → 园区审核通过 → 直接已生效。V3.1 严格云仓主签模式下彻底阻断。 */
     @Transactional
     public void effectDirect(Long id) {
+        if (strictCloudIsolation) {
+            throw new BizException(400, "V3.1 100%园区主签红线：已全面废除云仓私签直签备案模式，请走园区平台主签流程");
+        }
         MktServiceContract c = require(id);
         if (c.getSignMode() == null || c.getSignMode() != SIGN_MODE_DIRECT) {
             throw new BizException("只有云仓直签合同可以备案生效");
@@ -475,10 +531,19 @@ public class MktServiceContractService {
         // 合同生效与锁客成交必须在同一事务内完成；锁客更新失败时合同生效一起回滚。
         assignmentService.contractEffective(c);
         lockService.markDeal(c.getCustomerId(), c.getPartnerId());
+        // V3.1 阶段1：主合同正式生效后自动解除该客户对承接云仓的脱敏保护（unmasked_after_sign=1）
+        if (showingMapper != null && c.getTenantId() != null && c.getCustomerId() != null
+                && c.getWarehouseId() != null && Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode())) {
+            showingMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing>()
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getCustomerId, c.getCustomerId())
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getTenantId, c.getTenantId())
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getWarehouseId, c.getWarehouseId())
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getUnmaskedAfterSign, 1));
+        }
         eventPublisher.publishEvent(new DomainEvent.ServiceContractEffective(
                 c.getId(), c.getCustomerId(), c.getPartnerId(), c.getSignMode(), LocalDateTime.now()));
         createBonusCommission(c);
-        if (c.getSignMode() != null && c.getSignMode() == SIGN_MODE_PARK) {
+        if (c.getSignMode() != null && c.getSignMode() == SIGN_MODE_PARK && !requiresDepositBeforeEffect(c)) {
             createFirstBill(c);
         }
     }
@@ -513,6 +578,7 @@ public class MktServiceContractService {
         bill.setBillingKey("mkt_service:" + c.getId() + (deposit ? ":first" : ":rent:" + c.getStartDate()));
         bill.setContractId(c.getId());
         bill.setProjectId(c.getProjectId());
+        bill.setTenantId(c.getTenantId());
         bill.setDirection(BILL_DIRECTION_RECEIVABLE);
         bill.setFeeType(deposit ? BILL_FEE_TYPE_DEPOSIT : BILL_FEE_TYPE_RENT);
         bill.setSource(BILL_SOURCE);

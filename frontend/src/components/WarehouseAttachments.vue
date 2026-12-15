@@ -1,7 +1,7 @@
 <template>
   <div class="attachments">
     <div v-for="f in modelValue" :key="f.id" class="file-row"><el-button link type="primary" @click="download(f)">{{ f.name || ('附件 ' + f.id) }}</el-button><el-button v-if="!readonly" link type="danger" :disabled="busy" @click="remove(f.id)">移除</el-button></div>
-    <el-upload v-if="!readonly" :show-file-list="false" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" :http-request="upload" :before-upload="beforeUpload" :disabled="busy || !warehouseId || modelValue.length >= 10"><el-button :loading="busy" :disabled="!warehouseId || modelValue.length >= 10">上传附件</el-button></el-upload>
+    <el-upload v-if="!readonly" drag :show-file-list="false" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" :http-request="upload" :before-upload="beforeUpload" :disabled="busy || !warehouseId || modelValue.length >= 10"><el-button :loading="busy" :disabled="!warehouseId || modelValue.length >= 10">点击或拖拽上传附件</el-button></el-upload>
     <p v-if="!readonly" class="hint">每份不超过 20MB，最多 10 份。请上传真实签署文件。</p><span v-if="readonly && !modelValue.length">暂无附件</span>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
   </div>

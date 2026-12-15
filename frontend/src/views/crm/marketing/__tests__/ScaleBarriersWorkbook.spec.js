@@ -15,6 +15,27 @@ vi.mock('@/api/warehouseQuotes', () => ({
   }
 }))
 
+const gradeState = vi.hoisted(() => ({ issued: null }))
+vi.mock('@/api/marketingV3', () => ({
+  marketingV3Api: {
+    gradeActionBoard: vi.fn(async () => ({
+      rectifications: [{ id: 1, warehouseName: '宁波B仓', evalMonth: '2026-11', totalScore: 70, deadlineDate: '2026-11-23', status: 'OPEN' },
+        { id: 2, warehouseName: '苏州B仓', evalMonth: '2026-10', totalScore: 66, status: 'RESTORED', restoredMonth: '2026-11', restoredScore: 81 }],
+      relocationPlans: [
+        { id: 9, warehouseId: 3, warehouseName: '嘉兴C仓', customerName: '甲公司', evalMonth: '2026-11', planCutoverDate: '2026-11-23', status: 'PENDING_TARGET' },
+        { id: 10, warehouseId: 3, warehouseName: '嘉兴C仓', customerName: '乙公司', evalMonth: '2026-11', status: 'ISSUED', relocationOrderId: 77 }
+      ]
+    })),
+    pendingContractSwitches: vi.fn(async () => [
+      { relocationId: 5, relocNo: 'REL-005', customerName: '甲公司', fromWarehouseId: 3, toWarehouseId: 4, subWarehouseId: 81, contractId: 70 }
+    ]),
+    gradeActionTargets: vi.fn(async () => [{ warehouseId: 4, warehouseName: '杭州A仓', tierGrade: 'A', serviceScore: 85 }, { warehouseId: 6, warehouseName: '上海S仓', tierGrade: 'S', serviceScore: 95 }]),
+    runGradeActions: vi.fn(async () => ({ enabled: true, evalMonth: '2026-11', rectificationNotices: 1, restoredNotices: 0, relocationPlans: 2 })),
+    issueRelocationPlan: vi.fn(async (id, toWarehouseId) => { gradeState.issued = [id, toWarehouseId]; return { relocationOrderId: 78 } }),
+    switchRelocationContract: vi.fn(async () => ({ newSubWarehouseId: 90 }))
+  }
+}))
+
 describe('P2/P3 收官规模化壁垒工作簿 Sheet 11~15 组件验证', () => {
   it('正确计算违约0等待强切直扣、大促130%上限、保额敞口与隐私脱敏、SHA-256存证及集采19.5万月利润池', async () => {
     const wrapper = mount(WarehouseScaleBarriersDrawer, {
@@ -49,6 +70,43 @@ describe('P2/P3 收官规模化壁垒工作簿 Sheet 11~15 组件验证', () => 
     await tabs[4].trigger('click')
     expect(wrapper.text()).toContain('单票级差 +¥0.13/票')
     expect(wrapper.text()).toContain('¥195000.00')
+    wrapper.unmount()
+  })
+
+  it('等级联动：列出整改单与换仓计划，选定新仓后下达换仓工单，填写新仓价格与驻仓客户经理后办理合同分仓切换', async () => {
+    const api = (await import('@/api/marketingV3')).marketingV3Api
+    const wrapper = mount(WarehouseScaleBarriersDrawer, {
+      props: { modelValue: true, projectId: 11 },
+      global: {
+        stubs: {
+          ElDrawer: { props: ['modelValue', 'title'], template: '<div v-if="modelValue"><slot /></div>' },
+          ElAlert: true,
+          ElButton: { template: '<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
+          ElTable: { props: ['data'], template: '<div><div v-for="(r,i) in data" :key="i" class="row">{{ JSON.stringify(r) }}</div></div>' },
+          ElTableColumn: true
+        }
+      }
+    })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('"warehouseName":"宁波B仓"')
+    expect(text).toContain('"status":"OPEN"')
+    expect(text).toContain('"status":"RESTORED"')
+    expect(text).toContain('"status":"ISSUED","relocationOrderId":77')
+    expect(text).toContain('"subWarehouseId":81')
+    expect(api.gradeActionTargets).toHaveBeenCalledWith(3, 11)
+
+    // 选定新仓后下达换仓工单
+    wrapper.vm.planTargets[9] = 4
+    await wrapper.vm.issuePlan({ id: 9 })
+    expect(api.issueRelocationPlan).toHaveBeenCalledWith(9, 4)
+
+    // 填写新仓价格与驻仓客户经理后办理合同分仓切换
+    Object.assign(wrapper.vm.switchForms[81], { stdPrice: 2, dealPrice: 2.3, whCostFloor: 1.5, newP0PromoterId: 9 })
+    await wrapper.vm.switchContract({ relocationId: 5, toWarehouseId: 4, contractId: 70, subWarehouseId: 81 })
+    expect(api.switchRelocationContract).toHaveBeenCalledWith(5, {
+      toWarehouseId: 4, contractId: 70, subWarehouseId: 81, stdPrice: 2, dealPrice: 2.3, whCostFloor: 1.5, newP0PromoterId: 9
+    })
     wrapper.unmount()
   })
 })

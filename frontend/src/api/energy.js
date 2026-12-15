@@ -17,6 +17,10 @@ export const feePeriodApi = {
   // 增减区域/用户:一块租户分表 = 一个区域下的一个用户;带 id 即修改
   saveMeter: (data) => request.post('/energy/fee-period/meter', data),
   deleteMeters: (ids) => request.post('/energy/fee-period/meter/delete', { ids }),
+  // 表计用量关联规则（共用表按比例分摊 / 子表扣减）
+  meterLinks: (energyType) => request.get('/energy/fee-period/meter-links', { params: { energyType } }),
+  saveMeterLink: (data) => request.post('/energy/fee-period/meter-links', data),
+  deleteMeterLink: (id) => request.delete(`/energy/fee-period/meter-links/${id}`),
   // 删除通知单:单张/多选传 ids,一键全部用 deleteAllNotices
   deleteNotices: (id, ids) => request.post(`/energy/fee-period/${id}/notices/delete`, { ids }),
   deleteAllNotices: (id) => request.post(`/energy/fee-period/${id}/notices/delete-all`),
@@ -109,6 +113,7 @@ export const noticeAiApi = {
   getDingTalkConfig: () => request.get('/energy/notice-ai/dingtalk-config'),
   saveDingTalkConfig: (data) => request.put('/energy/notice-ai/dingtalk-config', data),
   testDingTalkConfig: (data) => request.post('/energy/notice-ai/dingtalk-test', data || {}),
+  notifyFinanceInvoice: (data) => request.post('/energy/notice-ai/dingtalk-notify-invoice', data),
   getDingTalkStreamStatus: () => request.get('/energy/notice-ai/dingtalk-stream/status'),
   reconnectDingTalkStream: () => request.post('/energy/notice-ai/dingtalk-stream/reconnect'),
   testDingTalkStream: (data) => request.post('/energy/notice-ai/dingtalk-stream/test', data || {}),

@@ -23,7 +23,6 @@
       <div class="toolbar">
         <el-button v-if="canEdit" type="primary" @click="creationVisible = true">新增客户</el-button>
         <el-button type="success" plain @click="openPrepayOverview">💧 STD-10 预付7天资金池监控</el-button>
-        <el-button type="primary" plain @click="$router.push('/crm/marketing/v3-dispatch')">🛡️ V3七阶脱敏询价与180天带看锁 ›</el-button>
         <span class="hint">七阶标准流转：0%建档防撞 → 20%选S/A仓 → 40%脱敏询价 → 60%P0核价 → 75%折价仓主审 → 85%主签收押 → 100%签约解密。</span>
         <el-button v-if="canViewProtection" type="warning" plain @click="openProtection">查看竞争保护白名单</el-button>
       </div>
@@ -31,10 +30,29 @@
         <el-table-column prop="name" label="客户 / 品牌 / 联系方式" min-width="180">
           <template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">{{ row.name }}</el-button><div class="project-note">{{ row.contact || '联系人未填写' }} · {{ row.phone || '电话未填写' }}</div><div class="project-note">{{ projectLabel(row.projectId) }}</div></template>
         </el-table-column>
-        <el-table-column label="推荐来源" width="115">
+        <el-table-column :label="isDirectMode ? '直营负责人(D/M)' : '推荐来源'" width="145">
           <template #default="{ row }">
-            <span v-if="row.referrerName || row.referrerId">{{ row.referrerName || `#${row.referrerId}` }}</span>
+            <template v-if="row.referrerName || row.referrerId">
+              <div>{{ row.referrerName || `#${row.referrerId}` }}</div>
+              <el-tag v-if="row.referrerGrade" size="small" :type="row.referrerTrack === 'INT_M' ? 'primary' : 'success'" effect="plain">
+                {{ row.referrerGrade }} · {{ row.referrerTrack === 'INT_M' ? '直营经理' : '直营业务' }}
+              </el-tag>
+            </template>
             <el-tag v-else type="success" size="small" effect="plain">公海可重报</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="isDirectMode" label="S1~S6 动作计件进度" min-width="200">
+          <template #default="{ row }">
+            <div v-if="row.actionStages && row.actionStages.length" style="display:flex;gap:4px;flex-wrap:wrap">
+              <el-tag v-for="(st, idx) in row.actionStages" :key="idx" size="small"
+                      :type="st.auditStatus === 'APPROVED' ? 'success' : (st.auditStatus === 'PENDING_M_AUDIT' ? 'warning' : 'info')">
+                {{ st.stageCode }}<span v-if="st.count > 1">×{{ st.count }}</span>
+              </el-tag>
+            </div>
+            <span v-else class="muted">尚未提报动作</span>
+            <div style="margin-top:4px">
+              <el-button link type="primary" size="small" @click="goDirectActions(row)">+ 提报/查看 S1~S6 动作</el-button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="评级" width="65" align="center">
@@ -70,7 +88,7 @@
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
               <el-button link type="primary" class="more-action">更多</el-button>
-              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
+              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="location">登记坐标</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
             </el-dropdown>
             <el-button v-if="canDelete" link type="danger" :disabled="removal.busy" @click="openDelete(row)">删除</el-button>
           </template>
@@ -129,7 +147,7 @@
     <el-dialog v-model="assignment.visible" title="分派承接云仓" width="min(560px, 94vw)">
       <el-alert type="info" :closable="false" title="分派后商家需要查看并确认平台服务费（返点）后再确认承接；确认后该返点将锁定为总计佣单价（不可手动调整）。" />
       <el-form label-width="115px" style="margin-top:20px">
-        <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已上线云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
+        <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已启用云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
         <el-form-item label="平台服务费确认" required>
           <el-radio-group v-model="assignment.rebatePolicyType" class="rebate-radio-group">
             <el-radio value="BULK_5000">一、日均 5000 单及以上（大批量订单），返点 0.10 元/单</el-radio>
@@ -176,6 +194,25 @@
       <template #footer><el-button @click="grade.visible = false">取消</el-button><el-button type="primary" @click="submitGrade">确定</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="location.visible" title="登记客户地址坐标" width="min(720px, 94vw)" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" class="mb">
+        业务员提交现场拜访或实地看仓时，系统按这里的坐标核对实时定位是否在 500 米以内。请在地图上选择客户实际经营地址。
+      </el-alert>
+      <el-form label-width="90px">
+        <el-form-item label="当前坐标">
+          <span v-if="location.current && location.current.longitude != null">{{ Number(location.current.longitude).toFixed(6) }}, {{ Number(location.current.latitude).toFixed(6) }}</span>
+          <span v-else>尚未登记，该客户的现场动作暂不能提交</span>
+        </el-form-item>
+        <el-form-item label="地图选点">
+          <AmapLocationPicker v-model:lng="location.lng" v-model:lat="location.lat" v-model:address="location.address" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="location.visible = false">取消</el-button>
+        <el-button type="primary" :loading="location.busy" :disabled="location.lng == null || location.lat == null" @click="submitLocation">保存坐标</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 推荐人 -->
     <el-dialog v-model="referrer.visible" title="设置推荐伙伴" width="460px">
       <el-form label-width="90px">
@@ -190,7 +227,6 @@
     <el-dialog v-model="sign.visible" title="签约方式" width="420px">
       <el-radio-group v-model="sign.value">
         <el-radio :value="1">园区签(客户 ↔ 园区,园区付云仓)</el-radio>
-        <el-radio :value="2">云仓直签(客户 ↔ 云仓,云仓付园区平台费)</el-radio>
       </el-radio-group>
       <p class="hint">客户已有生效合同时不允许更改;新合同可另选。</p>
       <template #footer><el-button @click="sign.visible = false">取消</el-button><el-button type="primary" @click="submitSign">确定</el-button></template>
@@ -198,7 +234,7 @@
 
     <!-- 锁定 -->
     <el-drawer v-model="lock.visible" :title="`锁定 · ${lock.row?.name || ''}`" size="min(520px, 94vw)">
-      <el-alert class="mb" title="推荐后锁定 3 个自然月，签约成交后归属长期有效。" type="info" :closable="false" />
+      <el-alert class="mb" title="推荐后锁定 90 天，签约成交后归属长期有效。" type="info" :closable="false" />
       <template v-if="lock.data">
         <el-descriptions :column="1" border>
           <el-descriptions-item label="状态">
@@ -217,7 +253,7 @@
         <el-empty :description="lock.data ? '该客户已释放回公海，可重新代伙伴报备' : '当前处于公海，无有效锁定（公海可重报）'">
           <div class="prelock-form">
             <PromoterSelect v-model="lock.newPromoterId" placeholder="搜索报备伙伴（姓名/手机/邀请码）" style="width: min(300px, 100%)" />
-            <el-button type="primary" @click="lockPrelock">代伙伴报备(锁定 3 个月)</el-button>
+            <el-button type="primary" @click="lockPrelock">代伙伴报备(锁定 90 天)</el-button>
           </div>
         </el-empty>
       </template>
@@ -266,7 +302,8 @@
 import { hasPermission } from '@/utils/permission'
 const canEdit=hasPermission('crm:marketing:customer:edit')
 
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktCompetitionProtectionApi, mktCustomerApi, mktWarehouseApi } from '@/api/marketing'
 import { useProjectStore } from '@/stores/project'
@@ -279,8 +316,22 @@ import CustomerQuotePanel from './CustomerQuotePanel.vue'
 import { quoteApi } from '@/api/warehouseQuotes'
 import CustomerProgressHistory from './CustomerProgressHistory.vue'
 import PromoterSelect from './PromoterSelect.vue'
+import AmapLocationPicker from '@/views/crm/AmapLocationPicker.vue'
+import { marketingV3Api } from '@/api/marketingV3'
 
 const projectStore = useProjectStore()
+let route = null
+let router = null
+try { route = useRoute(); router = useRouter() } catch { route = null; router = null }
+const isDirectMode = computed(() => route?.meta?.trackMode === 'direct')
+const isExternalMode = computed(() => route?.meta?.trackMode === 'external')
+function goDirectActions(row) {
+  if (!router) return
+  router.push({
+    path: '/crm/marketing/direct-mgmt',
+    query: { tab: 'actions', customerId: row.id, promoterId: row.referrerId || '' }
+  })
+}
 const creationVisible = ref(false)
 const SERVICE = { 1:'仓储', 2:'一件代发', 3:'仓配一体', 4:'园区入驻' }
 const progressPercent = row => Math.min(100, Math.max(0, Number(row.progressPercentage) || (row.status === 2 ? 100 : 0)))
@@ -414,9 +465,18 @@ const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', grade: null, refe
 async function load() {
   loading.value = true
   try {
-    const res = await mktCustomerApi.page(query)
+    const params = { ...query }
+    if (isDirectMode.value) params.trackFilter = 'DIRECT'
+    else if (isExternalMode.value) params.trackFilter = 'EXTERNAL'
+    const res = await mktCustomerApi.page(params)
     list.value = res.records; total.value = res.total
   } finally { loading.value = false }
+}
+if (route) {
+  watch(() => route.meta?.trackMode, () => {
+    query.pageNo = 1
+    load()
+  })
 }
 function search() { query.pageNo = 1; load() }
 function reset() { Object.assign(query, { pageNo: 1, keyword: '', grade: null, referredOnly: null, awaitingQuoteDispatch:false }); load() }
@@ -433,6 +493,7 @@ function handleMore(action, row) {
   if (action === 'assign') return openAssignment(row)
   if (action === 'lock') return openLock(row)
   if (action === 'grade') return openGrade(row)
+  if (action === 'location') return openLocation(row)
   if (action === 'referrer') return openReferrer(row)
   if (action === 'sign') return openSignMode(row)
   if (action === 'lose' || action === 'restore') return changeCustomerStatus(row, action)
@@ -453,6 +514,28 @@ async function openGrade(row) {
   Object.assign(grade, { visible: true, row, value: row.grade || 'D', reason: '', suggest: null })
   try { grade.suggest = await mktCustomerApi.suggestGrade(row.id) } catch (e) { /* 无建议也能评 */ }
 }
+const location = reactive({ visible: false, row: null, current: null, lng: null, lat: null, address: '', busy: false })
+async function openLocation(row) {
+  Object.assign(location, { visible: true, row, current: null, lng: null, lat: null, address: '', busy: false })
+  try {
+    const current = await marketingV3Api.customerLocation(row.id)
+    location.current = current
+    if (current.longitude != null && current.latitude != null) {
+      location.lng = Number(current.longitude)
+      location.lat = Number(current.latitude)
+    }
+  } catch (e) { ElMessage.error(e?.message || '读取客户坐标失败') }
+}
+async function submitLocation() {
+  if (location.lng == null || location.lat == null) return ElMessage.error('请在地图上选择客户地址')
+  location.busy = true
+  try {
+    await marketingV3Api.saveCustomerLocation(location.row.id, { longitude: location.lng, latitude: location.lat })
+    ElMessage.success('客户地址坐标已登记'); location.visible = false
+  } catch (e) {
+    ElMessage.error(e?.message || '登记失败')
+  } finally { location.busy = false }
+}
 async function submitGrade() {
   if (!grade.reason.trim()) return ElMessage.error('请填写依据')
   await mktCustomerApi.grade(grade.row.id, { grade: grade.value, reason: grade.reason })
@@ -470,7 +553,7 @@ async function submitReferrer() {
 
 // 签约方式
 const sign = reactive({ visible: false, row: null, value: 1 })
-function openSignMode(row) { Object.assign(sign, { visible: true, row, value: row.signMode || 1 }) }
+function openSignMode(row) { Object.assign(sign, { visible: true, row, value: 1 }) }
 async function submitSign() {
   await mktCustomerApi.signMode(sign.row.id, { signMode: sign.value })
   ElMessage.success('已设置'); sign.visible = false; load()

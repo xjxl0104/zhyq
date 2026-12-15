@@ -17,6 +17,9 @@ public final class V3Mappers {
     public interface WarehouseMonthlyScoreMapper extends BaseMapper<V3Entities.WarehouseMonthlyScore> {}
 
     @Mapper
+    public interface WarehouseScoreInputMapper extends BaseMapper<V3Entities.WarehouseScoreInput> {}
+
+    @Mapper
     public interface WhInquiryShowingMapper extends BaseMapper<V3Entities.WhInquiryShowing> {}
 
     @Mapper
@@ -57,4 +60,22 @@ public final class V3Mappers {
 
     @Mapper
     public interface InternalDeviceMutexGuardMapper extends BaseMapper<V3Entities.InternalDeviceMutexGuard> {}
+
+    @Mapper
+    public interface ZhirenOutboxMapper extends BaseMapper<V3Entities.ZhirenOutbox> {}
+
+    @Mapper
+    public interface PayeeEntityMapper extends BaseMapper<V3Entities.PayeeEntity> {}
+
+    @Mapper
+    public interface ExternalInvoiceMapper extends BaseMapper<V3Entities.ExternalInvoice> {}
+
+    @Mapper
+    public interface ExternalPayoutMapper extends BaseMapper<V3Entities.ExternalPayout> {}
+
+    @Mapper
+    public interface WarehouseInvoiceMapper extends BaseMapper<V3Entities.WarehouseInvoice> {}
+
+    @Mapper
+    public interface WarehousePaymentMapper extends BaseMapper<V3Entities.WarehousePayment> {}
 }

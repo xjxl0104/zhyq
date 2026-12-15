@@ -1,4 +1,4 @@
-import { get, post, put, request } from '@/utils/request'
+import { get, post, put, request, uploadMpFile } from '@/utils/request'
 export const shipmentApi = {
   report: params => get('/shipments', params),
   trend: params => get('/shipments/trend', params)
@@ -83,7 +83,16 @@ export const publicReferralApi = {
   submit: (token, data) => post(`/public/referral/${encodeURIComponent(token)}`, data)
 }
 export const v3WorkbenchApi = {
+  showingEnabled: () => get('/v3/showing-enabled'),
+  issueShowingCode: (customerId, warehouseId) => post('/v3/masked-inquiry', { customerId, warehouseId }),
   createMaskedInquiry: data => post('/v3/masked-inquiry', data),
   scanShowingCode: showingCode => post('/v3/showing-code/scan', { showingCode }),
-  submitVisitCheckin: data => post('/v3/visit-checkin', data)
+  submitVisitCheckin: data => post('/v3/visit-checkin', data),
+  actionRules: () => get('/actions/rules'),
+  submitAction: data => post('/actions/submit', data),
+  uploadActionEvidence: (filePath, kind) => uploadMpFile(filePath, '/actions/evidence', { kind }),
+  customerLocation: customerId => get(`/actions/customer-location/${customerId}`),
+  myActions: bizMonth => get('/actions/mine', bizMonth ? { bizMonth } : undefined),
+  pendingAudit: () => get('/actions/pending-audit'),
+  auditAction: (id, data) => post(`/actions/${id}/audit`, data)
 }

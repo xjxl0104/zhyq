@@ -31,4 +31,16 @@ public class PmRoutineTaskItem extends BaseEntity {
     private LocalDateTime capturedTime;
     private Long workOrderId;
     private String workOrderCode;
+
+    /** 关联工单当前状态（非持久化，实时回填） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer workOrderStatus;
+
+    /** 关联工单当前状态中文（非持久化，实时回填） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String workOrderStatusLabel;
+
+    /** 同位置前期班次已上报且工单尚未处理完成的遗留异常列表（非持久化，实时回填） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private java.util.List<java.util.Map<String, Object>> carryoverIssues;
 }

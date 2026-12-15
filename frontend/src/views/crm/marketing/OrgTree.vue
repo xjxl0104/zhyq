@@ -191,10 +191,10 @@ async function loadCustomers(id) {
   finally { if (no === customersNo) customersLoading.value = false }
 }
 
-// ---- 调整层级：晋升到更高层级（P2→P3 等）；P4 本身不在此调整
-const canAdjust = computed(() => canEdit.value && !!current.value && rank(current.value.positionCode) > 0 && rank(current.value.positionCode) < 3)
+// ---- 调整层级：支持在 P1 / P2 / P3 之间升级或降级调整；P4 独立事业部在伙伴列表/达标升级模块管理
+const canAdjust = computed(() => canEdit.value && !!current.value && rank(current.value.positionCode) >= 1 && rank(current.value.positionCode) <= 3)
 const adjust = reactive({ visible: false, code: '', loading: false, saving: false, preview: null, error: '' })
-const adjustOptions = computed(() => ['P2', 'P3'].filter(code => current.value && rank(code) > rank(current.value.positionCode)))
+const adjustOptions = computed(() => ['P1', 'P2', 'P3'].filter(code => current.value && code !== current.value.positionCode))
 async function openAdjust() {
   if (!canAdjust.value) return
   Object.assign(adjust, { visible: true, code: adjustOptions.value[0] || '', loading: false, saving: false, preview: null, error: '' })

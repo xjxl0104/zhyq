@@ -44,6 +44,7 @@ public class AuthController {
             throw new BizException(401, "请输入账号密码");
         }
         if (JwtAccountService.reservedUsername(username)) throw new BizException(401, "账号或密码错误");
+        if (com.zhyq.park.parkapp.ParkReviewAccounts.isReviewOnly(username)) throw new BizException(401, "该账号仅用于园区服务小程序");
         SysUser user = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getUsername, username).last("limit 1"));
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {

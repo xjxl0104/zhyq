@@ -1,5 +1,6 @@
 package com.zhyq.park.marketing.open;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.marketing.entity.MktWarehouse;
@@ -21,6 +22,16 @@ public class ErpConnectionService {
     public static final int HEARTBEAT_TIMEOUT_HOURS = 6;
     private final MktWarehouseMapper warehouseMapper;
     private final MktWarehouseErpMapper erpMapper;
+
+    /** Use the signed heartbeat itself when assigning work, between two status refresh jobs. */
+    public boolean canDispatch(MktWarehouse warehouse, LocalDateTime now) {
+        if (MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode())) return true;
+        MktWarehouseErp credential = erpMapper.selectOne(new LambdaQueryWrapper<MktWarehouseErp>()
+                .eq(MktWarehouseErp::getWarehouseId, warehouse.getId())
+                .eq(MktWarehouseErp::getTenantId, warehouse.getTenantId())
+                .eq(MktWarehouseErp::getEnv, 2));
+        return statusOf(credential, now) == MktWarehouseOnboardingService.ERP_LIVE;
+    }
 
     /** Return false if credentials changed while the request was being authenticated. */
     @Transactional
@@ -70,7 +81,8 @@ public class ErpConnectionService {
         if (credential == null || !Integer.valueOf(1).equals(credential.getStatus())
                 || (!Integer.valueOf(1).equals(credential.getEnv()) && !Integer.valueOf(2).equals(credential.getEnv()))
                 || credential.getLastHeartbeatAt() == null) return MktWarehouseOnboardingService.ERP_NONE;
-        if (credential.getLastHeartbeatAt().isBefore(now.minusHours(HEARTBEAT_TIMEOUT_HOURS)))
+        if (!credential.getLastHeartbeatAt().isAfter(now.minusHours(HEARTBEAT_TIMEOUT_HOURS))
+                || credential.getLastHeartbeatAt().isAfter(now))
             return MktWarehouseOnboardingService.ERP_DISCONNECTED;
         return Integer.valueOf(2).equals(credential.getEnv())
                 ? MktWarehouseOnboardingService.ERP_LIVE : MktWarehouseOnboardingService.ERP_SANDBOX;

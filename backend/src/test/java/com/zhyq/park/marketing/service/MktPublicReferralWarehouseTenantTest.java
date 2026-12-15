@@ -107,6 +107,47 @@ class MktPublicReferralWarehouseTenantTest {
         verify(jdbc, never()).update(startsWith("INSERT INTO mkt_customer_referral_submission"), any(Object[].class));
     }
 
+    @Test void clientCannotPromoteItselfToDirectStaff() {
+        for (String source : java.util.List.of("SYSTEM_LEAD", " feiyu_ad ", "PUBLIC_SEA_AD")) {
+            assertThatThrownBy(() -> referrals.create(7L, Map.of("name", "测试客户",
+                    "staffTrack", "DIRECT_D", "leadSourceType", source)))
+                    .isInstanceOf(BizException.class).hasMessageContaining("SYSTEM_LEAD");
+        }
+        verifyNoInteractions(customers, locks);
+    }
+
+    @Test void validatesAndPersistsCreditCode() {
+        body.put("creditCode", "91440101ma5abcdef1");
+        assertThat(links.submit(token, body).get("customerId")).isEqualTo(42L);
+        verify(customers).insert(argThat((Customer c) -> "91440101MA5ABCDEF1".equals(c.getCreditCode())));
+    }
+
+    @Test void crossNameAndPhoneDuplicateCreditCodeIsRejected() {
+        body.put("creditCode", "91440101MA5ABCDEF1");
+        body.put("phone", "13800000042");
+        when(customers.findActiveByCreditCode(2L, "91440101MA5ABCDEF1")).thenReturn(List.of(14L));
+        assertThatThrownBy(() -> links.submit(token, body)).isInstanceOfSatisfying(BizException.class,
+                error -> assertThat(error.getCode()).isEqualTo(409));
+        verify(customers, never()).insert(any(Customer.class));
+    }
+
+    @Test void badChecksumAndMissingRequiredIdentityAreRejected() {
+        body.put("creditCode", "91440101MA5ABCDEF2");
+        assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("有效的 18 位");
+        body.remove("creditCode");
+        referrals.setRequireReferralCreditCode(true);
+        assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("须填写");
+        verify(customers, never()).insert(any(Customer.class));
+    }
+
+    @Test void existingHigherLimitDoesNotBypassDailyCeiling() {
+        when(settings.getInt("marketing", "daily_referral_cap", 20)).thenReturn(50);
+        when(customers.countReferralsSince(eq(7L), any())).thenReturn(20L);
+        assertThatThrownBy(() -> referrals.create(7L, body)).isInstanceOf(BizException.class)
+                .hasMessageContaining("20");
+        verifyNoInteractions(locks);
+    }
+
     @Test void noIntendedWarehouseStillCreatesReferral() {
         body.remove("warehouseId");
         assertThat(links.submit(token, body).get("customerId")).isEqualTo(42L);
@@ -164,7 +205,7 @@ class MktPublicReferralWarehouseTenantTest {
         when(customers.selectOne(any())).thenReturn(publicSea);
         MktCustomerLock newLock = new MktCustomerLock();
         newLock.setStatus(MktLockService.LS_LOCKED);
-        newLock.setLockUntil(java.time.LocalDateTime.now().plusMonths(3));
+        newLock.setLockUntil(java.time.LocalDateTime.now().plusDays(90));
         when(locks.prelock(66L, 7L)).thenReturn(newLock);
         body.put("contact", "新联系人"); body.put("remark", "新需求补充");
 

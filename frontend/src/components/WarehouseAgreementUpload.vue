@@ -2,7 +2,7 @@
   <el-dialog :model-value="visible" title="确认加盟协议并上线" width="560px" @update:model-value="emit('update:visible', $event)">
     <p>{{ warehouse?.name }} · {{ ['yunshan', 'manual'].includes(warehouse?.orderMode) ? '云山发货量同步模式' : 'ERP 接入模式' }}</p>
     <el-alert type="info" :closable="false" title="请核对已签署的协议。确认后云仓正式上线，人工导入模式不会被标记为 ERP 已联通。" />
-    <div class="upload-area"><el-upload :show-file-list="false" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" :http-request="upload" :before-upload="beforeUpload" :disabled="busy"><el-button :loading="uploading">上传已签署协议</el-button></el-upload></div>
+    <div class="upload-area"><el-upload drag :show-file-list="false" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" :http-request="upload" :before-upload="beforeUpload" :disabled="busy"><el-button :loading="uploading">点击或拖拽上传已签署协议</el-button></el-upload></div>
     <el-button v-if="file" link type="primary" @click="download">{{ file.name }}</el-button>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template #footer><el-button :disabled="busy" @click="emit('update:visible', false)">取消</el-button><el-button type="primary" :loading="busy" :disabled="uploading || !file" @click="confirm">确认协议并上线</el-button></template>

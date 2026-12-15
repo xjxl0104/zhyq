@@ -192,6 +192,142 @@ class V3Batch1PersistenceAndIsolationTest {
     }
 
     @Test
+    void warehouseOwnerCanApproveOnlyOwnProposalAndOnlyOnce() {
+        MktV3PersistenceService svc = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var contracts = mock(com.zhyq.park.marketing.mapper.MktServiceContractMapper.class);
+        var health = mock(com.zhyq.park.marketing.open.ErpConnectionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "contracts", contracts);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "erpConnections", health);
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setId(5L); wh.setTenantId(1L); wh.setProjectId(9L); wh.setJoinStatus(5);
+        var sub = new V3Entities.ContractSubWarehouse();
+        sub.setId(4L); sub.setTenantId(1L); sub.setWarehouseId(6L); sub.setContractId(51L);
+        sub.setStdPriceSnapshot(new BigDecimal("3.00"));
+        sub.setDealPrice(new BigDecimal("2.80"));
+        sub.setWhCostFloor(new BigDecimal("2.00"));
+        var master = new com.zhyq.park.marketing.entity.MktServiceContract();
+        master.setTenantId(1L); master.setProjectId(9L); master.setSignMode(1); master.setStatus(4);
+        master.setStartDate(LocalDate.now().minusDays(1)); master.setEndDate(LocalDate.now().plusDays(1));
+        master.setSignedAt(LocalDateTime.now().minusDays(1)); master.setEffectiveAt(master.getSignedAt());
+        var ext = new V3Entities.WarehouseDispatchExt();
+        ext.setTenantId(1L); ext.setTierGrade("A"); ext.setDepositBalance(BigDecimal.TEN); ext.setErpPassed4gates(1);
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:5:contact:8", "", org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_OWNER")));
+            when(whs.selectById(5L)).thenReturn(wh);
+            when(subWhMapper.selectById(4L)).thenReturn(sub);
+            assertThrows(BizException.class, () -> svc.decideWarehouseExpansion(4L, true));
+            verify(subWhMapper, never()).update(isNull(), any());
+            sub.setWarehouseId(5L);
+            when(contracts.selectById(51L)).thenReturn(master);
+            when(whExtMapper.selectById(5L)).thenReturn(ext);
+            when(health.canDispatch(eq(wh), any())).thenReturn(true);
+            // 审批通过时按主合同真实折算系数校验负毛利
+            when(jdbc.queryForList(anyString(), eq(BigDecimal.class), eq(51L), eq(1L)))
+                    .thenReturn(java.util.List.of(BigDecimal.ONE));
+            when(subWhMapper.update(isNull(), any())).thenReturn(1, 0);
+            svc.decideWarehouseExpansion(4L, true);
+            assertThrows(BizException.class, () -> svc.decideWarehouseExpansion(4L, true));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void expansionVisibilityRequiresLiveMasterAndAssignedP0OrOwner() {
+        var db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1"));
+        db.execute("create table crm_customer(id bigint,tenant_id bigint,project_id bigint,assigned_warehouse_id bigint,"
+                + "warehouse_assignment_status int,deleted int,name varchar,contact varchar,phone varchar)");
+        db.execute("create table crm_service_contract(id bigint,tenant_id bigint,project_id bigint,warehouse_id bigint,"
+                + "customer_id bigint,deleted int,sign_mode int,status int,contract_no varchar,signed_at timestamp,"
+                + "effective_at timestamp,start_date date,end_date date)");
+        db.execute("create table crm_contract_sub_warehouse(id bigint,tenant_id bigint,contract_id bigint,"
+                + "warehouse_id bigint,p0_promoter_id bigint,sub_status varchar,low_price_approved int,effective_at timestamp)");
+        db.update("insert into crm_customer values(1,1,7,4,2,0,'Test','Demo','0000')");
+        db.update("insert into crm_service_contract values(2,1,7,4,1,0,1,4,'C1',current_timestamp,current_timestamp,"
+                + "current_date,dateadd(day,1,current_date))");
+        db.update("insert into crm_contract_sub_warehouse values(3,1,2,5,9,'PENDING_WH_OWNER_75PCT',0,current_timestamp)");
+        var svc = new MktV3PersistenceService(whExtMapper, whScoreMapper, showingMapper, contractExtMapper,
+                subWhMapper, ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, db);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var contacts = mock(com.zhyq.park.marketing.mapper.MktWarehouseContactMapper.class);
+        var staff = mock(MktPromoterMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "contacts", contacts);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "promoters", staff);
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setId(5L); wh.setTenantId(1L); wh.setProjectId(7L);
+        var contact = new com.zhyq.park.marketing.entity.MktWarehouseContact();
+        contact.setWarehouseId(5L); contact.setTenantId(1L); contact.setRole("owner"); contact.setStatus(1);
+        var p0 = new MktPromoter();
+        p0.setTenantId(1L); p0.setPositionCode("P0"); p0.setStatus(1);
+        when(whs.selectById(5L)).thenReturn(wh);
+        when(contacts.selectById(8L)).thenReturn(contact);
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:5:contact:8", "", org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_OWNER")));
+            assertTrue(svc.activeExpansionCustomers().isEmpty());
+            db.update("update crm_contract_sub_warehouse set sub_status='ACTIVE', low_price_approved=1");
+            assertEquals("0000", svc.activeExpansionCustomers().get(0).get("phone"));
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:5:contact:8", "", org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_STAFF")));
+            contact.setRole("staff"); contact.setPromoterId(9L);
+            when(staff.selectById(9L)).thenReturn(p0);
+            assertEquals(1, svc.activeExpansionCustomers().size());
+            db.update("update crm_contract_sub_warehouse set p0_promoter_id=10");
+            assertTrue(svc.activeExpansionCustomers().isEmpty());
+            db.update("update crm_contract_sub_warehouse set p0_promoter_id=9, warehouse_id=6");
+            assertTrue(svc.activeExpansionCustomers().isEmpty());
+            db.update("update crm_contract_sub_warehouse set warehouse_id=5");
+            db.update("update crm_service_contract set end_date=dateadd(day,-1,current_date)");
+            assertTrue(svc.activeExpansionCustomers().isEmpty());
+            contact.setStatus(0);
+            assertThrows(BizException.class, svc::activeExpansionCustomers);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            db.execute("shutdown");
+        }
+    }
+
+    @Test
+    void showingCodeRequiresWarehouseIdentityAndConsumesOnce() {
+        MktV3PersistenceService svc = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var contacts = mock(com.zhyq.park.marketing.mapper.MktWarehouseContactMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "contacts", contacts);
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setTenantId(1L);
+        var contact = new com.zhyq.park.marketing.entity.MktWarehouseContact();
+        contact.setWarehouseId(5L); contact.setTenantId(1L); contact.setRole("owner"); contact.setStatus(1);
+        String code = "SC2-12345678-1234-1234-1234-123456789abc";
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            assertThrows(BizException.class, () -> svc.scanShowingCodeInDb(code));
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:5:contact:8", "", org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_OWNER")));
+            when(whs.selectById(5L)).thenReturn(wh);
+            when(contacts.selectById(8L)).thenReturn(contact);
+            when(showingMapper.update(isNull(), any())).thenReturn(1, 0);
+            var result = svc.scanShowingCodeInDb(code);
+            assertEquals(result.scannedAt().plusDays(180), result.protectUntil());
+            assertThrows(BizException.class, () -> svc.scanShowingCodeInDb(code));
+            verify(showingMapper, times(2)).update(isNull(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     @DisplayName("5. P4 工分配置四道锁持久化：首配免扣额度、下调必填原因、待生效草稿合并、年改 2 次上限与 1 号切换")
     void p4CommissionPlanFourLocksPersistence() {
         MktV3PersistenceService svc = new MktV3PersistenceService(
@@ -310,7 +446,17 @@ class V3Batch1PersistenceAndIsolationTest {
         s2.setP0PromoterId(702L);
         s2.setStdPriceSnapshot(new BigDecimal("2.50"));
         s2.setDealPrice(new BigDecimal("2.90"));
-        when(subWhMapper.selectList(any())).thenReturn(List.of(s1, s2));
+        for (var active : List.of(s1, s2)) {
+            active.setSubStatus("ACTIVE");
+            active.setLowPriceApproved(1);
+            active.setEffectiveAt(LocalDateTime.of(2026, 11, 1, 0, 0));
+        }
+        var waiting = new V3Entities.ContractSubWarehouse();
+        waiting.setWarehouseId(103L);
+        waiting.setSubStatus("PENDING_WH_OWNER_75PCT");
+        waiting.setLowPriceApproved(0);
+        waiting.setEffectiveAt(LocalDateTime.of(2026, 11, 1, 0, 0));
+        when(subWhMapper.selectList(any())).thenReturn(List.of(s1, s2, waiting));
         when(planMapper.selectList(any())).thenReturn(List.of());
 
         List<V3Entities.CommissionV3Ledger> captured = new ArrayList<>();
@@ -323,11 +469,12 @@ class V3Batch1PersistenceAndIsolationTest {
         });
 
         LocalDate bizDate = LocalDate.of(2026, 11, 20);
-        // 101 仓 5000 单 + 102 仓 3000 单 + 无单号脏数据 999 单（应自动剔除）= 8,000 单黄金样本
+        // 101 仓 5000 单 + 102 仓 3000 单 + 待审批及无单号数据（均应剔除）= 8,000 单黄金样本
         var summary = accrual.accrueContractDailyShipments(889L, bizDate, List.of(
                 new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 5000, 120, 15, false),
                 new MktV3DailyAccrualService.WarehouseDailyShipments(102L, 3000, 40, 8, false),
-                new MktV3DailyAccrualService.WarehouseDailyShipments(103L, 999, 0, 0, true)
+                new MktV3DailyAccrualService.WarehouseDailyShipments(103L, 999, 0, 0, false),
+                new MktV3DailyAccrualService.WarehouseDailyShipments(104L, 999, 0, 0, true)
         ), false);
 
         assertEquals(8000, summary.totalStdOrders());

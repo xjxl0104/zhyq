@@ -29,6 +29,16 @@ class JwtServiceTest {
     }
 
     @Test
+    void miniProgramIdentitiesOutliveAdminSessions() {
+        JwtService svc = new JwtService(SECRET, 28800, 2592000, null);
+        assertEquals(28800, svc.lifetimeSeconds("admin"));
+        assertEquals(2592000, svc.lifetimeSeconds("mp"));
+        assertEquals(2592000, svc.lifetimeSeconds("wh_contact"));
+        long adminTtl = (svc.parse(svc.issue(1L, "admin", List.of())).getExpiration().getTime() - System.currentTimeMillis()) / 1000;
+        assertTrue(adminTtl <= 28800 && adminTtl > 28700);
+    }
+
+    @Test
     void expiredToken_rejected() throws InterruptedException {
         JwtService svc = new JwtService(SECRET, 1); // 1 秒过期
         String token = svc.issue(1L, "bob", List.of());

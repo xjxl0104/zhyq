@@ -5,7 +5,6 @@ import com.zhyq.park.marketing.quote.QuoteProjectAccess;
 import com.zhyq.park.marketing.service.MktAuditService;
 import com.zhyq.park.marketing.service.MktNoticeService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -125,17 +124,18 @@ public class MktPrepayPoolService {
 
         ensureAccountInitialized(customerId, tenantId, projectId, estDailyOrders, estUnitCost);
 
-        // SQL 原子累加余额 + 条件自动解封停单锁（balance + amount >= 0 时自动置 dispatch_locked = 0）
+        // MySQL 按 SET 顺序赋值。先以旧余额判断停单，再更新余额，避免重复计算本次充值。
         jdbc.update("""
                 UPDATE crm_customer_prepay_account
-                   SET balance = balance + ?,
-                       est_daily_orders = COALESCE(?, est_daily_orders),
+                   SET est_daily_orders = COALESCE(?, est_daily_orders),
                        est_unit_cost = COALESCE(?, est_unit_cost),
                        dispatch_locked = CASE WHEN balance + ? >= 0 THEN 0 ELSE dispatch_locked END,
                        lock_reason = CASE WHEN balance + ? >= 0 THEN NULL ELSE lock_reason END,
+                       locked_at = CASE WHEN balance + ? >= 0 THEN NULL ELSE locked_at END,
+                       balance = balance + ?,
                        updated_at = NOW()
                  WHERE customer_id=? AND tenant_id=?
-                """, amount, estDailyOrders, estUnitCost, amount, amount, customerId, tenantId);
+                """, estDailyOrders, estUnitCost, amount, amount, amount, amount, customerId, tenantId);
 
         BigDecimal after = jdbc.queryForObject(
                 "SELECT balance FROM crm_customer_prepay_account WHERE customer_id=? AND tenant_id=?",
@@ -159,47 +159,42 @@ public class MktPrepayPoolService {
     @Transactional
     public boolean deductOnOutboundIfTracked(Long customerId, Long warehouseId, Long projectId, String orderNo, int packages) {
         if (customerId == null || orderNo == null) return false;
-        try {
-            var rows = jdbc.queryForList("""
-                    SELECT tenant_id, est_unit_cost, dispatch_locked
-                      FROM crm_customer_prepay_account WHERE customer_id=? FOR UPDATE
-                    """, customerId);
-            if (rows.isEmpty()) return false; // 未纳入预付水池的老客户或特批月结客户不扣预付池
-            long tenantId = ((Number) rows.get(0).get("tenant_id")).longValue();
-            BigDecimal unitCost = (BigDecimal) rows.get(0).get("est_unit_cost");
-            boolean alreadyLocked = ((Number) rows.get(0).get("dispatch_locked")).intValue() == 1;
-            String txNo = "OUT:" + warehouseId + ":" + orderNo;
-            Integer dup = jdbc.queryForObject("SELECT COUNT(1) FROM crm_customer_prepay_ledger WHERE tx_no=?", Integer.class, txNo);
-            if (dup != null && dup > 0) return alreadyLocked;
+        var rows = jdbc.queryForList("""
+                SELECT tenant_id, est_unit_cost, balance, dispatch_locked
+                  FROM crm_customer_prepay_account WHERE customer_id=? FOR UPDATE
+                """, customerId);
+        if (rows.isEmpty()) return false; // 未纳入预付水池的老客户或特批月结客户不扣预付池
+        long tenantId = ((Number) rows.get(0).get("tenant_id")).longValue();
+        BigDecimal unitCost = (BigDecimal) rows.get(0).get("est_unit_cost");
+        boolean alreadyLocked = ((Number) rows.get(0).get("dispatch_locked")).intValue() == 1;
+        String txNo = "OUT:" + warehouseId + ":" + orderNo;
+        Integer dup = jdbc.queryForObject("SELECT COUNT(1) FROM crm_customer_prepay_ledger WHERE tx_no=?", Integer.class, txNo);
+        if (dup != null && dup > 0) return alreadyLocked;
 
-            BigDecimal deduct = unitCost.max(MIN_PREPAY_UNIT_FLOOR)
-                    .multiply(BigDecimal.valueOf(Math.max(1, packages))).setScale(2, RoundingMode.HALF_UP);
-            jdbc.update("""
-                    UPDATE crm_customer_prepay_account
-                       SET balance = balance - ?,
-                           dispatch_locked = CASE WHEN balance - ? < 0 THEN 1 ELSE dispatch_locked END,
-                           lock_reason = CASE WHEN balance - ? < 0 THEN CONCAT('预付余额转负触发STD-10自动停单锁(触发单号:', ?, ')') ELSE lock_reason END,
-                           locked_at = CASE WHEN balance - ? < 0 AND dispatch_locked=0 THEN NOW() ELSE locked_at END,
-                           updated_at = NOW()
-                     WHERE customer_id=?
-                    """, deduct, deduct, deduct, orderNo, deduct, customerId);
+        BigDecimal deduct = unitCost.max(MIN_PREPAY_UNIT_FLOOR)
+                .multiply(BigDecimal.valueOf(Math.max(1, packages))).setScale(2, RoundingMode.HALF_UP);
+        // 余额行已 FOR UPDATE 锁定。台账、停单标记和通知共用这一次计算结果。
+        BigDecimal after = ((BigDecimal) rows.get(0).get("balance")).subtract(deduct);
+        boolean nowLocked = after.signum() < 0;
+        jdbc.update("""
+                UPDATE crm_customer_prepay_account
+                   SET balance = ?, dispatch_locked = ?, lock_reason = ?,
+                       locked_at = CASE WHEN ? THEN COALESCE(locked_at, NOW()) ELSE NULL END,
+                       updated_at = NOW()
+                 WHERE customer_id=? AND tenant_id=?
+                """, after, nowLocked, nowLocked ? "预付余额转负触发STD-10自动停单锁(触发单号:" + orderNo + ")" : null,
+                nowLocked, customerId, tenantId);
+        jdbc.update("""
+                INSERT INTO crm_customer_prepay_ledger(customer_id,tenant_id,project_id,tx_no,tx_type,amount,balance_after,ref_order_no,remark,operator)
+                VALUES (?,?,?,?,'OUTBOUND_DEDUCT',?,?,?,?, 'erp_auto')
+                """, customerId, tenantId, projectId, txNo, deduct.negate(), after, orderNo, "出库实时预扣 " + packages + " 票");
 
-            BigDecimal after = jdbc.queryForObject("SELECT balance FROM crm_customer_prepay_account WHERE customer_id=?", BigDecimal.class, customerId);
-            jdbc.update("""
-                    INSERT INTO crm_customer_prepay_ledger(customer_id,tenant_id,project_id,tx_no,tx_type,amount,balance_after,ref_order_no,remark,operator)
-                    VALUES (?,?,?,?,'OUTBOUND_DEDUCT',?,?,?,?, 'erp_auto')
-                    """, customerId, tenantId, projectId, txNo, deduct.negate(), after, orderNo, "出库实时预扣 " + packages + " 票");
-
-            boolean nowLocked = after != null && after.signum() < 0;
-            if (nowLocked && !alreadyLocked && warehouseId != null) {
-                noticeService.push(warehouseId, "prepay.stop_order", "货主余额转负·立即停单",
-                        "客户 #" + customerId + " 预付水池余额已降至 " + after + " 元(<0)，请按 C2 第八条在30分钟内锁定打单发货！",
-                        "customer", customerId);
-            }
-            return nowLocked;
-        } catch (DataAccessException ignored) {
-            return false;
+        if (nowLocked && !alreadyLocked && warehouseId != null) {
+            noticeService.push(warehouseId, "prepay.stop_order", "货主余额转负·立即停单",
+                    "客户 #" + customerId + " 预付水池余额已降至 " + after + " 元(<0)，请按 C2 第八条在30分钟内锁定打单发货！",
+                    "customer", customerId);
         }
+        return nowLocked;
     }
 
     @Transactional(readOnly = true)

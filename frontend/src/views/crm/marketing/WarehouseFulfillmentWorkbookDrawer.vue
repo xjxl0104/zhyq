@@ -31,7 +31,7 @@
       <div class="kpi-row">
         <div class="kpi-cell" :class="liveInspect.admitOk ? 'is-ok' : 'is-bad'">
           <div class="lbl">准入综合裁决</div>
-          <div class="val">{{ liveInspect.admitOk ? '🟢 达标允许上线' : '🔴 硬阻断禁止上线' }}</div>
+          <div class="val">{{ liveInspect.admitOk ? '🟢 达标允许启用' : '🔴 硬阻断禁止启用' }}</div>
         </div>
         <div class="kpi-cell" :class="liveInspect.totalScore >= 75 ? 'is-ok' : 'is-bad'">
           <div class="lbl">现场验仓百分制得分</div>
@@ -131,7 +131,7 @@
               <td>季度评定</td>
               <td>SLA折算分 (45%权重，与 Sheet 7 联动)</td>
               <td><input v-model.number="insp.slaScore" type="number" min="0" max="100" class="cell-in" /></td>
-              <td>≥90 金牌五星</td>
+              <td>≥90 五星</td>
               <td class="fx-td">综合星级分 {{ liveInspect.composite.toFixed(2) }} → 权重 {{ liveInspect.weight }}x</td>
             </tr>
           </tbody>

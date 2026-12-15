@@ -23,7 +23,7 @@
         <view class="agreement">
           <label class="agreement-check"><checkbox value="agree" :checked="form.agreed" :disabled="busy" color="#3857f5" /><text>我同意</text></label>
           <view class="agreement-links">
-            <text class="agreement-link" @tap.stop="openAgreement(warehouse ? 'warehouse' : 'partner')">《{{ warehouse ? '云仓入驻' : '园区伙伴' }}协议》</text>
+            <text class="agreement-link" @tap.stop="openAgreement(warehouse ? 'warehouse' : 'partner')">《{{ warehouse ? '云仓入驻' : '招商合作' }}协议》</text>
             <text>与</text>
             <text class="agreement-link" @tap.stop="openPrivacy">《隐私协议》</text>
           </view>
@@ -48,7 +48,7 @@ const busy = ref(false)
 const error = ref('')
 const showPassword = ref(false)
 const form = reactive({ username: '', password: '', name: '', phone: '', inviteCode: '', agreed: false })
-const roleName = computed(() => props.warehouse ? '云仓商家' : '园区伙伴')
+const roleName = computed(() => props.warehouse ? '云仓商家' : '招商专员')
 watch(() => props.inviteCode, value => { form.inviteCode = value }, { immediate: true })
 function toggle() { registering.value = !registering.value; error.value = ''; form.password = ''; showPassword.value = false }
 async function submit() {

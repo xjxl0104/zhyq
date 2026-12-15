@@ -34,7 +34,10 @@ async function renderComponent(source, props) {
 }
 test('partner and public reports both collect basic customer information, current operations, and single-pass cloud demand', async () => {
   const basic = await renderComponent(formSource, { form: intake.newReferralForm() })
-  assert.equal((basic.match(/<input\b/g) || []).length, 4)
+  assert.equal((basic.match(/<input\b/g) || []).length, 5)
+  assert.match(basic, /统一社会信用代码/)
+  const property = await renderComponent(formSource, { form: { ...intake.newReferralForm(), serviceType: 4 } })
+  assert.doesNotMatch(property, /统一社会信用代码/)
   for (const label of ['公司名称', '品牌名称', '对接人', '联系手机', '现有仓配现状', '目前仓配方式', '目前合作的快递公司', '目前最头疼的问题', '销售平台', '以上都有', '纸箱耗材提供', '两者皆可']) assert.ok(basic.includes(label), label)
   for (const source of [pageSource, read('pages/referral/index.vue')]) assert.match(source, /<ReferralForm\b/)
   for (const label of ['仓储面积', '增值服务', '报价补充信息', '<picker']) assert.equal(basic.includes(label), false)

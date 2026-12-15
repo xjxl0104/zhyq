@@ -36,6 +36,24 @@ async function renderHtmlToPdfBuffer(iframe, css, html, html2canvas, JsPDF) {
   await new Promise((r) => setTimeout(r, 40))
 
   const target = doc.querySelector('.notice') || doc.body
+  // 确保绝对定位的电子印章完整落在 .notice 盒模型内部，避免 html2canvas 截断印章底部
+  const seals = Array.from(target.querySelectorAll('.seal-stamp'))
+  if (seals.length) {
+    const tRect = target.getBoundingClientRect()
+    let maxOverflow = 0
+    const centers = []
+    for (const s of seals) {
+      const sr = s.getBoundingClientRect()
+      if (!sr.height) continue
+      centers.push({ seal: s, centerY: (sr.top + sr.bottom) / 2 - tRect.top })
+      if (sr.bottom - tRect.bottom > maxOverflow) maxOverflow = sr.bottom - tRect.bottom
+    }
+    if (maxOverflow > -4) {
+      for (const c of centers) c.seal.style.top = `${c.centerY.toFixed(1)}px`
+      const curPad = parseFloat(iframe.contentWindow.getComputedStyle(target).paddingBottom) || 0
+      target.style.paddingBottom = `${Math.ceil(curPad + maxOverflow + 14)}px`
+    }
+  }
   const canvas = await html2canvas(target, {
     scale: 2,
     useCORS: true,

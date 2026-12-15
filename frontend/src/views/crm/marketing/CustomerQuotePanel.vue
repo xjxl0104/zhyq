@@ -144,7 +144,7 @@
         <div v-if="state?.submittedAt" class="advice-box">
           <h4>AI 比价报告</h4>
           <p v-if="comparison">
-            园区上线 {{ comparison.warehouses.length }} 家 · 已维护价卡 {{ cardCount }} 家 · 本次有可比报价 {{ quotedCount }} 家。
+            园区在营 {{ comparison.warehouses.length }} 家 · 已维护价卡 {{ cardCount }} 家 · 本次有可比报价 {{ quotedCount }} 家。
             <strong v-if="quotedCount === 1">仅一家云仓有可比报价，暂无跨仓比价。</strong>
           </p>
           <p>{{ advice?.message || (loading ? '正在读取…' : '等待评估') }}</p>
@@ -155,7 +155,7 @@
           </div>
         </div>
 
-        <p v-if="!comparison?.warehouses?.length" class="muted">请先在 Sheet 3 保存客户报价需求，并确保当前园区已有上线加盟云仓。</p>
+        <p v-if="!comparison?.warehouses?.length" class="muted">请先在 Sheet 3 保存客户报价需求，并确保当前园区已有在营加盟云仓。</p>
 
         <template v-else>
           <div class="pane-bar">

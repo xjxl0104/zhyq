@@ -2,10 +2,15 @@ import { shallowMount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import ServiceContract from '../ServiceContract.vue'
 import { mktContractApi } from '@/api/marketing'
+import { marketingV3Api } from '@/api/marketingV3'
+import { ElMessage } from 'element-plus'
+vi.mock('@/api/marketingV3', () => ({ marketingV3Api: {
+  expansionEnabled: vi.fn(async () => true), expansionOptions: vi.fn(), addSubWarehouse: vi.fn()
+} }))
 const { permissions } = vi.hoisted(() => ({ permissions: new Set() }))
 vi.mock('@/utils/permission', () => ({ hasPermission: p => permissions.has(p) }))
 vi.mock('@/api/marketing', () => ({ mktContractApi: { page: vi.fn(), remove: vi.fn() }, mktWarehouseApi: {}, mktCustomerApi: {}, mktTemplateApi: {} }))
-vi.mock('element-plus', async original => ({ ...await original(), ElMessage: { success: vi.fn() } }))
+vi.mock('element-plus', async original => ({ ...await original(), ElMessage: { success: vi.fn(), warning: vi.fn() } }))
 const row = { id: 7, contractNo: 'SC7', customerName: '测试客户', status: 8 }
 const wrappers = []
 function mount() {
@@ -24,6 +29,25 @@ beforeEach(() => {
   mktContractApi.remove.mockResolvedValue(null)
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
+describe('追加分仓', () => {
+  it('旧合同请求晚返回时仍使用当前合同选项，拒绝记录不得显示启用', async () => {
+    const w = mount(); await flushPromises()
+    let resolveOld
+    marketingV3Api.expansionOptions.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce([{ warehouseId: 5, p0PromoterId: 9 }])
+    const pending = w.vm.openExpansion({ id: 1 })
+    await w.vm.openExpansion({ id: 2 })
+    resolveOld([{ warehouseId: 4, p0PromoterId: 8 }]); await pending
+    Object.assign(w.vm.expansion, { selected: 0, stdPrice: '10', dealPrice: '9', whCostFloor: '5' })
+    marketingV3Api.addSubWarehouse.mockResolvedValueOnce({ status: 'REJECTED' })
+    await w.vm.submitExpansion()
+    expect(marketingV3Api.addSubWarehouse).toHaveBeenCalledWith(expect.objectContaining({
+      contractId: 2, warehouseId: 5, p0PromoterId: 9
+    }))
+    expect(ElMessage.warning).toHaveBeenCalledWith('该申请已被仓主拒绝，分仓未启用')
+    expect(ElMessage.success).not.toHaveBeenCalled()
+  })
+})
 describe('终止合同删除', () => {
   it('普通运营看不到删除按钮也不能通过事件删除', async () => {
     const w = mount(); await flushPromises()

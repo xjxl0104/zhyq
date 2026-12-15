@@ -1,5 +1,17 @@
 <template>
-  <div class="direct-mgmt-wrap">
+  <div class="page-container mkt-page direct-mgmt-wrap">
+    <div class="view-switch direct-sub-nav">
+      <el-radio-group v-model="subTab" size="default">
+        <el-radio-button value="staff">直营人员管理</el-radio-button>
+        <el-radio-button value="actions">动作计件</el-radio-button>
+        <el-radio-button value="kpi">直营过程督导</el-radio-button>
+      </el-radio-group>
+    </div>
+
+    <ActionPieceworkCenter v-if="subTab === 'actions'" :embedded="true" :initial-customer-id="initialCustomerId" :initial-promoter-id="initialPromoterId" />
+    <DirectKpiSupervision v-else-if="subTab === 'kpi'" :embedded="true" />
+
+    <template v-else>
     <el-row :gutter="12" class="kpi-row">
       <el-col :xs="12" :sm="6">
         <div class="kpi-card">
@@ -62,7 +74,7 @@
         <el-button :type="unboundList.length > 0 ? 'warning' : 'default'" plain @click="openBatchBind">
           批量绑定 P1–P4（待绑 {{ unboundList.length }}）
         </el-button>
-        <span class="hint">规则：直营经理（M1–M5）与直营业务（D1–D5）等级由后台管理员指定；每位 P1–P4 伙伴均须绑定一名在职直营管理人员。</span>
+        <span class="hint">V3.1 零底薪方案：取消固定底薪与20%考核；直营 D/M 实行「劳动法最低工资托底冲抵 + S1~S6 过程动作计件（小单3/7/12/8/70元、S6首月自动定级补差）+ 结果双池提成」，M 另享 10%~15% 团队合格动作督导津贴（无陪访费）。</span>
       </div>
 
       <el-table :data="staffList" v-loading="loading" border stripe>
@@ -76,6 +88,15 @@
         <el-table-column label="手机号" width="135">
           <template #default="{ row }">{{ maskPhone(row.phone) }}</template>
         </el-table-column>
+        <el-table-column label="专属邀请码（发展散客P1）" width="175">
+          <template #default="{ row }">
+            <div v-if="row.inviteCode" style="display:flex;align-items:center;gap:6px">
+              <el-tag size="small" type="warning" effect="plain" style="font-family:monospace">{{ row.inviteCode }}</el-tag>
+              <el-button link type="primary" size="small" @click="copyInviteCode(row.inviteCode)">复制</el-button>
+            </div>
+            <span v-else class="sub-note">未生成</span>
+          </template>
+        </el-table-column>
         <el-table-column label="直营类型" width="115">
           <template #default="{ row }">
             <el-tag :type="row.staffTrack === 'INT_M' ? 'primary' : 'success'">{{ row.trackLabel }}</el-tag>
@@ -86,11 +107,11 @@
             <el-tag effect="dark" :type="row.staffTrack === 'INT_M' ? 'primary' : 'success'">{{ row.directGrade }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="月固定薪酬参考" width="170" align="right">
+        <el-table-column label="V3.1 薪酬模式（零底薪计件）" min-width="220">
           <template #default="{ row }">
-            <span v-if="row.totalFixedPay != null">¥{{ money(row.totalFixedPay) }}</span>
-            <span v-else class="sub-note">—</span>
-            <div v-if="row.basePay != null" class="sub-note">底薪 {{ money(row.basePay) }} + 考核 {{ money(row.kpiBasePay) }}</div>
+            <el-tag size="small" type="success" effect="plain">零底薪 · 动作计件 + 双池提成</el-tag>
+            <div class="sub-note" v-if="row.staffTrack === 'INT_M'">个人S1~S6计件 + 10%~15%团队督导津贴 + 双池管理提成（最低工资托底）</div>
+            <div class="sub-note" v-else>S1~S6动作计件（3/7/12/8/70+S6补差）+ 双池提成（最低工资托底）</div>
           </template>
         </el-table-column>
         <el-table-column label="名下绑定 P1–P4" width="130" align="center">
@@ -147,8 +168,8 @@
           <el-select v-model="createDlg.form.directGrade" style="width: 100%">
             <el-option v-for="g in createGradeOptions" :key="g" :label="gradeOptionLabel(g)" :value="g" />
           </el-select>
-          <div class="hint" v-if="selectedCreateRule">
-            档位参考：基本薪 ¥{{ money(selectedCreateRule.basePay) }} + 过程考核 ¥{{ money(selectedCreateRule.kpiBasePay) }} = 固定 ¥{{ money(selectedCreateRule.totalFixedPay) }}
+          <div class="hint">
+            V3.1 薪酬说明：已取消固定底薪与 20% KPI 考核，统一采用「劳动法最低工资托底冲抵 + S1~S6 过程动作计件（小单先行 3/7/12/8/70 元，S6 首月达标自动定级补差，不限户数，无陪访费）+ 结果双池提成」；经理 M 另享 10%~15% 团队合格动作督导津贴。
           </div>
         </el-form-item>
         <el-form-item label="工号（选填）">
@@ -292,17 +313,36 @@
         <el-button type="primary" :loading="rebindDlg.busy" @click="submitRebind">保存</el-button>
       </template>
     </el-dialog>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { mktDirectStaffApi } from '@/api/marketing'
 import { money } from '@/utils/format'
 import PromoterSelect from './PromoterSelect.vue'
+import ActionPieceworkCenter from './ActionPieceworkCenter.vue'
+import DirectKpiSupervision from './DirectKpiSupervision.vue'
 
 const emit = defineEmits(['changed'])
+
+let route = null
+try { route = useRoute() } catch { route = null }
+
+const subTab = ref('staff')
+const initialCustomerId = ref(null)
+const initialPromoterId = ref(null)
+function syncTabFromRoute() {
+  const t = route?.query?.tab
+  if (t === 'actions' || t === 'kpi' || t === 'staff') subTab.value = t
+  initialCustomerId.value = route?.query?.customerId ? Number(route.query.customerId) : null
+  initialPromoterId.value = route?.query?.promoterId ? Number(route.query.promoterId) : null
+}
+syncTabFromRoute()
+if (route) watch(() => route.query, syncTabFromRoute, { deep: true })
 
 const MANAGER_GRADES = ['M1', 'M2', 'M3', 'M4', 'M5']
 const SALES_GRADES = ['D1', 'D2', 'D3', 'D4', 'D5']
@@ -315,6 +355,15 @@ const ROLE_TITLES = {
 }
 const roleTitle = (code) => ROLE_TITLES[code] || code || '-'
 const maskPhone = (p) => (p && p.length === 11 ? p.slice(0, 3) + '****' + p.slice(7) : p || '未录入')
+async function copyInviteCode(code) {
+  if (!code) return
+  try {
+    if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(code)
+    ElMessage.success(`已复制直营专属邀请码 ${code}（散客填码注册将自动进入散客P1通道）`)
+  } catch {
+    ElMessage.info(`邀请码：${code}`)
+  }
+}
 
 const loading = ref(false)
 const staffList = ref([])
@@ -335,8 +384,9 @@ const totalBoundCount = computed(() => staffList.value.reduce((sum, s) => sum + 
 
 function gradeOptionLabel(grade) {
   const prefix = grade.startsWith('M') ? '直营经理' : '直营业务'
-  const r = gradeRules.value.find(x => x.gradeCode === grade)
-  return r && r.totalFixedPay != null ? `${prefix} ${grade}（固薪 ¥${money(r.totalFixedPay)}）` : `${prefix} ${grade}`
+  return grade.startsWith('M')
+    ? `${prefix} ${grade}（零底薪 · S1~S6计件 + 10%~15%团队督导津贴 + 双池提成）`
+    : `${prefix} ${grade}（零底薪 · S1~S6计件 + 双池提成 · 最低工资托底）`
 }
 
 async function loadAll() {
@@ -567,6 +617,7 @@ onMounted(async () => {
 
 <style scoped>
 .direct-mgmt-wrap { display: flex; flex-direction: column; gap: 12px; }
+.direct-sub-nav { margin-bottom: 4px; }
 .kpi-row { margin-bottom: 4px; }
 .kpi-card {
   background: var(--el-bg-color-overlay);

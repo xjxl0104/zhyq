@@ -114,7 +114,7 @@ public class MktSettingController {
             String key = it.get("skey");
             String value = it.get("svalue");
             if (Set.of("prelock_days", "lock_days", "lock_extend_days").contains(key == null ? "" : key)) {
-                throw new BizException("客户统一锁定三个月，签约成交后长期有效；旧锁定参数已停用，请刷新页面");
+                throw new BizException("客户统一锁定90 天，签约成交后长期有效；旧锁定参数已停用，请刷新页面");
             }
             if ("min_withdraw".equals(key) || "withdraw_free_times".equals(key)) {
                 throw new BizException("提现按分申请，不限每日次数且不收手续费；旧参数已停用，请刷新页面");
@@ -127,6 +127,12 @@ public class MktSettingController {
             }
             if ("ladder_depth".equals(key)) {
                 throw new BizException("岗位数请在「岗位与份额」页切换");
+            }
+            if ("daily_referral_cap".equals(key)) {
+                parseBoundedInt(value, 0, 20, "单人每日报备上限不能超过 20 户");
+            }
+            if ("lock_cooldown_days".equals(key)) {
+                parseBoundedInt(value, 30, 99999, "原报备人重锁冷却期不得少于 30 天");
             }
             if (ARRIVAL_TIME.equals(key)) {
                 saveArrivalTime(value);

@@ -23,7 +23,6 @@
     <div class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草100%平台主签合同</el-button>
-        <el-button type="warning" plain @click="$router.push('/crm/marketing/v3-dispatch')">🌐 V3双通道主签与全国多仓扩仓总控 ›</el-button>
         <span class="hint" style="margin-left: 8px">V3红线：全面废除两方直签，统一由平台主签（园区统收 SETTLE_PARK / 过渡代收一键收回），一笔共享押金支持免重签扩全国多仓。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
@@ -60,17 +59,19 @@
             <template v-else-if="row.status === 2">
               <el-button v-if="row.signMode === 1" link type="success" @click="auditPass(row)">审核通过</el-button>
               <el-button link type="danger" @click="auditReject(row)">驳回</el-button>
-              <el-button v-if="row.signMode === 2" link type="success" @click="act(row, 'effectDirect', '直签备案生效')">备案生效</el-button>
             </template>
             <template v-else-if="row.status === 3">
               <el-button link type="success" @click="signOffline(row)">上传签署件 → 生效</el-button>
+              <el-button v-if="row.depositBeforeEffect" link @click="act(row, 'prepareDeposit', '保证金账单已生成或已存在')">补开保证金账单</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'void', '作废合同')">作废</el-button>
             </template>
             <template v-else-if="row.status === 4">
+              <el-button v-if="expansionEnabled && row.signMode === 1" link @click="openExpansion(row)">追加分仓</el-button>
               <el-button link type="success" @click="act(row, 'perform', '已进入履约')">开始履约</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'terminate', '终止合同')">终止</el-button>
             </template>
             <template v-else-if="row.status === 5">
+              <el-button v-if="expansionEnabled && row.signMode === 1" link @click="openExpansion(row)">追加分仓</el-button>
               <el-button link type="primary" @click="reasonAct(row, 'amend', '发起变更')">变更</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'terminate', '终止合同')">终止</el-button>
             </template>
@@ -102,7 +103,7 @@
         <el-row :gutter="12">
           <el-col :span="12"><el-form-item label="客户" prop="customerId"><el-select v-model="form.customerId" filterable remote :remote-method="searchCustomers" :loading="customersLoading" :disabled="!!form.id" placeholder="搜索已由云仓承接的客户" @change="selectCustomer"><el-option v-for="c in customers" :key="c.id" :value="c.id" :label="c.name" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="签约方式">
-            <el-select v-model="form.signMode" :disabled="!!form.id" style="width: 100%" placeholder="签约方式"><el-option label="园区签" :value="1" /><el-option label="云仓直签" :value="2" /></el-select>
+            <el-select v-model="form.signMode" :disabled="true" style="width: 100%" placeholder="签约方式"><el-option label="园区主签（V3.1 100%强制）" :value="1" /></el-select>
           </el-form-item></el-col>
           <el-col :span="12"><el-form-item label="承接云仓" prop="warehouseId">
             <el-select v-model="form.warehouseId" disabled style="width: 100%" placeholder="按客户已承接云仓填写">
@@ -138,6 +139,19 @@
     </el-dialog>
 
     <el-dialog v-model="signing.visible" title="上传签署件并生效" width="560px"><p>{{ signing.row?.contractNo }} · {{ signing.row?.customerName }}</p><WarehouseAttachments v-model="signing.files" :warehouse-id="signing.row?.warehouseId" @busy="uploading=$event" /><template #footer><el-button @click="signing.visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="uploading || !signing.files.length" @click="confirmSign">确认签署并生效</el-button></template></el-dialog>
+    <el-dialog v-model="expansion.visible" title="追加分仓" width="520px">
+      <el-form label-width="110px">
+        <el-form-item label="分仓和驻仓专员">
+          <el-select v-model="expansion.selected" filterable :loading="expansion.loading" placeholder="请选择符合准入要求的云仓">
+            <el-option v-for="(option, index) in expansion.options" :key="index" :value="index" :label="option.warehouseName + ' · ' + option.p0Name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标准价（元/票）"><el-input v-model.trim="expansion.stdPrice" /></el-form-item>
+        <el-form-item label="成交价（元/票）"><el-input v-model.trim="expansion.dealPrice" /></el-form-item>
+        <el-form-item label="备案底价（元/票）"><el-input v-model.trim="expansion.whCostFloor" /></el-form-item>
+      </el-form>
+      <template #footer><el-button type="primary" :disabled="expansion.selected === null" :loading="expansion.saving" @click="submitExpansion">提交分仓</el-button></template>
+    </el-dialog>
     <!-- 详情 -->
     <el-drawer v-model="detail.visible" :title="detail.row?.contractNo" size="640px">
       <el-tabs v-if="detail.row">
@@ -219,6 +233,37 @@ import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktContractApi, mktWarehouseApi, mktTemplateApi, mktCustomerApi } from '@/api/marketing'
+import { marketingV3Api } from '@/api/marketingV3'
+const expansionEnabled = ref(false)
+const expansion = reactive({ visible: false, loading: false, saving: false, contractId: null, selected: null,
+  options: [], stdPrice: '', dealPrice: '', whCostFloor: '' })
+onMounted(async () => {
+  try { expansionEnabled.value = (await marketingV3Api.expansionEnabled()) === true } catch { expansionEnabled.value = false }
+})
+async function openExpansion(row) {
+  Object.assign(expansion, { visible: true, loading: true, contractId: row.id, selected: null,
+    options: [], stdPrice: '', dealPrice: '', whCostFloor: '' })
+  try {
+    const options = await marketingV3Api.expansionOptions(row.id)
+    if (expansion.contractId === row.id) expansion.options = options
+  } finally { if (expansion.contractId === row.id) expansion.loading = false }
+}
+async function submitExpansion() {
+  const option = expansion.options[expansion.selected]
+  if (!option || expansion.saving) return
+  const { contractId, stdPrice, dealPrice, whCostFloor } = expansion
+  if (![stdPrice, dealPrice, whCostFloor].every(value => /^\d+(\.\d{1,4})?$/.test(value) && Number(value) > 0))
+    return ElMessage.error('请填写正数价格，最多保留四位小数')
+  expansion.saving = true
+  try {
+    const result = await marketingV3Api.addSubWarehouse({ contractId, warehouseId: option.warehouseId, p0PromoterId: option.p0PromoterId, stdPrice, dealPrice, whCostFloor })
+    if (result.status === 'ACTIVE') ElMessage.success('分仓已启用')
+    else if (result.status === 'PENDING_WH_OWNER_75PCT') ElMessage.success('已提交，待仓主审批')
+    else if (result.status === 'REJECTED') ElMessage.warning('该申请已被仓主拒绝，分仓未启用')
+    else ElMessage.warning('请核实分仓状态')
+    if (expansion.contractId === contractId) expansion.visible = false
+  } finally { expansion.saving = false }
+}
 import { quoteApi } from '@/api/warehouseQuotes'
 import { money } from '@/utils/format'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
@@ -236,7 +281,7 @@ const PRICE = {storage:'仓储',perOrder:'每票',perItem:'每件',monthly:'包�
 function parseFiles(raw){try{return JSON.parse(raw||'[]').map(f=>typeof f==='number'?{id:f,name:'附件 '+f}:f).filter(f=>f.id)}catch{return []}}
 function formatPrices(raw){try{return Object.entries(JSON.parse(raw||'{}')).map(([k,v])=>(PRICE[k]||k)+' '+money(v)+'元').join('，')||'未设置'}catch{return '未设置'}}
 async function searchCustomers(keyword=''){customersLoading.value=true;try{const data=await mktCustomerApi.page({pageNo:1,pageSize:100,keyword,warehouseAssignmentStatus:2});customers.value=data.records.filter(c=>c.warehouseAssignmentStatus===2)}finally{customersLoading.value=false}}
-function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId;form.signMode=c?.signMode||1}
+function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId;form.signMode=1}
 const list = ref([])
 const total = ref(0)
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: null, signMode: null })
@@ -280,7 +325,7 @@ const formRef = ref()
 const dialog = reactive({ visible: false, title: '', amending: false })
 const effectiveDate = ref('')
 function today() { const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
-const emptyForm = () => ({ id: null, customerId: null, signMode: null, warehouseId: null, serviceType: 2, feeModel: 2, templateId: null, startDate: null, endDate: null, deposit: 0, payCycle: 3, priceTable: '{}', files:'[]', remark: '' })
+const emptyForm = () => ({ id: null, customerId: null, signMode: 1, warehouseId: null, serviceType: 2, feeModel: 2, templateId: null, startDate: null, endDate: null, deposit: 0, payCycle: 3, priceTable: '{}', files:'[]', remark: '' })
 const form = reactive(emptyForm())
 // 行数据里还带 customerName/status 等只读字段,只拷表单里有的键,避免它们跟着 PUT 回去
 const pickForm = (row) => Object.fromEntries(Object.entries(row).filter(([k]) => k in form))

@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * V3.0 100%平台主签双通道、B级15天整改复测、15天平滑换仓/0等待违约强切、
@@ -31,6 +32,12 @@ public class MktV3ContractAndLifecycleService {
 
     public static final String CHANNEL_SETTLE_PARK = "SETTLE_PARK";
     public static final String CHANNEL_SETTLE_TRUST_WH = "SETTLE_TRUST_WH";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zhyq.park.marketing.mapper.MktServiceContractMapper serviceContracts;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private final V3Mappers.ContractV3ExtMapper contractExtMapper;
     private final V3Mappers.ContractSubWarehouseMapper subWhMapper;
@@ -68,10 +75,18 @@ public class MktV3ContractAndLifecycleService {
             throw new BizException("大件重货标单折算系数须介于 1.00 ~ 5.00 之间");
         }
 
+        long tenantId = 1L;
+        if (serviceContracts != null) {
+            var contract = serviceContracts.selectForUpdate(contractId);
+            if (contract == null || !Integer.valueOf(1).equals(contract.getSignMode()))
+                throw new BizException("找不到园区主签合同");
+            tenantId = com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, contract.getProjectId());
+            if (!Objects.equals(tenantId, contract.getTenantId())) throw new BizException(403, "无权调整该合同计提配置");
+        }
         V3Entities.ContractV3Ext existing = contractExtMapper.selectById(contractId);
         V3Entities.ContractV3Ext ext = existing == null ? new V3Entities.ContractV3Ext() : existing;
         ext.setContractId(contractId);
-        ext.setTenantId(1L);
+        ext.setTenantId(tenantId);
         ext.setSettleChannel(settleChannel.toUpperCase());
         ext.setCustomerDeposit(customerDeposit == null ? BigDecimal.ZERO : customerDeposit);
         ext.setStdOrderFactor(factor);

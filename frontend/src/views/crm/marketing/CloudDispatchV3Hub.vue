@@ -14,10 +14,8 @@
         <el-tag size="small" :type="overview.dataSourceMode === 'LIVE_MYSQL_DB' ? 'success' : 'info'">
           {{ overview.dataSourceMode === 'LIVE_MYSQL_DB' ? '真库实盘聚合' : 'V3标准精算基线' }}
         </el-tag>
-        <el-select v-model="evalMonth" size="small" style="width: 132px" aria-label="核算月份" @change="loadOverview">
-          <el-option label="2026-11 账期" value="2026-11" />
-          <el-option label="2026-10 账期" value="2026-10" />
-        </el-select>
+        <el-date-picker v-model="evalMonth" type="month" value-format="YYYY-MM" :clearable="false" size="small"
+                        style="width: 132px" aria-label="核算月份" @change="loadOverview" />
         <el-button size="small" type="warning" plain data-testid="btn-go-supervision" @click="$router.push('/crm/marketing/v3-direct-kpi')">
           直营过程督导专页 ›
         </el-button>
@@ -92,7 +90,7 @@
                     <div class="v3-wh-tags">{{ wh.tags }}</div>
                   </div>
                   <el-tag :type="tierTagType(wh.tierGrade)" effect="dark" size="small">
-                    {{ wh.tierGrade }} 级 · {{ wh.dispatchWeight }}x 派单
+                    {{ wh.tierGrade || '待评分' }}<template v-if="wh.dispatchWeight != null"> · {{ wh.dispatchWeight }}x 派单</template>
                   </el-tag>
                 </div>
                 <div class="v3-wh-metrics">
@@ -104,16 +102,16 @@
                       :data-testid="`wh-drill-${wh.warehouseId}`"
                       @click="openWarehouseDrilldown(wh)"
                     >
-                      {{ fmtMoney(wh.totalScore) }} 分 · 下钻 ›
+                      {{ wh.totalScore == null ? '待评分' : fmtMoney(wh.totalScore) + ' 分' }} · 下钻 ›
                     </button>
                   </div>
                   <div>
                     <span class="v3-m-label">标准底价快照</span>
-                    <span class="v3-m-val">¥{{ fmtMoney(wh.stdPrice) }} / 标单</span>
+                    <span class="v3-m-val">{{ wh.stdPrice == null ? '—' : '¥' + fmtMoney(wh.stdPrice) + ' / 标单' }}</span>
                   </div>
                   <div>
                     <span class="v3-m-label">在押履约保证金</span>
-                    <span class="v3-m-val">¥{{ fmtMoney(wh.depositBalance) }}</span>
+                    <span class="v3-m-val">{{ wh.depositBalance == null ? '未建档' : '¥' + fmtMoney(wh.depositBalance) }}</span>
                   </div>
                 </div>
                 <div class="v3-wh-actions">
@@ -122,7 +120,7 @@
                   <span v-else class="v3-ok-chip">优先承接全国增量商机</span>
                   <div class="v3-btn-group">
                     <el-button
-                      v-if="wh.warehouseId === 104 || wh.triggerSwitch15d"
+                      v-if="wh.triggerSwitch15d"
                       size="small"
                       type="danger"
                       plain
@@ -213,7 +211,7 @@
           <div class="v3-panel">
             <div class="v3-panel-head">
               <div>
-                <h3 class="v3-panel-title">自聘双角色五档薪酬（业务 D 80:20 · 经理 M 岗薪+管理补贴）与知人 HR 同步演练</h3>
+                <h3 class="v3-panel-title">直营 D/M 零底薪 S1~S6 动作计件 + 最低工资托底 + 双池提成与知人 HR 同步</h3>
                 <p class="v3-panel-note">季度首月 1 日按实收折算单量与带人数自动定档（纯直营 1.5x 免带人直升）；每月 1 日自动核定过程系数 K_kpi</p>
               </div>
               <el-button size="small" type="warning" plain data-testid="btn-sim-zhiren" @click="triggerZhirenDemo">
@@ -290,6 +288,9 @@
             <el-option label="华中·武汉东西湖智配中心仓（S级）" :value="105" />
           </el-select>
         </el-form-item>
+        <el-form-item label="驻仓客户经理 ID">
+          <el-input-number v-model="subWhDialog.p0PromoterId" :min="1" :controls="false" style="width: 100%" />
+        </el-form-item>
         <el-form-item label="分仓核定标准价快照 P_std（元/标单）">
           <el-input v-model="subWhDialog.stdPrice" />
         </el-form-item>
@@ -314,6 +315,12 @@
         目标云仓：<b>{{ poachDialog.warehouseName }}</b> · 当前在押保证金：<b>¥{{ fmtMoney(poachDialog.depositBalance) }}</b>。
         按《V3.0 手册》第 10.2 节铁律：查实绕平台私签，100% 罚没保证金，<b>50% 直接赔付原报备业务员</b>，<b>50% 划入平台风控池</b>，存量客户立即启动紧急无损换仓。
       </p>
+      <el-form v-if="!poachDialog.result" label-position="top" size="small">
+        <el-form-item label="查实私接的询价单号（须仍在 180 天保护期内，且尚未裁决）">
+          <el-input-number v-model="poachDialog.inquiryId" :min="1" :controls="false" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <div v-if="poachDialog.error" class="v3-modal-feedback v3-modal-feedback--danger">{{ poachDialog.error }}</div>
       <div v-if="poachDialog.result" class="v3-modal-feedback v3-modal-feedback--danger" data-testid="poach-penalty-result">
         已生成罚没裁决单：罚没总额 ¥{{ fmtMoney(poachDialog.result.forfeitedDeposit) }} →
         直赔业务员 <b>¥{{ fmtMoney(poachDialog.result.promoterCompensation50Pct) }}</b> +
@@ -400,6 +407,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
+import { useProjectStore } from '@/stores/project'
 import { marketingV3Api } from '@/api/marketingV3'
 import {
   fmtMoney,
@@ -409,7 +417,8 @@ import {
 } from './v3DispatchDrilldown'
 
 const router = useRouter()
-const evalMonth = ref('2026-11')
+const project = useProjectStore()
+const evalMonth = ref(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit' }).format(new Date()))
 const activeTab = ref('warehouse')
 const loading = ref(false)
 const loadError = ref('')
@@ -523,6 +532,7 @@ const subWhDialog = reactive({
   visible: false,
   contractId: 889,
   warehouseId: 105,
+  p0PromoterId: null,
   stdPrice: '2.50',
   dealPrice: '2.90',
   resultMsg: ''
@@ -530,10 +540,15 @@ const subWhDialog = reactive({
 
 async function submitAddSubWarehouse() {
   subWhDialog.resultMsg = ''
+  if (!subWhDialog.p0PromoterId) {
+    subWhDialog.resultMsg = '请填写驻仓客户经理 ID'
+    return
+  }
   try {
     const res = await marketingV3Api.addSubWarehouse({
       contractId: subWhDialog.contractId,
       warehouseId: subWhDialog.warehouseId,
+      p0PromoterId: subWhDialog.p0PromoterId,
       stdPrice: subWhDialog.stdPrice,
       dealPrice: subWhDialog.dealPrice,
       whCostFloor: '1.95'
@@ -547,26 +562,41 @@ async function submitAddSubWarehouse() {
 
 const poachDialog = reactive({
   visible: false,
+  warehouseId: null,
   warehouseName: '',
   depositBalance: 80000,
+  inquiryId: null,
+  error: '',
   result: null
 })
 
 function openPoachModal(wh) {
+  poachDialog.warehouseId = wh.warehouseId
   poachDialog.warehouseName = wh.warehouseName
   poachDialog.depositBalance = wh.depositBalance
+  poachDialog.inquiryId = null
+  poachDialog.error = ''
   poachDialog.result = null
   poachDialog.visible = true
 }
 
 async function submitPoachPenalty() {
+  poachDialog.error = ''
+  poachDialog.result = null
+  // 罚没金额只按库内保证金余额裁决，由服务端计算；界面只指明云仓与查实私接的询价单
+  if (!poachDialog.inquiryId) {
+    poachDialog.error = '请填写查实私接的询价单号'
+    return
+  }
   try {
     const res = await marketingV3Api.executePoachPenalty({
-      depositBalance: poachDialog.depositBalance
+      warehouseId: poachDialog.warehouseId,
+      inquiryId: poachDialog.inquiryId,
+      reason: '全国调度总控裁决：180 天保护期内私接切单'
     })
     poachDialog.result = res?.data || res
   } catch (err) {
-    poachDialog.result = null
+    poachDialog.error = err?.message || '裁决未执行'
   }
 }
 
@@ -586,10 +616,14 @@ async function triggerZhirenDemo() {
 }
 
 async function loadOverview() {
+  if (!project.currentProjectId) {
+    loadError.value = '请先选择园区'
+    return
+  }
   loading.value = true
   loadError.value = ''
   try {
-    const res = await marketingV3Api.overview(evalMonth.value)
+    const res = await marketingV3Api.overview(evalMonth.value, project.currentProjectId)
     const data = res?.data || res || {}
     Object.assign(overview, data)
   } catch (err) {

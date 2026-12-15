@@ -47,11 +47,13 @@ const routes = [
       { path: 'crm/marketing/dashboard', meta: { title: '营销看板' }, component: () => import('@/views/crm/marketing/Dashboard.vue') },
       { path: 'crm/marketing/v3-dispatch', meta: { title: '全国调度总控' }, component: () => import('@/views/crm/marketing/CloudDispatchV3Hub.vue') },
       { path: 'crm/marketing/v3-direct-kpi', meta: { title: '直营过程督导' }, component: () => import('@/views/crm/marketing/DirectKpiSupervision.vue') },
+      { path: 'crm/marketing/v3-actions', meta: { title: 'S1~S6动作计件' }, component: () => import('@/views/crm/marketing/ActionPieceworkCenter.vue') },
       { path: 'crm/marketing/promoter', meta: { title: '伙伴管理' }, component: () => import('@/views/crm/marketing/Promoter.vue') },
       { path: 'crm/marketing/direct-mgmt', meta: { title: '直营管理' }, component: () => import('@/views/crm/marketing/DirectManagement.vue') },
       { path: 'crm/marketing/position', meta: { title: '角色与称号' }, component: () => import('@/views/crm/marketing/Position.vue') },
       { path: 'crm/marketing/grade', meta: { title: '客户评级' }, component: () => import('@/views/crm/marketing/Grade.vue') },
-      { path: 'crm/marketing/customer', meta: { title: '客户管理' }, component: () => import('@/views/crm/marketing/Customer.vue') },
+      { path: 'crm/marketing/customer', meta: { title: '外部客户管理', trackMode: 'external' }, component: () => import('@/views/crm/marketing/Customer.vue') },
+      { path: 'crm/marketing/direct-customer', meta: { title: '直营客户管理', trackMode: 'direct' }, component: () => import('@/views/crm/marketing/Customer.vue') },
       { path: 'crm/marketing/public-sea', meta: { title: '公海线索池' }, component: () => import('@/views/crm/marketing/PublicSea.vue') },
       { path: 'crm/marketing/contract', meta: { title: '服务合同' }, component: () => import('@/views/crm/marketing/ServiceContract.vue') },
       { path: 'crm/marketing/template', meta: { title: '合同模板' }, component: () => import('@/views/crm/marketing/ContractTemplate.vue') },
@@ -65,6 +67,12 @@ const routes = [
       { path: 'crm/marketing/withdrawal', meta: { title: '发放审核' }, component: () => import('@/views/crm/marketing/Withdrawal.vue') },
       { path: 'crm/marketing/setting', meta: { title: '规则与字典' }, component: () => import('@/views/crm/marketing/Setting.vue') },
       { path: 'crm/marketing/audit', meta: { title: '审计日志' }, component: () => import('@/views/crm/marketing/AuditLog.vue') },
+      { path: 'crm/marketing/v3-finance', meta: { title: '外部发放与履约款' }, component: () => import('@/views/crm/marketing/FinancePayout.vue') },
+      { path: 'crm/marketing/v3-ledgers', meta: { title: 'V3双池与争议台账' }, component: () => import('@/views/crm/marketing/V3LedgerCenter.vue') },
+      { path: 'crm/marketing/v3-showings', meta: { title: '询价带看与180天锁' }, component: () => import('@/views/crm/marketing/ShowingLedger.vue') },
+      { path: 'crm/marketing/v3-mutex', meta: { title: '互斥红线库' }, component: () => import('@/views/crm/marketing/MutexGuardLedger.vue') },
+      { path: 'crm/marketing/v3-warehouse-score', meta: { title: '云仓服务分评定' }, component: () => import('@/views/crm/marketing/WarehouseScoreEval.vue') },
+      { path: 'crm/marketing/v3-self-warehouse', meta: { title: '自拓自接登记' }, component: () => import('@/views/crm/marketing/SelfWarehouse.vue') },
       { path: 'crm/marketing/erp', meta: { title: '单量与ERP对接' }, component: () => import('@/views/crm/marketing/Erp.vue') },
 
       // 租客
@@ -134,6 +142,7 @@ const routes = [
 
       // 应用中心 & 集包管理(园区运营下)
       { path: 'ops/jibao', meta: { title: '集包管理' }, component: () => import('@/views/ops/Jibao.vue') },
+      { path: 'ops/value-added', meta: { title: '园区增值看板' }, component: () => import('@/views/ops/ValueAddedHub.vue') },
       { path: 'app/center', meta: { title: '应用中心' }, component: () => import('@/views/app/AppCenter.vue') },
       { path: 'app/vending', meta: { title: '自动售货机' }, component: () => import('@/views/app/Vending.vue') },
 

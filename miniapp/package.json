@@ -1,6 +1,6 @@
 {
   "name": "zhyq-park-mp",
-  "version": "1.9.26",
+  "version": "2.2.2",
   "private": true,
   "description": "园区伙伴小程序(全民营销)· uni-app Vue3",
   "scripts": {
@@ -17,6 +17,7 @@
     "@dcloudio/uni-components": "3.0.0-4020920240930001",
     "@dcloudio/uni-h5": "3.0.0-4020920240930001",
     "@dcloudio/uni-mp-weixin": "3.0.0-4020920240930001",
+    "qrcode-generator": "1.4.4",
     "vue": "^3.4.21"
   },
   "devDependencies": {

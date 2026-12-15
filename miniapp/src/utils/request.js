@@ -4,6 +4,8 @@ const injectedBase = typeof __ZHYQ_MP_API_BASE__ === 'string' ? __ZHYQ_MP_API_BA
 const injectedWhBase = typeof __ZHYQ_WH_API_BASE__ === 'string' ? __ZHYQ_WH_API_BASE__ : ''
 const BASE = injectedBase || import.meta.env.VITE_API_BASE || '/api/mp/v1'
 const WH_BASE = injectedWhBase || import.meta.env.VITE_WH_API_BASE || '/api/wh/v1'
+const injectedPkBase = typeof __ZHYQ_PK_API_BASE__ === 'string' ? __ZHYQ_PK_API_BASE__ : ''
+const PK_BASE = injectedPkBase || import.meta.env.VITE_PK_API_BASE || '/api/pk/v1'
 
 export const token = {
   get: () => uni.getStorageSync('mp_token') || '',
@@ -15,6 +17,13 @@ export const warehouseToken = {
   get: () => uni.getStorageSync('wh_token') || '',
   set: (t) => uni.setStorageSync('wh_token', t),
   clear: () => uni.removeStorageSync('wh_token')
+}
+
+// 园区服务（物业员工 / 租户）登录令牌，与全民营销、云仓的令牌互不影响。
+export const parkToken = {
+  get: () => uni.getStorageSync('pk_token') || '',
+  set: (t) => uni.setStorageSync('pk_token', t),
+  clear: () => uni.removeStorageSync('pk_token')
 }
 
 function sessionError(auth, sentToken, loginPath, statusCode, bodyCode) {
@@ -73,12 +82,56 @@ export function publicCalcRequest(path, data = {}) {
 export function warehouseRequest(method, url, data = {}) {
   return requestWith(WH_BASE, warehouseToken, '/pages/warehouse-login/index', method, url, data)
 }
+export function parkRequest(method, url, data = {}) {
+  return requestWith(PK_BASE, parkToken, '/pkg-park/login/index', method, url, data)
+}
 export const get = (url, params) => request('GET', url, params)
 export const post = (url, data) => request('POST', url, data)
 export const put = (url, data) => request('PUT', url, data)
 export const whGet = (url, params) => warehouseRequest('GET', url, params)
 export const whPost = (url, data) => warehouseRequest('POST', url, data)
 export const whPut = (url, data) => warehouseRequest('PUT', url, data)
+
+// 园区服务现场照片（巡检打卡 / 工单完工），返回 { id }。
+export function uploadParkPhoto(filePath, purpose) {
+  const sentToken = parkToken.get()
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: PK_BASE + '/photos', filePath, name: 'file', formData: { purpose },
+      header: { Authorization: 'Bearer ' + sentToken },
+      success: ({ statusCode, data }) => {
+        let body
+        try { body = typeof data === 'string' ? JSON.parse(data) : data } catch (_) { /* handled below */ }
+        const authError = sessionError(parkToken, sentToken, '/pkg-park/login/index', statusCode, body?.code)
+        if (authError) return reject(authError)
+        if (statusCode === 200 && body?.code === 0) return resolve(body.data)
+        const message = body?.message || '照片上传失败，请重试'
+        uni.showToast({ title: message, icon: 'none' }); reject(new Error(message))
+      },
+      fail: e => { const error = createNetworkError(e); uni.showToast({ title: error.message, icon: 'none' }); reject(error) }
+    })
+  })
+}
+
+// 营销伙伴端文件上传（动作证据），返回接口数据；失败时 reject 带服务端原因的 Error。
+export function uploadMpFile(filePath, url, formData = {}) {
+  const sentToken = token.get()
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: BASE + url, filePath, name: 'file', formData,
+      header: { Authorization: 'Bearer ' + sentToken },
+      success: ({ statusCode, data }) => {
+        let body
+        try { body = typeof data === 'string' ? JSON.parse(data) : data } catch (_) { /* handled below */ }
+        const authError = sessionError(token, sentToken, '/pages/login/index', statusCode, body?.code)
+        if (authError) return reject(authError)
+        if (statusCode === 200 && body?.code === 0) return resolve(body.data)
+        reject(new Error(body?.message || `上传失败 ${statusCode}`))
+      },
+      fail: e => reject(createNetworkError(e))
+    })
+  })
+}
 
 export function uploadWarehouseFile(filePath, name) {
   const sentToken = warehouseToken.get()

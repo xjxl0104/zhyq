@@ -26,19 +26,110 @@ class MktV3ControllerTest {
     }
 
     @Test
-    @DisplayName("1. 总控全景接口返回 S/A/B/C 云仓评分、多仓分摊、双角色工资单与同源下钻包")
-    void overviewEndpointReturnsCompleteSameSourcePayload() {
-        MktV3Controller ctrl = newController();
-        Result<Map<String, Object>> res = ctrl.overview("2026-11");
-        assertEquals(0, res.getCode());
-        Map<String, Object> data = res.getData();
-        assertEquals("ZHYQ-DEV-MKT-V3.0", data.get("manualVersion"));
-        List<?> warehouses = (List<?>) data.get("warehouses");
-        assertEquals(4, warehouses.size());
+    void pilotIsReadOnlyEvenForLegacyStaffSyncAliases() throws Exception {
+        var guard = new V31ReadOnlyConfig();
+        var controller = newController();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        for (var method : MktV3Controller.class.getDeclaredMethods()) {
+            if (method.isAnnotationPresent(org.springframework.web.bind.annotation.PostMapping.class)) {
+                request.setMethod("POST");
+                var handler = new org.springframework.web.method.HandlerMethod(controller, method);
+                assertThrows(BizException.class, () -> guard.preHandle(request, null, handler), method.getName());
+            }
+        }
+        request.setMethod("GET");
+        assertTrue(guard.preHandle(request, null, new org.springframework.web.method.HandlerMethod(
+                controller, "overview", Long.class, String.class)));
+    }
 
-        Map<?, ?> demo = (Map<?, ?>) data.get("masterContractDemo");
-        V3DualPoolEngine.ExternalSplitResult split = (V3DualPoolEngine.ExternalSplitResult) demo.get("dailySplit");
-        assertEquals(new BigDecimal("23200.00"), split.contractGross());
+    @Test
+    @DisplayName("总控按当前园区取云仓：空园区返回空列表；有评分的用真实评分，未评分的沿用旧版页面的显示值；样本区按固定示例返回")
+    void overviewFollowsCurrentProject() {
+        JdbcTemplate jdbc = Mockito.mock(JdbcTemplate.class);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Map<String, Object> unscored = new java.util.LinkedHashMap<>(Map.of(
+                "warehouseId", 5L, "warehouseName", "待验收仓", "tags", "STD_PARCEL", "depositBalance", new BigDecimal("0.00")));
+        Map<String, Object> scored = new java.util.LinkedHashMap<>(Map.of(
+                "warehouseId", 6L, "warehouseName", "已评定仓", "tags", "美妆", "depositBalance", new BigDecimal("80000.00"),
+                "totalScore", new BigDecimal("94.50"), "tierGrade", "S", "dispatchWeight", new BigDecimal("1.50"),
+                "timelyScore", new BigDecimal("34.00")));
+        Mockito.when(jdbc.queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"), Mockito.eq(1L), Mockito.eq(7L)))
+                .thenAnswer(invocation -> {
+                    String sql = invocation.getArgument(0);
+                    // 未评分云仓的显示值在 SQL 里补齐，与旧版 main@4d4624f 的规则一致
+                    assertTrue(sql.contains("COALESCE(s.total_score, e.service_score, 85.00)"));
+                    assertTrue(sql.contains("COALESCE(s.tier_grade, e.tier_grade, 'A')"));
+                    return switch (calls.incrementAndGet()) {
+                        case 1 -> List.of();
+                        case 2 -> List.of(unscored, scored);
+                        default -> List.of(scored);
+                    };
+                });
+        Mockito.when(jdbc.queryForObject(Mockito.contains("crm_wh_inquiry_showing"), Mockito.eq(Integer.class), Mockito.eq(1L)))
+                .thenReturn(0);
+        Mockito.when(jdbc.queryForObject(Mockito.contains("crm_settlement_dispute"), Mockito.eq(Integer.class),
+                Mockito.eq(1L), Mockito.eq("2026-11"))).thenReturn(0);
+        var ctrl = new MktV3Controller(jdbc, new HrSystemPort.HrGatewayRouter("local"));
+        try (var access = Mockito.mockStatic(com.zhyq.park.marketing.quote.QuoteProjectAccess.class)) {
+            access.when(() -> com.zhyq.park.marketing.quote.QuoteProjectAccess.requireTenant(jdbc, 7L)).thenReturn(1L);
+            var data = ctrl.overview(7L, "2026-11").getData();
+            assertEquals(List.of(), data.get("warehouses"));
+            assertEquals("LIVE_MYSQL_DB", data.get("dataSourceMode"));
+            assertEquals(42, ((Map<?, ?>) data.get("summaryCards")).get("activeShowingProtectionCount"));
+            assertEquals("84120.00", ((Map<?, ?>) data.get("summaryCards")).get("platformNetRetained").toString());
+            var golden = (V3DualPoolEngine.ExternalSplitResult) ((Map<?, ?>) data.get("masterContractDemo")).get("dailySplit");
+            assertEquals(0, new BigDecimal("23200.00").compareTo(golden.contractGross()));
+            Mockito.verify(jdbc).queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"),
+                    Mockito.eq(1L), Mockito.eq(7L));
+
+            var both = ctrl.overview(7L, "2026-11").getData();
+            var warehouses = (List<Map<?, ?>>) both.get("warehouses");
+            var plain = warehouses.get(0);
+            assertEquals("待验收仓", plain.get("warehouseName"));
+            assertEquals("A", plain.get("tierGrade"));
+            assertEquals(0, new BigDecimal("2.50").compareTo((BigDecimal) plain.get("stdPrice")));
+            assertEquals(false, plain.get("triggerSwitch15d"));
+            assertEquals(new BigDecimal("35.00"), ((Map<?, ?>) plain.get("drilldown")).get("timelyScore"));
+            var rated = warehouses.get(1);
+            assertEquals("S", rated.get("tierGrade"));
+            assertEquals(new BigDecimal("94.50"), rated.get("totalScore"));
+            assertEquals(new BigDecimal("80000.00"), rated.get("depositBalance"));
+            assertEquals(new BigDecimal("34.00"), ((Map<?, ?>) rated.get("drilldown")).get("timelyScore"));
+
+            var onlyRated = (Map<?, ?>) ((List<?>) ctrl.overview(7L, "2026-11").getData().get("warehouses")).get(0);
+            assertEquals("已评定仓", onlyRated.get("warehouseName"));
+            assertThrows(BizException.class, () -> ctrl.overview(7L, "2026-13"));
+        }
+    }
+
+    @Test
+    @DisplayName("私接罚没与动作计件的读写只在各自开关打开时放行")
+    void writeSwitchesOpenOnlyWhenEnabled() throws Exception {
+        var guard = new V31ReadOnlyConfig();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setMethod("POST");
+        var poach = new org.springframework.web.method.HandlerMethod(newController(), "executePoachPenalty", Map.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, poach));
+        setSwitch(guard, "poachPenaltyEnabled", true);
+        assertTrue(guard.preHandle(request, null, poach));
+
+        var actions = new com.zhyq.park.marketing.action.ActionPieceworkController(Mockito.mock(
+                com.zhyq.park.marketing.action.ActionPieceworkService.class));
+        var audit = new org.springframework.web.method.HandlerMethod(actions, "audit", Long.class, Map.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, audit));
+        request.setMethod("GET");
+        var records = new org.springframework.web.method.HandlerMethod(actions, "records", String.class, Long.class, String.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, records));
+        setSwitch(guard, "actionGuardEnabled", true);
+        assertTrue(guard.preHandle(request, null, records));
+        request.setMethod("POST");
+        assertTrue(guard.preHandle(request, null, audit));
+    }
+
+    private static void setSwitch(Object target, String field, boolean value) throws Exception {
+        var f = V31ReadOnlyConfig.class.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(target, value);
     }
 
     @Test
@@ -46,7 +137,7 @@ class MktV3ControllerTest {
     void subWarehouseAndPoachPenaltyEndpointsWork() {
         MktV3Controller ctrl = newController();
         Result<Map<String, Object>> ok = ctrl.addSubWarehouse(Map.of(
-                "contractId", 889L,
+                "contractId", 889L, "p0PromoterId", 701L,
                 "warehouseId", 102L,
                 "dealPrice", "2.90",
                 "stdPrice", "2.50",
@@ -56,7 +147,7 @@ class MktV3ControllerTest {
         assertEquals("ACTIVE", ok.getData().get("status"));
 
         assertThrows(BizException.class, () -> ctrl.addSubWarehouse(Map.of(
-                "contractId", 889L,
+                "contractId", 889L, "p0PromoterId", 701L,
                 "warehouseId", 102L,
                 "dealPrice", "1.80",
                 "stdPrice", "2.50",
@@ -72,21 +163,8 @@ class MktV3ControllerTest {
     @DisplayName("3. 小程序脱敏询价、带看扫码180天锁客、LBS 500m打卡与知人HR同步")
     void miniappAndZhirenGatewayEndpointsWork() {
         MktV3Controller ctrl = newController();
-        Map<String, Object> inq = ctrl.createMaskedInquiry(Map.of(
-                "leadSourceType", "SELF",
-                "staffTrack", "EXT_P",
-                "masterContractSigned", false,
-                "companyName", "杭州丝路严选电子商务有限公司",
-                "contactPhone", "13812345678",
-                "category", "美妆护肤",
-                "estDailyOrders", 4500
-        )).getData();
-        assertEquals("【平台主签前脱敏货主】", inq.get("companyName"));
-        assertEquals(true, inq.get("masked"));
-        assertTrue(String.valueOf(inq.get("showingCode")).startsWith("SC-"));
-
-        var lock = ctrl.scanShowingCode(Map.of("showingCode", "SC-202611-8899")).getData();
-        assertTrue(lock.protectUntil().isAfter(LocalDateTime.now().plusDays(179)));
+        assertThrows(BizException.class, () -> ctrl.createMaskedInquiry(Map.of("masterContractSigned", true)));
+        assertThrows(BizException.class, () -> ctrl.scanShowingCode(Map.of("showingCode", "SC-202611-8899")));
 
         Map<String, Object> visit = ctrl.submitVisitCheckin(Map.of(
                 "lbsDistanceM", 185,

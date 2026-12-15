@@ -276,12 +276,13 @@ class MktPublicSeaServiceAndAccessTest {
         when(jdbc.queryForList(contains("SELECT tenant_id"), eq(Long.class), anyLong())).thenReturn(List.of(1L));
         when(jdbc.queryForObject(contains("COUNT(DISTINCT name)"), eq(Integer.class), any(), any(), any())).thenReturn(0);
         when(gateway.alignCompany(anyLong(), anyString(), anyString(), any())).thenReturn(new MktExtDataGateway.CompanyProfile(
-                "API_ALIGNED", "广州衣恋风尚服饰电子商务有限公司", "91440113MA5D88912X", "林晓峰", "200万", 14,
+                "API_ALIGNED", "广州衣恋风尚服饰电子商务有限公司", "91440101MA5ABCDEF1", "林晓峰", "200万", 14,
                 "13826098821", "广东省", "广州市", "番禺区", "广州市番禺区南村万博直播电商大厦802室", 0, List.of()));
-        when(jdbc.queryForList(contains("credit_code = ?"), eq(Long.class), eq(1L), eq("91440113MA5D88912X"))).thenReturn(List.of(555L));
+        when(customers.findActiveByCreditCode(1L, "91440101MA5ABCDEF1")).thenReturn(List.of(555L));
         Customer existing = new Customer();
         existing.setId(555L);
         when(customers.selectById(555L)).thenReturn(existing);
+        when(customers.selectForUpdate(555L)).thenReturn(existing);
 
         MktPublicSeaWashService wash = washWith(jdbc, customers, seaMetas, mock(MktPublicSeaWashBatchMapper.class), gateway);
         Map<String, Object> res = wash.lookupShopAndIngest(1L, "衣恋广派女装旗舰店", "抖音", "女装服饰", false);
@@ -399,6 +400,7 @@ class MktPublicSeaServiceAndAccessTest {
                 Map.of("id", 2L, "name", "东莞虎门二仓", "region", "东莞市虎门镇", "address", "")));
         Customer existDg = new Customer(); existDg.setId(808L);
         when(washCusts.selectOne(any())).thenReturn(existDg);
+        when(washCusts.selectForUpdate(808L)).thenReturn(existDg);
         MktPublicSeaMeta activeDgMeta = new MktPublicSeaMeta();
         activeDgMeta.setCustomerId(808L);
         activeDgMeta.setClaimStatus("CLAIMED_ADMIN");
@@ -476,9 +478,43 @@ class MktPublicSeaServiceAndAccessTest {
         assertThatThrownBy(() -> service.claimByWarehouse(901L))
                 .isInstanceOf(BizException.class).hasMessageContaining("5 户");
 
-        when(jdbc.queryForList(contains("sla_deadline_at <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
+        when(jdbc.queryForObject(contains("claimed_at >="), eq(Integer.class), eq(10L), any())).thenReturn(0);
+        for (String source : List.of("FEIYU_AD", "SYSTEM_LEAD", "PUBLIC_SEA_AD")) {
+            var restricted = meta("FEED_WH", null, false);
+            restricted.setSeaSource(source);
+            when(seaMetas.selectById(901L)).thenReturn(restricted);
+            assertThatThrownBy(() -> service.claimByWarehouse(901L)).isInstanceOf(BizException.class).hasMessageContaining("直营");
+            assertThatThrownBy(() -> service.feedToWarehouses(901L, List.of(10L), "广告"))
+                    .isInstanceOf(BizException.class).hasMessageContaining("直营");
+        }
+        verify(seaMetas, never()).update(isNull(), any());
+        when(jdbc.queryForList(contains("ELSE sla_deadline_at END <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
         when(seaMetas.update(isNull(), any())).thenReturn(1);
         assertThat(service.expireOverdueClaims(LocalDateTime.now())).isEqualTo(1);
         verify(customers).update(isNull(), any());
+    }
+    @Test
+    void expiredSystemLeadReassignsToEligibleDirectEmployeeAndPreservesSource() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        var settings = mock(BizSettings.class);
+        var customers = mock(CustomerMapper.class);
+        var metas = mock(MktPublicSeaMetaMapper.class);
+        var audit = mock(MktAuditService.class);
+        var service = new MktPublicSeaService(jdbc, settings, customers, metas, mock(MktWarehouseMapper.class),
+                mock(WhWorkspaceService.class), mock(MktExtDataGateway.class), audit);
+        var lead = meta("CLAIMED_ADMIN", null, false);
+        lead.setCustomerId(905L); lead.setTenantId(1L); lead.setProjectId(2L);
+        lead.setSeaSource("SYSTEM_LEAD"); lead.setClaimHolderName("previous");
+        var customer = new Customer(); customer.setId(905L); customer.setTenantId(1L); customer.setProjectId(2L); customer.setStatus(1);
+        when(jdbc.queryForList(contains("ELSE sla_deadline_at END <="), eq(Long.class), any(), any())).thenReturn(List.of(905L));
+        when(metas.selectById(905L)).thenReturn(lead);
+        when(customers.selectForUpdate(905L)).thenReturn(customer);
+        when(jdbc.queryForList(contains("employment_status='ACTIVE'"), eq(String.class), eq(1L), eq(2L), eq("previous")))
+                .thenReturn(List.of("replacement"));
+        when(settings.getInt("marketing", "sea_admin_active_cap", 30)).thenReturn(30);
+        when(metas.update(isNull(), any())).thenReturn(1);
+        assertThat(service.expireOverdueClaims(LocalDateTime.of(2026, 12, 13, 10, 0))).isEqualTo(1);
+        verify(metas, times(2)).update(isNull(), any());
+        verify(audit).log("public_sea.sla_reassign", "customer", 905L, "系统线索超时自动改派", "previous", "replacement");
     }
 }

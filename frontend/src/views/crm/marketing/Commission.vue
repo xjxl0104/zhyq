@@ -7,7 +7,6 @@
       </el-radio-group>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <el-tag type="success" effect="plain">8号争议拆单锁单 · 16~24号收验6%专票 · 25~30号集中发放</el-tag>
-        <el-button size="small" type="primary" plain @click="$router.push('/crm/marketing/v3-dispatch')">全国双池分账总控 ›</el-button>
       </div>
     </div>
 

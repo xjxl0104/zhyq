@@ -13,7 +13,7 @@
       </div>
     </div>
     <el-alert v-if="failure" type="error" :title="failure" :closable="false" />
-    <el-table v-loading="loading" :data="rows" border stripe empty-text="当前园区没有符合条件的已上线云仓">
+    <el-table v-loading="loading" :data="rows" border stripe empty-text="当前园区没有符合条件的已启用云仓">
       <el-table-column prop="code" label="云仓编码" width="140" />
       <el-table-column prop="name" label="云仓名称" min-width="180" />
       <el-table-column prop="region" label="所在区域" min-width="140" />

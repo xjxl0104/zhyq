@@ -5,17 +5,23 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.marketing.entity.MktPromoter;
 import com.zhyq.park.marketing.mapper.MktPromoterMapper;
+import com.zhyq.park.marketing.v3.persistence.V3Entities;
+import com.zhyq.park.marketing.v3.persistence.V3Mappers;
 import com.zhyq.park.system.entity.SysUser;
 import com.zhyq.park.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -41,6 +47,12 @@ public class MktPromoterService {
     private final SysUserMapper sysUserMapper;
     private final MktAuditService auditService;
     private final JdbcTemplate jdbc;
+
+    @Autowired(required = false)
+    private V3Mappers.PromoterTrackExtMapper trackExtMapper;
+
+    @Autowired(required = false)
+    private V3Mappers.InternalDeviceMutexGuardMapper mutexGuardMapper;
 
     /** 后台手工录入(阶段 A)或小程序注册(阶段 B)共用:校验手机号唯一、找上级、生成邀请码、算 path。 */
     @Transactional
@@ -195,6 +207,8 @@ public class MktPromoterService {
         p.setStatus(p.getStatus() == null ? ST_NORMAL : p.getStatus());
         p.setIsInternal(isInternal(p.getPhone()) ? 1 : 0);
         p.setSource(source);
+        // V3.1 阶段1：内部直营员工手机号/设备指纹互斥红线拦截（防自聘开外部小号）
+        assertNotInternalMutexBlocked(p.getPhone(), p.getDeviceId());
         p.setPath("/");
         for (int attempt = 0; attempt < 5; attempt++) {
             p.setInviteCode(randomInvite());
@@ -214,8 +228,96 @@ public class MktPromoterService {
         promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>()
                 .eq(MktPromoter::getId, p.getId()).set(MktPromoter::getPath, path));
         p.setPath(path);
+        // V3.1 阶段1：邀请码分轨建档 + 散客P1拉新自动跃迁园区直辖虚拟P4池（做法1）
+        applyV31TrackAndScatterTransition(p, parent);
         auditService.log("promoter.register", BIZ_TYPE, p.getId(), source);
         return p;
+    }
+
+    /** V3.1 校验内部直营员工互斥红线表（手机号哈希 / 设备指纹命中在职或离职冷静期保护则硬拦截）。 */
+    private void assertNotInternalMutexBlocked(String phone, String deviceId) {
+        if (mutexGuardMapper == null) return;
+        String phoneHash = (StringUtils.hasText(phone) && !phone.startsWith("p:")) ? sha256Hex(phone.trim()) : null;
+        String dev = StringUtils.hasText(deviceId) ? deviceId.trim() : null;
+        if (phoneHash == null && dev == null) return;
+        LambdaQueryWrapper<V3Entities.InternalDeviceMutexGuard> q = new LambdaQueryWrapper<>();
+        q.and(w -> {
+            if (phoneHash != null && dev != null) {
+                w.eq(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash)
+                        .or().eq(V3Entities.InternalDeviceMutexGuard::getDeviceFingerprint, dev);
+            } else if (phoneHash != null) {
+                w.eq(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash);
+            } else {
+                w.eq(V3Entities.InternalDeviceMutexGuard::getDeviceFingerprint, dev);
+            }
+        });
+        java.util.List<V3Entities.InternalDeviceMutexGuard> hits = mutexGuardMapper.selectList(q);
+        LocalDateTime now = LocalDateTime.now();
+        for (V3Entities.InternalDeviceMutexGuard g : hits) {
+            boolean active = Integer.valueOf(1).equals(g.getActiveGuard());
+            boolean inCooldown = g.getResignedCooldownUntil() != null && g.getResignedCooldownUntil().isAfter(now);
+            if (active || inCooldown) {
+                throw new BizException(403, "该手机号或设备已登记为园区内部直营互斥红线（在职或离职保护期内），严禁注册外部招商账号");
+            }
+        }
+    }
+
+    /**
+     * V3.1 邀请码分轨与散客P1跃迁（做法1）：
+     * 1) 上级为自聘直营(INT_D/INT_M) → 新注册人归入散客P1(EXT_SCATTER_P1)，绑定 internalOwnerId = parent.id；
+     * 2) 上级原为散客P1(EXT_SCATTER_P1) → 其首次带新人时自动跃迁入园区直辖虚拟P4池(staffTrack=EXT_P, mentorP4Id=0)，
+     *    原自聘D/M保持为 internalOwnerId（2%+2%Δ归口管家）；新人同步归入虚拟P4池并继承 internalOwnerId；
+     * 3) 上级为常规外部P1~P4(EXT_P) → 新人归入 EXT_P 并继承上级的 internalOwnerId 与 mentorP4Id。
+     */
+    private void applyV31TrackAndScatterTransition(MktPromoter child, MktPromoter parent) {
+        if (trackExtMapper == null || parent == null) return;
+        V3Entities.PromoterTrackExt parentExt = trackExtMapper.selectById(parent.getId());
+        if (parentExt == null) return;
+        String parentTrack = parentExt.getStaffTrack();
+        long tenantId = child.getTenantId() == null ? 1L : child.getTenantId();
+        LocalDateTime now = LocalDateTime.now();
+
+        V3Entities.PromoterTrackExt childExt = new V3Entities.PromoterTrackExt();
+        childExt.setPromoterId(child.getId());
+        childExt.setTenantId(tenantId);
+        childExt.setEmploymentStatus("ACTIVE");
+        childExt.setUpdatedAt(now);
+
+        if ("INT_D".equals(parentTrack) || "INT_M".equals(parentTrack)) {
+            childExt.setStaffTrack("EXT_SCATTER_P1");
+            childExt.setInternalOwnerId(parent.getId());
+            childExt.setMentorP4Id(null);
+            trackExtMapper.insert(childExt);
+            auditService.log("promoter.track.scatter_p1", BIZ_TYPE, child.getId(),
+                    "通过内部直营邀请码注册为散客P1，归口直营 #" + parent.getId());
+        } else if ("EXT_SCATTER_P1".equals(parentTrack)) {
+            // 做法1：散客P1一旦拉新，自动跃迁至园区直辖虚拟P4池，原D/M转为2%归口管家
+            parentExt.setStaffTrack("EXT_P");
+            parentExt.setMentorP4Id(0L);
+            parentExt.setUpdatedAt(now);
+            trackExtMapper.updateById(parentExt);
+            auditService.log("promoter.scatter.promote_virtual_p4", BIZ_TYPE, parent.getId(),
+                    "散客P1拉新下级 #" + child.getId() + "，自动划入园区直辖虚拟P4池，原直营 #" + parentExt.getInternalOwnerId() + " 转为2%归口管家");
+
+            childExt.setStaffTrack("EXT_P");
+            childExt.setInternalOwnerId(parentExt.getInternalOwnerId());
+            childExt.setMentorP4Id(0L);
+            trackExtMapper.insert(childExt);
+        } else if ("EXT_P".equals(parentTrack)) {
+            childExt.setStaffTrack("EXT_P");
+            childExt.setInternalOwnerId(parentExt.getInternalOwnerId());
+            childExt.setMentorP4Id(parentExt.getMentorP4Id());
+            trackExtMapper.insert(childExt);
+        }
+    }
+
+    private static String sha256Hex(String raw) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(raw.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return raw;
+        }
     }
 
     public static String requireRegistrationInvite(String inviteCode) {

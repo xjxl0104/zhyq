@@ -7,6 +7,7 @@
       <input class="input" v-model="form.brandName" maxlength="100" placeholder="品牌名称（选填）" />
       <input class="input" v-model="form.contact" maxlength="50" placeholder="对接人（选填）" />
       <input class="input" v-model="form.phone" type="number" maxlength="11" placeholder="联系手机（选填）" />
+      <input v-if="Number(form.serviceType) !== 4" class="input" v-model.trim="form.creditCode" maxlength="18" placeholder="统一社会信用代码" />
     </view>
 
     <!-- 2 现有仓配现状 -->

@@ -35,6 +35,32 @@ class MktServiceFeeBillServiceTest {
     }
     @Test void overlappingPeriodCannotBeBilledAgain(){when(contracts.selectOne(any())).thenReturn(contract());when(bills.selectCount(any())).thenReturn(1L);
         assertThatThrownBy(()->service().generate(9L,LocalDate.of(2026,9,1),LocalDate.of(2026,9,30))).isInstanceOf(BizException.class).hasMessageContaining("重叠");verify(bills,never()).insert(any(MktServiceFeeBill.class));}
+    @Test void expansionHasSeparateBillAndIntakesOnlyAfterApproval() {
+        var service = service();
+        var scope = mock(MktExpansionWarehouseScope.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "expansionScope", scope);
+        var contract = contract();
+        contract.setTenantId(7L);
+        var start = LocalDate.of(2026, 9, 1);
+        var end = start.plusMonths(1).minusDays(1);
+        var approval = start.plusDays(10).atTime(16, 30);
+        when(contracts.selectOne(any())).thenReturn(contract);
+        when(scope.requireBillable(contract, 12L, end)).thenReturn(approval);
+        var order = new MktReferralOrder();
+        order.setId(99L);
+        order.setServiceFee(new BigDecimal("2.50"));
+        when(orders.selectList(any())).thenAnswer(call -> {
+            var query = (com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<?>) call.getArgument(0);
+            assertThat(query.getSqlSegment()).contains("warehouse_id", "tenant_id", "event_time");
+            assertThat(query.getParamNameValuePairs().values()).contains(12L, 7L, approval);
+            return List.of(order);
+        });
+        var bill = service.generate(9L, 12L, start, end);
+        assertThat(bill.getBillingKey()).isEqualTo("contract:9:service:2026-09-01:warehouse:12");
+        assertThat(bill.getWarehouseId()).isEqualTo(12L);
+        assertThat(bill.getTenantId()).isEqualTo(7L);
+        assertThat(bill.getAmount()).isEqualByComparingTo("2.50");
+    }
     @Test void directSignOperatingShipmentsCannotBecomeParkReceivables() {
         var direct = contract(); direct.setSignMode(2);
         when(contracts.selectOne(any())).thenReturn(direct);

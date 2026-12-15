@@ -18,6 +18,7 @@ import com.zhyq.park.marketing.mapper.MktReferralOrderMapper;
 import com.zhyq.park.marketing.mapper.MktSettleBatchMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.util.StringUtils;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -74,11 +75,6 @@ public class MktCommissionService {
     private final ApplicationEventPublisher eventPublisher;
     private final com.zhyq.park.marketing.mapper.MktWithdrawalMapper withdrawalMapper;
 
-    /** V3.0 双池日结台账联动服务（可选注入保持既有构造器单测兼容；生产态自动装配落库 V3 双池台账）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    @lombok.Setter
-    private com.zhyq.park.marketing.v3.MktV3DailyAccrualService v3DailyAccrualService;
-
     /** 非构造注入：读取合同签约时锁定的职级与分佣标准快照（升级前合同不变，升级后新合同按新标准）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @lombok.Setter
@@ -125,10 +121,44 @@ public class MktCommissionService {
     private MktReferralOrder createInternal(CommissionEvent ev) { return createInternal(ev, 1); }
 
     private MktReferralOrder createInternal(CommissionEvent ev, int orderCount) {
+        return createInternal(ev, orderCount, false);
+    }
+
+    /** Expansion warehouse shipments go to the daily dual-pool ledger. */
+    @Transactional
+    public MktReferralOrder createExpansionOutbound(CommissionEvent event, int tickets) {
+        if (event == null || event.sourceType() != SOURCE_OUTBOUND || event.poolAmount() == null
+                || event.poolAmount().signum() != 0 || tickets <= 0) throw new BizException("分仓出库必须通过双池计提");
+        return createInternal(event, tickets, true);
+    }
+
+    /**
+     * 账本切账日（YYYY-MM-DD）。当天及之后发生的出库订单只进入 V3 双池日结，
+     * 不再写入旧佣金表，保证一张出库订单只从一个账本付款。未配置或早于切账日的订单沿用原账本。
+     */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.ledger-cutover-date:}")
+    private String ledgerCutoverDate;
+
+    /** 出库订单是否只进入 V3 双池账本：分仓出库恒定走 V3；主仓出库自账本切账日起走 V3。 */
+    boolean onDualPoolLedgerOnly(CommissionEvent ev, boolean expansion) {
+        if (expansion) return true;
+        if (ev == null || ev.sourceType() != SOURCE_OUTBOUND || ev.eventTime() == null
+                || !StringUtils.hasText(ledgerCutoverDate)) return false;
+        try {
+            return !ev.eventTime().toLocalDate().isBefore(java.time.LocalDate.parse(ledgerCutoverDate.trim()));
+        } catch (java.time.format.DateTimeParseException invalid) {
+            log.error("[mkt] 账本切账日配置 {} 不是 YYYY-MM-DD，出库订单沿用原账本", ledgerCutoverDate);
+            return false;
+        }
+    }
+
+    private MktReferralOrder createInternal(CommissionEvent ev, int orderCount, boolean expansion) {
         if (ev == null || ev.sourceNo() == null || ev.sourceNo().isBlank() || ev.sourceNo().length() > 64
                 || ev.baseAmount() == null || ev.baseAmount().signum() < 0 || ev.poolAmount() == null
                 || ev.poolAmount().signum() < 0 || ev.poolFactor() == null || ev.poolFactor().signum() < 0)
             throw new BizException("计佣事件参数或金额无效");
+        boolean byCutover = !expansion && onDualPoolLedgerOnly(ev, expansion);
+        expansion = expansion || byCutover;
         MktReferralOrder existing = findOrder(ev.sourceType(), ev.sourceNo(), ev.warehouseId());
         if (existing != null) {
             requireSameOwner(existing, ev);
@@ -139,12 +169,13 @@ public class MktCommissionService {
         if (seller == null) {
             throw new BizException("成交伙伴不存在: " + ev.sellerPromoterId());
         }
-        MktCustomerPricingService.PricingSnapshot pricing = ev.sourceType() == SOURCE_OUTBOUND
+        MktCustomerPricingService.PricingSnapshot pricing = !expansion && ev.sourceType() == SOURCE_OUTBOUND
                 ? pricingService.forAccrual(ev.customerId(), ev.sourceId()) : null;
         if (pricing != null && ev.poolAmount().compareTo(pricing.totalPerOrder().subtract(pricing.companyPerOrder()).multiply(BigDecimal.valueOf(orderCount))) != 0) {
             throw new BizException("客户定价已变化，请按最新定价重试该出库单");
         }
         MktReferralOrder order = newOrder(ev);
+        if (expansion) order.setCommissionOrderCount(orderCount);
         if (pricing != null) {
             order.setBaseMode(2);
             order.setPoolFactor(BigDecimal.ZERO);
@@ -164,6 +195,11 @@ public class MktCommissionService {
             if (raced == null) throw new BizException("订单幂等冲突,请重试");
             requireSameOwner(raced, ev);
             return raced;
+        }
+        if (expansion) {
+            auditService.log("commission.expansion.intake", "referral_order", order.getId(),
+                    byCutover ? "出库订单自账本切账日起纳入 V3 双池日结" : "分仓出库纳入 V3 双池日结");
+            return order;
         }
         int count = 0;
         if (pricing != null) {
@@ -203,18 +239,6 @@ public class MktCommissionService {
                 positionReviewService.reviewPromoter(ev.sellerPromoterId());
             } catch (Exception ex) {
                 log.debug("[mkt] 出库单计佣后自动升级检测跳过: {}", ex.getMessage());
-            }
-        }
-        if (v3DailyAccrualService != null && ev.sourceType() == SOURCE_OUTBOUND && ev.sourceId() != null && ev.warehouseId() != null) {
-            try {
-                java.time.LocalDate bizDay = ev.eventTime() != null ? ev.eventTime().toLocalDate() : java.time.LocalDate.now();
-                v3DailyAccrualService.accrueContractDailyShipments(
-                        ev.sourceId(), bizDay,
-                        List.of(new com.zhyq.park.marketing.v3.MktV3DailyAccrualService.WarehouseDailyShipments(
-                                ev.warehouseId(), orderCount, 0, 0, false)),
-                        true);
-            } catch (Exception ex) {
-                log.debug("[mkt-v3] 同步写入 V3 双池台账跳过(未激活 V3 扩展或已锁单): {}", ex.getMessage());
             }
         }
         return order;

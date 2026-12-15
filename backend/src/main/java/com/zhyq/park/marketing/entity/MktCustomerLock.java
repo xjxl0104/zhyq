@@ -9,7 +9,7 @@ import lombok.EqualsAndHashCode;
 
 import java.time.LocalDateTime;
 
-/** 伙伴锁客：推荐后锁定三个月，签约成交后长期有效。 */
+/** 伙伴锁客：推荐后锁定90 天，签约成交后长期有效。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @TableName("crm_customer_lock")
