@@ -177,13 +177,14 @@ public class VasService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importDahuangeExcel(Long projectId, MultipartFile file) {
         if (projectId == null) throw new BizException("请指定增值项目");
-        if (file == null || file.isEmpty()) throw new BizException("请上传有效的大黄鹅收入 Excel 文件（.xlsx/.xls）");
+        if (file == null || file.isEmpty()) throw new BizException("请上传有效的账单 Excel 文件（.xlsx/.xls）");
         VasProject proj = projectMapper.selectById(projectId);
         if (proj == null) throw new BizException("增值项目不存在: " + projectId);
 
         Map<String, BigDecimal[]> monthly = new LinkedHashMap<>();
         // [0]=grossRevenue, [1]=totalCost, [2]=daysCount
         DataFormatter fmt = new DataFormatter();
+        String formatKind = null;
         try (var is = file.getInputStream(); Workbook wb = WorkbookFactory.create(is)) {
             Sheet targetSheet = wb.getSheet("资金明细汇总");
             if (targetSheet == null && wb.getNumberOfSheets() > 0) {
@@ -205,43 +206,59 @@ public class VasService {
                 if (probe.containsKey("交易日期") && (probe.containsKey("微信销售额") || probe.containsKey("变化金额"))) {
                     headerRowIdx = r;
                     colMap = probe;
+                    formatKind = "DAHUANGE";
+                    break;
+                }
+                if (probe.containsKey("账单时间") && (probe.containsKey("收益金额") || probe.containsKey("结算金额"))) {
+                    headerRowIdx = r;
+                    colMap = probe;
+                    formatKind = "TANHUANG";
                     break;
                 }
             }
             if (headerRowIdx < 0) {
-                throw new BizException("未识别到大黄鹅「资金明细汇总」表头（需包含「交易日期」「微信销售额」列）");
+                throw new BizException("未识别到支持的账单表头（支持大黄鹅「交易日期+微信销售额」或弹簧机「账单时间+收益金额/支付手续费」）");
             }
-            int dateCol = colMap.get("交易日期");
+            int dateCol = "DAHUANGE".equals(formatKind) ? colMap.get("交易日期") : colMap.get("账单时间");
             for (int r = headerRowIdx + 1; r <= targetSheet.getLastRowNum(); r++) {
                 Row row = targetSheet.getRow(r);
                 if (row == null) continue;
                 String dateStr = fmt.formatCellValue(row.getCell(dateCol)).trim();
                 if (dateStr.length() < 7 || !dateStr.matches("^\\d{4}-\\d{2}.*")) continue;
                 String ym = dateStr.substring(0, 7);
-                BigDecimal wx = cellDec(row, colMap.get("微信销售额"), fmt);
-                BigDecimal ali = cellDec(row, colMap.get("支付宝销售额"), fmt);
-                BigDecimal dy = cellDec(row, colMap.get("抖音销售额"), fmt);
-                BigDecimal other = cellDec(row, colMap.get("其他收入"), fmt);
-                BigDecimal refund = cellDec(row, colMap.get("订单退款"), fmt);
-                BigDecimal gross = wx.add(ali).add(dy).add(other).subtract(refund);
+                BigDecimal gross;
+                BigDecimal feeCost;
+                if ("DAHUANGE".equals(formatKind)) {
+                    BigDecimal wx = cellDec(row, colMap.get("微信销售额"), fmt);
+                    BigDecimal ali = cellDec(row, colMap.get("支付宝销售额"), fmt);
+                    BigDecimal dy = cellDec(row, colMap.get("抖音销售额"), fmt);
+                    BigDecimal other = cellDec(row, colMap.get("其他收入"), fmt);
+                    BigDecimal refund = cellDec(row, colMap.get("订单退款"), fmt);
+                    gross = wx.add(ali).add(dy).add(other).subtract(refund);
 
-                BigDecimal wxFee = cellDec(row, colMap.get("微信交易费"), fmt);
-                BigDecimal aliFee = cellDec(row, colMap.get("支付宝交易费"), fmt);
-                BigDecimal dyFee = cellDec(row, colMap.get("抖音交易费"), fmt);
-                BigDecimal exp = cellDec(row, colMap.get("费用支出"), fmt);
-                BigDecimal sms = cellDec(row, colMap.get("短信支出"), fmt);
-                BigDecimal deduct = cellDec(row, colMap.get("合同扣款"), fmt);
-                BigDecimal feeCost = wxFee.add(aliFee).add(dyFee).add(exp).add(sms).add(deduct);
-
+                    BigDecimal wxFee = cellDec(row, colMap.get("微信交易费"), fmt);
+                    BigDecimal aliFee = cellDec(row, colMap.get("支付宝交易费"), fmt);
+                    BigDecimal dyFee = cellDec(row, colMap.get("抖音交易费"), fmt);
+                    BigDecimal exp = cellDec(row, colMap.get("费用支出"), fmt);
+                    BigDecimal sms = cellDec(row, colMap.get("短信支出"), fmt);
+                    BigDecimal deduct = cellDec(row, colMap.get("合同扣款"), fmt);
+                    feeCost = wxFee.add(aliFee).add(dyFee).add(exp).add(sms).add(deduct);
+                } else {
+                    BigDecimal netSettle = cellDec(row, colMap.getOrDefault("收益金额", colMap.get("结算金额")), fmt);
+                    feeCost = cellDec(row, colMap.get("支付手续费"), fmt);
+                    gross = netSettle.add(feeCost);
+                }
                 BigDecimal[] acc = monthly.computeIfAbsent(ym, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
                 acc[0] = acc[0].add(gross);
                 acc[1] = acc[1].add(feeCost);
-                acc[2] = acc[2].add(BigDecimal.ONE);
+                if (gross.signum() > 0) {
+                    acc[2] = acc[2].add(BigDecimal.ONE);
+                }
             }
         } catch (BizException be) {
             throw be;
         } catch (Exception e) {
-            throw new BizException("解析大黄鹅 Excel 失败：" + e.getMessage());
+            throw new BizException("解析账单 Excel 失败：" + e.getMessage());
         }
         if (monthly.isEmpty()) {
             throw new BizException("未在表格中解析到有效的交易日期数据");
@@ -256,9 +273,12 @@ public class VasService {
             BigDecimal cost = entry.getValue()[1].setScale(2, RoundingMode.HALF_UP);
             BigDecimal net = rev.subtract(cost).setScale(2, RoundingMode.HALF_UP);
             BigDecimal days = entry.getValue()[2].setScale(2, RoundingMode.HALF_UP);
-            String remark = String.format("大黄鹅Excel导入(%s)：销售额¥%s，手续费及算法费¥%s，实际净入账¥%s",
-                    file.getOriginalFilename() == null ? ym : file.getOriginalFilename(),
-                    rev.toPlainString(), cost.toPlainString(), net.toPlainString());
+            String fname = file.getOriginalFilename() == null ? ym : file.getOriginalFilename();
+            String remark = "TANHUANG".equals(formatKind)
+                    ? String.format("弹簧机账单导入(%s)：总流水¥%s，支付手续费¥%s，实际结算入账¥%s",
+                            fname, rev.toPlainString(), cost.toPlainString(), net.toPlainString())
+                    : String.format("大黄鹅Excel导入(%s)：销售额¥%s，手续费及算法费¥%s，实际净入账¥%s",
+                            fname, rev.toPlainString(), cost.toPlainString(), net.toPlainString());
             saveMonthlyBatch(ym, List.of(new RecordInput(projectId, rev, cost, days, VasMonthlyRecord.SOURCE_MANUAL, remark)));
             sumRev = sumRev.add(rev);
             sumCost = sumCost.add(cost);

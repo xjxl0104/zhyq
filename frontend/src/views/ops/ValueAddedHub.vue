@@ -208,13 +208,13 @@
                     <span>💰 {{ selectedYear }} 年月度收入填报与明细</span>
                     <div style="display: flex; align-items: center; gap: 10px">
                       <el-upload
-                        v-if="(row.name || '').includes('大黄鹅') || row.code === 'VAS-01'"
+                        v-if="(row.name || '').includes('大黄鹅') || (row.name || '').includes('弹簧机') || row.code === 'VAS-01' || row.code === 'VAS-01B'"
                         :show-file-list="false"
                         accept=".xlsx,.xls"
                         :http-request="(opt) => uploadDahuangeExcel(row, opt)"
                       >
                         <el-button type="primary" plain size="small" :loading="expandStates[row.projectId].importingExcel">
-                          上传大黄鹅收入表（自动按月汇总）
+                          上传账单 Excel（自动按月汇总）
                         </el-button>
                       </el-upload>
                       <span class="card-tip">填写某月收入与成本后点击「保存收入」，上方汇总表与看板图表自动同步重算</span>
