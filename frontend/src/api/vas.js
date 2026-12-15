@@ -10,6 +10,11 @@ export const vasApi = {
   saveMonthlyBatch: (data) => request.post('/vas/records/batch', data),
   syncSolar: (period) => request.post('/vas/records/sync-solar', null, { params: { period } }),
   deleteRecord: (id) => request.delete(`/vas/records/${id}`),
+  importDahuange: (projectId, formData) =>
+    request.post(`/vas/projects/${projectId}/import-dahuange`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000
+    }),
   projectHistory: (id, year) => request.get(`/vas/projects/${id}/history`, { params: { year } }),
   exportExcel: (year) => request.get('/vas/export', { params: { year }, responseType: 'blob' })
 }

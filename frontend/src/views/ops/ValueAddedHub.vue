@@ -206,7 +206,19 @@
                 <div class="expand-section">
                   <div class="expand-sec-head">
                     <span>💰 {{ selectedYear }} 年月度收入填报与明细</span>
-                    <span class="card-tip">填写某月收入与成本后点击「保存收入」，上方汇总表与看板图表自动同步重算</span>
+                    <div style="display: flex; align-items: center; gap: 10px">
+                      <el-upload
+                        v-if="(row.name || '').includes('大黄鹅') || row.code === 'VAS-01'"
+                        :show-file-list="false"
+                        accept=".xlsx,.xls"
+                        :http-request="(opt) => uploadDahuangeExcel(row, opt)"
+                      >
+                        <el-button type="primary" plain size="small" :loading="expandStates[row.projectId].importingExcel">
+                          上传大黄鹅收入表（自动按月汇总）
+                        </el-button>
+                      </el-upload>
+                      <span class="card-tip">填写某月收入与成本后点击「保存收入」，上方汇总表与看板图表自动同步重算</span>
+                    </div>
                   </div>
                   <div class="income-quick-bar">
                     <el-date-picker
@@ -782,6 +794,7 @@ function initExpandState(row) {
       loading: false,
       savingContract: false,
       savingIncome: false,
+      importingExcel: false,
       contract: {
         partnerName: row.partnerName || '',
         contractNo: row.contractNo || '',
@@ -921,6 +934,21 @@ async function removeExpandedIncome(row, rec) {
   await vasApi.deleteRecord(rec.id)
   ElMessage.success('已删除该月收入记录')
   await Promise.all([loadExpandedRecords(row.projectId), loadDashboard()])
+}
+
+async function uploadDahuangeExcel(row, { file }) {
+  const st = expandStates[row.projectId]
+  if (!st || !file) return
+  st.importingExcel = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await vasApi.importDahuange(row.projectId, fd)
+    ElMessage.success(`已解析导入 ${res?.importedMonths || 0} 个月数据，实际净入账 ¥${money(res?.totalNetProfit || 0)}`)
+    await Promise.all([loadExpandedRecords(row.projectId), loadDashboard()])
+  } finally {
+    st.importingExcel = false
+  }
 }
 
 // ---- 下钻抽屉

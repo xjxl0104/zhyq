@@ -11,15 +11,18 @@ import com.zhyq.park.vas.mapper.VasProjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -166,6 +169,119 @@ public class VasService {
     public void deleteRecord(Long id) {
         if (id == null) return;
         recordMapper.deleteById(id);
+    }
+
+    /**
+     * 解析大黄鹅导出的「资金明细汇总」Excel（支持单月或跨月文件），按 yyyy-MM 自动汇总实际销售额、手续费/算法支出与净入账并写入月度表。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importDahuangeExcel(Long projectId, MultipartFile file) {
+        if (projectId == null) throw new BizException("请指定增值项目");
+        if (file == null || file.isEmpty()) throw new BizException("请上传有效的大黄鹅收入 Excel 文件（.xlsx/.xls）");
+        VasProject proj = projectMapper.selectById(projectId);
+        if (proj == null) throw new BizException("增值项目不存在: " + projectId);
+
+        Map<String, BigDecimal[]> monthly = new LinkedHashMap<>();
+        // [0]=grossRevenue, [1]=totalCost, [2]=daysCount
+        DataFormatter fmt = new DataFormatter();
+        try (var is = file.getInputStream(); Workbook wb = WorkbookFactory.create(is)) {
+            Sheet targetSheet = wb.getSheet("资金明细汇总");
+            if (targetSheet == null && wb.getNumberOfSheets() > 0) {
+                targetSheet = wb.getSheetAt(0);
+            }
+            if (targetSheet == null) {
+                throw new BizException("Excel 中没有可读取的工作表");
+            }
+            int headerRowIdx = -1;
+            Map<String, Integer> colMap = new LinkedHashMap<>();
+            for (int r = 0; r <= Math.min(5, targetSheet.getLastRowNum()); r++) {
+                Row row = targetSheet.getRow(r);
+                if (row == null) continue;
+                Map<String, Integer> probe = new LinkedHashMap<>();
+                for (int c = 0; c < row.getLastCellNum(); c++) {
+                    String h = fmt.formatCellValue(row.getCell(c)).trim();
+                    if (!h.isEmpty()) probe.put(h, c);
+                }
+                if (probe.containsKey("交易日期") && (probe.containsKey("微信销售额") || probe.containsKey("变化金额"))) {
+                    headerRowIdx = r;
+                    colMap = probe;
+                    break;
+                }
+            }
+            if (headerRowIdx < 0) {
+                throw new BizException("未识别到大黄鹅「资金明细汇总」表头（需包含「交易日期」「微信销售额」列）");
+            }
+            int dateCol = colMap.get("交易日期");
+            for (int r = headerRowIdx + 1; r <= targetSheet.getLastRowNum(); r++) {
+                Row row = targetSheet.getRow(r);
+                if (row == null) continue;
+                String dateStr = fmt.formatCellValue(row.getCell(dateCol)).trim();
+                if (dateStr.length() < 7 || !dateStr.matches("^\\d{4}-\\d{2}.*")) continue;
+                String ym = dateStr.substring(0, 7);
+                BigDecimal wx = cellDec(row, colMap.get("微信销售额"), fmt);
+                BigDecimal ali = cellDec(row, colMap.get("支付宝销售额"), fmt);
+                BigDecimal dy = cellDec(row, colMap.get("抖音销售额"), fmt);
+                BigDecimal other = cellDec(row, colMap.get("其他收入"), fmt);
+                BigDecimal refund = cellDec(row, colMap.get("订单退款"), fmt);
+                BigDecimal gross = wx.add(ali).add(dy).add(other).subtract(refund);
+
+                BigDecimal wxFee = cellDec(row, colMap.get("微信交易费"), fmt);
+                BigDecimal aliFee = cellDec(row, colMap.get("支付宝交易费"), fmt);
+                BigDecimal dyFee = cellDec(row, colMap.get("抖音交易费"), fmt);
+                BigDecimal exp = cellDec(row, colMap.get("费用支出"), fmt);
+                BigDecimal sms = cellDec(row, colMap.get("短信支出"), fmt);
+                BigDecimal deduct = cellDec(row, colMap.get("合同扣款"), fmt);
+                BigDecimal feeCost = wxFee.add(aliFee).add(dyFee).add(exp).add(sms).add(deduct);
+
+                BigDecimal[] acc = monthly.computeIfAbsent(ym, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                acc[0] = acc[0].add(gross);
+                acc[1] = acc[1].add(feeCost);
+                acc[2] = acc[2].add(BigDecimal.ONE);
+            }
+        } catch (BizException be) {
+            throw be;
+        } catch (Exception e) {
+            throw new BizException("解析大黄鹅 Excel 失败：" + e.getMessage());
+        }
+        if (monthly.isEmpty()) {
+            throw new BizException("未在表格中解析到有效的交易日期数据");
+        }
+
+        List<Map<String, Object>> details = new ArrayList<>();
+        BigDecimal sumRev = BigDecimal.ZERO;
+        BigDecimal sumCost = BigDecimal.ZERO;
+        for (Map.Entry<String, BigDecimal[]> entry : monthly.entrySet()) {
+            String ym = entry.getKey();
+            BigDecimal rev = entry.getValue()[0].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal cost = entry.getValue()[1].setScale(2, RoundingMode.HALF_UP);
+            BigDecimal net = rev.subtract(cost).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal days = entry.getValue()[2].setScale(2, RoundingMode.HALF_UP);
+            String remark = String.format("大黄鹅Excel导入(%s)：销售额¥%s，手续费及算法费¥%s，实际净入账¥%s",
+                    file.getOriginalFilename() == null ? ym : file.getOriginalFilename(),
+                    rev.toPlainString(), cost.toPlainString(), net.toPlainString());
+            saveMonthlyBatch(ym, List.of(new RecordInput(projectId, rev, cost, days, VasMonthlyRecord.SOURCE_MANUAL, remark)));
+            sumRev = sumRev.add(rev);
+            sumCost = sumCost.add(cost);
+            details.add(Map.of("period", ym, "revenue", rev, "cost", cost, "netProfit", net, "days", days));
+        }
+        return Map.of(
+                "importedMonths", details.size(),
+                "totalRevenue", sumRev.setScale(2, RoundingMode.HALF_UP),
+                "totalCost", sumCost.setScale(2, RoundingMode.HALF_UP),
+                "totalNetProfit", sumRev.subtract(sumCost).setScale(2, RoundingMode.HALF_UP),
+                "details", details
+        );
+    }
+
+    private static BigDecimal cellDec(Row row, Integer colIdx, DataFormatter fmt) {
+        if (row == null || colIdx == null) return BigDecimal.ZERO;
+        String raw = fmt.formatCellValue(row.getCell(colIdx)).replace(",", "").trim();
+        if (raw.isEmpty()) return BigDecimal.ZERO;
+        try {
+            return new BigDecimal(raw);
+        } catch (Exception e) {
+            return BigDecimal.ZERO;
+        }
     }
 
     // ------------------------------------------------------------------ 月度填报

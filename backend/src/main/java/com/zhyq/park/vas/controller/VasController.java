@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -107,6 +108,15 @@ public class VasController {
     public Result<Void> deleteRecord(@PathVariable Long id) {
         vasService.deleteRecord(id);
         return Result.ok();
+    }
+
+    @Operation(summary = "上传大黄鹅收入 Excel 自动解析并按月汇总到该项目")
+    @OperationLog(module = "园区增值", action = "导入大黄鹅收入表")
+    @PostMapping(value = "/projects/{id}/import-dahuange", consumes = "multipart/form-data")
+    public Result<Map<String, Object>> importDahuange(
+            @PathVariable Long id,
+            @RequestParam("file") MultipartFile file) {
+        return Result.ok(vasService.importDahuangeExcel(id, file));
     }
 
     @Operation(summary = "导出园区增值年度汇总与月度明细 Excel")
