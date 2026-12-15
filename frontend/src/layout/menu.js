@@ -151,8 +151,12 @@ export const menuTree = [
         ]
       },
       { title: '集包管理', icon: 'Van', path: '/ops/jibao' },
-      { title: '园区增值', icon: 'TrendCharts', path: '/ops/value-added' },
       { title: '应用中心', icon: 'Grid', path: '/app/center' }
+    ]
+  },
+  {
+    title: '园区增值', icon: 'TrendCharts', children: [
+      { title: '增值看板', path: '/ops/value-added' }
     ]
   },
   {
