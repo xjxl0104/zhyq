@@ -806,7 +806,17 @@
         </el-radio-group>
 
         <el-form-item v-if="washDialog.mode === 'file'" label="选择表格文件（支持表头：店铺名、公司名、平台、手机号、类目、月销/日均单量、物流分、地址/地区）">
-          <input type="file" accept=".xlsx,.xls,.csv" @change="onPickWashFile" />
+          <el-upload
+            drag
+            :auto-upload="false"
+            :limit="1"
+            accept=".xlsx,.xls,.csv"
+            :on-change="(uploadFile) => { washDialog.file = uploadFile?.raw || null }"
+            :on-remove="() => { washDialog.file = null }"
+            style="width: 100%"
+          >
+            <div style="padding: 8px 0; color: #475569">将 Excel / CSV 表格拖到此处，或 <span style="color:#4f46e5">点击选择文件</span></div>
+          </el-upload>
         </el-form-item>
         <el-form-item v-else label="每行一条：企业或店铺名,手机号(可留空),类目,日均单量,物流分,广东地址">
           <el-input

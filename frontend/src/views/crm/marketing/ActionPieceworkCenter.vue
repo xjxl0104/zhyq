@@ -248,8 +248,8 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 结构化证据预览抽屉（阶段 B） -->
-    <el-drawer v-model="evidenceDrawer.visible" :title="`动作 #${evidenceDrawer.row?.id || ''} 证据详情`" size="560px">
+    <!-- 结构化证据预览抽屉（阶段 B + 在线播放录音与预览图片） -->
+    <el-drawer v-model="evidenceDrawer.visible" :title="`动作 #${evidenceDrawer.row?.id || ''} 证据详情`" size="580px" @close="clearPreviewUrls">
       <template v-if="evidenceDrawer.row">
         <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="动作阶段"><el-tag size="small">{{ evidenceDrawer.row.stageCode }}</el-tag></el-descriptions-item>
@@ -260,18 +260,31 @@
           <el-descriptions-item label="审核备注">{{ evidenceDrawer.row.mAuditNote || '—' }}</el-descriptions-item>
         </el-descriptions>
 
-        <!-- S1 结构化展示 -->
+        <!-- S1 结构化展示（支持在线播放与下载录音） -->
         <template v-if="evidenceDrawer.row.stageCode === 'S1' && parsedEvidence">
           <h4 class="ev-title">S1 电话摸底证据</h4>
           <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
             <el-descriptions-item label="有效通话时长">
               <strong>{{ parsedEvidence.callDurationSec ?? 0 }} 秒</strong>（要求 ≥ 90 秒）
             </el-descriptions-item>
-            <el-descriptions-item label="通话录音文件">{{ parsedEvidence.callRecording || '未上传' }}</el-descriptions-item>
+            <el-descriptions-item label="通话录音播放">
+              <div v-if="parsedEvidence.callRecording">
+                <div v-if="evidenceDrawer.loadingFiles" class="sub-note">录音加载中…</div>
+                <div v-else-if="previewUrls[parsedEvidence.callRecording]" style="display:flex;flex-direction:column;gap:6px">
+                  <audio controls :src="previewUrls[parsedEvidence.callRecording]" style="width:100%;height:38px" />
+                  <div>
+                    <el-tag size="small" type="info">{{ parsedEvidence.callRecording }}</el-tag>
+                    <a :href="previewUrls[parsedEvidence.callRecording]" :download="`S1录音-${evidenceDrawer.row.id}.mp3`" style="margin-left:10px;font-size:12px;color:#4f46e5">下载录音文件</a>
+                  </div>
+                </div>
+                <span v-else class="sub-note">{{ parsedEvidence.callRecording }}（音频加载失败或无权访问）</span>
+              </div>
+              <span v-else class="sub-note">未上传</span>
+            </el-descriptions-item>
           </el-descriptions>
         </template>
 
-        <!-- S2 结构化展示 -->
+        <!-- S2 结构化展示（支持在线大图预览双截图） -->
         <template v-if="evidenceDrawer.row.stageCode === 'S2' && parsedEvidence">
           <h4 class="ev-title">S2 十项核心云仓画像与双截图</h4>
           <el-descriptions v-if="parsedEvidence.profile" :column="1" border size="small" style="margin-bottom: 12px">
@@ -280,12 +293,20 @@
             </el-descriptions-item>
           </el-descriptions>
           <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
-            <el-descriptions-item label="决策人微信截图">{{ parsedEvidence.wechatScreenshot || '未上传' }}</el-descriptions-item>
-            <el-descriptions-item label="店铺/单量后台截图">{{ parsedEvidence.shopScreenshot || '未上传' }}</el-descriptions-item>
+            <el-descriptions-item label="决策人微信截图">
+              <el-image v-if="previewUrls[parsedEvidence.wechatScreenshot]" :src="previewUrls[parsedEvidence.wechatScreenshot]"
+                        :preview-src-list="[previewUrls[parsedEvidence.wechatScreenshot]]" fit="cover" class="ev-thumb" />
+              <span v-else>{{ parsedEvidence.wechatScreenshot || '未上传' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="店铺/单量后台截图">
+              <el-image v-if="previewUrls[parsedEvidence.shopScreenshot]" :src="previewUrls[parsedEvidence.shopScreenshot]"
+                        :preview-src-list="[previewUrls[parsedEvidence.shopScreenshot]]" fit="cover" class="ev-thumb" />
+              <span v-else>{{ parsedEvidence.shopScreenshot || '未上传' }}</span>
+            </el-descriptions-item>
           </el-descriptions>
         </template>
 
-        <!-- S3 结构化展示 -->
+        <!-- S3 结构化展示（支持在线大图预览水印照与辅助照） -->
         <template v-if="evidenceDrawer.row.stageCode === 'S3' && parsedEvidence">
           <h4 class="ev-title">S3 现场拜访定位与水印照</h4>
           <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
@@ -299,9 +320,19 @@
               <span v-else>—</span>
             </el-descriptions-item>
             <el-descriptions-item label="现场水印照（≥2张）">
-              {{ Array.isArray(parsedEvidence.watermarkPhotos) ? parsedEvidence.watermarkPhotos.join(', ') : (parsedEvidence.watermarkPhotos || '未上传') }}
+              <div v-if="Array.isArray(parsedEvidence.watermarkPhotos) && parsedEvidence.watermarkPhotos.length" class="ev-thumb-list">
+                <template v-for="(ref, idx) in parsedEvidence.watermarkPhotos" :key="idx">
+                  <el-image v-if="previewUrls[ref]" :src="previewUrls[ref]" :preview-src-list="watermarkPreviewList" fit="cover" class="ev-thumb" />
+                  <el-tag v-else size="small">{{ ref }}</el-tag>
+                </template>
+              </div>
+              <span v-else>未上传</span>
             </el-descriptions-item>
-            <el-descriptions-item label="名片/执照/面单照">{{ parsedEvidence.auxEvidenceFile || '未上传' }}</el-descriptions-item>
+            <el-descriptions-item label="名片/执照/面单照">
+              <el-image v-if="previewUrls[parsedEvidence.auxEvidenceFile]" :src="previewUrls[parsedEvidence.auxEvidenceFile]"
+                        :preview-src-list="[previewUrls[parsedEvidence.auxEvidenceFile]]" fit="cover" class="ev-thumb" />
+              <span v-else>{{ parsedEvidence.auxEvidenceFile || '未上传' }}</span>
+            </el-descriptions-item>
           </el-descriptions>
         </template>
 
@@ -363,7 +394,7 @@
           </el-col>
         </el-row>
 
-        <!-- S1 专属证据 -->
+        <!-- S1 专属证据（拖拽上传） -->
         <template v-if="submitDlg.form.stageCode === 'S1'">
           <el-divider content-position="left">S1 有效电话摸底证据（必传）</el-divider>
           <el-form-item label="有效通话时长(秒)" required>
@@ -371,13 +402,16 @@
             <span class="sub-note" style="margin-left: 8px">须不少于 90 秒</span>
           </el-form-item>
           <el-form-item label="通话录音文件" required>
-            <input type="file" accept=".mp3,.m4a,.aac,.amr,.wav,audio/*" @change="onUploadFile($event, 'audio', 'callRecording')" />
-            <div v-if="submitDlg.evidence.callRecording" class="upload-ok">已上传：{{ submitDlg.evidence.callRecording }}</div>
-            <div class="sub-note">支持 MP3/M4A/AAC/AMR/WAV（≤20MB）</div>
+            <el-upload drag :show-file-list="false" accept=".mp3,.m4a,.aac,.amr,.wav,audio/*"
+                       :http-request="(opt) => handleDragUpload(opt, 'audio', 'callRecording')" class="compact-drag-upload">
+              <div class="drag-tip">将通话录音拖到此处，或 <em>点击选择文件</em></div>
+              <div class="sub-note">支持 MP3/M4A/AAC/AMR/WAV（≤20MB）</div>
+            </el-upload>
+            <div v-if="submitDlg.evidence.callRecording" class="upload-ok">✓ 已上传录音：{{ submitDlg.evidence.callRecording }}</div>
           </el-form-item>
         </template>
 
-        <!-- S2 专属证据 -->
+        <!-- S2 专属证据（拖拽上传） -->
         <template v-if="submitDlg.form.stageCode === 'S2'">
           <el-divider content-position="left">S2 十项核心云仓画像与双截图（必传）</el-divider>
           <el-row :gutter="8">
@@ -388,16 +422,22 @@
             </el-col>
           </el-row>
           <el-form-item label="微信沟通截图" required>
-            <input type="file" accept=".jpg,.jpeg,.png,image/*" @change="onUploadFile($event, 'image', 'wechatScreenshot')" />
-            <div v-if="submitDlg.evidence.wechatScreenshot" class="upload-ok">已上传：{{ submitDlg.evidence.wechatScreenshot }}</div>
+            <el-upload drag :show-file-list="false" accept=".jpg,.jpeg,.png,image/*"
+                       :http-request="(opt) => handleDragUpload(opt, 'image', 'wechatScreenshot')" class="compact-drag-upload">
+              <div class="drag-tip">将微信沟通需求截图拖到此处，或 <em>点击上传</em>（JPG/PNG）</div>
+            </el-upload>
+            <div v-if="submitDlg.evidence.wechatScreenshot" class="upload-ok">✓ 已上传：{{ submitDlg.evidence.wechatScreenshot }}</div>
           </el-form-item>
           <el-form-item label="店铺/单量截图" required>
-            <input type="file" accept=".jpg,.jpeg,.png,image/*" @change="onUploadFile($event, 'image', 'shopScreenshot')" />
-            <div v-if="submitDlg.evidence.shopScreenshot" class="upload-ok">已上传：{{ submitDlg.evidence.shopScreenshot }}</div>
+            <el-upload drag :show-file-list="false" accept=".jpg,.jpeg,.png,image/*"
+                       :http-request="(opt) => handleDragUpload(opt, 'image', 'shopScreenshot')" class="compact-drag-upload">
+              <div class="drag-tip">将店铺主页或发货后台单量截图拖到此处，或 <em>点击上传</em>（JPG/PNG）</div>
+            </el-upload>
+            <div v-if="submitDlg.evidence.shopScreenshot" class="upload-ok">✓ 已上传：{{ submitDlg.evidence.shopScreenshot }}</div>
           </el-form-item>
         </template>
 
-        <!-- S3 专属证据 -->
+        <!-- S3 专属证据（拖拽上传） -->
         <template v-if="submitDlg.form.stageCode === 'S3'">
           <el-divider content-position="left">S3 现场拜访定位与水印照（必传）</el-divider>
           <el-form-item label="设备实时定位" required>
@@ -409,14 +449,20 @@
             <div class="sub-note">服务端将自动计算该定位与客户登记坐标的球面距离（须 ≤ 500 米）</div>
           </el-form-item>
           <el-form-item label="现场水印照(≥2张)" required>
-            <input type="file" accept=".jpg,.jpeg,.png,image/*" multiple @change="onUploadWatermarkPhotos" />
+            <el-upload drag multiple :show-file-list="false" accept=".jpg,.jpeg,.png,image/*"
+                       :http-request="(opt) => handleDragUpload(opt, 'image', 'watermarkPhotos', true)" class="compact-drag-upload">
+              <div class="drag-tip">将至少 2 张现场水印照拖到此处，或 <em>点击选择多张图片</em></div>
+            </el-upload>
             <div v-if="submitDlg.evidence.watermarkPhotos.length" class="upload-ok">
-              已上传 {{ submitDlg.evidence.watermarkPhotos.length }} 张：{{ submitDlg.evidence.watermarkPhotos.join(', ') }}
+              ✓ 已上传 {{ submitDlg.evidence.watermarkPhotos.length }} 张：{{ submitDlg.evidence.watermarkPhotos.join(', ') }}
             </div>
           </el-form-item>
           <el-form-item label="名片/执照/面单照" required>
-            <input type="file" accept=".jpg,.jpeg,.png,image/*" @change="onUploadFile($event, 'image', 'auxEvidenceFile')" />
-            <div v-if="submitDlg.evidence.auxEvidenceFile" class="upload-ok">已上传：{{ submitDlg.evidence.auxEvidenceFile }}</div>
+            <el-upload drag :show-file-list="false" accept=".jpg,.jpeg,.png,image/*"
+                       :http-request="(opt) => handleDragUpload(opt, 'image', 'auxEvidenceFile')" class="compact-drag-upload">
+              <div class="drag-tip">将客户名片、营业执照或面单照拖到此处，或 <em>点击上传</em></div>
+            </el-upload>
+            <div v-if="submitDlg.evidence.auxEvidenceFile" class="upload-ok">✓ 已上传：{{ submitDlg.evidence.auxEvidenceFile }}</div>
           </el-form-item>
         </template>
 
@@ -643,21 +689,60 @@ function onTabChange(name) {
   if (name === 'dedup') loadDedup()
 }
 
-// ---- 结构化证据预览抽屉 ----
-const evidenceDrawer = reactive({ visible: false, row: null })
+// ---- 结构化证据预览抽屉（含在线播放录音与预览图片） ----
+const evidenceDrawer = reactive({ visible: false, row: null, loadingFiles: false })
+const previewUrls = reactive({})
 const parsedEvidence = computed(() => {
   const raw = evidenceDrawer.row?.evidenceJson
   if (!raw) return null
   try { return JSON.parse(raw) } catch { return null }
+})
+const watermarkPreviewList = computed(() => {
+  const arr = parsedEvidence.value?.watermarkPhotos
+  if (!Array.isArray(arr)) return []
+  return arr.map(r => previewUrls[r]).filter(Boolean)
 })
 const formattedEvidence = computed(() => {
   const raw = evidenceDrawer.row?.evidenceJson
   if (!raw) return '无附件证据'
   try { return JSON.stringify(JSON.parse(raw), null, 2) } catch { return String(raw) }
 })
-function openEvidence(row) {
+function clearPreviewUrls() {
+  for (const k of Object.keys(previewUrls)) {
+    try { URL.revokeObjectURL(previewUrls[k]) } catch {}
+    delete previewUrls[k]
+  }
+}
+async function loadEvidenceFilePreview(refStr) {
+  if (!refStr || typeof refStr !== 'string' || !/^file:[1-9]\d*$/.test(refStr)) return
+  if (previewUrls[refStr]) return
+  const fileId = refStr.slice(5)
+  try {
+    const blob = await marketingV3Api.fetchActionEvidenceBlob(fileId)
+    previewUrls[refStr] = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]))
+  } catch {
+    // 加载失败时回退展示原始编号
+  }
+}
+async function openEvidence(row) {
+  clearPreviewUrls()
   evidenceDrawer.row = row
   evidenceDrawer.visible = true
+  const ev = parsedEvidence.value
+  if (!ev) return
+  const refs = []
+  if (ev.callRecording) refs.push(ev.callRecording)
+  if (ev.wechatScreenshot) refs.push(ev.wechatScreenshot)
+  if (ev.shopScreenshot) refs.push(ev.shopScreenshot)
+  if (ev.auxEvidenceFile) refs.push(ev.auxEvidenceFile)
+  if (Array.isArray(ev.watermarkPhotos)) refs.push(...ev.watermarkPhotos)
+  if (!refs.length) return
+  evidenceDrawer.loadingFiles = true
+  try {
+    await Promise.allSettled(refs.map(loadEvidenceFilePreview))
+  } finally {
+    evidenceDrawer.loadingFiles = false
+  }
 }
 
 // ---- 提报 S1~S5 动作弹窗（含全阶段证据） ----
@@ -708,8 +793,8 @@ function onSelectCustomer(cid) {
   submitDlg.form.contactPhone = c.phone || ''
   if (c.referrerId) submitDlg.form.promoterId = Number(c.referrerId)
 }
-async function onUploadFile(event, kind, field) {
-  const file = event.target?.files?.[0]
+async function handleDragUpload(opt, kind, field, isMulti = false) {
+  const file = opt?.file
   if (!file) return
   if (!submitDlg.form.promoterId) {
     ElMessage.warning('请先选择提交人（证据文件归属本人）')
@@ -723,33 +808,14 @@ async function onUploadFile(event, kind, field) {
     fd.append('promoterId', String(submitDlg.form.promoterId))
     const res = await marketingV3Api.uploadActionEvidence(fd)
     const d = res?.data || res || {}
-    submitDlg.evidence[field] = d.reference || ''
-    ElMessage.success(`上传成功（${d.reference}）`)
-  } finally {
-    submitDlg.uploading = false
-  }
-}
-async function onUploadWatermarkPhotos(event) {
-  const files = Array.from(event.target?.files || [])
-  if (!files.length) return
-  if (!submitDlg.form.promoterId) {
-    ElMessage.warning('请先选择提交人（证据文件归属本人）')
-    return
-  }
-  submitDlg.uploading = true
-  try {
-    const refs = [...submitDlg.evidence.watermarkPhotos]
-    for (const file of files) {
-      const fd = new FormData()
-      fd.append('file', file)
-      fd.append('kind', 'image')
-      fd.append('promoterId', String(submitDlg.form.promoterId))
-      const res = await marketingV3Api.uploadActionEvidence(fd)
-      const d = res?.data || res || {}
-      if (d.reference) refs.push(d.reference)
+    if (d.reference) {
+      if (isMulti) {
+        submitDlg.evidence[field] = [...(submitDlg.evidence[field] || []), d.reference]
+      } else {
+        submitDlg.evidence[field] = d.reference
+      }
+      ElMessage.success(`上传成功（${d.reference}）`)
     }
-    submitDlg.evidence.watermarkPhotos = refs
-    ElMessage.success(`已上传 ${refs.length} 张水印照`)
   } finally {
     submitDlg.uploading = false
   }
@@ -947,6 +1013,12 @@ watch(() => props.initialCustomerId, (cid) => {
 .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 .sub-note { font-size: 12px; color: #94a3b8; }
 .ev-title { margin: 8px 0; font-size: 14px; color: #0f172a; }
+.ev-thumb { width: 110px; height: 110px; border-radius: 6px; border: 1px solid #e2e8f0; cursor: pointer; }
+.ev-thumb-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.compact-drag-upload { width: 100%; }
+.compact-drag-upload :deep(.el-upload-dragger) { padding: 14px 12px; }
+.drag-tip { font-size: 13px; color: #334155; }
+.drag-tip em { color: #4f46e5; font-style: normal; font-weight: 500; }
 .upload-ok { font-size: 12px; color: #16a34a; margin-top: 4px; }
 .evidence-pre { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 8px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 </style>

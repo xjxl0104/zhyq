@@ -262,22 +262,38 @@ public class ActionPieceworkService {
      */
     @Transactional
     public ActionPieceworkEntities.ActionRecord auditByManager(Long recordId, Long managerId, boolean approve, String note) {
+        return auditByManager(recordId, managerId, approve, note, false, null);
+    }
+
+    /**
+     * 审核动作单（支持直营经理 M 48h 内审核，以及园区运营/管理员对直营经理 M 本人提交动作、无直属 M 动作或超 48h 动作的升级终审）。
+     */
+    @Transactional
+    public ActionPieceworkEntities.ActionRecord auditByManager(Long recordId, Long managerId, boolean approve, String note,
+                                                               boolean isAdminOrOps, String operatorName) {
         ActionPieceworkEntities.ActionRecord rec = recordMapper.selectById(recordId);
         if (rec == null) throw new BizException(404, "动作记录不存在: " + recordId);
         if (!"PENDING_M_AUDIT".equals(rec.getAuditStatus())) {
             throw new BizException(409, "该动作记录当前状态为 " + rec.getAuditStatus() + "，不可重复审核");
         }
         if (actionGuardEnabled) {
-            if (managerId == null) throw new BizException(400, "请指定审核经理");
-            if (Objects.equals(managerId, rec.getPromoterId())) throw new BizException(403, "不能审核本人提交的动作");
-            if (rec.getManagerId() != null && !Objects.equals(rec.getManagerId(), managerId)) {
-                throw new BizException(403, "只能审核本团队的待审动作");
-            }
-            V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
-                    .eq(V3Entities.PromoterTrackExt::getPromoterId, managerId).last("limit 1"));
-            if (track == null || !"INT_M".equals(track.getStaffTrack())) throw new BizException(403, "审核人须为在职的直营经理");
-            if (rec.getSubmittedAt() != null && rec.getSubmittedAt().plusHours(48).isBefore(LocalDateTime.now())) {
-                throw new BizException(409, "该动作提交已超过 48 小时，须由运营升级处理，经理不能再直接审核");
+            if (isAdminOrOps && managerId == null) {
+                // 园区运营 / 后台管理员终审：适用于直营经理 M 本人提交的动作、无直属经理的 D 动作、或超 48h 升级审核
+                String op = StringUtils.hasText(operatorName) ? operatorName : "管理员";
+                note = (StringUtils.hasText(note) ? note : (approve ? "运营/管理员核定通过" : "运营/管理员驳回"))
+                        + " [运营终审:" + op + "]";
+            } else {
+                if (managerId == null) throw new BizException(400, "请指定审核经理");
+                if (Objects.equals(managerId, rec.getPromoterId())) throw new BizException(403, "不能审核本人提交的动作");
+                if (rec.getManagerId() != null && !Objects.equals(rec.getManagerId(), managerId)) {
+                    throw new BizException(403, "只能审核本团队的待审动作");
+                }
+                V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                        .eq(V3Entities.PromoterTrackExt::getPromoterId, managerId).last("limit 1"));
+                if (track == null || !"INT_M".equals(track.getStaffTrack())) throw new BizException(403, "审核人须为在职的直营经理");
+                if (rec.getSubmittedAt() != null && rec.getSubmittedAt().plusHours(48).isBefore(LocalDateTime.now())) {
+                    throw new BizException(409, "该动作提交已超过 48 小时，须由运营升级处理，经理不能再直接审核");
+                }
             }
         }
         rec.setManagerId(managerId != null ? managerId : rec.getManagerId());

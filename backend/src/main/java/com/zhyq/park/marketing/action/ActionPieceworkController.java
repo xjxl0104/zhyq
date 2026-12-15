@@ -59,16 +59,21 @@ public class ActionPieceworkController {
         return Result.ok(actionService.listRecords(bizMonth, promoterId, auditStatus));
     }
 
-    @Operation(summary = "直营经理 M 48h 内审核动作单")
+    @Operation(summary = "直营经理 M 48h 内审核动作单（管理员/运营可对 M 本人动作及超 48h 动作直接终审）")
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/records/{id}/audit")
     public Result<ActionPieceworkEntities.ActionRecord> audit(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body) {
-        Long managerId = body.get("managerId") == null ? null : Long.valueOf(String.valueOf(body.get("managerId")));
+        Long managerId = body.get("managerId") == null || String.valueOf(body.get("managerId")).isBlank()
+                ? null : Long.valueOf(String.valueOf(body.get("managerId")));
         boolean approve = Boolean.TRUE.equals(body.get("approve"));
         String note = body.get("note") == null ? "" : String.valueOf(body.get("note"));
-        return Result.ok(actionService.auditByManager(id, managerId, approve, note));
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdminOrOps = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()) || "crm:marketing:setting:edit".equals(a.getAuthority()));
+        String operator = auth == null ? "管理员" : auth.getName();
+        return Result.ok(actionService.auditByManager(id, managerId, approve, note, isAdminOrOps, operator));
     }
 
     @Operation(summary = "触发 S6 首月真实发货自动定级与 S1~S5 差额补发")
@@ -96,6 +101,22 @@ public class ActionPieceworkController {
             throw new com.zhyq.park.common.exception.BizException(503, "证据存储服务未就绪");
         }
         return Result.ok(evidenceService.upload(file, promoterId, kind));
+    }
+
+    @Operation(summary = "在线预览/播放动作计件证据文件（录音与图片流）")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/evidence/file/{fileId}")
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> previewEvidenceFile(
+            @PathVariable Long fileId) {
+        if (evidenceService == null) {
+            throw new com.zhyq.park.common.exception.BizException(503, "证据存储服务未就绪");
+        }
+        var res = evidenceService.loadEvidenceFile(fileId);
+        var resource = new org.springframework.core.io.FileSystemResource(res.path());
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.parseMediaType(res.contentType()))
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .body(resource);
     }
 
     @Operation(summary = "查询 90 天三要素去重池（crm_action_dedup_90d）")

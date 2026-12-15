@@ -83,6 +83,33 @@ public class ActionEvidenceService {
         return view;
     }
 
+    public record EvidenceFileResource(java.nio.file.Path path, String contentType, String originalName) {}
+
+    /** 按编号读取已上传的动作证据文件（录音或图片），供后台在线播放与预览。 */
+    public EvidenceFileResource loadEvidenceFile(Long fileId) {
+        if (fileId == null || fileId <= 0) throw new BizException(400, "无效的证据文件编号");
+        SysFile file = files.selectById(fileId);
+        if (file == null || !BIZ_TYPE.equals(file.getBizType())) {
+            throw new BizException(404, "证据文件不存在");
+        }
+        java.nio.file.Path physical = storage.resolveExisting(file.getStorePath());
+        String ct = file.getContentType();
+        if (ct == null || ct.isBlank()) {
+            String ext = file.getExt() == null ? "" : file.getExt().toLowerCase();
+            ct = switch (ext) {
+                case "mp3" -> "audio/mpeg";
+                case "m4a" -> "audio/mp4";
+                case "aac" -> "audio/aac";
+                case "amr" -> "audio/amr";
+                case "wav" -> "audio/wav";
+                case "png" -> "image/png";
+                case "jpg", "jpeg" -> "image/jpeg";
+                default -> "application/octet-stream";
+            };
+        }
+        return new EvidenceFileResource(physical, ct, file.getOriginalName());
+    }
+
     /**
      * 核对证据文件：每个文件引用须为 {@code file:<编号>}，由提交人本人上传，且类型与阶段要求一致。
      * 返回内容相同的证据副本，文件引用保持原样。

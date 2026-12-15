@@ -35,6 +35,8 @@ export const marketingV3Api = {
   // 动作计件硬校验与阶段B可视化新增
   uploadActionEvidence: (formData) =>
     request.post(`${base}/actions/evidence/upload`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  fetchActionEvidenceBlob: (fileId) =>
+    request.get(`${base}/actions/evidence/file/${fileId}`, { responseType: 'blob' }),
   actionDedup90d: (params) => request.get(`${base}/actions/dedup-90d`, { params }),
   s6Candidates: () => request.get(`${base}/actions/s6-candidates`),
   myActionProgress: promoterId => request.get(`${base}/actions/my-progress`, { params: { promoterId } }),
