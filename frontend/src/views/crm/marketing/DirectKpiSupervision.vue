@@ -39,6 +39,15 @@
       </article>
     </section>
 
+    <el-alert
+      v-if="actionConsoleError"
+      type="error"
+      show-icon
+      :closable="true"
+      style="margin-bottom: 12px"
+      :title="actionConsoleError"
+    />
+
     <el-tabs v-model="activeTab" class="sup-tabs" data-testid="sup-tabs">
       <!-- Tab 1: 红黄绿灯外勤督办榜与48h批阅 -->
       <el-tab-pane label="① 红黄绿督办榜与48h日志批阅" name="board">
@@ -266,7 +275,7 @@ import { useProjectStore } from '@/stores/project'
 const props = defineProps({ embedded: { type: Boolean, default: false } })
 const project = useProjectStore()
 const evalMonth = ref(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit' }).format(new Date()))
-const activeTab = ref('actions')
+const activeTab = ref('board')
 const hrProvider = ref('local')
 const syncingZhiren = ref(false)
 const syncFeedback = ref('')
@@ -284,7 +293,7 @@ const staffRows = ref([
     formula: '拜访22家次(满分40) + 30min首响100%(15) + 新建有效商机11个(20) + 报价6家(15) + 实名拓P1 2人(6) = 96.00分',
     evidence: [
       '2026-11-18 10:15 极兔华南美妆供应链 · LBS距离 86m · 水印照已存证（同日二次回访已自动去重）',
-      '2026-11-19 14:40 森马电商仓储部 · LBS距离 142m · 经理林涛同场GPS确认陪访',
+      '2026-11-19 14:40 森马电商仓储部 · LBS距离 142m · 经理林涛48h核验通过',
       '外接系统商机平均首响耗时 9 分 20 秒（优于 30min 红线）'
     ]
   },
@@ -300,9 +309,9 @@ const staffRows = ref([
   },
   {
     id: 601, lamp: 'GREEN', lampLabel: '绿灯优秀', empName: '林涛 (ZR-102·经理)', gradeCode: 'M3',
-    distinctVisits: '陪访 9 次', firstRespRate: '全组 98%', coVisitOrP1: '破零率 83% / 0客诉',
+    distinctVisits: '48h督导核验 26 笔', firstRespRate: '全组 98%', coVisitOrP1: '破零率 83% / 0客诉',
     processScore: '95.00', kpiGrade: 'A (1.00x)', reviewStatus: '批阅率 94% (达标)',
-    formula: '师徒联合陪访9次(满分35) + 全组首响98%(20) + 48h日志批阅率94%(15) + 团队破零率83%(15) + 零违规客诉(10) = 95.00分',
+    formula: '团队合格动作督导津贴(10%~15%,无陪访费) + 全组首响98%(20) + 48h日志批阅率94%(15) + 团队破零率83%(15) + 零违规客诉(10) = 95.00分',
     evidence: [
       '直管在岗业务 6 人（含 D2+ 骨干 4 人），本季折算日均单量 42,600 单/天',
       '归口服务外部成建制 P4 事业部 2 个（按 20% 折算计入季度考评单量）'
@@ -336,11 +345,11 @@ const appealRows = ref([
 const payrollRows = ref([
   {
     empName: '测试直营专员D (ZR-TEST-D01)', gradeCode: 'D（零底薪计件）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '按S1~S6实绩核算',
-    paidPool1: '按实收池一核算', paidPool2: '按实收池二核算', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
+    paidPool1: '按实收池一核算', paidPool2: '按实收池二核算', unpaidHold: '未回款挂起', totalPayable: '见「动作计件」页签'
   },
   {
     empName: '测试直营经理M (ZR-TEST-M01)', gradeCode: 'M（零底薪+督导津贴）', basePay: '¥0.00 (最低工资托底)', processKpiPay: '个人计件+10%~15%津贴',
-    paidPool1: '全组实收池一', paidPool2: '全组实收池二', unpaidHold: '未回款挂起', totalPayable: '见④动作台账'
+    paidPool1: '全组实收池一', paidPool2: '全组实收池二', unpaidHold: '未回款挂起', totalPayable: '见「动作计件」页签'
   }
 ])
 
@@ -368,10 +377,10 @@ const kpiCards = computed(() => [
     l3Evidence: ['申诉记录持久化于 V158 crm_direct_kpi_appeal_review 表']
   },
   {
-    key: 'zeroAdvance', title: '15号实收并薪零垫资', value: '¥0.00 垫资', badge: '未回款挂起不扣底薪', tagType: 'success',
-    foot: '基本底薪照发保障留存 · 未回款提成挂起滚动',
-    l1Conclusion: '终端货主未结清账单对应业务费全部处于 HOLD_UNPAID 挂起态，平台零垫资且员工基本生活底薪 100% 保障。',
-    l2Formula: '当月应发 = 固定基本薪 + 过程绩效基数×系数 + ∑(HOLD_STATUS=CUSTOMER_PAID 池一与池二)',
+    key: 'zeroAdvance', title: '15号实收并薪零垫资', value: '¥0.00 垫资', badge: '最低工资托底合规保障', tagType: 'success',
+    foot: '劳动法最低工资托底冲抵 · 未回款提成挂起滚动',
+    l1Conclusion: '终端货主未结清账单对应业务费全部处于 HOLD_UNPAID 挂起态，平台零垫资且员工法定最低工资托底 100% 保障。',
+    l2Formula: '当月应发 = MAX(当地最低工资标准, S1~S6动作计件 + 经理督导津贴 + ∑已实收池一与池二)',
     l3Evidence: ['未回款挂起合计 ¥1,820.00，待货主回款当月自动释放并入次月工资单']
   }
 ])
@@ -454,7 +463,7 @@ async function triggerZhirenPush() {
 }
 
 function exportPayrollCsv() {
-  const header = '员工工号,核定档级,基本底薪,过程绩效薪,已实收池一,已实收池二,未回款挂起,本月并薪应发合计\n'
+  const header = '员工工号,核定档级,最低工资托底,S1~S6动作计件,已实收池一,已实收池二,未回款挂起,本月并薪应发合计\n'
   const lines = payrollRows.value.map(r =>
     [r.empName, r.gradeCode, r.basePay, r.processKpiPay, r.paidPool1, r.paidPool2, r.unpaidHold, r.totalPayable].join(',')
   ).join('\n')
