@@ -101,6 +101,14 @@ public class VasController {
         return Result.ok(vasService.projectHistory(id, y));
     }
 
+    @Operation(summary = "删除单条月度收入记录")
+    @OperationLog(module = "园区增值", action = "删除月度收入记录")
+    @DeleteMapping("/records/{id}")
+    public Result<Void> deleteRecord(@PathVariable Long id) {
+        vasService.deleteRecord(id);
+        return Result.ok();
+    }
+
     @Operation(summary = "导出园区增值年度汇总与月度明细 Excel")
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportExcel(@RequestParam(required = false) Integer year) {

@@ -111,50 +111,227 @@
         </div>
       </div>
 
-      <!-- 各项目创收排行与明细表 -->
+      <!-- 各项目创收排行与明细表（每项均可展开填写对应合同与月度收入） -->
       <div class="table-card">
         <div class="card-head" style="margin-bottom: 10px">
-          <span>{{ scopeLabel }}各增值项目创收明细（点击「月度趋势」可下钻查看全年记录）</span>
-          <el-button type="primary" link @click="activeTab = 'sheet'">去填报本月数据 →</el-button>
+          <span>{{ scopeLabel }}各增值项目创收明细（点击行首箭头或「展开填报」，可直接填写该事项的合同信息与月度收入）</span>
+          <el-button type="primary" link @click="activeTab = 'sheet'">批量月度填报 →</el-button>
         </div>
-        <el-table :data="projectBreakdown" border size="small" v-loading="dashLoading" show-summary :summary-method="dashSummary">
-          <el-table-column type="index" label="排名" width="55" align="center" />
-          <el-table-column prop="code" label="编码" width="90" />
-          <el-table-column prop="name" label="增值项目" min-width="150" show-overflow-tooltip>
+        <el-table
+          ref="dashTableRef"
+          :data="projectBreakdown"
+          row-key="projectId"
+          border
+          size="small"
+          v-loading="dashLoading"
+          show-summary
+          :summary-method="dashSummary"
+          @expand-change="onExpandRow"
+        >
+          <el-table-column type="expand" width="44">
+            <template #default="{ row }">
+              <div class="expand-panel" v-if="expandStates[row.projectId]">
+                <!-- 上半区：对应合同信息 -->
+                <div class="expand-section">
+                  <div class="expand-sec-head">
+                    <span>📄 对应合同信息 — {{ row.name }}</span>
+                    <el-button
+                      type="primary"
+                      size="small"
+                      :loading="expandStates[row.projectId].savingContract"
+                      @click="saveExpandedContract(row)"
+                    >保存合同信息</el-button>
+                  </div>
+                  <el-form :model="expandStates[row.projectId].contract" label-width="88px" size="small">
+                    <el-row :gutter="12">
+                      <el-col :span="6">
+                        <el-form-item label="合作方/系统">
+                          <el-input v-model="expandStates[row.projectId].contract.partnerName" placeholder="合作方或承租方名称" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="合同编号">
+                          <el-input v-model="expandStates[row.projectId].contract.contractNo" placeholder="如 HT-2026-01" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="合同开始日">
+                          <el-date-picker v-model="expandStates[row.projectId].contract.contractStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" style="width: 100%" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="合同结束日">
+                          <el-date-picker v-model="expandStates[row.projectId].contract.contractEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" style="width: 100%" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="合同金额(元)">
+                          <el-input-number v-model="expandStates[row.projectId].contract.contractAmount" :min="0" :precision="2" :controls="false" placeholder="选填" style="width: 100%" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="收费/分成">
+                          <el-input v-model="expandStates[row.projectId].contract.billingTerms" placeholder="如：月租5000元 / 流水30%分成" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="联系人">
+                          <el-input v-model="expandStates[row.projectId].contract.contactName" placeholder="对方联系人" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="联系电话">
+                          <el-input v-model="expandStates[row.projectId].contract.contactPhone" placeholder="联系电话" />
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="6">
+                        <el-form-item label="经营状态">
+                          <el-select v-model="expandStates[row.projectId].contract.opStatus" style="width: 100%">
+                            <el-option label="在营" value="ACTIVE" />
+                            <el-option label="空置待招" value="VACANT" />
+                            <el-option label="停用" value="DISABLED" />
+                          </el-select>
+                        </el-form-item>
+                      </el-col>
+                      <el-col :span="18">
+                        <el-form-item label="合同备注">
+                          <el-input v-model="expandStates[row.projectId].contract.remark" placeholder="补充约定、结算周期等说明" />
+                        </el-form-item>
+                      </el-col>
+                    </el-row>
+                  </el-form>
+                </div>
+
+                <!-- 下半区：该事项月度收入填报与明细 -->
+                <div class="expand-section">
+                  <div class="expand-sec-head">
+                    <span>💰 {{ selectedYear }} 年月度收入填报与明细</span>
+                    <span class="card-tip">填写某月收入与成本后点击「保存收入」，上方汇总表与看板图表自动同步重算</span>
+                  </div>
+                  <div class="income-quick-bar">
+                    <el-date-picker
+                      v-model="expandStates[row.projectId].newIncome.period"
+                      type="month"
+                      value-format="YYYY-MM"
+                      format="YYYY年MM月"
+                      :clearable="false"
+                      size="small"
+                      style="width: 132px"
+                    />
+                    <el-input-number
+                      v-model="expandStates[row.projectId].newIncome.revenue"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      placeholder="本月收入(元)"
+                      style="width: 125px"
+                    />
+                    <el-input-number
+                      v-model="expandStates[row.projectId].newIncome.cost"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      placeholder="本月成本(元)"
+                      style="width: 125px"
+                    />
+                    <el-input-number
+                      v-model="expandStates[row.projectId].newIncome.metricValue"
+                      :precision="2"
+                      :controls="false"
+                      size="small"
+                      :placeholder="row.metricLabel ? `${row.metricLabel}(${row.metricUnit || ''})` : '业务指标(可选)'"
+                      style="width: 135px"
+                    />
+                    <el-input
+                      v-model="expandStates[row.projectId].newIncome.remark"
+                      size="small"
+                      placeholder="备注 / 外部对账说明"
+                      style="width: 210px"
+                    />
+                    <el-button
+                      type="success"
+                      size="small"
+                      :loading="expandStates[row.projectId].savingIncome"
+                      @click="saveExpandedIncome(row)"
+                    >保存收入</el-button>
+                  </div>
+
+                  <el-table
+                    :data="expandStates[row.projectId].records"
+                    v-loading="expandStates[row.projectId].loading"
+                    border
+                    size="small"
+                    empty-text="该年度暂未录入收入明细，可在上方直接填写保存"
+                  >
+                    <el-table-column prop="period" label="月份" width="95" align="center" />
+                    <el-table-column label="收入(元)" width="115" align="right">
+                      <template #default="{ row: rec }">¥{{ money(rec.revenue) }}</template>
+                    </el-table-column>
+                    <el-table-column label="成本(元)" width="115" align="right">
+                      <template #default="{ row: rec }">¥{{ money(rec.cost) }}</template>
+                    </el-table-column>
+                    <el-table-column label="净收益(元)" width="115" align="right">
+                      <template #default="{ row: rec }">
+                        <strong :class="Number(rec.netProfit) >= 0 ? 'profit-pos' : 'profit-neg'">¥{{ money(rec.netProfit) }}</strong>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="业务指标" width="110" align="right">
+                      <template #default="{ row: rec }">
+                        <span v-if="rec.metricValue != null">{{ num(rec.metricValue) }} {{ row.metricUnit || '' }}</span>
+                        <span v-else class="muted">-</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column prop="remark" label="备注说明" min-width="160" show-overflow-tooltip />
+                    <el-table-column label="操作" width="115" align="center">
+                      <template #default="{ row: rec }">
+                        <el-button link type="primary" size="small" @click="editExpandedIncome(row, rec)">编辑</el-button>
+                        <el-button link type="danger" size="small" @click="removeExpandedIncome(row, rec)">删除</el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column type="index" label="排名" width="52" align="center" />
+          <el-table-column prop="code" label="编码" width="85" />
+          <el-table-column prop="name" label="增值项目" min-width="145" show-overflow-tooltip>
             <template #default="{ row }">
               <strong>{{ row.name }}</strong>
               <el-tag v-if="row.opStatus === 'VACANT'" size="small" type="warning" effect="plain" style="margin-left: 6px">空置待招</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="分类" width="110" align="center">
-            <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
+          <el-table-column label="合同 / 合作方" min-width="155" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div>{{ row.partnerName || '-' }}</div>
+              <div v-if="row.contractNo || row.billingTerms" class="cell-sub">
+                {{ [row.contractNo, row.billingTerms].filter(Boolean).join(' · ') }}
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column prop="partnerName" label="合作方 / 独立系统" min-width="140" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.partnerName || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="业务指标" width="120" align="right">
+          <el-table-column label="业务指标" width="115" align="right">
             <template #default="{ row }">
               <span v-if="row.metricValue != null">{{ num(row.metricValue) }} {{ row.metricUnit || '' }}</span>
               <span v-else class="muted">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="创收金额(元)" width="120" align="right">
+          <el-table-column label="创收金额(元)" width="115" align="right">
             <template #default="{ row }">¥{{ money(row.revenue) }}</template>
           </el-table-column>
-          <el-table-column label="成本支出(元)" width="115" align="right">
+          <el-table-column label="成本支出(元)" width="110" align="right">
             <template #default="{ row }">¥{{ money(row.cost) }}</template>
           </el-table-column>
-          <el-table-column label="净收益(元)" width="120" align="right">
+          <el-table-column label="净收益(元)" width="115" align="right">
             <template #default="{ row }">
               <strong :class="Number(row.netProfit) >= 0 ? 'profit-pos' : 'profit-neg'">¥{{ money(row.netProfit) }}</strong>
             </template>
           </el-table-column>
-          <el-table-column label="创收占比" width="95" align="right">
+          <el-table-column label="创收占比" width="88" align="right">
             <template #default="{ row }">{{ num(row.sharePct) }}%</template>
           </el-table-column>
-          <el-table-column label="操作" width="95" align="center" fixed="right">
+          <el-table-column label="操作" width="105" align="center" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openHistory(row)">月度趋势</el-button>
+              <el-button link type="primary" @click="toggleExpandRow(row)">展开填报</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -594,6 +771,158 @@ async function removeProject(row) {
   await loadDashboard()
 }
 
+// ---- 展开行状态（每个事项独立维护合同信息表单与月度收入明细）
+const dashTableRef = ref(null)
+const expandStates = reactive({})
+
+function initExpandState(row) {
+  const pid = row.projectId
+  if (!expandStates[pid]) {
+    expandStates[pid] = {
+      loading: false,
+      savingContract: false,
+      savingIncome: false,
+      contract: {
+        partnerName: row.partnerName || '',
+        contractNo: row.contractNo || '',
+        contractStart: row.contractStart || '',
+        contractEnd: row.contractEnd || '',
+        contractAmount: row.contractAmount == null ? null : Number(row.contractAmount),
+        billingTerms: row.billingTerms || '',
+        contactName: row.contactName || '',
+        contactPhone: row.contactPhone || '',
+        opStatus: row.opStatus || 'ACTIVE',
+        remark: row.remark || ''
+      },
+      newIncome: {
+        period: selectedMonth.value || currentMonthStr,
+        revenue: null,
+        cost: 0,
+        metricValue: null,
+        remark: ''
+      },
+      records: []
+    }
+  } else {
+    Object.assign(expandStates[pid].contract, {
+      partnerName: row.partnerName || '',
+      contractNo: row.contractNo || '',
+      contractStart: row.contractStart || '',
+      contractEnd: row.contractEnd || '',
+      contractAmount: row.contractAmount == null ? null : Number(row.contractAmount),
+      billingTerms: row.billingTerms || '',
+      contactName: row.contactName || '',
+      contactPhone: row.contactPhone || '',
+      opStatus: row.opStatus || 'ACTIVE',
+      remark: row.remark || ''
+    })
+  }
+}
+
+async function loadExpandedRecords(projectId) {
+  const st = expandStates[projectId]
+  if (!st) return
+  st.loading = true
+  try {
+    st.records = (await vasApi.projectHistory(projectId, selectedYear.value)) || []
+  } finally {
+    st.loading = false
+  }
+}
+
+async function onExpandRow(row, expandedRows) {
+  const isOpen = Array.isArray(expandedRows) && expandedRows.some((r) => r.projectId === row.projectId)
+  if (!isOpen) return
+  initExpandState(row)
+  await loadExpandedRecords(row.projectId)
+}
+
+function toggleExpandRow(row) {
+  dashTableRef.value?.toggleRowExpansion(row)
+}
+
+async function saveExpandedContract(row) {
+  const st = expandStates[row.projectId]
+  if (!st) return
+  st.savingContract = true
+  try {
+    const c = st.contract
+    await vasApi.saveProject({
+      id: row.projectId,
+      code: row.code,
+      name: row.name,
+      category: row.category,
+      dataSource: row.dataSource,
+      opStatus: c.opStatus,
+      partnerName: c.partnerName,
+      contractNo: c.contractNo,
+      contractStart: c.contractStart || null,
+      contractEnd: c.contractEnd || null,
+      contractAmount: c.contractAmount,
+      billingTerms: c.billingTerms,
+      contactName: c.contactName,
+      contactPhone: c.contactPhone,
+      metricLabel: row.metricLabel,
+      metricUnit: row.metricUnit,
+      annualTarget: row.annualTarget,
+      remark: c.remark
+    })
+    ElMessage.success(`已保存「${row.name}」的合同信息`)
+    await Promise.all([loadProjects(), loadDashboard()])
+  } finally {
+    st.savingContract = false
+  }
+}
+
+async function saveExpandedIncome(row) {
+  const st = expandStates[row.projectId]
+  if (!st) return
+  const ni = st.newIncome
+  if (!ni.period) return ElMessage.warning('请选择月份')
+  if (ni.revenue == null) return ElMessage.warning('请填写本月收入金额')
+  st.savingIncome = true
+  try {
+    await vasApi.saveMonthlyBatch({
+      period: ni.period,
+      rows: [{
+        projectId: row.projectId,
+        revenue: Number(ni.revenue || 0),
+        cost: Number(ni.cost || 0),
+        metricValue: ni.metricValue == null ? null : Number(ni.metricValue),
+        sourceType: 'MANUAL',
+        remark: ni.remark || ''
+      }]
+    })
+    ElMessage.success(`已保存「${row.name}」${ni.period} 收入，看板汇总已更新`)
+    ni.revenue = null
+    ni.cost = 0
+    ni.metricValue = null
+    ni.remark = ''
+    await Promise.all([loadExpandedRecords(row.projectId), loadDashboard()])
+  } finally {
+    st.savingIncome = false
+  }
+}
+
+function editExpandedIncome(row, rec) {
+  const st = expandStates[row.projectId]
+  if (!st) return
+  st.newIncome.period = rec.period
+  st.newIncome.revenue = Number(rec.revenue || 0)
+  st.newIncome.cost = Number(rec.cost || 0)
+  st.newIncome.metricValue = rec.metricValue == null ? null : Number(rec.metricValue)
+  st.newIncome.remark = rec.remark || ''
+}
+
+async function removeExpandedIncome(row, rec) {
+  await ElMessageBox.confirm(`确定删除「${row.name}」${rec.period} 的收入记录？`, '删除收入记录', {
+    type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消'
+  })
+  await vasApi.deleteRecord(rec.id)
+  ElMessage.success('已删除该月收入记录')
+  await Promise.all([loadExpandedRecords(row.projectId), loadDashboard()])
+}
+
 // ---- 下钻抽屉
 const historyDrawer = reactive({ visible: false, loading: false, project: null, rows: [] })
 async function openHistory(row) {
@@ -702,4 +1031,8 @@ onBeforeUnmount(() => {
 .profit-pos { color: #059669; }
 .profit-neg { color: #dc2626; }
 .muted { color: var(--el-text-color-placeholder); }
+.expand-panel { padding: 12px 18px; background: var(--el-fill-color-lighter); display: flex; flex-direction: column; gap: 14px; }
+.expand-section { background: var(--el-fill-color-blank); border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px 14px; }
+.expand-sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: 600; font-size: 13px; }
+.income-quick-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; background: var(--el-fill-color-lighter); }
 </style>

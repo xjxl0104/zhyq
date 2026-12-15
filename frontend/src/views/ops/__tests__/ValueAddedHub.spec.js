@@ -21,6 +21,7 @@ vi.mock('@/api/vas', () => ({
     monthlySheet: vi.fn(),
     saveMonthlyBatch: vi.fn(),
     syncSolar: vi.fn(),
+    deleteRecord: vi.fn(),
     projectHistory: vi.fn(),
     exportExcel: vi.fn()
   }
@@ -93,6 +94,40 @@ describe('ValueAddedHub 园区增值看板与自由扩展项目目录', () => {
 
     expect(vasApi.saveMonthlyBatch).toHaveBeenCalledWith(expect.objectContaining({
       rows: [expect.objectContaining({ projectId: 1, revenue: 5500, cost: 1000 })]
+    }))
+    wrapper.unmount()
+  })
+
+  it('每个增值事项支持展开直接填写并保存对应合同信息与月度收入', async () => {
+    vasApi.projectHistory.mockResolvedValue([
+      { id: 10, period: '2026-11', revenue: 4800, cost: 1200, netProfit: 3600, metricValue: 4800, remark: '11月流水' }
+    ])
+    vasApi.saveProject.mockResolvedValue({ id: 1 })
+
+    const wrapper = mount(ValueAddedHub, {
+      global: { plugins: [ElementPlus] }
+    })
+    await flushPromises()
+
+    const row = wrapper.vm.projectBreakdown.find(r => r.projectId === 1)
+    await wrapper.vm.onExpandRow(row, [row])
+    await flushPromises()
+
+    expect(vasApi.projectHistory).toHaveBeenCalledWith(1, expect.any(Number))
+    wrapper.vm.expandStates[1].contract.contractNo = 'HT-2026-XMB'
+    wrapper.vm.expandStates[1].contract.billingTerms = '月租5000元'
+    await wrapper.vm.saveExpandedContract(row)
+    expect(vasApi.saveProject).toHaveBeenCalledWith(expect.objectContaining({
+      id: 1, contractNo: 'HT-2026-XMB', billingTerms: '月租5000元'
+    }))
+
+    wrapper.vm.expandStates[1].newIncome.period = '2026-12'
+    wrapper.vm.expandStates[1].newIncome.revenue = 5200
+    wrapper.vm.expandStates[1].newIncome.cost = 1000
+    await wrapper.vm.saveExpandedIncome(row)
+    expect(vasApi.saveMonthlyBatch).toHaveBeenCalledWith(expect.objectContaining({
+      period: '2026-12',
+      rows: [expect.objectContaining({ projectId: 1, revenue: 5200, cost: 1000 })]
     }))
     wrapper.unmount()
   })

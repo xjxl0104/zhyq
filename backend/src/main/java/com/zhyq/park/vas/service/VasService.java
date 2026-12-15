@@ -24,6 +24,7 @@ import org.springframework.util.StringUtils;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -69,6 +70,8 @@ public class VasService {
 
     public record ProjectRank(Long projectId, String code, String name, String category,
                               String dataSource, String opStatus, String partnerName,
+                              String contractNo, LocalDate contractStart, LocalDate contractEnd,
+                              BigDecimal contractAmount, String billingTerms, String contactName, String contactPhone,
                               String metricLabel, String metricUnit,
                               BigDecimal revenue, BigDecimal cost, BigDecimal netProfit,
                               BigDecimal sharePct, BigDecimal annualTarget, BigDecimal targetRate,
@@ -130,6 +133,13 @@ public class VasService {
         entity.setDataSource(dataSource);
         entity.setOpStatus(opStatus);
         entity.setPartnerName(trimToNull(input.getPartnerName()));
+        entity.setContractNo(trimToNull(input.getContractNo()));
+        entity.setContractStart(input.getContractStart());
+        entity.setContractEnd(input.getContractEnd());
+        entity.setContractAmount(input.getContractAmount() == null ? null : input.getContractAmount().max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
+        entity.setBillingTerms(trimToNull(input.getBillingTerms()));
+        entity.setContactName(trimToNull(input.getContactName()));
+        entity.setContactPhone(trimToNull(input.getContactPhone()));
         entity.setMetricLabel(trimToNull(input.getMetricLabel()));
         entity.setMetricUnit(trimToNull(input.getMetricUnit()));
         entity.setAnnualTarget(annualTarget);
@@ -150,6 +160,12 @@ public class VasService {
         if (id == null) return;
         projectMapper.deleteById(id);
         recordMapper.delete(new LambdaQueryWrapper<VasMonthlyRecord>().eq(VasMonthlyRecord::getProjectId, id));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteRecord(Long id) {
+        if (id == null) return;
+        recordMapper.deleteById(id);
     }
 
     // ------------------------------------------------------------------ 月度填报
@@ -401,6 +417,8 @@ public class VasService {
             breakdown.add(new ProjectRank(
                     p.getId(), p.getCode(), p.getName(), p.getCategory(),
                     p.getDataSource(), p.getOpStatus(), p.getPartnerName(),
+                    p.getContractNo(), p.getContractStart(), p.getContractEnd(),
+                    p.getContractAmount(), p.getBillingTerms(), p.getContactName(), p.getContactPhone(),
                     p.getMetricLabel(), p.getMetricUnit(),
                     rev, cost, net, sharePct, target, targetRate,
                     pMetric.get(p.getId()), p.getRemark()));

@@ -9,6 +9,7 @@ export const vasApi = {
   monthlySheet: (period) => request.get('/vas/records/sheet', { params: { period } }),
   saveMonthlyBatch: (data) => request.post('/vas/records/batch', data),
   syncSolar: (period) => request.post('/vas/records/sync-solar', null, { params: { period } }),
+  deleteRecord: (id) => request.delete(`/vas/records/${id}`),
   projectHistory: (id, year) => request.get(`/vas/projects/${id}/history`, { params: { year } }),
   exportExcel: (year) => request.get('/vas/export', { params: { year }, responseType: 'blob' })
 }

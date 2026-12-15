@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /** 园区增值项目目录（可自由扩展） */
 @Data
@@ -33,6 +34,14 @@ public class VasProject extends BaseEntity {
     private String dataSource;
     private String opStatus;
     private String partnerName;
+    /** 对应合同信息 */
+    private String contractNo;
+    private LocalDate contractStart;
+    private LocalDate contractEnd;
+    private BigDecimal contractAmount;
+    private String billingTerms;
+    private String contactName;
+    private String contactPhone;
     private String metricLabel;
     private String metricUnit;
     private BigDecimal annualTarget;

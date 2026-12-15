@@ -155,14 +155,14 @@ export const menuTree = [
     ]
   },
   {
-    title: '园区增值', icon: 'TrendCharts', children: [
-      { title: '增值看板', path: '/ops/value-added' }
-    ]
-  },
-  {
     title: '使用度统计', icon: 'DataAnalysis', children: [
       { title: '管理层视图', path: '/bi/admin' },
       { title: '产品团队视图', path: '/bi/product' }
+    ]
+  },
+  {
+    title: '园区增值看板', icon: 'TrendCharts', children: [
+      { title: '增值看板', path: '/ops/value-added' }
     ]
   },
   {
