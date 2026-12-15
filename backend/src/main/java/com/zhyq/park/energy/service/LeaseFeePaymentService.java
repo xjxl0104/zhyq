@@ -71,11 +71,13 @@ public class LeaseFeePaymentService {
         if (status == null || (status != STATUS_UNPAID && status != STATUS_PAID && status != STATUS_PARTIAL))
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         LeaseFeeNotice current = lockNotice(noticeId);
+        int prevStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
         notices.update(null, new LambdaUpdateWrapper<LeaseFeeNotice>()
                 .eq(LeaseFeeNotice::getId, noticeId).set(LeaseFeeNotice::getPaymentStatus, status));
         current.setPaymentStatus(status);
         current.setItems(items.selectList(new LambdaQueryWrapper<LeaseFeeNoticeItem>()
                 .eq(LeaseFeeNoticeItem::getNoticeId, noticeId).orderByAsc(LeaseFeeNoticeItem::getSort)));
+        triggerDingTalkOnPaidTransition(prevStatus, current);
         return current;
     }
 
@@ -85,6 +87,7 @@ public class LeaseFeePaymentService {
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         if (receivedAmount != null && receivedAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
         LeaseFeeNotice current = lockNotice(noticeId);
+        int prevStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
         BigDecimal normalized = receivedAmount == null ? null : receivedAmount.setScale(2, RoundingMode.HALF_UP);
         int effectiveStatus = FeeNoticePaymentService.resolvePaymentStatus(current.getTotalDue(), normalized, status);
         notices.update(null, new LambdaUpdateWrapper<LeaseFeeNotice>()
@@ -95,7 +98,29 @@ public class LeaseFeePaymentService {
         current.setReceivedAmount(normalized);
         current.setItems(items.selectList(new LambdaQueryWrapper<LeaseFeeNoticeItem>()
                 .eq(LeaseFeeNoticeItem::getNoticeId, noticeId).orderByAsc(LeaseFeeNoticeItem::getSort)));
+        triggerDingTalkOnPaidTransition(prevStatus, current);
         return current;
+    }
+
+    /** 物业管理费等非租金通知单手动标记已缴费/部分缴费且未开票时，自动在事务提交后推送钉钉开票通知 */
+    private void triggerDingTalkOnPaidTransition(int prevStatus, LeaseFeeNotice current) {
+        if (dingTalkNotify == null || current == null) return;
+        if (DingTalkInvoiceNotifyService.isRentCategory(current.getFeeCategory())) return;
+        int nextStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
+        if (prevStatus != STATUS_UNPAID || (nextStatus != STATUS_PAID && nextStatus != STATUS_PARTIAL)) return;
+        if (Integer.valueOf(1).equals(current.getInvoiceStatus())) return;
+        Runnable send = () -> dingTalkNotify.notifyAfterReceipt(
+                current.getFeeCategory(), current.getNoticeNo(), current.getPeriod(),
+                current.getTenantName(), current.getUnitName(),
+                current.getTotalDue(), current.getReceivedAmount(),
+                PublicInvoiceUploadTokenService.MODE_LEASE, current.getId());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { send.run(); }
+            });
+        } else {
+            send.run();
+        }
     }
 
     /** 分笔回执叠加：将本次回执实收累加到已有实收金额，并按应收与实收是否一致自动判定已缴费/部分缴费 */

@@ -70,6 +70,11 @@
           <el-badge :value="inboxPendingCount" :hidden="inboxPendingCount <= 0" type="danger">
             <el-button type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
           </el-badge>
+          <el-badge :value="pendingInvoiceNotices.length" :hidden="pendingInvoiceNotices.length <= 0" type="warning">
+            <el-button type="warning" plain :loading="notifyingInvoice" :disabled="!notices.length" @click="notifyInvoiceBatch">
+              通知财务开票
+            </el-button>
+          </el-badge>
           <el-dropdown trigger="click" @command="onSealCommand">
             <el-button :type="sealPlacement?.enabled === 1 ? 'danger' : ''" plain>
               <span v-if="sealPlacement?.enabled === 1" class="seal-dot" />
@@ -178,10 +183,12 @@
               <el-tag v-else type="info" size="small">未开票</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="335" fixed="right">
+          <el-table-column label="操作" width="380" fixed="right">
             <template #default="{ row }">
               <el-button link type="success" @click="openPayment(row)">缴费</el-button>
               <el-button link class="invoice-btn" @click="openInvoice(row)">发票</el-button>
+              <el-button v-if="(Number(row.paymentStatus) === 1 || Number(row.paymentStatus) === 2) && Number(row.invoiceStatus) !== 1"
+                         link type="warning" :loading="notifyingRowId === row.id" @click="notifyInvoiceOne(row)">通知开票</el-button>
               <el-button link type="primary" @click="preview(row)">预览</el-button>
               <el-button link type="primary" @click="printOne(row)">打印</el-button>
               <el-button link type="primary" :disabled="locked" @click="edit(row)">调整</el-button>
@@ -536,6 +543,8 @@ const selected = ref([])
 const warnings = ref([])
 const listLoading = ref(false)
 const generating = ref(false)
+const notifyingInvoice = ref(false)
+const notifyingRowId = ref(null)
 const picker = ref(null)
 const noticeTable = ref(null)
 const seals = ref([])
@@ -544,6 +553,42 @@ const sealDesigner = reactive({ visible: false, initialSealId: null })
 const { month, period, loading, state, save, reload, back } = useFeePeriod(loadNotices)
 const locked = computed(() => period.value?.status === 'CONFIRMED')
 const monthLabel = computed(() => (month.value ? `${month.value.slice(0, 4)}年${Number(month.value.slice(5))}月` : ''))
+const pendingInvoiceNotices = computed(() =>
+  (viewNotices.value || []).filter((n) => (Number(n.paymentStatus) === 1 || Number(n.paymentStatus) === 2) && Number(n.invoiceStatus) !== 1)
+)
+
+async function notifyInvoiceOne(row) {
+  await ElMessageBox.confirm(
+    `确定向钉钉财务群推送「${row.tenantName}（${row.noticeNo}）」的开票通知？（将自动附带合同基础台账最新开票信息及一键传发票按钮）`,
+    '通知财务开票', { type: 'info', confirmButtonText: '立即推送', cancelButtonText: '取消' })
+  notifyingRowId.value = row.id
+  try {
+    const res = await noticeAiApi.notifyFinanceInvoice({ mode: 'utility', noticeIds: [row.id] })
+    if (res?.sent > 0) ElMessage.success(`已向钉钉财务群推送「${row.tenantName}」的开票通知`)
+    else ElMessage.warning('未发送成功，请检查钉钉联动配置或该单是否已开票')
+  } finally {
+    notifyingRowId.value = null
+  }
+}
+
+async function notifyInvoiceBatch() {
+  const chosen = selected.value.filter((n) => Number(n.invoiceStatus) !== 1)
+  const targets = chosen.length ? chosen : pendingInvoiceNotices.value
+  if (!targets.length) {
+    return ElMessage.info('当前没有「已收款未开票」的通知单（也可先勾选指定通知单后再点）')
+  }
+  const names = targets.slice(0, 4).map((n) => n.tenantName).join('、') + (targets.length > 4 ? ` 等 ${targets.length} 家` : '')
+  await ElMessageBox.confirm(
+    `确定向钉钉财务群推送 ${targets.length} 家单位的开票通知（${names}）？系统将自动附带合同基础台账最新开票信息。`,
+    '批量通知财务开票', { type: 'info', confirmButtonText: '立即推送', cancelButtonText: '取消' })
+  notifyingInvoice.value = true
+  try {
+    const res = await noticeAiApi.notifyFinanceInvoice({ mode: 'utility', noticeIds: targets.map((n) => n.id) })
+    ElMessage.success(`已向钉钉财务群推送 ${res?.sent || 0} 条开票通知${res?.skipped ? `（跳过已开票 ${res.skipped} 条）` : ''}`)
+  } finally {
+    notifyingInvoice.value = false
+  }
+}
 
 async function loadSealData() {
   try {

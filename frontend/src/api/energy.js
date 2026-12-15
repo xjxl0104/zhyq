@@ -113,6 +113,7 @@ export const noticeAiApi = {
   getDingTalkConfig: () => request.get('/energy/notice-ai/dingtalk-config'),
   saveDingTalkConfig: (data) => request.put('/energy/notice-ai/dingtalk-config', data),
   testDingTalkConfig: (data) => request.post('/energy/notice-ai/dingtalk-test', data || {}),
+  notifyFinanceInvoice: (data) => request.post('/energy/notice-ai/dingtalk-notify-invoice', data),
   getDingTalkStreamStatus: () => request.get('/energy/notice-ai/dingtalk-stream/status'),
   reconnectDingTalkStream: () => request.post('/energy/notice-ai/dingtalk-stream/reconnect'),
   testDingTalkStream: (data) => request.post('/energy/notice-ai/dingtalk-stream/test', data || {}),

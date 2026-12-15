@@ -84,11 +84,13 @@ public class FeeNoticePaymentService {
         if (status == null || (status != STATUS_UNPAID && status != STATUS_PAID && status != STATUS_PARTIAL))
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         FeeNotice current = lockNotice(noticeId);
+        int prevStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
         notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
                 .set(FeeNotice::getPaymentStatus, status));
         current.setPaymentStatus(status);
         current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
                 .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
+        triggerDingTalkOnPaidTransition(prevStatus, current);
         return current;
     }
 
@@ -98,6 +100,7 @@ public class FeeNoticePaymentService {
             throw new BizException(400, "缴费状态只能选择未缴费、部分缴费或已缴费");
         if (receivedAmount != null && receivedAmount.signum() < 0) throw new BizException(400, "实收金额不能为负数");
         FeeNotice current = lockNotice(noticeId);
+        int prevStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
         BigDecimal normalized = receivedAmount == null ? null : receivedAmount.setScale(2, RoundingMode.HALF_UP);
         int effectiveStatus = resolvePaymentStatus(current.getTotalDue(), normalized, status);
         notices.update(null, new LambdaUpdateWrapper<FeeNotice>().eq(FeeNotice::getId, noticeId)
@@ -107,7 +110,28 @@ public class FeeNoticePaymentService {
         current.setReceivedAmount(normalized);
         current.setItems(items.selectList(new LambdaQueryWrapper<FeeNoticeItem>()
                 .eq(FeeNoticeItem::getNoticeId, noticeId).orderByAsc(FeeNoticeItem::getSort)));
+        triggerDingTalkOnPaidTransition(prevStatus, current);
         return current;
+    }
+
+    /** 手动标记「已缴费 / 部分缴费」且尚未开票时，自动在事务提交后推送钉钉财务开票通知 */
+    private void triggerDingTalkOnPaidTransition(int prevStatus, FeeNotice current) {
+        if (dingTalkNotify == null || current == null) return;
+        int nextStatus = current.getPaymentStatus() == null ? STATUS_UNPAID : current.getPaymentStatus();
+        if (prevStatus != STATUS_UNPAID || (nextStatus != STATUS_PAID && nextStatus != STATUS_PARTIAL)) return;
+        if (Integer.valueOf(1).equals(current.getInvoiceStatus())) return;
+        Runnable send = () -> dingTalkNotify.notifyAfterReceipt(
+                "水电及垃圾费", current.getNoticeNo(), current.getPeriod(),
+                current.getTenantName(), current.getUnitName(),
+                current.getTotalDue(), current.getReceivedAmount(),
+                PublicInvoiceUploadTokenService.MODE_UTILITY, current.getId());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { send.run(); }
+            });
+        } else {
+            send.run();
+        }
     }
 
     /** 分笔回执叠加：将本次回执实收累加到已有实收金额，并按应收与实收是否一致自动判定已缴费/部分缴费 */
