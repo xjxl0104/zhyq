@@ -1,6 +1,6 @@
 <template>
-  <div class="direct-mgmt-wrap">
-    <div class="direct-sub-nav">
+  <div class="page-container mkt-page direct-mgmt-wrap">
+    <div class="view-switch direct-sub-nav">
       <el-radio-group v-model="subTab" size="default">
         <el-radio-button value="staff">直营人员管理</el-radio-button>
         <el-radio-button value="actions">动作计件</el-radio-button>
@@ -8,8 +8,8 @@
       </el-radio-group>
     </div>
 
-    <ActionPieceworkCenter v-if="subTab === 'actions'" :initial-customer-id="initialCustomerId" :initial-promoter-id="initialPromoterId" />
-    <DirectKpiSupervision v-else-if="subTab === 'kpi'" />
+    <ActionPieceworkCenter v-if="subTab === 'actions'" :embedded="true" :initial-customer-id="initialCustomerId" :initial-promoter-id="initialPromoterId" />
+    <DirectKpiSupervision v-else-if="subTab === 'kpi'" :embedded="true" />
 
     <template v-else>
     <el-row :gutter="12" class="kpi-row">
@@ -617,7 +617,7 @@ onMounted(async () => {
 
 <style scoped>
 .direct-mgmt-wrap { display: flex; flex-direction: column; gap: 12px; }
-.direct-sub-nav { margin-bottom: 2px; }
+.direct-sub-nav { margin-bottom: 4px; }
 .kpi-row { margin-bottom: 4px; }
 .kpi-card {
   background: var(--el-bg-color-overlay);

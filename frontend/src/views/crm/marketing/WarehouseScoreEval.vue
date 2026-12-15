@@ -1,5 +1,7 @@
 <template>
-  <div class="warehouse-score-eval">
+  <div class="page-container mkt-page warehouse-score-eval">
+    <el-tabs v-model="activeTab" @tab-change="onTabChange">
+      <el-tab-pane label="① 云仓月度服务分评定" name="score">
     <el-card shadow="never">
       <template #header>
         <div class="toolbar">
@@ -49,6 +51,74 @@
         <el-button type="primary" :loading="saving" @click="saveInput">保存</el-button>
       </template>
     </el-dialog>
+      </el-tab-pane>
+
+      <el-tab-pane label="② B级15天整改单与C级换仓计划" name="gradeActions">
+        <el-card shadow="never">
+          <template #header>
+            <div class="toolbar">
+              <span>第十章 10.1 云仓等级联动台账（B级整改 · C级换仓）</span>
+              <el-button size="small" :loading="gradeLoading" @click="loadGradeActions">刷新台账</el-button>
+              <el-button v-if="canAudit" size="small" type="primary" :loading="gradeRunning" @click="triggerGradeActions">
+                按 {{ evalMonth || '当前月' }} 终评执行等级联动
+              </el-button>
+            </div>
+          </template>
+          <el-alert type="warning" :closable="false" style="margin-bottom:12px"
+                    title="B 级云仓自动下发 15 天整改单并冻结派新客；C 级云仓自动生成换仓计划，由运营指定 S/A 级迁入新仓下达换仓工单，到期办理合同分仓切换（主合同不重签）。" />
+          <h4 style="margin:8px 0">一、B 级 15 天整改单（{{ rectifications.length }} 笔）</h4>
+          <el-table :data="rectifications" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待处理 B 级整改单" style="margin-bottom:16px">
+            <el-table-column prop="id" label="整改单ID" width="90" />
+            <el-table-column prop="warehouseId" label="云仓ID" width="85" />
+            <el-table-column prop="evalMonth" label="评定月" width="95" />
+            <el-table-column prop="deadlineDate" label="15天整改截止" width="125" />
+            <el-table-column prop="status" label="状态" width="110" />
+            <el-table-column prop="reason" label="整改原因" min-width="220" />
+          </el-table>
+
+          <h4 style="margin:8px 0">二、C 级待指定迁入新仓的换仓计划（{{ relocationPlans.length }} 笔）</h4>
+          <el-table :data="relocationPlans" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待处理 C 级换仓计划" style="margin-bottom:16px">
+            <el-table-column prop="id" label="计划ID" width="85" />
+            <el-table-column prop="fromWarehouseId" label="原C级云仓ID" width="110" />
+            <el-table-column prop="evalMonth" label="评定月" width="95" />
+            <el-table-column prop="toWarehouseId" label="迁入新仓ID" width="105" />
+            <el-table-column prop="status" label="状态" width="115" />
+            <el-table-column label="操作" width="145" fixed="right">
+              <template #default="{ row }">
+                <el-button v-if="canAudit && !row.toWarehouseId" link type="primary" size="small" @click="openIssuePlan(row)">
+                  指定新仓并下达
+                </el-button>
+                <span v-else style="color:#94a3b8;font-size:12px">已下达</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <h4 style="margin:8px 0">三、已到期换仓工单 · 待办理合同分仓切换（{{ pendingSwitches.length }} 笔）</h4>
+          <el-table :data="pendingSwitches" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待切换分仓">
+            <el-table-column prop="relocationId" label="工单ID" width="85" />
+            <el-table-column prop="contractId" label="合同ID" width="85" />
+            <el-table-column prop="fromWarehouseId" label="迁出原仓" width="95" />
+            <el-table-column prop="toWarehouseId" label="迁入新仓" width="95" />
+            <el-table-column prop="cutoverDate" label="到期切仓日" width="120" />
+          </el-table>
+        </el-card>
+
+        <el-dialog v-model="issueDlg.visible" title="指定迁入新仓并下达换仓工单" width="460px">
+          <el-form label-width="100px" size="small">
+            <el-form-item label="迁出原仓">云仓 #{{ issueDlg.plan?.fromWarehouseId }}</el-form-item>
+            <el-form-item label="可选S/A新仓" required>
+              <el-select v-model="issueDlg.toWarehouseId" filterable style="width:100%" placeholder="选择已过四关且S/A级云仓">
+                <el-option v-for="w in issueDlg.targets" :key="w.warehouseId" :label="`#${w.warehouseId} ${w.warehouseName}（${w.tierGrade}级）`" :value="w.warehouseId" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="issueDlg.visible = false">取消</el-button>
+            <el-button type="primary" :loading="issueDlg.busy" @click="confirmIssuePlan">确认下达换仓工单</el-button>
+          </template>
+        </el-dialog>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -64,11 +134,66 @@ const { proxy } = getCurrentInstance()
 const projectStore = useProjectStore()
 const canAudit = computed(() => hasPermission('crm:marketing:warehouse:audit'))
 
+const activeTab = ref('score')
 const evalMonth = ref('')
 const loading = ref(false)
 const running = ref(false)
 const saving = ref(false)
 const rows = ref([])
+const gradeLoading = ref(false)
+const gradeRunning = ref(false)
+const rectifications = ref([])
+const relocationPlans = ref([])
+const pendingSwitches = ref([])
+const issueDlg = reactive({ visible: false, busy: false, plan: null, toWarehouseId: null, targets: [] })
+
+function onTabChange(name) {
+  if (name === 'gradeActions') loadGradeActions()
+}
+async function loadGradeActions() {
+  gradeLoading.value = true
+  try {
+    const [board, switches] = await Promise.allSettled([
+      marketingV3Api.gradeActionBoard(projectStore.currentProjectId),
+      marketingV3Api.pendingContractSwitches(projectStore.currentProjectId)
+    ])
+    const b = board.status === 'fulfilled' ? (board.value?.data || board.value || {}) : {}
+    rectifications.value = b.rectifications || []
+    relocationPlans.value = b.relocationPlans || []
+    pendingSwitches.value = switches.status === 'fulfilled' ? (switches.value?.data || switches.value || []) : []
+  } finally {
+    gradeLoading.value = false
+  }
+}
+async function triggerGradeActions() {
+  if (!evalMonth.value) return proxy.$message.warning('请先在服务分评定页签选择评定月份')
+  gradeRunning.value = true
+  try {
+    await marketingV3Api.runGradeActions(evalMonth.value)
+    proxy.$message.success('已执行云仓等级联动')
+    await loadGradeActions()
+  } finally {
+    gradeRunning.value = false
+  }
+}
+async function openIssuePlan(plan) {
+  issueDlg.plan = plan
+  issueDlg.toWarehouseId = null
+  issueDlg.targets = (await marketingV3Api.gradeActionTargets(plan.fromWarehouseId, projectStore.currentProjectId)) || []
+  issueDlg.visible = true
+}
+async function confirmIssuePlan() {
+  if (!issueDlg.toWarehouseId) return proxy.$message.warning('请选择迁入新仓')
+  issueDlg.busy = true
+  try {
+    await marketingV3Api.issueRelocationPlan(issueDlg.plan.id, issueDlg.toWarehouseId)
+    proxy.$message.success('已下达换仓工单')
+    issueDlg.visible = false
+    await loadGradeActions()
+  } finally {
+    issueDlg.busy = false
+  }
+}
 const inputVisible = ref(false)
 const form = reactive({
   warehouseId: null, timely24hRate: null, erpOnlineRate: null, outageOver6hCnt: null,

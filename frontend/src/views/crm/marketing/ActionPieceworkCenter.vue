@@ -1,5 +1,5 @@
 <template>
-  <div class="page-container mkt-page action-center">
+  <div :class="embedded ? 'action-center' : 'page-container mkt-page action-center'">
     <div class="header-bar">
       <div>
         <h2 class="page-title">直营零底薪 S1~S6 过程动作计件中心</h2>
@@ -505,6 +505,7 @@ import { marketingV3Api } from '@/api/marketingV3'
 import { mktDirectStaffApi, mktCustomerApi } from '@/api/marketing'
 
 const props = defineProps({
+  embedded: { type: Boolean, default: false },
   initialCustomerId: { type: Number, default: null },
   initialPromoterId: { type: Number, default: null }
 })

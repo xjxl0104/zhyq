@@ -92,5 +92,13 @@ export const marketingV3Api = {
   // 客户地址坐标：现场动作按此坐标核对实时定位
   customerLocation: customerId => request.get(`/crm/marketing/warehouse/scale/customer-location/${customerId}`),
   saveCustomerLocation: (customerId, payload) =>
-    request.put(`/crm/marketing/warehouse/scale/customer-location/${customerId}`, payload)
+    request.put(`/crm/marketing/warehouse/scale/customer-location/${customerId}`, payload),
+  // 阶段 C：全系统底层沉淀数据台账中心
+  v3CommissionLedger: params => request.get(`${base}/ledgers/commission`, { params }),
+  v3Disputes: params => request.get(`${base}/ledgers/disputes`, { params }),
+  resolveV3Dispute: (id, payload) => request.post(`${base}/ledgers/disputes/${id}/resolve`, payload),
+  v3Showings: params => request.get(`${base}/ledgers/showings`, { params }),
+  v3ZhirenOutbox: params => request.get(`${base}/ledgers/zhiren-outbox`, { params }),
+  retryV3ZhirenOutbox: id => request.post(`${base}/ledgers/zhiren-outbox/${id}/retry`),
+  v3MutexGuards: params => request.get(`${base}/ledgers/mutex-guards`, { params })
 }

@@ -40,6 +40,7 @@ export const menuTree = [
           { title: '直营管理', path: '/crm/marketing/direct-mgmt', group: '伙伴' },
           { title: '外部客户管理', path: '/crm/marketing/customer', group: '客户' },
           { title: '直营客户管理', path: '/crm/marketing/direct-customer', group: '客户' },
+          { title: '询价带看与180天锁', path: '/crm/marketing/v3-showings', group: '客户' },
           { title: '公海线索池', path: '/crm/marketing/public-sea', group: '客户' },
           { title: '云仓管理', path: '/crm/marketing/warehouse', group: '云仓' },
           { title: '加盟申请', path: '/crm/marketing/onboarding', group: '云仓' },
@@ -53,8 +54,10 @@ export const menuTree = [
           { title: '服务费账单', path: '/crm/marketing/bill', group: '结算' },
           { title: '云仓结算', path: '/crm/marketing/settlement', group: '结算' },
           { title: '外部发放与履约款', path: '/crm/marketing/v3-finance', group: '结算' },
+          { title: 'V3双池与争议台账', path: '/crm/marketing/v3-ledgers', group: '结算' },
           { title: '发放审核', path: '/crm/marketing/withdrawal', group: '结算' },
           { title: '规则与字典', path: '/crm/marketing/setting', group: '设置' },
+          { title: '互斥红线库', path: '/crm/marketing/v3-mutex', group: '设置' },
           { title: '审计日志', path: '/crm/marketing/audit', group: '设置' }
         ]
       },

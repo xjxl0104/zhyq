@@ -5,8 +5,9 @@ const SHARED_PATHS = {
   'crm:marketing:dashboard:query': ['/crm/marketing/v3-dispatch'],
   'crm:marketing:promoter:query': ['/crm/marketing/v3-direct-kpi', '/crm/marketing/v3-actions'],
   'crm:marketing:warehouse:query': ['/crm/marketing/quote-rates', '/crm/marketing/v3-warehouse-score', '/crm/marketing/v3-self-warehouse'],
-  'crm:marketing:settlement:query': ['/crm/marketing/v3-finance'],
-  'crm:marketing:customer:query': ['/crm/marketing/direct-customer', '/crm/marketing/public-sea'],
+  'crm:marketing:settlement:query': ['/crm/marketing/v3-finance', '/crm/marketing/v3-ledgers'],
+  'crm:marketing:customer:query': ['/crm/marketing/direct-customer', '/crm/marketing/v3-showings', '/crm/marketing/public-sea'],
+  'crm:marketing:setting:query': ['/crm/marketing/v3-mutex'],
   budget: ['/budget/annual', '/budget/monthly'],
   'pur:plan': ['/budget/plan-year', '/budget/plan-month'],
   'pur:request': ['/budget/plan-year', '/budget/plan-month'],
@@ -51,6 +52,7 @@ export function allowedNavigationPaths(menus) {
   }
   if (paths.has('/crm/marketing/customer')) {
     paths.add('/crm/marketing/direct-customer')
+    paths.add('/crm/marketing/v3-showings')
     paths.add('/crm/marketing/public-sea')
   }
   if (paths.has('/crm/marketing/warehouse')) {
@@ -60,6 +62,10 @@ export function allowedNavigationPaths(menus) {
   }
   if (paths.has('/crm/marketing/settlement') || paths.has('/crm/marketing/commission')) {
     paths.add('/crm/marketing/v3-finance')
+    paths.add('/crm/marketing/v3-ledgers')
+  }
+  if (paths.has('/crm/marketing/setting') || paths.has('/crm/marketing/audit')) {
+    paths.add('/crm/marketing/v3-mutex')
   }
   // 招商板块新增独立客户管理与招商地图，自动继承既有渠道管理或线索管理授权（严禁与全民营销交叉）
   if (paths.has('/crm/channel') || paths.has('/crm/lead')) {
