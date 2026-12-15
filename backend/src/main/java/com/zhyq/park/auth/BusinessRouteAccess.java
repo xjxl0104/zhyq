@@ -108,6 +108,8 @@ public final class BusinessRouteAccess {
         if ("budget".equals(area))
             return hasPrefix(grants, "budget:") || hasMenu(grants, "/budget/annual")
                     || hasMenu(grants, "/budget/monthly") || hasMenu(grants, "/budget/flow");
+        if ("vas".equals(area))
+            return hasPrefix(grants, "vas:") || hasMenu(grants, "/ops/value-added");
         if ("file".equals(area)) return true;
         String permPrefix = area + ":" + resource + ":";
         if ("crm".equals(area) && "marketing".equals(resource) && parts.length > 3)
