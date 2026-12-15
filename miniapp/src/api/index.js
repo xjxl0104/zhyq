@@ -93,5 +93,6 @@ export const v3WorkbenchApi = {
   uploadActionEvidence: (filePath, kind) => uploadMpFile(filePath, '/actions/evidence', { kind }),
   customerLocation: customerId => get(`/actions/customer-location/${customerId}`),
   myActions: bizMonth => get('/actions/mine', bizMonth ? { bizMonth } : undefined),
+  pendingAudit: () => get('/actions/pending-audit'),
   auditAction: (id, data) => post(`/actions/${id}/audit`, data)
 }

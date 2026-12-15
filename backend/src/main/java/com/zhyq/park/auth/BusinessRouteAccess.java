@@ -68,16 +68,27 @@ public final class BusinessRouteAccess {
             if ("GET".equals(method)) {
                 return grants.contains("crm:marketing:dashboard:query")
                         || grants.contains("crm:marketing:promoter:query")
+                        || grants.contains("crm:marketing:customer:query")
                         || grants.contains("crm:marketing:warehouse:query")
                         || grants.contains("crm:marketing:contract:query")
                         || grants.contains("crm:marketing:settlement:query")
+                        || grants.contains("crm:marketing:commission:query")
+                        || grants.contains("crm:marketing:setting:query")
                         || anyMenu(grants, "/crm/marketing/dashboard", "/crm/marketing/promoter",
-                                "/crm/marketing/v3-dispatch", "/crm/marketing/v3-direct-kpi");
+                                "/crm/marketing/direct-mgmt", "/crm/marketing/customer",
+                                "/crm/marketing/direct-customer", "/crm/marketing/setting",
+                                "/crm/marketing/v3-dispatch", "/crm/marketing/v3-direct-kpi",
+                                "/crm/marketing/v3-actions", "/crm/marketing/v3-ledgers",
+                                "/crm/marketing/v3-showings", "/crm/marketing/v3-mutex",
+                                "/crm/marketing/v3-finance", "/crm/marketing/v3-warehouse-score",
+                                "/crm/marketing/v3-self-warehouse");
             }
             return grants.contains("crm:marketing:promoter:edit")
                     || grants.contains("crm:marketing:warehouse:edit")
                     || grants.contains("crm:marketing:contract:edit")
                     || grants.contains("crm:marketing:settlement:edit")
+                    || grants.contains("crm:marketing:settlement:pay")
+                    || grants.contains("crm:marketing:setting:edit")
                     || grants.contains("crm:marketing:setting:config");
         }
         if (path.equals("/crm/marketing/connectors") || path.startsWith("/crm/marketing/connectors/")) {

@@ -754,6 +754,17 @@ public class ActionPieceworkService {
                 .orderByDesc(ActionPieceworkEntities.ActionRecord::getId).last("limit 200"));
     }
 
+    /** 查询归属某直营经理 M 待 48h 审核的团队动作列表（排除本人提交）。 */
+    public List<ActionPieceworkEntities.ActionRecord> listPendingAuditForManager(Long managerId) {
+        if (managerId == null) return List.of();
+        return recordMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                .eq(ActionPieceworkEntities.ActionRecord::getManagerId, managerId)
+                .ne(ActionPieceworkEntities.ActionRecord::getPromoterId, managerId)
+                .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "PENDING_M_AUDIT")
+                .orderByDesc(ActionPieceworkEntities.ActionRecord::getId)
+                .last("limit 100"));
+    }
+
     public List<ActionPieceworkEntities.ActionSpotCheck> listSpotChecks(String bizMonth) {
         return spotCheckMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionSpotCheck>()
                 .eq(StringUtils.hasText(bizMonth), ActionPieceworkEntities.ActionSpotCheck::getBizMonth, bizMonth)

@@ -78,6 +78,12 @@ public class MpActionPieceworkController {
         return Result.ok(actionService.myProgress(MpAuthService.currentPromoterId()));
     }
 
+    @Operation(summary = "直营经理 M 查看本团队待 48h 审核动作单列表")
+    @GetMapping("/pending-audit")
+    public Result<List<ActionPieceworkEntities.ActionRecord>> pendingAudit() {
+        return Result.ok(actionService.listPendingAuditForManager(MpAuthService.currentPromoterId()));
+    }
+
     @Operation(summary = "直营经理 M 查看待审动作单并审核")
     @PostMapping("/{id}/audit")
     public Result<ActionPieceworkEntities.ActionRecord> audit(@PathVariable Long id, @RequestBody Map<String, Object> body) {

@@ -72,7 +72,7 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
         if (poachPenaltyEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && "executePoachPenalty".equals(endpoint.getMethod().getName())) return true;
         if (actionGuardEnabled && endpoint.getMethod().getDeclaringClass() == MpActionPieceworkController.class
-                && Set.of("submit", "uploadEvidence", "customerLocation").contains(endpoint.getMethod().getName())) return true;
+                && Set.of("submit", "uploadEvidence", "customerLocation", "audit", "pendingAudit").contains(endpoint.getMethod().getName())) return true;
         // 动作计件硬校验开启后，督导页的动作记录、抽查、台账与审核、抽查、锁单一并放行；
         // 关闭时这些全员记录、抽检和工资明细不开放。
         if (endpoint.getMethod().getDeclaringClass() == ActionPieceworkController.class

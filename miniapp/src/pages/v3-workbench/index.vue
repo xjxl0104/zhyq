@@ -39,6 +39,21 @@
         </view>
       </template>
     </view>
+    <!-- 直营经理 M 48h 待审团队动作卡片 -->
+    <view v-if="pendingTeamActions.length" class="card">
+      <view class="heading">待我 48h 审核的团队动作（{{ pendingTeamActions.length }}）</view>
+      <view class="muted">请核对下属提交的动作证据并及时在 48 小时内审核。</view>
+      <view v-for="pa in pendingTeamActions" :key="pa.id" class="line">
+        <view>
+          <view>{{ pa.stageCode }} · {{ pa.customerName || '客户' }}（¥{{ pa.basePaidAmount }}）</view>
+          <view class="muted">电话 {{ pa.contactPhone || '-' }} · {{ (pa.submittedAt || '').replace('T', ' ').slice(0, 16) }}</view>
+        </view>
+        <view class="audit-btns">
+          <button class="btn primary" size="mini" :disabled="busy" @click="auditTeamAction(pa, true)">通过</button>
+          <button class="btn ghost" size="mini" :disabled="busy" @click="auditTeamAction(pa, false)">驳回</button>
+        </view>
+      </view>
+    </view>
     <view v-if="!loading && !error" class="card">
       <view class="heading">提交动作</view>
       <view class="muted">证据齐全才计件；同一客户同一阶段 90 天内只计一次。</view>
@@ -119,6 +134,7 @@ import { ACTION_STAGES, S2_PROFILE_FIELDS, validateActionDraft, buildActionPaylo
 import { watermarkPhoto } from '@/utils/action-watermark.js'
 
 const records = ref([])
+const pendingTeamActions = ref([])
 const rules = ref([])
 const error = ref('')
 const loading = ref(false)
@@ -129,6 +145,7 @@ let request = 0
 function clear() {
   request++
   records.value = []
+  pendingTeamActions.value = []
   rules.value = []
 }
 async function load() {
@@ -142,6 +159,11 @@ async function load() {
     if (!Array.isArray(mine) || !Array.isArray(prices)) throw new Error('数据格式异常')
     records.value = mine
     rules.value = prices.filter(row => Number(row.enabled) === 1)
+    if (typeof v3WorkbenchApi.pendingAudit === 'function') {
+      v3WorkbenchApi.pendingAudit().then(list => {
+        if (seq === request && Array.isArray(list)) pendingTeamActions.value = list
+      }).catch(() => {})
+    }
   } catch {
     if (seq === request) error.value = '未能读取本月记录，请检查登录状态后重试'
   } finally {
@@ -286,6 +308,13 @@ function locate() {
     form.watermarkPhotos = []
   })
 }
+function auditTeamAction(item, approve) {
+  return run(async () => {
+    await v3WorkbenchApi.auditAction(item.id, { approve, note: approve ? '直营经理48h审核通过' : '证据不足驳回' })
+    uni.showToast({ title: approve ? '已审核通过' : '已驳回', icon: 'none' })
+    await load()
+  })
+}
 function submit() {
   const check = validateActionDraft(form.stage, form)
   if (!check.ok) return uni.showToast({ title: check.error, icon: 'none', duration: 3000 })
@@ -322,4 +351,5 @@ function submit() {
 .invite-row { display:flex; align-items:center; justify-content:space-between; gap:16rpx; margin-bottom:16rpx }
 .invite-badge { font-size:34rpx; font-weight:700; letter-spacing:3rpx; color:#1d4ed8; font-family:monospace; flex-shrink:0 }
 .invite-actions { display:flex; gap:16rpx }
+.audit-btns { display:flex; gap:10rpx; flex-shrink:0 }
 </style>
