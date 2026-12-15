@@ -1,9 +1,11 @@
-// 动作计件的证据规则（开发手册第十二章 S1~S3）。纯函数，不依赖小程序运行时。
+// 动作计件的证据规则（开发手册第十二章 S1~S5）。纯函数，不依赖小程序运行时。
 
 export const ACTION_STAGES = [
   { code: 'S1', name: '电话沟通' },
   { code: 'S2', name: '云仓画像采集' },
-  { code: 'S3', name: '现场拜访' }
+  { code: 'S3', name: '现场拜访' },
+  { code: 'S4', name: '定制报价与比价' },
+  { code: 'S5', name: '实地看仓核销' }
 ]
 
 /** S2 十项核心云仓画像，与服务端 ActionEvidenceGuard.S2_PROFILE_FIELDS 一致。 */
@@ -51,6 +53,12 @@ export function validateActionDraft(stage, draft) {
     if (!photos.every(photo => FILE_REFERENCE.test(photo))) return { ok: false, error: '水印照仍在处理，请稍候' }
     if (!FILE_REFERENCE.test(draft.auxEvidenceFile || '')) return { ok: false, error: '请附名片、执照或面单照之一' }
   }
+  if (stage === 'S4') {
+    if (!notBlank(draft.quoteSummary)) return { ok: false, error: '请填写定制报价或比价方案说明' }
+  }
+  if (stage === 'S5') {
+    if (!notBlank(draft.showingCode)) return { ok: false, error: '请填写驻仓 P0 扫码核销的 SHOWING_CODE' }
+  }
   return { ok: true, error: '' }
 }
 
@@ -69,6 +77,12 @@ export function buildActionPayload(stage, draft) {
     const profile = {}
     for (const field of S2_PROFILE_FIELDS) profile[field.key] = String(draft.profile[field.key] ?? '').trim()
     return { ...base, creditCode: profile.creditCode || base.creditCode, evidence: { profile, wechatScreenshot: draft.wechatScreenshot, shopScreenshot: draft.shopScreenshot } }
+  }
+  if (stage === 'S4') {
+    return { ...base, evidence: { source: 'mp_action_workbench', quoteSummary: String(draft.quoteSummary || '').trim() } }
+  }
+  if (stage === 'S5') {
+    return { ...base, showingCode: String(draft.showingCode || '').trim(), evidence: { source: 'mp_action_workbench' } }
   }
   return { ...base, evidence: { deviceLocation: { ...draft.deviceLocation }, watermarkPhotos: [...draft.watermarkPhotos], auxEvidenceFile: draft.auxEvidenceFile } }
 }

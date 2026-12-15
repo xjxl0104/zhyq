@@ -1,5 +1,20 @@
 <template>
   <view class="page-wrap">
+    <!-- 直营专属邀请码（发展散客 P1） -->
+    <view v-if="inviteCode" class="card invite-banner">
+      <view class="invite-row">
+        <view>
+          <view class="heading" style="margin-bottom:6rpx">专属邀请码（发展散客 P1）</view>
+          <view class="muted">散客填码注册自动绑定归口关系，晋升后自动转园区直辖虚拟 P4 池</view>
+        </view>
+        <text class="invite-badge">{{ inviteCode }}</text>
+      </view>
+      <view class="invite-actions">
+        <button class="btn ghost" size="mini" @click="copyInviteCode">一键复制邀请码</button>
+        <button class="btn primary" size="mini" @click="goInvitePoster">邀请海报 / 微信分享</button>
+      </view>
+    </view>
+
     <view class="card">
       <view class="heading">招商工作台</view>
       <view class="muted">只展示当前账号的本月动作记录。计件核验期间，金额仅供核对。</view>
@@ -70,6 +85,13 @@
             <text>名片 / 执照 / 面单</text>
             <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('auxEvidenceFile')">{{ form.auxEvidenceFile ? '已上传，重新选择' : '选择图片' }}</button>
           </view>
+        </template>
+        <template v-if="form.stage === 'S4'">
+          <input v-model="form.quoteSummary" class="input" placeholder="定制报价区间、对标竞品仓与比价方案说明（必填）" />
+        </template>
+        <template v-if="form.stage === 'S5'">
+          <input v-model="form.showingCode" class="input" placeholder="驻仓 P0 现场扫码确认的 SHOWING_CODE（必填）" />
+          <view class="muted block">须由驻仓 P0 现场扫码核销真实客户后方可计件（小单先行 70 元）。</view>
         </template>
         <button class="btn primary block" :disabled="busy || !customers.length" :loading="busy" @click="submit">{{ busy ? '处理中…' : '提交动作' }}</button>
       </block>
@@ -148,7 +170,9 @@ const form = reactive({
   shopScreenshot: '',
   deviceLocation: null,
   watermarkPhotos: [],
-  auxEvidenceFile: ''
+  auxEvidenceFile: '',
+  quoteSummary: '',
+  showingCode: ''
 })
 const customerNames = computed(() => customers.value.map(item => item.name || `客户 #${item.id}`))
 const stageName = computed(() => stageNames[ACTION_STAGES.findIndex(item => item.code === form.stage)])
@@ -172,7 +196,18 @@ async function loadCustomers() {
 }
 loadCustomers()
 const operatorName = ref('')
-meApi.me().then(me => { operatorName.value = me?.name || '' }).catch(() => {})
+const inviteCode = ref('')
+meApi.me().then(me => {
+  operatorName.value = me?.name || ''
+  inviteCode.value = me?.inviteCode || ''
+}).catch(() => {})
+function copyInviteCode() {
+  if (!inviteCode.value) return
+  uni.setClipboardData({ data: inviteCode.value })
+}
+function goInvitePoster() {
+  uni.navigateTo({ url: '/pages/invite/index' })
+}
 let locationRequest = 0
 watch([() => form.customerId, () => form.stage], async ([customerId, stage]) => {
   const seq = ++locationRequest
@@ -266,6 +301,8 @@ function submit() {
     form.deviceLocation = null
     form.watermarkPhotos = []
     form.auxEvidenceFile = ''
+    form.quoteSummary = ''
+    form.showingCode = ''
     await load()
   })
 }
@@ -281,4 +318,8 @@ function submit() {
 .value { font-size:40rpx; color:var(--park-blue); font-weight:700; margin-top:12rpx }
 .line { border-top:1rpx solid #e8edf4; font-size:26rpx; overflow-wrap:anywhere }
 .line text:last-child { flex-shrink:0 }
+.invite-banner { background:#f8fbff; border:1rpx solid #dbeafe }
+.invite-row { display:flex; align-items:center; justify-content:space-between; gap:16rpx; margin-bottom:16rpx }
+.invite-badge { font-size:34rpx; font-weight:700; letter-spacing:3rpx; color:#1d4ed8; font-family:monospace; flex-shrink:0 }
+.invite-actions { display:flex; gap:16rpx }
 </style>
