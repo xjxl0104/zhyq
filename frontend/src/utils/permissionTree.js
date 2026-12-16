@@ -43,7 +43,7 @@ const RESOURCE_PATHS = {
   'crm:marketing:position': '/crm/marketing/setting',
   'crm:marketing:grade': '/crm/marketing/setting',
   'crm:marketing:template': '/crm/marketing/contract',
-  'workflow:definition': '/budget/flow', vending: '/app/center'
+  'workflow:definition': '/budget/flow', vending: '/app/vending'
 }
 const SHARED = {
   budget: ['预算管理', '年度 / 月度预算共用操作'],
@@ -56,7 +56,7 @@ const MODULE_INDEX = {
   dashboard: 0, data: 0, screen: 0, overview: 0, building: 1, space: 1,
   crm: 2, contract: 2, tenant: 2, finance: 3, receivable: 3,
   property: 4, rsv: 4, service: 4, hui: 4, iot: 5, acc: 5,
-  am: 6, energy: 6, oa: 6, budget: 6, pur: 6, vending: 6, app: 6, workflow: 6, bi: 7, suggestion: 8, system: 9
+  am: 6, energy: 6, oa: 6, budget: 6, pur: 6, app: 6, workflow: 6, vending: 7, ops: 7, bi: 9, suggestion: 10, system: 11
 }
 
 export function permissionIds(nodes) {
@@ -121,7 +121,7 @@ export function buildPermissionTree(menus) {
       }
     }
     if (!parent) {
-      const module = MODULE_INDEX[parts[0]] ?? MODULE_INDEX[path.split('/')[1]] ?? 9
+      const module = MODULE_INDEX[parts[0]] ?? MODULE_INDEX[path.split('/')[1]] ?? MODULE_INDEX.system
       parent = group(tree[module], '其他功能')
       parent = group(parent, (menu.name || '自定义权限').split('-')[0])
     }

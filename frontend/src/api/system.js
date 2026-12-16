@@ -16,6 +16,13 @@ export const userApi = {
   remove: (id) => request.delete(`/system/user/${id}`)
 }
 
+// 园区生态 · 集包账号（只管理“仅集包管理”类账号）
+export const jibaoAccountApi = {
+  list: () => request.get('/ops/jibao-account'),
+  add: (data) => request.post('/ops/jibao-account', data),
+  update: (data) => request.put('/ops/jibao-account', data)
+}
+
 // 角色
 export const roleApi = {
   page: (params) => request.get('/system/role/page', { params }),

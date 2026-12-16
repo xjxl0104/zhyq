@@ -163,8 +163,8 @@ describe('Layout navigation chrome', () => {
     const wrapper = mountLayout()
 
     const items = wrapper.findAllComponents(MenuItem)
-    expect(items).toHaveLength(10)
+    expect(items).toHaveLength(12)
     expect(items[0].props('topIndex')).toBe(0)
-    expect(items[9].props('topIndex')).toBe(9)
+    expect(items[11].props('topIndex')).toBe(11)
   })
 })

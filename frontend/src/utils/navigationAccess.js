@@ -23,7 +23,7 @@ const SHARED_PATHS = {
   'pur:supplier': ['/property/responsible-unit'],
   'pur:supplierContract': ['/property/responsible-unit'],
   'workflow:definition': ['/budget/flow'],
-  vending: ['/app/center'],
+  vending: ['/app/center', '/app/vending'],
   suggestion: ['/suggestion/manage']
 }
 
