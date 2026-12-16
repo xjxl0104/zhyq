@@ -357,7 +357,9 @@
           </div>
           <div class="red-paper-scroll">
             <div class="red-paper preview-scale">
-              <div class="rp-header">{{ (form.redHeaderOrg || docConfig.redHeaderOrg || 'DIPARK数智云仓产业园物业服务中心') }}文件</div>
+              <div class="rp-header">
+                <div v-for="(line, idx) in formatRedHeaderLines(form.redHeaderOrg || docConfig.redHeaderOrg)" :key="idx">{{ line }}</div>
+              </div>
               <div class="rp-doc-no">{{ form.docNo || 'DP租发〔2026〕001号' }}</div>
               <div class="rp-red-line" />
               <h2 class="rp-title">{{ form.title || '（请填写公文标题）' }}</h2>
@@ -416,7 +418,9 @@
 
       <div v-if="exportDlg.doc" class="export-paper-stage">
         <div ref="exportPaperRef" class="red-paper export-paper">
-          <div class="rp-header">{{ (exportDlg.doc.redHeaderOrg || docConfig.redHeaderOrg || 'DIPARK数智云仓产业园物业服务中心') }}文件</div>
+          <div class="rp-header">
+            <div v-for="(line, idx) in formatRedHeaderLines(exportDlg.doc.redHeaderOrg || docConfig.redHeaderOrg)" :key="idx">{{ line }}</div>
+          </div>
           <div class="rp-doc-no">{{ exportDlg.doc.docNo }}</div>
           <div class="rp-red-line" />
           <h2 class="rp-title">{{ exportDlg.doc.title }}</h2>
@@ -867,11 +871,42 @@ function openRedHeaderExport(row) {
   exportDlg.visible = true
 }
 
+// 红头抬头智能均衡分行（在线起草预览与正式导出保持完全一致，杜绝末尾单字「件」孤立换行）
+function formatRedHeaderLines(orgRaw) {
+  const base = String(orgRaw || 'DIPARK数智云仓产业园物业服务中心').trim()
+  const full = base.endsWith('文件') ? base : `${base}文件`
+  if (full.length <= 13) return [full]
+  const semanticSuffixes = ['服务中心文件', '管理中心文件', '委员会文件', '指挥部文件', '办公室文件', '有限公司文件']
+  for (const suffix of semanticSuffixes) {
+    const idx = full.lastIndexOf(suffix)
+    if (idx >= 5) {
+      return [full.slice(0, idx), full.slice(idx)]
+    }
+  }
+  const mid = Math.ceil(full.length / 2)
+  return [full.slice(0, mid), full.slice(mid)]
+}
+
+async function captureExportPaperCanvas() {
+  const el = exportPaperRef.value
+  return html2canvas(el, {
+    scale: 2,
+    backgroundColor: '#ffffff',
+    useCORS: true,
+    scrollX: 0,
+    scrollY: 0,
+    width: el.offsetWidth,
+    height: el.scrollHeight,
+    windowWidth: Math.max(document.documentElement.clientWidth, el.offsetWidth + 80),
+    windowHeight: Math.max(document.documentElement.clientHeight, el.scrollHeight + 80)
+  })
+}
+
 async function exportRedHeaderImage() {
   if (!exportPaperRef.value || !exportDlg.doc) return
   exporting.value = true
   try {
-    const canvas = await html2canvas(exportPaperRef.value, { scale: 2, backgroundColor: '#ffffff', useCORS: true })
+    const canvas = await captureExportPaperCanvas()
     const a = document.createElement('a')
     a.href = canvas.toDataURL('image/png')
     a.download = `${exportDlg.doc.docNo || '公文'}_${exportDlg.doc.title || '红头文件'}.png`
@@ -888,7 +923,7 @@ async function exportRedHeaderPdf() {
   if (!exportPaperRef.value || !exportDlg.doc) return
   exporting.value = true
   try {
-    const canvas = await html2canvas(exportPaperRef.value, { scale: 2, backgroundColor: '#ffffff', useCORS: true })
+    const canvas = await captureExportPaperCanvas()
     const imgData = canvas.toDataURL('image/jpeg', 0.95)
     const pdf = new jsPDF('p', 'mm', 'a4')
     const pageW = 210
@@ -1057,29 +1092,32 @@ onMounted(async () => {
 .lp-tip { font-weight: 400; color: #64748b; }
 .red-paper-scroll { max-height: 620px; overflow: auto; display: flex; justify-content: center; padding: 6px; }
 
-/* 国标红头公文纸样式 */
+/* 国标红头公文纸样式（在线起草实时预览与正式导出采用完全一致的均衡排版） */
 .red-paper {
   width: 100%;
   background: #ffffff;
   color: #111827;
-  padding: 36px 40px 44px;
+  padding: 40px 44px 56px;
   border-radius: 4px;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.1);
   font-family: "FangSong", "STFangsong", "SimSun", "Songti SC", serif;
+  box-sizing: border-box;
+  overflow: visible;
 }
 .export-paper-stage {
   background: #e2e8f0;
-  padding: 18px;
+  padding: 20px 18px 28px;
   border-radius: 10px;
   max-height: 70vh;
   overflow: auto;
   display: flex;
   justify-content: center;
+  align-items: flex-start;
 }
 .export-paper {
-  width: 720px;
-  min-height: 980px;
-  padding: 58px 66px 70px;
+  width: 680px;
+  min-height: 960px;
+  padding: 54px 62px 84px;
   box-sizing: border-box;
   flex-shrink: 0;
 }
@@ -1090,9 +1128,13 @@ onMounted(async () => {
   font-size: 26px;
   font-weight: 700;
   letter-spacing: 2px;
-  line-height: 1.35;
+  line-height: 1.4;
 }
-.export-paper .rp-header { font-size: 30px; letter-spacing: 3px; }
+.export-paper .rp-header {
+  font-size: 28px;
+  letter-spacing: 2.5px;
+  line-height: 1.42;
+}
 .rp-doc-no {
   text-align: center;
   margin-top: 14px;
@@ -1115,7 +1157,7 @@ onMounted(async () => {
   line-height: 1.45;
   color: #111827;
 }
-.export-paper .rp-title { font-size: 23px; margin-bottom: 28px; }
+.export-paper .rp-title { font-size: 22px; margin-bottom: 26px; }
 .rp-body {
   white-space: pre-wrap;
   font-size: 15px;
@@ -1124,17 +1166,24 @@ onMounted(async () => {
   min-height: 200px;
   word-break: break-word;
 }
-.export-paper .rp-body { font-size: 17px; line-height: 2.05; min-height: 420px; }
+.export-paper .rp-body { font-size: 16.5px; line-height: 2.02; min-height: 360px; }
 .rp-sign-wrap {
-  margin-top: 44px;
+  margin-top: 36px;
+  padding-bottom: 12px;
   display: flex;
   justify-content: flex-end;
 }
 .rp-sign-box {
   position: relative;
   text-align: center;
-  min-width: 240px;
-  padding: 16px 12px;
+  min-width: 260px;
+  min-height: 148px;
+  padding: 46px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
 }
 .rp-sign-org {
   position: relative;
@@ -1142,6 +1191,7 @@ onMounted(async () => {
   font-size: 15.5px;
   font-weight: 600;
   color: #111827;
+  white-space: nowrap;
 }
 .rp-sign-date {
   position: relative;
@@ -1154,7 +1204,8 @@ onMounted(async () => {
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  margin-left: -66px;
+  margin-top: -66px;
   width: 132px;
   height: 132px;
   object-fit: contain;
