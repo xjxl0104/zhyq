@@ -46,6 +46,7 @@ public class LeaseFeeService {
 
     private static final String DEFAULT_PARK = "DIPARK数智云仓产业园";
     private static final int MAX_MANUAL_ITEMS = 20;
+    private static final String CALIBRATE_ITEM_NAME = "核算差异校准";
 
     private final LeaseContractMapper contractMapper;
     private final LeaseFeePeriodMapper periodMapper;
@@ -1477,6 +1478,103 @@ public class LeaseFeeService {
         refreshPeriodTotals(n.getLeasePeriodId());
         n.setItems(after);
         return LeaseFeePaymentService.normalizeStatus(n);
+    }
+
+    public record CalibrateLeaseNoticeInput(Long noticeId, BigDecimal targetTotalDue, String remark) {}
+
+    /**
+     * 校准租金/物业费通知单应收金额（按实收或人工核对差额），通过「核算差异校准」手工项调平，
+     * 保留原有明细、回执与发票；未在财务收款的关联账单同步更新金额。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> calibrateNotices(Long periodId, List<CalibrateLeaseNoticeInput> inputs) {
+        payments.lockPeriod(periodId);
+        LeaseFeePeriod p = require(periodId);
+        if (inputs == null || inputs.isEmpty()) {
+            return Map.of("updatedNotices", 0, "syncedBills", 0, "skippedPaidBills", 0);
+        }
+        int updatedNotices = 0;
+        int syncedBills = 0;
+        int skippedPaidBills = 0;
+
+        for (CalibrateLeaseNoticeInput in : inputs) {
+            if (in == null || in.noticeId() == null || in.targetTotalDue() == null) continue;
+            if (in.targetTotalDue().signum() < 0) {
+                throw new BizException("目标应收金额不能为负数");
+            }
+            LeaseFeeNotice n = noticeMapper.selectById(in.noticeId());
+            if (n == null || !Objects.equals(n.getLeasePeriodId(), periodId)) continue;
+
+            BigDecimal target = LeaseFeeCalculator.money(in.targetTotalDue());
+            BigDecimal current = LeaseFeeCalculator.money(nz(n.getTotalDue()));
+            BigDecimal diff = target.subtract(current).setScale(2, java.math.RoundingMode.HALF_UP);
+            if (diff.abs().compareTo(new BigDecimal("0.01")) < 0) continue;
+
+            List<LeaseFeeNoticeItem> curItems = itemMapper.selectList(
+                    new LambdaQueryWrapper<LeaseFeeNoticeItem>()
+                            .eq(LeaseFeeNoticeItem::getNoticeId, n.getId())
+                            .orderByAsc(LeaseFeeNoticeItem::getSort));
+            LeaseFeeNoticeItem calItem = curItems.stream()
+                    .filter(it -> it.isManualItem() && CALIBRATE_ITEM_NAME.equals(it.getFeeItem()))
+                    .findFirst()
+                    .orElse(null);
+
+            String note = StringUtils.hasText(in.remark()) ? in.remark().trim() : "核对实收/人工校准应收差异";
+            if (calItem != null) {
+                BigDecimal nextAmt = LeaseFeeCalculator.money(nz(calItem.getAmount()).add(diff));
+                if (nextAmt.abs().compareTo(new BigDecimal("0.01")) < 0) {
+                    itemMapper.deleteById(calItem.getId());
+                } else {
+                    calItem.setAmount(nextAmt);
+                    calItem.setRemark(note);
+                    itemMapper.updateById(calItem);
+                }
+            } else {
+                long top = curItems.stream().filter(i -> !i.isManualItem()).count();
+                long manCount = curItems.stream().filter(LeaseFeeNoticeItem::isManualItem).count();
+                LeaseFeeNoticeItem item = new LeaseFeeNoticeItem();
+                item.setNoticeId(n.getId());
+                item.setLeasePeriodId(periodId);
+                item.setItemType(LeaseFeeNoticeItem.T_CUSTOM);
+                item.setManualFlag(1);
+                item.setSeq(String.valueOf(top + manCount + 1));
+                item.setFeeItem(CALIBRATE_ITEM_NAME);
+                item.setAmount(diff);
+                item.setRemark(note);
+                item.setSort(990);
+                itemMapper.insert(item);
+            }
+
+            List<LeaseFeeNoticeItem> after = itemMapper.selectList(
+                    new LambdaQueryWrapper<LeaseFeeNoticeItem>()
+                            .eq(LeaseFeeNoticeItem::getNoticeId, n.getId())
+                            .orderByAsc(LeaseFeeNoticeItem::getSort));
+            LeaseFeeCalculator.recalcNoticeTotals(n, after);
+            n.setPaymentStatus(FeeNoticePaymentService.resolvePaymentStatus(
+                    n.getTotalDue(), n.getReceivedAmount(), n.getPaymentStatus()));
+            noticeMapper.updateById(n);
+            updatedNotices++;
+
+            if (n.getBillId() != null) {
+                Bill bill = billMapper.lockActive(n.getBillId());
+                if (bill != null) {
+                    if (bill.getPaidAmount() == null || bill.getPaidAmount().signum() == 0) {
+                        billMapper.update(null, new LambdaUpdateWrapper<Bill>()
+                                .eq(Bill::getId, bill.getId())
+                                .set(Bill::getAmount, LeaseFeeCalculator.money(nz(n.getSubtotal()))));
+                        syncedBills++;
+                    } else {
+                        skippedPaidBills++;
+                    }
+                }
+            }
+        }
+        refreshPeriodTotals(p.getId());
+        return Map.of(
+                "updatedNotices", updatedNotices,
+                "syncedBills", syncedBills,
+                "skippedPaidBills", skippedPaidBills
+        );
     }
 
     @Transactional(rollbackFor = Exception.class)
