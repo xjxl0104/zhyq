@@ -46,6 +46,10 @@
         <el-empty v-else :description="pricing.ownerPromoterId ? '尚未设置按单金额' : '暂无可定价的 P4 归属'">
           <p class="empty-hint">{{ pricing.ownerPromoterId ? '请由该客户所属 P4 在小程序中填写总绩效、本人金额及其他受益人的每单金额。' : '请先核实客户的推荐伙伴及所属关系，再由对应 P4 在小程序中配置。' }}</p>
         </el-empty>
+
+        <div class="pool-note-box">
+          <strong>双池日结核算说明：</strong>池一（基础业务费）按折算标单超额累进（≤5,000单/日 0.15元/单，&gt;5,000单/日 0.10元/单），固定切分平台大盘 15%（含 2% 归口管家）+ 驻仓 P0 15% + 外部团队池 70%（新孵化 P4 为 12%+8%+15%+65%）；池二（溢价议价激励）仅按真实发货票数 × 溢价差额核算，按云仓 25% + 平台 25% + P0 5% + 主拓 35% + 督导 10% 分配。
+        </div>
       </template>
     </div>
   </el-drawer>

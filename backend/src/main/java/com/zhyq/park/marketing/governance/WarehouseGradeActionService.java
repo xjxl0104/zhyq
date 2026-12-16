@@ -291,7 +291,7 @@ public class WarehouseGradeActionService {
                        s.id AS subWarehouseId, s.contract_id AS contractId
                   FROM crm_warehouse_relocation_order r
                   JOIN crm_contract_sub_warehouse s
-                    ON s.warehouse_id=r.from_warehouse_id AND s.sub_status='ACTIVE' AND s.deleted=0
+                    ON s.warehouse_id=r.from_warehouse_id AND s.sub_status='ACTIVE'
                   JOIN crm_service_contract k
                     ON k.id=s.contract_id AND k.customer_id=r.customer_id AND k.deleted=0
                   LEFT JOIN crm_customer c ON c.id=r.customer_id
@@ -338,7 +338,7 @@ public class WarehouseGradeActionService {
         Integer active = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM crm_contract_sub_warehouse s
                   JOIN crm_service_contract c ON c.id=s.contract_id AND c.customer_id=? AND c.deleted=0
-                 WHERE s.id=? AND s.contract_id=? AND s.warehouse_id=? AND s.sub_status='ACTIVE' AND s.deleted=0
+                 WHERE s.id=? AND s.contract_id=? AND s.warehouse_id=? AND s.sub_status='ACTIVE'
                 """, Integer.class, customerId, MktWarehouseInspectionAndSlaService.intIn(body, "subWarehouseId", 0),
                 contractId, fromWarehouseId);
         if (active == null || active != 1) {

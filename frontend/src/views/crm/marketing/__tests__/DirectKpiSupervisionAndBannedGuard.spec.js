@@ -4,9 +4,14 @@ import ElementPlus from 'element-plus'
 import fs from 'node:fs'
 import path from 'node:path'
 import DirectKpiSupervision from '../DirectKpiSupervision.vue'
+import ActionPieceworkCenter from '../ActionPieceworkCenter.vue'
 import { marketingV3Api } from '@/api/marketingV3'
 
 vi.mock('@/stores/project', () => ({ useProjectStore: () => ({ currentProjectId: 7 }) }))
+vi.mock('@/api/marketing', () => ({
+  mktDirectStaffApi: { options: vi.fn().mockResolvedValue([]) },
+  mktCustomerApi: { page: vi.fn().mockResolvedValue({ records: [] }) }
+}))
 vi.mock('@/api/marketingV3', () => ({
   marketingV3Api: {
     overview: vi.fn().mockResolvedValue({ data: { hrProvider: 'local' } }),
@@ -14,6 +19,9 @@ vi.mock('@/api/marketingV3', () => ({
     actionRecords: vi.fn().mockResolvedValue([]),
     actionSpotChecks: vi.fn().mockResolvedValue([]),
     actionLedgers: vi.fn().mockResolvedValue([]),
+    actionFraudRecoveries: vi.fn().mockResolvedValue([]),
+    actionDedup90d: vi.fn().mockResolvedValue([]),
+    s6Candidates: vi.fn().mockResolvedValue([]),
     auditAction: vi.fn().mockRejectedValue(new Error('经理不能审核本人提交的动作')),
     simulateZhirenSync: vi.fn().mockResolvedValue({
       data: { zhirenEmpNo: 'ZR-10086', reassignedToOwnerId: 302 }
@@ -66,16 +74,20 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     marketingV3Api.actionRecords.mockResolvedValue([
       { id: 11, stageCode: 'S1', customerName: '甲公司', contactPhone: '13800000000', basePaidAmount: '3.00', auditStatus: 'PENDING_M_AUDIT' }
     ])
-    const wrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    const supWrapper = mount(DirectKpiSupervision, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
     await flushPromises()
     expect(marketingV3Api.overview).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), 7)
     expect(marketingV3Api.actionLedgers).toHaveBeenCalledWith({ bizMonth: expect.stringMatching(/^\d{4}-\d{2}$/) })
-    expect(wrapper.text()).toContain('电话摸底')
-    const approve = wrapper.findAll('button').filter(b => b.text() === '通过')
+    supWrapper.unmount()
+
+    const wrapper = mount(ActionPieceworkCenter, { global: { plugins: [ElementPlus], mocks: { $router: { push: vi.fn() } } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('甲公司')
+    const approve = wrapper.findAll('button').filter(b => b.text().trim() === '通过')
     expect(approve.length).toBeGreaterThan(0)
     await approve[0].trigger('click')
     await flushPromises()
-    expect(marketingV3Api.auditAction).toHaveBeenCalledWith(11, { approve: true, note: '经理48h核验通过' })
+    expect(marketingV3Api.auditAction).toHaveBeenCalledWith(11, { approve: true, note: '经理48h审核通过' })
     expect(document.body.textContent).toContain('经理不能审核本人提交的动作')
     wrapper.unmount()
   })

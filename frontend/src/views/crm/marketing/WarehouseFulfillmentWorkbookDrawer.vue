@@ -236,7 +236,7 @@
         <el-button type="primary" :loading="saving" @click="submitClaim">生成定责工单（结算生成时自动 100% 背靠背直扣）</el-button>
       </div>
 
-      <h4 class="sub-hd">STD-07 理赔定责与云仓结算单直扣明细表（crm_warehouse_claim_order）</h4>
+      <h4 class="sub-hd">理赔定责与云仓结算单直扣明细表</h4>
       <el-table :data="claimRows" size="small" border stripe empty-text="暂无异常理赔工单">
         <el-table-column prop="claimNo" label="理赔单号" width="145" />
         <el-table-column label="云仓 / 货主" min-width="150">

@@ -936,33 +936,49 @@ async function saveRulePrice() {
 }
 
 async function doAudit(row, approve) {
-  await marketingV3Api.auditAction(row.id, { approve, note: approve ? '经理48h审核通过' : '证据不足驳回' })
-  ElMessage.success(approve ? '已审核通过' : '已驳回')
-  await loadAll()
+  try {
+    await marketingV3Api.auditAction(row.id, { approve, note: approve ? '经理48h审核通过' : '证据不足驳回' })
+    ElMessage.success(approve ? '已审核通过' : '已驳回')
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '审核操作未执行')
+  }
 }
 
 async function runSampleSpotChecks() {
-  const res = await marketingV3Api.sampleSpotChecks(bizMonth.value)
-  const d = res?.data || res || {}
-  ElMessage.success(`15% 抽查池抽取完成，新增 ${d.sampledCount ?? 0} 条待抽查工单`)
-  await loadAll()
+  try {
+    const res = await marketingV3Api.sampleSpotChecks(bizMonth.value)
+    const d = res?.data || res || {}
+    ElMessage.success(`15% 抽查池抽取完成，新增 ${d.sampledCount ?? 0} 条待抽查工单`)
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '抽查池抽取失败')
+  }
 }
 
 async function doResolveSpot(row, verifiedReal) {
-  await marketingV3Api.resolveSpotCheck(row.id, {
-    verifiedReal,
-    checkerName: '运营稽核',
-    note: verifiedReal ? '电话核实真实有效' : '查实虚假动作，触发一票否决与M 2倍倒扣'
-  })
-  ElMessage.success(verifiedReal ? '已核定真实有效' : '已触发造假一票否决')
-  await loadAll()
+  try {
+    await marketingV3Api.resolveSpotCheck(row.id, {
+      verifiedReal,
+      checkerName: '运营稽核',
+      note: verifiedReal ? '电话核实真实有效' : '查实虚假动作，触发一票否决与M 2倍倒扣'
+    })
+    ElMessage.success(verifiedReal ? '已核定真实有效' : '已触发造假一票否决')
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '抽查定性失败')
+  }
 }
 
 async function runLockDay5() {
-  const res = await marketingV3Api.lockActionLedgers(bizMonth.value)
-  const d = res?.data || res || {}
-  ElMessage.success(`已完成 ${bizMonth.value} 5日锁单（涉及 ${d.staffCount ?? 0} 人，入队知人 ${d.enqueuedOutbox ?? 0} 条）`)
-  await loadAll()
+  try {
+    const res = await marketingV3Api.lockActionLedgers(bizMonth.value)
+    const d = res?.data || res || {}
+    ElMessage.success(`已完成 ${bizMonth.value} 5日锁单（涉及 ${d.staffCount ?? 0} 人，入队知人 ${d.enqueuedOutbox ?? 0} 条）`)
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '5日锁单失败')
+  }
 }
 
 async function exportPayslips() {

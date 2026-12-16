@@ -246,8 +246,10 @@
         <el-form label-width="120px" style="margin-bottom: 12px">
           <el-form-item label="目标直营管理" required>
             <el-select v-model="batchDlg.directOwnerId" filterable style="width: 100%" placeholder="选择在职直营经理（M1–M5）或直营业务（D1–D5）">
-              <el-option v-for="o in activeOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+              <el-option v-for="o in activeOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                         :disabled="batchHasP4 && !canOwnP4(o)" />
             </el-select>
+            <div v-if="batchHasP4" class="hint">已选名单包含成建制 P4：按 V3.1 规范仅可绑定 M1–M5 或 D3–D5。</div>
           </el-form-item>
           <el-form-item label="绑定说明">
             <el-input v-model="batchDlg.reason" placeholder="例如：后台批量归口绑定" />
@@ -301,8 +303,10 @@
         <el-form-item label="伙伴">{{ rebindDlg.partner?.name }}（{{ rebindDlg.partner?.positionCode }} · {{ roleTitle(rebindDlg.partner?.positionCode) }}）</el-form-item>
         <el-form-item label="新直营管理" required>
           <el-select v-model="rebindDlg.directOwnerId" filterable style="width: 100%">
-            <el-option v-for="o in activeOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+            <el-option v-for="o in activeOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                       :disabled="rebindDlg.partner?.positionCode === 'P4' && !canOwnP4(o)" />
           </el-select>
+          <div v-if="rebindDlg.partner?.positionCode === 'P4'" class="hint">按 V3.1 规范，成建制 P4 仅可绑定直营经理（M1–M5）或资深直营业务（D3–D5）。</div>
         </el-form-item>
         <el-form-item label="原因">
           <el-input v-model="rebindDlg.reason" placeholder="例如：区域归口调整" />
@@ -580,6 +584,12 @@ async function openBoundDrawer(row) {
   }
 }
 
+const P4_ALLOWED_GRADES = new Set(['M1', 'M2', 'M3', 'M4', 'M5', 'D3', 'D4', 'D5'])
+const canOwnP4 = (opt) => P4_ALLOWED_GRADES.has(String(opt?.directGrade || '').toUpperCase())
+const batchHasP4 = computed(() => {
+  const selected = new Set(batchDlg.selectedIds)
+  return unboundList.value.some(u => selected.has(u.id) && String(u.positionCode || '').toUpperCase() === 'P4')
+})
 const rebindDlg = reactive({ visible: false, partner: null, directOwnerId: null, reason: '', busy: false })
 function openRebind(partner) {
   Object.assign(rebindDlg, { visible: true, partner, directOwnerId: partner.internalOwnerId || null, reason: '', busy: false })

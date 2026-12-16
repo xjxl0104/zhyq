@@ -185,6 +185,16 @@ public class MktServiceContractController {
         contractService.effectDirect(id); return Result.ok();
     }
 
+    @Operation(summary = "园区总控主合同指定/调度承接云仓（第七章：先与园区主签，再指定承接云仓）")
+    @PreAuthorize("hasAuthority('crm:marketing:contract:edit') or hasRole('admin')")
+    @PostMapping("/{id}/assign-warehouse")
+    public Result<Void> assignWarehouse(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Long warehouseId = body.get("warehouseId") == null ? null : Long.valueOf(String.valueOf(body.get("warehouseId")));
+        String reason = body.get("reason") == null ? null : String.valueOf(body.get("reason"));
+        contractService.assignWarehouse(id, warehouseId, reason);
+        return Result.ok();
+    }
+
     @Operation(summary = "首期款到账 → 履约中(手动)") @PreAuthorize("hasAuthority('crm:marketing:contract:edit')") @PostMapping("/{id}/perform")
     public Result<Void> perform(@PathVariable Long id) { contractService.startPerforming(id); return Result.ok(); }
 

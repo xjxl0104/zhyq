@@ -606,6 +606,7 @@ public class MktServiceContractService {
 
     /** 按量报价必须覆盖承接成本及佣金；优先使用已配置的 P4 每单总佣金快照，未配置时回退评级佣金比例。 */
     private void validateEconomics(MktServiceContract c) {
+        if (c.getWarehouseId() == null) return;
         if (!Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode())
                 || !(Integer.valueOf(2).equals(c.getFeeModel()) || Integer.valueOf(3).equals(c.getFeeModel()))) return;
         var warehouse = assignmentService.requireAvailableWarehouse(c.getWarehouseId(), c.getProjectId());
@@ -665,10 +666,45 @@ public class MktServiceContractService {
                 || Integer.valueOf(ST_AMENDING).equals(c.getStatus());
     }
 
+    /** 第七章：园区主签总控合同支持先与园区签约、再由园区指定或更换承接作业云仓，并同步解密客户信息。 */
+    @Transactional
+    public void assignWarehouse(Long contractId, Long warehouseId, String reason) {
+        if (warehouseId == null || warehouseId <= 0) throw new BizException(400, "请选择目标承接云仓");
+        MktServiceContract c = require(contractId);
+        if (!Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode())) {
+            throw new BizException(400, "仅园区总控主签合同支持由园区指定/调度承接云仓");
+        }
+        if (c.getStatus() != null && c.getStatus() >= ST_EXPIRED) {
+            throw new BizException(400, "合同已到期、终止或作废，不能再指定承接云仓");
+        }
+        assignmentService.requireAvailableWarehouse(warehouseId, c.getProjectId());
+        Long beforeWh = c.getWarehouseId();
+        c.setWarehouseId(warehouseId);
+        validateEconomics(c);
+        int updated = contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
+                .eq(MktServiceContract::getId, c.getId())
+                .set(MktServiceContract::getWarehouseId, warehouseId));
+        requireUpdated(updated, c.getId());
+        customerMapper.update(null, new LambdaUpdateWrapper<Customer>()
+                .eq(Customer::getId, c.getCustomerId())
+                .set(Customer::getAssignedWarehouseId, warehouseId)
+                .set(Customer::getWarehouseAssignmentStatus, MktCustomerAssignmentService.ACCEPTED));
+        if (isActive(c) && showingMapper != null && c.getTenantId() != null && c.getCustomerId() != null) {
+            showingMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing>()
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getCustomerId, c.getCustomerId())
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getTenantId, c.getTenantId())
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getWarehouseId, warehouseId)
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getUnmaskedAfterSign, 1));
+        }
+        String note = StringUtils.hasText(reason) ? reason.trim() : "园区总控主合同指定承接云仓 #" + warehouseId;
+        auditService.log("contract.assign_warehouse", BIZ_TYPE, c.getId(), note, beforeWh, warehouseId);
+    }
+
     /** 两个入口共用同一份条款校验；调用方不能通过草稿编辑绕开签约校验。 */
     public static void validateTerms(MktServiceContract c) {
-        if (c.getCustomerId() == null || c.getWarehouseId() == null) throw new BizException("请选择客户和承接云仓");
+        if (c.getCustomerId() == null) throw new BizException("请选择客户");
         if (c.getSignMode() == null || c.getSignMode() < 1 || c.getSignMode() > 2) throw new BizException("签约方式不合法");
+        if (c.getWarehouseId() == null && !Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode())) throw new BizException("请选择客户和承接云仓");
         if (c.getServiceType() == null || c.getServiceType() < 1 || c.getServiceType() > 3) throw new BizException("服务类型不合法");
         if (c.getFeeModel() == null || c.getFeeModel() < 1 || c.getFeeModel() > 4) throw new BizException("计费模式不合法");
         if (c.getStartDate() == null || c.getEndDate() == null || !c.getEndDate().isAfter(c.getStartDate())) throw new BizException("合同起止日期不合法");

@@ -57,7 +57,7 @@
         <el-card shadow="never">
           <template #header>
             <div class="toolbar">
-              <span>第十章 10.1 云仓等级联动台账（B级整改 · C级换仓）</span>
+              <span>云仓等级联动台账（B级整改 · C级换仓）</span>
               <el-button size="small" :loading="gradeLoading" @click="loadGradeActions">刷新台账</el-button>
               <el-button v-if="canAudit" size="small" type="primary" :loading="gradeRunning" @click="triggerGradeActions">
                 按 {{ evalMonth || '当前月' }} 终评执行等级联动
@@ -69,23 +69,42 @@
           <h4 style="margin:8px 0">一、B 级 15 天整改单（{{ rectifications.length }} 笔）</h4>
           <el-table :data="rectifications" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待处理 B 级整改单" style="margin-bottom:16px">
             <el-table-column prop="id" label="整改单ID" width="90" />
-            <el-table-column prop="warehouseId" label="云仓ID" width="85" />
+            <el-table-column label="云仓" min-width="150">
+              <template #default="{ row }">{{ row.warehouseName || `云仓 #${row.warehouseId}` }}</template>
+            </el-table-column>
             <el-table-column prop="evalMonth" label="评定月" width="95" />
+            <el-table-column prop="totalScore" label="触发服务分" width="100" align="right" />
             <el-table-column prop="deadlineDate" label="15天整改截止" width="125" />
-            <el-table-column prop="status" label="状态" width="110" />
-            <el-table-column prop="reason" label="整改原因" min-width="220" />
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'RESTORED' ? 'success' : 'warning'">
+                  {{ row.status === 'RESTORED' ? '复测达标已恢复' : '整改中' }}
+                </el-tag>
+              </template>
+            </el-table-column>
           </el-table>
 
           <h4 style="margin:8px 0">二、C 级待指定迁入新仓的换仓计划（{{ relocationPlans.length }} 笔）</h4>
           <el-table :data="relocationPlans" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待处理 C 级换仓计划" style="margin-bottom:16px">
             <el-table-column prop="id" label="计划ID" width="85" />
-            <el-table-column prop="fromWarehouseId" label="原C级云仓ID" width="110" />
+            <el-table-column label="原C级云仓" min-width="140">
+              <template #default="{ row }">{{ row.warehouseName || `云仓 #${row.warehouseId}` }}</template>
+            </el-table-column>
+            <el-table-column label="受影响客户" min-width="140">
+              <template #default="{ row }">{{ row.customerName || `客户 #${row.customerId}` }}</template>
+            </el-table-column>
             <el-table-column prop="evalMonth" label="评定月" width="95" />
-            <el-table-column prop="toWarehouseId" label="迁入新仓ID" width="105" />
-            <el-table-column prop="status" label="状态" width="115" />
+            <el-table-column prop="planCutoverDate" label="计划切仓日" width="120" />
+            <el-table-column label="状态" width="120">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'ISSUED' ? 'success' : 'danger'">
+                  {{ row.status === 'ISSUED' ? `已下达 #${row.relocationOrderId || ''}` : '待指定新仓' }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="145" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="canAudit && !row.toWarehouseId" link type="primary" size="small" @click="openIssuePlan(row)">
+                <el-button v-if="canAudit && row.status !== 'ISSUED'" link type="primary" size="small" @click="openIssuePlan(row)">
                   指定新仓并下达
                 </el-button>
                 <span v-else style="color:#94a3b8;font-size:12px">已下达</span>
@@ -96,16 +115,19 @@
           <h4 style="margin:8px 0">三、已到期换仓工单 · 待办理合同分仓切换（{{ pendingSwitches.length }} 笔）</h4>
           <el-table :data="pendingSwitches" v-loading="gradeLoading" border stripe size="small" empty-text="暂无待切换分仓">
             <el-table-column prop="relocationId" label="工单ID" width="85" />
+            <el-table-column prop="relocNo" label="工单号" width="150" />
+            <el-table-column label="客户" min-width="130">
+              <template #default="{ row }">{{ row.customerName || `客户 #${row.customerId}` }}</template>
+            </el-table-column>
             <el-table-column prop="contractId" label="合同ID" width="85" />
             <el-table-column prop="fromWarehouseId" label="迁出原仓" width="95" />
             <el-table-column prop="toWarehouseId" label="迁入新仓" width="95" />
-            <el-table-column prop="cutoverDate" label="到期切仓日" width="120" />
           </el-table>
         </el-card>
 
         <el-dialog v-model="issueDlg.visible" title="指定迁入新仓并下达换仓工单" width="460px">
           <el-form label-width="100px" size="small">
-            <el-form-item label="迁出原仓">云仓 #{{ issueDlg.plan?.fromWarehouseId }}</el-form-item>
+            <el-form-item label="迁出原仓">{{ issueDlg.plan?.warehouseName || `云仓 #${issueDlg.plan?.warehouseId}` }}</el-form-item>
             <el-form-item label="可选S/A新仓" required>
               <el-select v-model="issueDlg.toWarehouseId" filterable style="width:100%" placeholder="选择已过四关且S/A级云仓">
                 <el-option v-for="w in issueDlg.targets" :key="w.warehouseId" :label="`#${w.warehouseId} ${w.warehouseName}（${w.tierGrade}级）`" :value="w.warehouseId" />
@@ -179,7 +201,7 @@ async function triggerGradeActions() {
 async function openIssuePlan(plan) {
   issueDlg.plan = plan
   issueDlg.toWarehouseId = null
-  issueDlg.targets = (await marketingV3Api.gradeActionTargets(plan.fromWarehouseId, projectStore.currentProjectId)) || []
+  issueDlg.targets = (await marketingV3Api.gradeActionTargets(plan.warehouseId, projectStore.currentProjectId)) || []
   issueDlg.visible = true
 }
 async function confirmIssuePlan() {
