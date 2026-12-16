@@ -157,7 +157,8 @@ export const menuTree = [
     title: '园区生态', icon: 'Shop', children: [
       { title: '集包管理', icon: 'Van', path: '/ops/jibao' },
       { title: '集包账号', icon: 'UserFilled', path: '/ops/jibao-account' },
-      { title: '小卖部', icon: 'ShoppingCart', path: '/app/vending' }
+      { title: '小卖部', icon: 'ShoppingCart', path: '/app/vending' },
+      { title: '曜石租赁', icon: 'Key', path: '/ops/yaoshi' }
     ]
   },
   {
