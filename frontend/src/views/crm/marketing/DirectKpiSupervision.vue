@@ -181,7 +181,7 @@
           <div class="sup-drill-highlight">{{ drillDrawer.spec.l1Conclusion }}</div>
         </div>
         <div class="sup-drill-sec">
-          <h4>L2 · 精确计分公式与扣分规则（表 13.1 字节级对齐）</h4>
+          <h4>L2 · 精确计分公式与扣分规则</h4>
           <p class="sup-formula">{{ drillDrawer.spec.l2Formula }}</p>
         </div>
         <div class="sup-drill-sec">
@@ -366,7 +366,7 @@ const kpiCards = computed(() => [
     foot: '杜绝甩手掌柜 · 低于 90% 自动扣减经理督导分',
     l1Conclusion: '直营经理林涛当月 48 小时内批阅下属拜访日志达标率 94.0%，获得该子项满分。',
     l2Formula: '48h批阅率 = (签到后48小时内完成经理点评数 ÷ 团队有效拜访日志总数) × 100%',
-    l3Evidence: ['已关联 crm_visit_checkin.mgr_comment_at 与 checkin_at 时间戳差值实算']
+    l3Evidence: ['已关联外勤签到时间戳与经理批阅时间戳自动实算']
   },
   {
     key: 'appeals', title: '48h 异常申诉待办', value: `${appealRows.value.filter(a => a.status === 'PENDING').length} 笔`,
@@ -374,7 +374,7 @@ const kpiCards = computed(() => [
     foot: '2号出初评 → 48h内举证 → 5号锁死推算薪',
     l1Conclusion: '当前共有待复核申诉记录，须在 5 号 24:00 终审锁单前完成裁定。',
     l2Formula: 'submitAt - draftAt ≤ 48h 方可入池；连续 2 月 D 档自动生成 PIP 待岗或降档约谈预警单',
-    l3Evidence: ['申诉记录持久化于 V158 crm_direct_kpi_appeal_review 表']
+    l3Evidence: ['申诉记录已持久化存档，可随时追溯复核']
   },
   {
     key: 'zeroAdvance', title: '15号实收并薪零垫资', value: '¥0.00 垫资', badge: '最低工资托底合规保障', tagType: 'success',

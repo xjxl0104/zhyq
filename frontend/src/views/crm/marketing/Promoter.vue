@@ -290,7 +290,7 @@
             <el-descriptions-item label="手机">{{ maskPhone(detail.row.phone) }}</el-descriptions-item>
             <el-descriptions-item label="邀请码">{{ detail.row.inviteCode }}</el-descriptions-item>
             <el-descriptions-item label="角色 / 称号">{{ detail.row.positionCode }} · {{ positionName(detail.row.positionCode) }}</el-descriptions-item>
-            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '驻仓客户经理，固定按 0.02 元/单核算绩效' : detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置，升级前老合同标准不变' }}</el-descriptions-item>
+            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '驻仓客户经理，固定享池一 15% + 池二 5% 护价奖' : detail.row.positionCode === 'P4' ? '可在小程序内微调所属外部团队池（70% / 65%）分配比例' : '由所属 P4 配置团队池分配，升级前老合同标准不变' }}</el-descriptions-item>
             <el-descriptions-item v-if="isExternalP(detail.row.positionCode)" label="归口直营管理" :span="2">
               <span v-if="detail.row.internalOwnerId">{{ detail.row.internalOwnerGrade || '直营' }} · {{ detail.row.internalOwnerName || ('#' + detail.row.internalOwnerId) }}</span>
               <el-tag v-else size="small" type="danger">尚未绑定直营管理</el-tag>

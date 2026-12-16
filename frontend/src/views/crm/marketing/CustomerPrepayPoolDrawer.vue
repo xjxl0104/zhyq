@@ -65,7 +65,7 @@
           <p v-else class="readonly-tip">当前账号仅具查看权限；需财务收款或客户编辑权限方可登记实收充值入池。</p>
         </el-card>
 
-        <h4 class="sec-title">最近 50 笔原子变动与出库扣减流水（crm_customer_prepay_ledger）</h4>
+        <h4 class="sec-title">最近 50 笔原子变动与出库扣减流水</h4>
         <el-table :data="detail?.ledger || []" size="small" border stripe empty-text="暂无预付资金流水，登记首笔7天预付款后自动激活出库实时扣减">
           <el-table-column prop="txNo" label="幂等流水号" min-width="165" show-overflow-tooltip />
           <el-table-column label="变动类型" width="115">

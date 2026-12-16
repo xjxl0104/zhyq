@@ -3,7 +3,7 @@
     <div class="header-bar">
       <div>
         <h2 class="page-title">V3.1 双池分账、争议拆单与知人发薪台账</h2>
-        <p class="page-sub">直连底层台账表（crm_commission_v3_ledger · crm_settlement_dispute · crm_zhiren_outbox），支持按月核查池一/池二明细、跨仓冲红、8日争议拆单核清与知人 Outbox 队列重推</p>
+        <p class="page-sub">按月核查池一/池二双池分账明细、跨仓退款冲红、8日争议拆单核清与知人算薪队列重推</p>
       </div>
       <div class="header-actions">
         <el-date-picker v-model="settleMonth" type="month" value-format="YYYY-MM" clearable size="small"

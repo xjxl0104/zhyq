@@ -146,7 +146,7 @@
 
     <el-dialog v-model="assignWh.visible" :title="`${assignWh.row?.warehouseId ? '更换' : '指定'}承接作业云仓 · ${assignWh.row?.contractNo || ''}`" width="480px">
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
-        title="第七章总控架构：客户与园区签《总控主合同》后，园区可随时指定或调整受托作业云仓（免重签主合同）；若需一单多仓请同步使用「追加分仓」。" />
+        title="平台总控架构：客户与园区签《总控主合同》后，园区可随时指定或调整受托作业云仓（免重签主合同）；若需一单多仓请同步使用「追加分仓」。" />
       <el-form label-width="95px" size="small">
         <el-form-item label="承接云仓" required>
           <el-select v-model="assignWh.warehouseId" filterable style="width: 100%" placeholder="选择已启用 S/A 级云仓">

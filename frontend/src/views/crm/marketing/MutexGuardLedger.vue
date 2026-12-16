@@ -3,7 +3,7 @@
     <div class="header-bar">
       <div>
         <h2 class="page-title">内部直营设备 / 手机互斥红线库</h2>
-        <p class="page-sub">直连底层表 crm_internal_device_mutex_guard：拦截内部直营人员及离职 180 天冷却期内使用小号注册外部 P1~P4 套取外部高额分佣</p>
+        <p class="page-sub">拦截内部直营人员及离职 180 天冷却期内使用小号注册外部 P1–P4 套取外部绩效</p>
       </div>
       <div class="header-actions">
         <el-checkbox v-model="filter.activeOnly" size="small" @change="load">仅看生效红线</el-checkbox>

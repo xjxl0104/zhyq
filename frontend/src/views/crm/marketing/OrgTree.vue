@@ -119,9 +119,16 @@ const current = ref(null), tab = ref('self'), onlySigned = ref(false)
 const customersLoading = ref(false), customersError = ref(''), customerData = ref({ self: [], next: [] })
 let loadNo = 0, customersNo = 0
 
+// 仅展示外部招商伙伴（P1–P4），自动过滤内部直营（D/M）与驻仓客户经理（P0）
+const EXTERNAL_PARTNER_CODES = new Set(['P1', 'P2', 'P3', 'P4'])
+function isExternalOrgNode(item) {
+  const code = String(item?.positionCode || '').toUpperCase()
+  return EXTERNAL_PARTNER_CODES.has(code) && Number(item?.isInternal || 0) !== 1
+}
 // 按 parentId 组树；上级不在列表里的当作根（P4）
 function buildTree(list) {
-  const map = new Map(list.map(item => [String(item.id), { ...item, children: [] }]))
+  const filtered = (list || []).filter(isExternalOrgNode)
+  const map = new Map(filtered.map(item => [String(item.id), { ...item, children: [] }]))
   const roots = []
   for (const node of map.values()) {
     const parent = node.parentId == null ? null : map.get(String(node.parentId))

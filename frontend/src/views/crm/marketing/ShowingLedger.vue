@@ -3,7 +3,7 @@
     <div class="header-bar">
       <div>
         <h2 class="page-title">脱敏询价、电子带看码与 180 天防挖墙脚锁台账</h2>
-        <p class="page-sub">直连底层表 crm_wh_inquiry_showing：跟踪询价单、SHOWING_CODE 带看核销码、驻仓 P0 现场扫码确认、180 天防私接保护期与违约罚没记录</p>
+        <p class="page-sub">跟踪脱敏询价单、电子带看核销码（SHOWING_CODE）、驻仓 P0 现场扫码确认、180 天防私接保护期与违约罚没记录</p>
       </div>
       <div class="header-actions">
         <el-select v-model="filter.poachStatus" placeholder="全部保护状态" clearable size="small" style="width: 150px" @change="load">
