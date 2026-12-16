@@ -217,9 +217,22 @@ public class MktCustomerAssignmentService {
     public Customer validateContractWarehouse(MktServiceContract contract) {
         Customer customer = requireLocked(contract.getCustomerId());
         if (Integer.valueOf(3).equals(customer.getStatus())) throw new BizException("客户已流失，不能签署服务合同");
-        if (contract.getWarehouseId() == null) contract.setWarehouseId(customer.getAssignedWarehouseId());
-        if (contract.getWarehouseId() == null || !Objects.equals(contract.getWarehouseId(), customer.getAssignedWarehouseId())
-                || !Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())) {
+        boolean isParkMaster = contract.getSignMode() == null
+                || Integer.valueOf(MktServiceContractService.SIGN_MODE_PARK).equals(contract.getSignMode());
+        if (contract.getWarehouseId() == null && Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())) {
+            contract.setWarehouseId(customer.getAssignedWarehouseId());
+        }
+        if (contract.getWarehouseId() == null) {
+            if (!isParkMaster) {
+                throw new BizException("合同云仓必须是后台分派且已确认承接的云仓");
+            }
+            if (contract.getProjectId() != null && customer.getProjectId() != null && !contract.getProjectId().equals(customer.getProjectId())) {
+                throw new BizException(403, "合同与客户不属于同一园区");
+            }
+            return customer;
+        }
+        if (!isParkMaster && (!Objects.equals(contract.getWarehouseId(), customer.getAssignedWarehouseId())
+                || !Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus()))) {
             throw new BizException("合同云仓必须是后台分派且已确认承接的云仓");
         }
         requireAvailableWarehouse(contract.getWarehouseId(), customer.getProjectId());

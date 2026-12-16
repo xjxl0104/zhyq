@@ -112,7 +112,7 @@
     <div v-show="view === 'list'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
-        <span class="hint">双轨体系：P0 为驻仓客户经理（固定 0.02 元/单）；每位外部 P1–P4 均须绑定一名归口直营管理（直营经理 M / 直营业务 D），达到条件后 P1/P2/P3 自动升级，升级前合同标准不变、升级后新合同按新标准执行。</span>
+        <span class="hint">双轨体系：本页专注管理外部招商伙伴（P1–P4），每位外部伙伴均须绑定归口直营（成建制 P4 仅可绑 M1–M5 或 D3–D5）；各加盟云仓的驻仓客户经理 P0 请前往「云仓管理 → 驻仓P0」维护。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -212,13 +212,16 @@
         </el-form-item>
         <el-form-item label="岗位">
           <el-select v-model="manual.form.positionCode" style="width: 100%">
-            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+            <el-option v-for="p in positions.filter(x => x.code !== 'P0')" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
+          <div class="hint">注：驻仓客户经理 P0 归属加盟云仓管理，请在「云仓管理 → 驻仓P0」中维护。</div>
         </el-form-item>
         <el-form-item v-if="isExternalP(manual.form.positionCode)" label="归口直营管理" prop="internalOwnerId" required>
           <el-select v-model="manual.form.internalOwnerId" filterable style="width: 100%" placeholder="必选：直营经理 M 或直营业务 D">
-            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                       :disabled="manual.form.positionCode === 'P4' && !canOwnP4(o)" />
           </el-select>
+          <div v-if="manual.form.positionCode === 'P4'" class="hint">按 V3.1 规范，成建制 P4 仅可绑定直营经理（M1–M5）或资深直营业务（D3–D5）。</div>
           <div class="hint" v-if="!directOptions.length">暂无在职直营人员，请先切换到顶部「直营管理」新增直营经理 M 或直营业务 D。</div>
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="manual.form.remark" type="textarea" /></el-form-item>

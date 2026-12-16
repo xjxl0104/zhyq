@@ -30,7 +30,12 @@
         <el-table-column prop="customerName" label="客户" min-width="140" />
         <el-table-column label="签约" width="90"><template #default="{ row }">{{ SIGN[row.signMode] }}</template></el-table-column>
         <el-table-column label="服务" width="80"><template #default="{ row }">{{ SVC[row.serviceType] }}</template></el-table-column>
-        <el-table-column prop="warehouseName" label="承接云仓" width="130" />
+        <el-table-column label="承接云仓" width="150">
+          <template #default="{ row }">
+            <span v-if="row.warehouseName">{{ row.warehouseName }}</span>
+            <el-tag v-else type="warning" size="small">待园区指定云仓</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="grade" label="评级" width="60" align="center" />
         <el-table-column label="签约职级标准" width="165" align="center">
           <template #default="{ row }">
@@ -48,9 +53,10 @@
           <template #default="{ row }"><el-tag :type="stType(row.status)">{{ ST[row.status] }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="contractVersion" label="版本" width="60" align="center" />
-        <el-table-column label="操作" width="330" fixed="right">
+        <el-table-column label="操作" width="380" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button v-if="row.signMode === 1 && row.status <= 6" link type="primary" @click="openAssignWh(row)">{{ row.warehouseId ? '更换云仓' : '指定云仓' }}</el-button>
             <template v-if="row.status === 1">
               <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
               <el-button link type="success" @click="act(row, 'submit', '已提交审核')">提交</el-button>
@@ -101,12 +107,12 @@
       <el-alert v-if="dialog.amending" title="提交已签署的变更条款后，系统按生效日期记录新版本。原签约主体、计费模式、起始日和保证金保持不变。" type="info" :closable="false" show-icon class="amend-notice" />
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
         <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="客户" prop="customerId"><el-select v-model="form.customerId" filterable remote :remote-method="searchCustomers" :loading="customersLoading" :disabled="!!form.id" placeholder="搜索已由云仓承接的客户" @change="selectCustomer"><el-option v-for="c in customers" :key="c.id" :value="c.id" :label="c.name" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="客户" prop="customerId"><el-select v-model="form.customerId" filterable remote :remote-method="searchCustomers" :loading="customersLoading" :disabled="!!form.id" placeholder="搜索有效客户（可先签园区总控主合同）" @change="selectCustomer"><el-option v-for="c in customers" :key="c.id" :value="c.id" :label="c.assignedWarehouseName ? `${c.name}（已选：${c.assignedWarehouseName}）` : `${c.name}（待园区指定云仓）`" /></el-select></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="签约方式">
             <el-select v-model="form.signMode" :disabled="true" style="width: 100%" placeholder="签约方式"><el-option label="园区主签（V3.1 100%强制）" :value="1" /></el-select>
           </el-form-item></el-col>
           <el-col :span="12"><el-form-item label="承接云仓" prop="warehouseId">
-            <el-select v-model="form.warehouseId" disabled style="width: 100%" placeholder="按客户已承接云仓填写">
+            <el-select v-model="form.warehouseId" :disabled="dialog.amending" clearable filterable style="width: 100%" placeholder="选填：可先与园区主签，签约后再指定云仓">
               <el-option v-for="w in warehouses" :key="w.id" :label="`${w.code} ${w.name}`" :value="w.id" />
             </el-select>
           </el-form-item></el-col>
@@ -135,6 +141,25 @@
       <template #footer>
         <el-button :disabled="saving" @click="dialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="uploading" @click="submit">{{ dialog.amending ? '提交变更' : '保存' }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="assignWh.visible" :title="`${assignWh.row?.warehouseId ? '更换' : '指定'}承接作业云仓 · ${assignWh.row?.contractNo || ''}`" width="480px">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+        title="第七章总控架构：客户与园区签《总控主合同》后，园区可随时指定或调整受托作业云仓（免重签主合同）；若需一单多仓请同步使用「追加分仓」。" />
+      <el-form label-width="95px" size="small">
+        <el-form-item label="承接云仓" required>
+          <el-select v-model="assignWh.warehouseId" filterable style="width: 100%" placeholder="选择已启用 S/A 级云仓">
+            <el-option v-for="w in warehouses" :key="w.id" :label="`${w.code || ''} ${w.name}`" :value="w.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="调度说明">
+          <el-input v-model="assignWh.reason" placeholder="例如：主合同生效后指定华南优选仓履约" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assignWh.visible = false">取消</el-button>
+        <el-button type="primary" :loading="assignWh.busy" @click="submitAssignWh">确认指定</el-button>
       </template>
     </el-dialog>
 
@@ -280,8 +305,8 @@ const prices = reactive({storage:undefined,perOrder:undefined,perItem:undefined,
 const PRICE = {storage:'仓储',perOrder:'每票',perItem:'每件',monthly:'包月'}
 function parseFiles(raw){try{return JSON.parse(raw||'[]').map(f=>typeof f==='number'?{id:f,name:'附件 '+f}:f).filter(f=>f.id)}catch{return []}}
 function formatPrices(raw){try{return Object.entries(JSON.parse(raw||'{}')).map(([k,v])=>(PRICE[k]||k)+' '+money(v)+'元').join('，')||'未设置'}catch{return '未设置'}}
-async function searchCustomers(keyword=''){customersLoading.value=true;try{const data=await mktCustomerApi.page({pageNo:1,pageSize:100,keyword,warehouseAssignmentStatus:2});customers.value=data.records.filter(c=>c.warehouseAssignmentStatus===2)}finally{customersLoading.value=false}}
-function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId;form.signMode=1}
+async function searchCustomers(keyword=''){customersLoading.value=true;try{const data=await mktCustomerApi.page({pageNo:1,pageSize:100,keyword});customers.value=(data.records||[]).filter(c=>c.status!==3)}finally{customersLoading.value=false}}
+function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId || null;form.signMode=1}
 const list = ref([])
 const total = ref(0)
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: null, signMode: null })
@@ -330,8 +355,26 @@ const form = reactive(emptyForm())
 // 行数据里还带 customerName/status 等只读字段,只拷表单里有的键,避免它们跟着 PUT 回去
 const pickForm = (row) => Object.fromEntries(Object.entries(row).filter(([k]) => k in form))
 const rules = {
-  customerId: [{ required: true, message: '请选择已承接的客户', trigger: 'change' }],
-  warehouseId: [{ required: true, message: '请选择承接云仓', trigger: 'change' }]
+  customerId: [{ required: true, message: '请选择客户', trigger: 'change' }]
+}
+const assignWh = reactive({ visible: false, row: null, warehouseId: null, reason: '', busy: false })
+async function openAssignWh(row) {
+  if (!warehouses.value.length) warehouses.value = await mktWarehouseApi.online()
+  Object.assign(assignWh, { visible: true, row, warehouseId: row.warehouseId || null, reason: '', busy: false })
+}
+async function submitAssignWh() {
+  if (!assignWh.warehouseId) return ElMessage.warning('请选择目标承接云仓')
+  assignWh.busy = true
+  try {
+    await mktContractApi.assignWarehouse(assignWh.row.id, { warehouseId: assignWh.warehouseId, reason: assignWh.reason })
+    ElMessage.success('已为园区主合同指定承接云仓并同步解锁客户履约')
+    assignWh.visible = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e?.message || '指定云仓失败')
+  } finally {
+    assignWh.busy = false
+  }
 }
 async function openDialog(row) {
   if (row && row.status !== 1) return ElMessage.warning('仅草稿可以编辑，请使用合同变更流程')

@@ -13,8 +13,12 @@
         </el-select>
         <el-input v-model="filter.keyword" placeholder="询价单号 / 带看码 / 客户 / 云仓" clearable size="small" style="width: 230px" @keyup.enter="load" />
         <el-button size="small" type="primary" :loading="loading" @click="load">查询</el-button>
+        <el-button size="small" type="success" @click="openIssueDlg">+ 签发带看核销码</el-button>
       </div>
     </div>
+
+    <el-alert type="info" :closable="false" show-icon
+      title="使用说明：签发《电子带看核销码（SC2-...）》后发给主拓人员带客户赴仓看仓，驻仓 P0 在小程序云仓工作台扫码（或管理员在此确认核销）后自动锁死 180 天防私接保护期，同时解锁直营 S5 看仓动作计件（70元）。" />
 
     <div class="table-card">
       <el-table :data="rows" v-loading="loading" border stripe size="small" empty-text="暂无询价与电子带看锁记录">
@@ -60,18 +64,55 @@
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="创建时间" width="155" />
+        <el-table-column label="操作" width="170" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.showingCode" link type="primary" size="small" @click="copyCode(row.showingCode)">复制核销码</el-button>
+            <el-button v-if="Number(row.p0RealConfirmed) !== 1 && row.poachStatus === 'NORMAL'" link type="success" size="small" @click="confirmScan(row)">确认P0核销</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
+
+    <!-- 签发电子带看核销码弹窗 -->
+    <el-dialog v-model="issueDlg.visible" title="签发《电子带看核销码（SHOWING_CODE）》" width="520px">
+      <el-form label-width="95px" size="small">
+        <el-form-item label="目标客户" required>
+          <el-select v-model="issueDlg.customerId" filterable placeholder="选择报备客户" style="width: 100%">
+            <el-option v-for="c in customerOptions" :key="c.id" :label="`${c.name} (#${c.id})`" :value="c.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="看仓目标云仓" required>
+          <el-select v-model="issueDlg.warehouseId" filterable placeholder="选择已启用云仓" style="width: 100%">
+            <el-option v-for="w in warehouseOptions" :key="w.id" :label="`${w.name} (${w.region || '全国'})`" :value="w.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="issueDlg.createdCode" type="success" :closable="false" show-icon style="margin-top: 10px"
+        :title="`已生成带看核销码：${issueDlg.createdCode}`">
+        <template #default>
+          <el-button size="small" type="primary" plain style="margin-top: 6px" @click="copyCode(issueDlg.createdCode)">一键复制核销码</el-button>
+        </template>
+      </el-alert>
+      <template #footer>
+        <el-button @click="issueDlg.visible = false">关闭</el-button>
+        <el-button type="primary" :loading="issueDlg.busy" @click="submitIssue">生成核销码</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { marketingV3Api } from '@/api/marketingV3'
+import { mktCustomerApi, mktWarehouseApi } from '@/api/marketing'
 
 const loading = ref(false)
 const rows = ref([])
 const filter = reactive({ poachStatus: '', keyword: '' })
+const customerOptions = ref([])
+const warehouseOptions = ref([])
+const issueDlg = reactive({ visible: false, customerId: null, warehouseId: null, busy: false, createdCode: '' })
 
 async function load() {
   loading.value = true
@@ -83,6 +124,56 @@ async function load() {
     rows.value = res?.data || res || []
   } finally {
     loading.value = false
+  }
+}
+
+async function openIssueDlg() {
+  issueDlg.customerId = null
+  issueDlg.warehouseId = null
+  issueDlg.createdCode = ''
+  issueDlg.visible = true
+  try {
+    const [cRes, wRes] = await Promise.all([
+      mktCustomerApi.page({ pageNo: 1, pageSize: 200 }),
+      mktWarehouseApi.online()
+    ])
+    customerOptions.value = cRes?.records || []
+    warehouseOptions.value = wRes || []
+  } catch {}
+}
+
+async function submitIssue() {
+  if (!issueDlg.customerId || !issueDlg.warehouseId) return ElMessage.warning('请选择目标客户和看仓目标云仓')
+  issueDlg.busy = true
+  try {
+    const res = await marketingV3Api.issueV3Showing({ customerId: issueDlg.customerId, warehouseId: issueDlg.warehouseId })
+    const data = res?.data || res || {}
+    issueDlg.createdCode = data.showingCode || ''
+    ElMessage.success('电子带看核销码已签发')
+    await load()
+  } catch (e) {
+    ElMessage.error(e?.message || '签发失败')
+  } finally {
+    issueDlg.busy = false
+  }
+}
+
+async function confirmScan(row) {
+  try {
+    await ElMessageBox.confirm(`确认驻仓 P0 已核验客户「${row.customerName || row.customerId}」实地看仓？确认后自动锁死 180 天防私接保护期。`, '确认 P0 核销')
+    await marketingV3Api.confirmV3ShowingScan(row.id)
+    ElMessage.success('已确认 P0 现场核销并锁死 180 天保护期')
+    await load()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e?.message || '核销确认失败')
+  }
+}
+
+function copyCode(code) {
+  if (navigator?.clipboard?.writeText) {
+    navigator.clipboard.writeText(code).then(() => ElMessage.success(`已复制：${code}`)).catch(() => ElMessage.info(code))
+  } else {
+    ElMessage.info(`带看核销码：${code}`)
   }
 }
 

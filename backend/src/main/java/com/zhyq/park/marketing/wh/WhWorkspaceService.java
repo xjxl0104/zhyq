@@ -135,6 +135,71 @@ public class WhWorkspaceService {
         return staffView(contact);
     }
 
+    /** PC后台管理端：查看指定云仓的主账号与全部驻仓客户经理 P0 列表。 */
+    public Map<String, Object> listStaffForAdmin(Long warehouseId) {
+        MktWarehouse wh = warehouses.selectById(warehouseId);
+        if (wh == null) throw new BizException(404, "云仓不存在: " + warehouseId);
+        List<MktWarehouseContact> members = contacts.selectList(new LambdaQueryWrapper<MktWarehouseContact>()
+                .eq(MktWarehouseContact::getWarehouseId, warehouseId)
+                .eq(MktWarehouseContact::getRole, "member")
+                .orderByAsc(MktWarehouseContact::getId));
+        List<Map<String, Object>> staffList = members.stream().map(c -> {
+            Map<String, Object> m = new LinkedHashMap<>(staffView(c));
+            m.put("promoterId", c.getPromoterId());
+            Long cnt = customers.selectCount(new LambdaQueryWrapper<Customer>()
+                    .eq(Customer::getAssignedWarehouseId, warehouseId)
+                    .eq(Customer::getWarehouseSalespersonId, c.getId()));
+            m.put("assignedCustomerCount", cnt == null ? 0 : cnt);
+            return m;
+        }).toList();
+        Map<String, Object> owner = new LinkedHashMap<>();
+        owner.put("name", wh.getContact());
+        owner.put("phone", wh.getPhone());
+        owner.put("warehouseId", wh.getId());
+        owner.put("warehouseName", wh.getName());
+        return Map.of("owner", owner, "staff", staffList);
+    }
+
+    /** PC后台管理端：为指定云仓新增或维护驻仓客户经理 P0（自动同步 crm_promoter P0 档案）。 */
+    @Transactional
+    public Map<String, Object> saveStaffForAdmin(Long warehouseId, Long id, Map<String, Object> body) {
+        MktWarehouse wh = warehouses.selectForUpdate(warehouseId);
+        if (wh == null) throw new BizException(404, "云仓不存在: " + warehouseId);
+        String name = WhIdentityService.requireName((String) body.get("name"));
+        String phone = WhIdentityService.requirePhone((String) body.get("phone"));
+        Integer status = integer(body.get("status"), 1);
+        if (status != 0 && status != 1) throw new BizException(400, "驻仓 P0 状态无效");
+        identities.lockPhone(phone);
+        MktWarehouseContact contact = id == null ? new MktWarehouseContact() : contacts.selectById(id);
+        if (id != null && (contact == null || !Objects.equals(contact.getWarehouseId(), warehouseId) || !"member".equals(contact.getRole()))) {
+            throw new BizException(404, "该云仓下不存在指定的驻仓 P0 档案");
+        }
+        identities.reservePhone(phone, null, id);
+        if (id == null) {
+            contact.setWarehouseId(warehouseId);
+            contact.setRole("member");
+            contact.setName(name);
+            contact.setPhone(phone);
+            contact.setStatus(status);
+            contact.setProjectId(wh.getProjectId());
+            contact.setTenantId(wh.getTenantId());
+            contacts.insert(contact);
+        } else {
+            var update = new LambdaUpdateWrapper<MktWarehouseContact>().eq(MktWarehouseContact::getId, id)
+                    .eq(MktWarehouseContact::getWarehouseId, warehouseId).eq(MktWarehouseContact::getRole, "member")
+                    .set(MktWarehouseContact::getName, name).set(MktWarehouseContact::getPhone, phone).set(MktWarehouseContact::getStatus, status);
+            if (!Objects.equals(contact.getPhone(), phone)) update.set(MktWarehouseContact::getOpenid, null).set(MktWarehouseContact::getUnionid, null);
+            if (!Objects.equals(contact.getPhone(), phone) || !Objects.equals(contact.getStatus(), status)) update.setSql("auth_revision=auth_revision+1");
+            if (contacts.update(null, update) != 1) throw conflict();
+            contact = contacts.selectById(id);
+        }
+        syncSalespersonPromoter(contact, wh);
+        audit.log("warehouse.staff.admin_save", "warehouse", warehouseId, "后台维护驻仓P0 " + contact.getName() + " (#" + contact.getId() + ")");
+        Map<String, Object> out = new LinkedHashMap<>(staffView(contact));
+        out.put("promoterId", contact.getPromoterId());
+        return out;
+    }
+
     /** 维护云仓业务员（P0）的伙伴档案关联，便于佣金核算与结算发放；不降级已有 P1–P4 伙伴角色。 */
     private void syncSalespersonPromoter(MktWarehouseContact contact, MktWarehouse warehouse) {
         if (contact == null || !"member".equals(contact.getRole()) || promoterMapper == null || promoterService == null) return;
