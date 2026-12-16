@@ -242,8 +242,10 @@
         </el-form-item>
         <el-form-item v-if="act.type === 'directOwner'" label="归口直营管理" required>
           <el-select v-model="act.value" filterable style="width: 100%" placeholder="选择在职直营经理 M 或直营业务 D">
-            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                       :disabled="act.row?.positionCode === 'P4' && !canOwnP4(o)" />
           </el-select>
+          <div v-if="act.row?.positionCode === 'P4'" class="hint">按 V3.1 规范，成建制 P4 仅可绑定直营经理（M1–M5）或资深直营业务（D3–D5）。</div>
         </el-form-item>
         <el-form-item label="原因" required>
           <el-input v-model="act.reason" type="textarea" placeholder="必填,写入审计" />
@@ -553,6 +555,8 @@ async function submitManual() {
 const act = reactive({ visible: false, type: '', title: '', row: null, value: null, reason: '' })
 function openPosition(row) { Object.assign(act, { visible: true, type: 'position', title: '手动调岗', row, value: row.positionCode, reason: '' }) }
 function openParent(row) { Object.assign(act, { visible: true, type: 'parent', title: '改上级(终身绑定,仅运营可改)', row, value: row.parentId, reason: '' }) }
+const P4_ALLOWED_GRADES = new Set(['M1', 'M2', 'M3', 'M4', 'M5', 'D3', 'D4', 'D5'])
+const canOwnP4 = (opt) => P4_ALLOWED_GRADES.has(String(opt?.directGrade || '').toUpperCase())
 async function openDirectOwner(row) {
   await loadDirectOptions()
   Object.assign(act, { visible: true, type: 'directOwner', title: '绑定 / 更换归口直营管理', row, value: row.internalOwnerId || null, reason: '后台指定直营归口' })
