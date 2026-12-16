@@ -236,6 +236,15 @@ public class LeaseFeeController {
         return Result.ok(service.revoke(id));
     }
 
+    @Operation(summary = "校准租金/物业费通知单应收金额（按实收或人工核对尾差）")
+    @OperationLog(module = "租金物业费账期", action = "校准应收金额")
+    @PostMapping("/{id}/calibrate")
+    public Result<Map<String, Object>> calibrate(
+            @PathVariable Long id,
+            @RequestBody List<LeaseFeeService.CalibrateLeaseNoticeInput> inputs) {
+        return Result.ok(service.calibrateNotices(id, inputs));
+    }
+
     @Operation(summary = "导出当月租金与物业管理费 Excel")
     @GetMapping("/{id}/export")
     public ResponseEntity<byte[]> export(@PathVariable Long id) {
