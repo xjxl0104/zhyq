@@ -142,9 +142,11 @@ const routes = [
 
       // 应用中心 & 集包管理(园区运营下)
       { path: 'ops/jibao', meta: { title: '集包管理' }, component: () => import('@/views/ops/Jibao.vue') },
+      { path: 'ops/yaoshi', meta: { title: '曜石租赁' }, component: () => import('@/views/ops/Yaoshi.vue') },
+      { path: 'ops/jibao-account', meta: { title: '集包账号' }, component: () => import('@/views/ops/JibaoAccount.vue') },
       { path: 'ops/value-added', meta: { title: '园区增值看板' }, component: () => import('@/views/ops/ValueAddedHub.vue') },
       { path: 'app/center', meta: { title: '应用中心' }, component: () => import('@/views/app/AppCenter.vue') },
-      { path: 'app/vending', meta: { title: '自动售货机' }, component: () => import('@/views/app/Vending.vue') },
+      { path: 'app/vending', meta: { title: '小卖部' }, component: () => import('@/views/app/Vending.vue') },
 
       // 缴费管理(园区运营下)
       // 合同基础台账统一对接招商正式合同;保证金按合同台账登记;租金及物业费合一入口;水电及垃圾费合一入口(旧子路由自动重定向兼容)

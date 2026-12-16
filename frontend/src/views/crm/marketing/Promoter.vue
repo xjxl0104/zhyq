@@ -112,7 +112,7 @@
     <div v-show="view === 'list'" class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openManual"><el-icon><Plus /></el-icon>新增团队成员</el-button>
-        <span class="hint">双轨体系：P0 为驻仓客户经理（固定 0.02 元/单）；每位外部 P1–P4 均须绑定一名归口直营管理（直营经理 M / 直营业务 D），达到条件后 P1/P2/P3 自动升级，升级前合同标准不变、升级后新合同按新标准执行。</span>
+        <span class="hint">双轨体系：本页专注管理外部招商伙伴（P1–P4），每位外部伙伴均须绑定归口直营（成建制 P4 仅可绑 M1–M5 或 D3–D5）；各加盟云仓的驻仓客户经理 P0 请前往「云仓管理 → 驻仓P0」维护。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -212,13 +212,16 @@
         </el-form-item>
         <el-form-item label="岗位">
           <el-select v-model="manual.form.positionCode" style="width: 100%">
-            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+            <el-option v-for="p in positions.filter(x => x.code !== 'P0')" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
+          <div class="hint">注：驻仓客户经理 P0 归属加盟云仓管理，请在「云仓管理 → 驻仓P0」中维护。</div>
         </el-form-item>
         <el-form-item v-if="isExternalP(manual.form.positionCode)" label="归口直营管理" prop="internalOwnerId" required>
           <el-select v-model="manual.form.internalOwnerId" filterable style="width: 100%" placeholder="必选：直营经理 M 或直营业务 D">
-            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                       :disabled="manual.form.positionCode === 'P4' && !canOwnP4(o)" />
           </el-select>
+          <div v-if="manual.form.positionCode === 'P4'" class="hint">按 V3.1 规范，成建制 P4 仅可绑定直营经理（M1–M5）或资深直营业务（D3–D5）。</div>
           <div class="hint" v-if="!directOptions.length">暂无在职直营人员，请先切换到顶部「直营管理」新增直营经理 M 或直营业务 D。</div>
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="manual.form.remark" type="textarea" /></el-form-item>
@@ -242,8 +245,10 @@
         </el-form-item>
         <el-form-item v-if="act.type === 'directOwner'" label="归口直营管理" required>
           <el-select v-model="act.value" filterable style="width: 100%" placeholder="选择在职直营经理 M 或直营业务 D">
-            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId" />
+            <el-option v-for="o in directOptions" :key="o.promoterId" :label="o.label" :value="o.promoterId"
+                       :disabled="act.row?.positionCode === 'P4' && !canOwnP4(o)" />
           </el-select>
+          <div v-if="act.row?.positionCode === 'P4'" class="hint">按 V3.1 规范，成建制 P4 仅可绑定直营经理（M1–M5）或资深直营业务（D3–D5）。</div>
         </el-form-item>
         <el-form-item label="原因" required>
           <el-input v-model="act.reason" type="textarea" placeholder="必填,写入审计" />
@@ -285,7 +290,7 @@
             <el-descriptions-item label="手机">{{ maskPhone(detail.row.phone) }}</el-descriptions-item>
             <el-descriptions-item label="邀请码">{{ detail.row.inviteCode }}</el-descriptions-item>
             <el-descriptions-item label="角色 / 称号">{{ detail.row.positionCode }} · {{ positionName(detail.row.positionCode) }}</el-descriptions-item>
-            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '驻仓客户经理，固定按 0.02 元/单核算绩效' : detail.row.positionCode === 'P4' ? '可在小程序内自定义所属客户的按单金额' : '每单金额由所属 P4 设置，升级前老合同标准不变' }}</el-descriptions-item>
+            <el-descriptions-item label="定价权限" :span="2">{{ detail.row.positionCode === 'P0' ? '驻仓客户经理，固定享池一 15% + 池二 5% 护价奖' : detail.row.positionCode === 'P4' ? '可在小程序内微调所属外部团队池（70% / 65%）分配比例' : '由所属 P4 配置团队池分配，升级前老合同标准不变' }}</el-descriptions-item>
             <el-descriptions-item v-if="isExternalP(detail.row.positionCode)" label="归口直营管理" :span="2">
               <span v-if="detail.row.internalOwnerId">{{ detail.row.internalOwnerGrade || '直营' }} · {{ detail.row.internalOwnerName || ('#' + detail.row.internalOwnerId) }}</span>
               <el-tag v-else size="small" type="danger">尚未绑定直营管理</el-tag>
@@ -553,6 +558,8 @@ async function submitManual() {
 const act = reactive({ visible: false, type: '', title: '', row: null, value: null, reason: '' })
 function openPosition(row) { Object.assign(act, { visible: true, type: 'position', title: '手动调岗', row, value: row.positionCode, reason: '' }) }
 function openParent(row) { Object.assign(act, { visible: true, type: 'parent', title: '改上级(终身绑定,仅运营可改)', row, value: row.parentId, reason: '' }) }
+const P4_ALLOWED_GRADES = new Set(['M1', 'M2', 'M3', 'M4', 'M5', 'D3', 'D4', 'D5'])
+const canOwnP4 = (opt) => P4_ALLOWED_GRADES.has(String(opt?.directGrade || '').toUpperCase())
 async function openDirectOwner(row) {
   await loadDirectOptions()
   Object.assign(act, { visible: true, type: 'directOwner', title: '绑定 / 更换归口直营管理', row, value: row.internalOwnerId || null, reason: '后台指定直营归口' })

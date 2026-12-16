@@ -4,14 +4,15 @@ import { buildPermissionTree, filterPermission, normalizePermissionSelection, pe
 const grant = (id, perm, name = perm) => ({ id, perm, name, type: 3, status: 1, parentId: 0 })
 const page = (id, path) => ({ id, path, name: path, type: 2, status: 1, parentId: 0 })
 const flatten = nodes => nodes.flatMap(node => [node, ...flatten(node.children || [])])
-it('uses the ten sidebar categories with roles before users', () => {
+const top = title => menuTree.findIndex(n => n.title === title)
+it('uses every sidebar category with roles before users', () => {
   const tree = buildPermissionTree([page(1, '/system/user'), page(2, '/system/role')])
   expect(tree.map(n => n.name)).toEqual(menuTree.map((n, i) => `${String(i + 1).padStart(2, '0')} ${n.title}`))
-  expect(tree[9].children.map(n => n.name)).toEqual(['角色管理', '用户管理'])
+  expect(tree[top('系统管理')].children.map(n => n.name)).toEqual(['角色管理', '用户管理'])
   expect(JSON.stringify(menuTree)).not.toMatch(/system\/(dept|post)/)
 })
 it('keeps page access and actions together as independent real-ID leaves', () => {
-  const user = buildPermissionTree([page(1, '/system/user'), grant(2, 'system:user:add', '用户-新增')])[9].children[0]
+  const user = buildPermissionTree([page(1, '/system/user'), grant(2, 'system:user:add', '用户-新增')])[top('系统管理')].children[0]
   expect(user.children.map(n => [n.id, n.name])).toEqual([[1, '页面访问'], [2, '用户-新增']])
   expect(typeof user.id).toBe('string')
 })
@@ -41,8 +42,8 @@ it('places suppliers, floor plans, assets, marketing and shared budgets in the r
 it('handles slash-less routes and older type-1 permission records', () => {
   const tree = buildPermissionTree([{ ...page(1, 'bi/admin'), type: 1, perm: 'bi:admin:view' },
     grant(2, 'bi:admin:manage'), { ...page(3, 'suggestion/manage'), type: 1, perm: 'suggestion:manage' }])
-  expect(permissionIds([tree[7]])).toEqual([1, 2])
-  expect(permissionIds([tree[8]])).toEqual([3])
+  expect(permissionIds([tree[top('使用度统计')]])).toEqual([1, 2])
+  expect(permissionIds([tree[top('建议与反馈')]])).toEqual([3])
 })
 it('excludes retired and disabled grants but retains marketing positions', () => {
   const menus = [page(1, '/system/dept'), page(2, 'system/post'), grant(3, 'system:dept:query'),
@@ -54,7 +55,7 @@ it('retains custom grants exactly once and searches the full ancestor context', 
   const tree = buildPermissionTree([grant(1, 'custom:resource:edit', '自定义功能-编辑'), grant(2, 'system:user:add', '用户-新增')])
   expect(permissionIds(tree)).toEqual([2, 1])
   expect(filterPermission('系统管理', flatten(tree).find(n => n.id === 2))).toBe(true)
-  expect(filterPermission('自定义', tree[9])).toBe(true)
+  expect(filterPermission('自定义', tree[top('系统管理')])).toBe(true)
 })
 it('places legacy supplier URLs under the office supplier archive', () => {
   expect(permissionIds([buildPermissionTree([page(1, '/budget/supplier'), page(2, '/budget/supplier-contract')])[6]])).toEqual([1, 2])
@@ -91,4 +92,14 @@ it('flattens overview, property service and smart iot menus and organizes park o
   expect(permissionIds(tree)).toEqual([12, 18, 22, 17, 13, 14])
   expect(permissionIds([tree[5]])).toEqual([18])
   expect(permissionIds([tree[6]])).toEqual([22, 17, 13, 14])
+})
+it('groups jibao, jibao accounts, vending and yaoshi rental under the park ecosystem category', () => {
+  const eco = menuTree.find(n => n.title === '园区生态')
+  expect(eco.children.map(c => [c.title, c.path])).toEqual([
+    ['集包管理', '/ops/jibao'], ['集包账号', '/ops/jibao-account'], ['小卖部', '/app/vending'], ['曜石租赁', '/ops/yaoshi']
+  ])
+  expect(menuTree.find(n => n.title === '园区运营').children.some(c => c.path === '/ops/jibao')).toBe(false)
+  const tree = buildPermissionTree([page(1, '/ops/jibao'), page(2, '/ops/jibao-account'),
+    grant(3, 'ops:jibao-account:manage', '集包账号-管理'), grant(4, 'vending:query', '自动售货机-查询')])
+  expect(permissionIds([tree[top('园区生态')]])).toEqual([1, 2, 3, 4])
 })

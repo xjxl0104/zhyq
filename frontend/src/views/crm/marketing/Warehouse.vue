@@ -52,9 +52,10 @@
           </template>
         </el-table-column>
         <el-table-column label="结算周期" width="90"><template #default="{ row }">{{ CYCLE[row.settleCycle] }}</template></el-table-column>
-        <el-table-column label="操作" width="520" fixed="right">
+        <el-table-column label="操作" width="560" fixed="right">
           <template #default="{ row }">
             <el-button :disabled="acting" link type="success" @click="openFulfillmentWorkbook(row)">验仓/SLA/理赔</el-button>
+            <el-button :disabled="acting" link type="primary" @click="openP0Drawer(row)">驻仓P0</el-button>
             <el-button :disabled="acting" link type="primary" @click="openSteps(row)">进度</el-button>
             <el-button :disabled="acting || [7,8].includes(row.joinStatus)" link type="primary" @click="openDialog(row)">编辑</el-button>
             <template v-if="row.joinStatus === 2">
@@ -101,6 +102,57 @@
       <template #footer>
         <el-button @click="dialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 驻仓客户经理 P0 管理抽屉 -->
+    <el-drawer v-model="p0Drawer.visible" :title="`驻仓客户经理 P0 管理 · ${p0Drawer.warehouse?.name || ''}`" size="640px">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+        title="P0 为加盟云仓内部驻仓客户经理（固定享池一 15% + 池二 5% 护价奖）。云仓可设置多名 P0，云仓主账号在小程序端可将客户分配给指定 P0；未设子 P0 时由云仓主账号自动兼任。" />
+      <el-descriptions v-if="p0Drawer.owner" :column="2" border size="small" style="margin-bottom: 14px">
+        <el-descriptions-item label="云仓主账号（兜底P0）">{{ p0Drawer.owner.name || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="主账号登录手机">{{ p0Drawer.owner.phone || '—' }}</el-descriptions-item>
+      </el-descriptions>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <strong>驻仓 P0 列表（{{ p0Drawer.staff.length }} 人）</strong>
+        <el-button size="small" type="primary" @click="openP0Form()">+ 新增驻仓 P0</el-button>
+      </div>
+      <el-table :data="p0Drawer.staff" v-loading="p0Drawer.loading" border size="small" empty-text="暂无子 P0（当前由云仓主账号自动兼任）">
+        <el-table-column prop="name" label="姓名" min-width="100" />
+        <el-table-column prop="phone" label="登录手机号" width="125" />
+        <el-table-column prop="assignedCustomerCount" label="已分客户" width="85" align="center" />
+        <el-table-column label="微信授权" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.wechatBound ? 'success' : 'info'">{{ row.wechatBound ? '已绑定' : '待授权' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="75" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openP0Form(row)">编辑</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <el-dialog v-model="p0Form.visible" :title="p0Form.id ? '编辑驻仓 P0' : '新增驻仓 P0'" width="420px">
+      <el-form label-width="95px" size="small">
+        <el-form-item label="真实姓名" required><el-input v-model="p0Form.name" placeholder="填写驻仓客户经理姓名" /></el-form-item>
+        <el-form-item label="登录手机号" required><el-input v-model="p0Form.phone" maxlength="11" placeholder="11位手机号，用于小程序扫码登录" /></el-form-item>
+        <el-form-item label="状态">
+          <el-radio-group v-model="p0Form.status">
+            <el-radio :value="1">启用</el-radio>
+            <el-radio :value="0">停用</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="p0Form.visible = false">取消</el-button>
+        <el-button type="primary" :loading="p0Form.busy" @click="saveP0">保存</el-button>
       </template>
     </el-dialog>
 
@@ -291,6 +343,49 @@ const agreement = reactive({ visible: false, row: null })
 function signAgreement(row) { agreement.row = row; agreement.visible = true }
 const wbDrawer = reactive({ visible: false, row: null })
 function openFulfillmentWorkbook(row) { Object.assign(wbDrawer, { visible: true, row }) }
+
+const p0Drawer = reactive({ visible: false, warehouse: null, owner: null, staff: [], loading: false })
+const p0Form = reactive({ visible: false, id: null, name: '', phone: '', status: 1, busy: false })
+async function openP0Drawer(row) {
+  p0Drawer.warehouse = row
+  p0Drawer.visible = true
+  p0Drawer.loading = true
+  try {
+    const res = await mktWarehouseApi.staff(row.id)
+    p0Drawer.owner = res?.owner || null
+    p0Drawer.staff = res?.staff || []
+  } catch (e) {
+    ElMessage.error(e?.message || '读取驻仓 P0 列表失败')
+  } finally {
+    p0Drawer.loading = false
+  }
+}
+function openP0Form(person) {
+  Object.assign(p0Form, {
+    visible: true,
+    id: person?.id || null,
+    name: person?.name || '',
+    phone: person?.phone || '',
+    status: person?.status ?? 1,
+    busy: false
+  })
+}
+async function saveP0() {
+  if (!p0Form.name.trim() || !p0Form.phone.trim()) return ElMessage.warning('请填写驻仓 P0 姓名和手机号')
+  p0Form.busy = true
+  try {
+    const payload = { name: p0Form.name.trim(), phone: p0Form.phone.trim(), status: p0Form.status }
+    if (p0Form.id) await mktWarehouseApi.updateStaff(p0Drawer.warehouse.id, p0Form.id, payload)
+    else await mktWarehouseApi.createStaff(p0Drawer.warehouse.id, payload)
+    ElMessage.success('驻仓 P0 已保存并同步绩效档案')
+    p0Form.visible = false
+    await openP0Drawer(p0Drawer.warehouse)
+  } catch (e) {
+    ElMessage.error(e?.message || '保存失败')
+  } finally {
+    p0Form.busy = false
+  }
+}
 
 const steps = reactive({ visible: false, row: null, list: [], loading: false, error: '' })
 let stepsRequest = 0

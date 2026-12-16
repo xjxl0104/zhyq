@@ -67,6 +67,7 @@ export const leaseFeeApi = {
   deleteAllNotices: (id) => request.post(`/energy/lease-fee/${id}/notices/delete-all`),
   confirm: (id) => request.post(`/energy/lease-fee/${id}/confirm`),
   revoke: (id) => request.post(`/energy/lease-fee/${id}/revoke`),
+  calibrate: (id, data) => request.post(`/energy/lease-fee/${id}/calibrate`, data),
   export: (id) => request.get(`/energy/lease-fee/${id}/export`, { responseType: 'blob' })
 }
 

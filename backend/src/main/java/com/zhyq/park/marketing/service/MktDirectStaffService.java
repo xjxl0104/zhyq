@@ -39,7 +39,12 @@ public class MktDirectStaffService {
 
     public static final Set<String> MANAGER_GRADES = Set.of("M1", "M2", "M3", "M4", "M5");
     public static final Set<String> SALES_GRADES = Set.of("D1", "D2", "D3", "D4", "D5");
+    public static final Set<String> P4_ALLOWED_OWNER_GRADES = Set.of("M1", "M2", "M3", "M4", "M5", "D3", "D4", "D5");
     public static final Set<String> EXTERNAL_P_CODES = Set.of("P1", "P2", "P3", "P4");
+
+    public static boolean canOwnP4(String directGrade) {
+        return directGrade != null && P4_ALLOWED_OWNER_GRADES.contains(directGrade.trim().toUpperCase(Locale.ROOT));
+    }
 
     private final MktPromoterMapper promoterMapper;
     private final MktPromoterService promoterService;
@@ -299,6 +304,9 @@ public class MktDirectStaffService {
         if (ext == null || (!TRACK_MANAGER.equals(ext.getStaffTrack()) && !TRACK_SALES.equals(ext.getStaffTrack()))) {
             throw new BizException("该人员不是直营管理人员，请先将其设为直营管理");
         }
+        if (!canOwnP4(grade) && hasBoundP4(promoterId)) {
+            throw new BizException(400, "V3.1 归口红线：该直营人员名下仍有成建制 P4 伙伴，请先将 P4 改绑给直营经理（M1–M5）或资深直营业务（D3–D5）后再调整为 " + grade);
+        }
         String before = ext.getDirectGrade();
         ext.setStaffTrack(track);
         ext.setDirectGrade(grade);
@@ -337,7 +345,10 @@ public class MktDirectStaffService {
                 if (replacementOwnerId == null || replacementOwnerId.equals(promoterId)) {
                     throw new BizException("该直营人员名下仍有 " + bound.size() + " 名 P1–P4 伙伴，停用前必须指定新的接任直营管理人员");
                 }
-                requireActiveDirectStaff(replacementOwnerId);
+                V3Entities.PromoterTrackExt replacementExt = requireActiveDirectStaff(replacementOwnerId);
+                if (!canOwnP4(replacementExt.getDirectGrade()) && hasBoundP4(promoterId)) {
+                    throw new BizException(400, "V3.1 归口红线：名下含成建制 P4 伙伴，接任直营管理人员必须为 M1–M5 或 D3–D5（当前所选为 " + replacementExt.getDirectGrade() + "）");
+                }
                 transferred = trackExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.PromoterTrackExt>()
                         .eq(V3Entities.PromoterTrackExt::getInternalOwnerId, promoterId)
                         .set(V3Entities.PromoterTrackExt::getInternalOwnerId, replacementOwnerId)
@@ -384,6 +395,9 @@ public class MktDirectStaffService {
             throw new BizException("不能将伙伴绑定为自己的直营管理");
         }
         V3Entities.PromoterTrackExt ownerExt = requireActiveDirectStaff(directOwnerId);
+        if ("P4".equalsIgnoreCase(partner.getPositionCode()) && !canOwnP4(ownerExt.getDirectGrade())) {
+            throw new BizException(400, "V3.1 归口红线：成建制 P4 事业部只能绑定直营经理（M1–M5）或资深直营业务（D3–D5），不可绑定给 " + ownerExt.getDirectGrade());
+        }
         V3Entities.PromoterTrackExt existing = trackExtMapper.selectById(promoterId);
         Long oldOwner = existing == null ? null : existing.getInternalOwnerId();
         V3Entities.PromoterTrackExt ext = existing == null ? new V3Entities.PromoterTrackExt() : existing;
@@ -416,6 +430,17 @@ public class MktDirectStaffService {
             count++;
         }
         return count;
+    }
+
+    /** 校验某直营人员名下是否绑定有成建制 P4 伙伴。 */
+    private boolean hasBoundP4(Long directOwnerId) {
+        List<V3Entities.PromoterTrackExt> bound = trackExtMapper.selectList(
+                new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                        .eq(V3Entities.PromoterTrackExt::getInternalOwnerId, directOwnerId));
+        if (bound.isEmpty()) return false;
+        List<Long> ids = bound.stream().map(V3Entities.PromoterTrackExt::getPromoterId).toList();
+        return promoterMapper.selectBatchIds(ids).stream()
+                .anyMatch(p -> "P4".equalsIgnoreCase(p.getPositionCode()));
     }
 
     /** 查询某直营人员名下绑定的所有 P1–P4 伙伴。 */

@@ -46,8 +46,15 @@
           {{ notices.length ? '重新生成通知单' : '生成租金与物业费通知单' }}
         </el-button>
         <el-button @click="openHeader">收取单位与通知单抬头</el-button>
-        <el-button plain @click="openDingTalkConfig('webhook')">钉钉联动配置</el-button>
-        <el-button type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
+        <el-button :type="dingTalkEnabled ? 'success' : ''" plain @click="openDingTalkConfig('webhook')">钉钉联动配置</el-button>
+        <el-badge :value="inboxPendingCount" :hidden="inboxPendingCount <= 0" type="danger">
+          <el-button type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
+        </el-badge>
+        <el-badge :value="pendingInvoiceNotices.length" :hidden="pendingInvoiceNotices.length <= 0" type="warning">
+          <el-button type="warning" plain :loading="notifyingInvoice" :disabled="!propertyNotices.length" @click="notifyInvoiceBatch">
+            通知财务开票
+          </el-button>
+        </el-badge>
         <el-dropdown trigger="click" @command="onSealCommand">
           <el-button :type="anyLeaseSealEnabled ? 'danger' : ''" plain>
             <span v-if="anyLeaseSealEnabled" class="seal-dot" />
@@ -86,8 +93,16 @@
         <el-button type="primary" plain :disabled="!propertyNotices.length || !!downloadingPdf" :loading="downloadingPdf === 'PROPERTY'" @click="downloadBatch(propertyNotices, 'PROPERTY')">
           <el-icon><Download /></el-icon>{{ downloadingPdf === 'PROPERTY' ? downloadProgressText : '下载全部物业费通知单' }}
         </el-button>
+        <el-button :disabled="!selected.length" @click="printSelected">打印选中</el-button>
+        <el-button type="danger" plain :disabled="!selected.length" @click="deleteSelected">
+          <el-icon><Delete /></el-icon>删除选中<span v-if="selected.length">（{{ selected.length }}）</span>
+        </el-button>
+        <el-button type="danger" plain :disabled="!notices.length" @click="deleteAll">一键删除全部</el-button>
         <el-button v-if="!locked" type="success" :disabled="!notices.length || period?.noticeStale" @click="confirm">确认出账</el-button>
         <el-button v-else type="warning" @click="revoke">撤销确认</el-button>
+        <el-button v-if="notices.length" type="warning" plain @click="openCalibrateDialog">
+          校准应收（核对原表/尾差）
+        </el-button>
       </div>
       <div class="toolbar-tip">
         租金与物业管理费的收取单位不同，系统按租户自动分别生成「租金缴费通知单」和「物业管理费缴费通知单」（同一租户多份合同合并在一张单内分行列示）。确认出账后将分别生成「租金」和「物业费」两类财务账单。
@@ -141,9 +156,11 @@
           <el-tag type="primary" effect="plain" size="small" style="margin-left: 8px">收取单位：{{ period?.rentPayeeName || '待配置' }}</el-tag>
         </h4>
       </div>
-      <el-table :data="viewRentNotices" border size="small" row-key="id" class="notice-table"
+      <el-table ref="rentTable" :data="viewRentNotices" border size="small" row-key="id" class="notice-table"
                 :row-class-name="({ row }) => noticeRowClass(row)"
-                show-summary :summary-method="noticeSummary">
+                show-summary :summary-method="noticeSummary"
+                @selection-change="(rows) => (selectedRent = rows)">
+        <el-table-column type="selection" width="45" />
         <el-table-column type="index" label="序号" width="55" />
         <el-table-column prop="noticeNo" label="单据编号" width="190" />
         <el-table-column prop="tenantName" label="租户/公司名称" min-width="190" show-overflow-tooltip />
@@ -190,9 +207,11 @@
           <el-tag type="success" effect="plain" size="small" style="margin-left: 8px">收取单位：{{ period?.propertyPayeeName || '待配置' }}</el-tag>
         </h4>
       </div>
-      <el-table :data="viewPropertyNotices" border size="small" row-key="id" class="notice-table"
+      <el-table ref="propertyTable" :data="viewPropertyNotices" border size="small" row-key="id" class="notice-table"
                 :row-class-name="({ row }) => noticeRowClass(row)"
-                show-summary :summary-method="noticeSummary">
+                show-summary :summary-method="noticeSummary"
+                @selection-change="(rows) => (selectedProperty = rows)">
+        <el-table-column type="selection" width="45" />
         <el-table-column type="index" label="序号" width="55" />
         <el-table-column prop="noticeNo" label="单据编号" width="190" />
         <el-table-column prop="tenantName" label="租户/公司名称" min-width="190" show-overflow-tooltip />
@@ -220,10 +239,12 @@
             <el-tag v-else type="info" size="small">未开票</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="305" fixed="right">
+        <el-table-column label="操作" width="375" fixed="right">
           <template #default="{ row }">
             <el-button link type="success" @click="openPayment(row)">缴费</el-button>
             <el-button link class="invoice-btn" @click="openInvoice(row)">发票</el-button>
+            <el-button v-if="(Number(row.paymentStatus) === 1 || Number(row.paymentStatus) === 2) && Number(row.invoiceStatus) !== 1"
+                       link type="warning" :loading="notifyingRowId === row.id" @click="notifyInvoiceOne(row)">通知开票</el-button>
             <el-button link type="primary" @click="preview(row)">预览</el-button>
             <el-button link type="primary" @click="printBatch([row])">打印</el-button>
             <el-button link type="primary" :disabled="locked" @click="openEdit(row)">调整</el-button>
@@ -383,20 +404,89 @@
       :initial-seal-id="sealDesigner.initialSealId"
       @saved="onSealSaved"
     />
-    <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" :default-tab="dingTalkTab" />
+    <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" :default-tab="dingTalkTab" @saved="onDingTalkSaved" />
     <DingTalkInvoiceInboxDialog
       v-model="inboxVisible"
       @open-config="openDingTalkConfig('stream')"
-      @changed="load"
+      @changed="onInboxChanged"
     />
+
+    <!-- 校准应收（核对原表/尾差） -->
+    <el-dialog
+      v-model="calibrateDialog.visible"
+      :title="`校准应收（${monthLabel} · 租金与物业管理费）`"
+      width="920px"
+      top="5vh"
+      destroy-on-close
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        title="说明：若应收金额与回执实收或实际核算存在尾差，可直接修改右侧「正确应收金额」，或一键将 10 元以内小额尾差按已识别回执实收抹平。保存后仅通过「核算差异校准」行调平，保留全部原始明细、回执与发票；未在财务收款的关联账单将同步更新。"
+      />
+      <div class="cal-toolbar">
+        <el-button size="small" type="success" plain :disabled="calibrateDialog.saving" @click="calibrateSmallDiffsToReceived">
+          微差行按回执实收抹平（≤ ¥10）
+        </el-button>
+        <span class="cal-summary">
+          本次待调整 <strong>{{ calibrateChangedRows.length }}</strong> 户 ·
+          调整后合计 <strong>¥{{ money(calibrateTotalAfter) }}</strong>
+          <template v-if="Math.abs(calibrateTotalAfter - (rentTotalDue + propertyTotalDue)) >= 0.01">
+            （差额 {{ calibrateTotalAfter - (rentTotalDue + propertyTotalDue) >= 0 ? '+' : '' }}{{ money(calibrateTotalAfter - (rentTotalDue + propertyTotalDue)) }}）
+          </template>
+        </span>
+      </div>
+      <el-table :data="calibrateDialog.rows" size="small" border stripe max-height="420">
+        <el-table-column label="费用类型" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.feeCategory === 'RENT' ? 'primary' : 'success'" size="small">
+              {{ row.feeCategory === 'RENT' ? '租金' : '物业费' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="noticeNo" label="单据编号" width="165" />
+        <el-table-column prop="tenantName" label="租户/公司名称" min-width="180" show-overflow-tooltip />
+        <el-table-column label="当前系统应收" width="115" align="right">
+          <template #default="{ row }">¥{{ money(row.currentTotalDue) }}</template>
+        </el-table-column>
+        <el-table-column label="已识别回执实收" width="120" align="right">
+          <template #default="{ row }">
+            <span v-if="row.receivedAmount != null">¥{{ money(row.receivedAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="正确应收金额（可修改）" width="155" align="right">
+          <template #default="{ row }">
+            <el-input-number v-model="row.targetTotalDue" :min="0" :precision="2" :controls="false" size="small" style="width: 130px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="校准差额" width="95" align="right">
+          <template #default="{ row }">
+            <span v-if="Math.abs(Number(row.targetTotalDue || 0) - Number(row.currentTotalDue || 0)) >= 0.01"
+                  :style="{ color: Number(row.targetTotalDue) > Number(row.currentTotalDue) ? '#15803d' : '#dc2626', fontWeight: 600 }">
+              {{ Number(row.targetTotalDue) >= Number(row.currentTotalDue) ? '+' : '' }}{{ money(Number(row.targetTotalDue) - Number(row.currentTotalDue)) }}
+            </span>
+            <span v-else class="muted">0.00</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button :disabled="calibrateDialog.saving" @click="calibrateDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="calibrateDialog.saving" :disabled="!calibrateChangedRows.length" @click="submitCalibration">
+          确认校准应收（{{ calibrateChangedRows.length }} 户）
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowLeft, Download, Plus, Printer } from '@element-plus/icons-vue'
-import { leaseFeeApi, noticeHeaderProfileApi } from '@/api/energy'
+import { ArrowDown, ArrowLeft, Delete, Download, Plus, Printer } from '@element-plus/icons-vue'
+import { leaseFeeApi, noticeAiApi, noticeHeaderProfileApi } from '@/api/energy'
 import { buildTenantChoices, resolveProfileDateForMonth } from '../noticeHeaderHelper'
 import { sealApi } from '@/api/oa'
 import { BILL_KINDS, applyFilter, downloadBlob, filterOptions, money, num } from '../feePeriod'
@@ -416,11 +506,46 @@ const props = defineProps({ month: { type: String, required: true } })
 defineEmits(['back'])
 const dingTalkVisible = ref(false)
 const dingTalkTab = ref('webhook')
+const dingTalkEnabled = ref(false)
 const inboxVisible = ref(false)
+const inboxPendingCount = ref(0)
+const notifyingInvoice = ref(false)
+const notifyingRowId = ref(null)
+const rentTable = ref(null)
+const propertyTable = ref(null)
+const selectedRent = ref([])
+const selectedProperty = ref([])
+const selected = computed(() => [...selectedRent.value, ...selectedProperty.value])
+
 function openDingTalkConfig(tab = 'webhook') {
   dingTalkTab.value = tab
   dingTalkVisible.value = true
 }
+
+async function loadDingTalkStatus() {
+  try {
+    const [cfg, st] = await Promise.all([
+      noticeAiApi.getDingTalkConfig(),
+      noticeAiApi.getDingTalkStreamStatus().catch(() => null)
+    ])
+    dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
+    if (st) {
+      inboxPendingCount.value = Number(st.pendingCount || 0)
+    }
+  } catch { /* ignore */ }
+}
+
+function onDingTalkSaved(cfg) {
+  dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
+  setTimeout(loadDingTalkStatus, 1200)
+}
+
+async function onInboxChanged() {
+  await loadDingTalkStatus()
+  await load()
+}
+
+onMounted(() => loadDingTalkStatus())
 
 const period = ref(null)
 const notices = ref([])
@@ -442,6 +567,9 @@ const rentNotices = computed(() => notices.value.filter((n) => n.feeCategory ===
 const propertyNotices = computed(() => notices.value.filter((n) => n.feeCategory === 'PROPERTY'))
 const viewRentNotices = computed(() => applyFilter(rentNotices.value, filter, (n) => n.tenantName, (n) => n.unitName))
 const viewPropertyNotices = computed(() => applyFilter(propertyNotices.value, filter, (n) => n.tenantName, (n) => n.unitName))
+const pendingInvoiceNotices = computed(() =>
+  (viewPropertyNotices.value || []).filter((n) => (Number(n.paymentStatus) === 1 || Number(n.paymentStatus) === 2) && Number(n.invoiceStatus) !== 1)
+)
 
 const rentTotalDue = computed(() => rentNotices.value.reduce((s, n) => s + Number(n.totalDue || 0), 0))
 const propertyTotalDue = computed(() => propertyNotices.value.reduce((s, n) => s + Number(n.totalDue || 0), 0))
@@ -480,6 +608,8 @@ async function load() {
   try {
     period.value = await leaseFeeApi.open(props.month)
     notices.value = await leaseFeeApi.notices(period.value.id) || []
+    selectedRent.value = []
+    selectedProperty.value = []
     await loadSealData()
   } finally {
     loading.value = false
@@ -724,6 +854,109 @@ function printBatch(list) {
     ElMessage.warning('浏览器拦截了打印窗口，请允许弹出窗口')
   }
 }
+function printSelected() {
+  if (!selected.value.length) return
+  printBatch(selected.value)
+}
+
+async function notifyInvoiceOne(row) {
+  await ElMessageBox.confirm(
+    `确定向钉钉财务群推送「${row.tenantName}（${row.noticeNo}）」的物业费开票通知？（将自动附带合同基础台账最新开票信息及一键传发票按钮）`,
+    '通知财务开票', { type: 'info', confirmButtonText: '立即推送', cancelButtonText: '取消' })
+  notifyingRowId.value = row.id
+  try {
+    const res = await noticeAiApi.notifyFinanceInvoice({ mode: 'lease', noticeIds: [row.id] })
+    if (res?.sent > 0) ElMessage.success(`已向钉钉财务群推送「${row.tenantName}」的开票通知`)
+    else ElMessage.warning('未发送成功，请检查钉钉联动配置或该单是否已开票')
+  } finally {
+    notifyingRowId.value = null
+  }
+}
+
+async function notifyInvoiceBatch() {
+  const chosen = selectedProperty.value.filter((n) => Number(n.invoiceStatus) !== 1)
+  const targets = chosen.length ? chosen : pendingInvoiceNotices.value
+  if (!targets.length) {
+    return ElMessage.info('当前没有「已收款未开票」的物业管理费通知单（也可先勾选指定物业费通知单后再点）')
+  }
+  const names = targets.slice(0, 4).map((n) => n.tenantName).join('、') + (targets.length > 4 ? ` 等 ${targets.length} 家` : '')
+  await ElMessageBox.confirm(
+    `确定向钉钉财务群推送 ${targets.length} 家单位的物业费开票通知（${names}）？系统将自动附带合同基础台账最新开票信息。`,
+    '批量通知财务开票', { type: 'info', confirmButtonText: '立即推送', cancelButtonText: '取消' })
+  notifyingInvoice.value = true
+  try {
+    const res = await noticeAiApi.notifyFinanceInvoice({ mode: 'lease', noticeIds: targets.map((n) => n.id) })
+    ElMessage.success(`已向钉钉财务群推送 ${res?.sent || 0} 条开票通知${res?.skipped ? `（跳过 ${res.skipped} 条）` : ''}`)
+  } finally {
+    notifyingInvoice.value = false
+  }
+}
+
+const calibrateDialog = reactive({ visible: false, saving: false, rows: [] })
+const calibrateChangedRows = computed(() =>
+  (calibrateDialog.rows || []).filter(
+    (r) => r.targetTotalDue != null && Math.abs(Number(r.targetTotalDue) - Number(r.currentTotalDue || 0)) >= 0.01
+  )
+)
+const calibrateTotalAfter = computed(() =>
+  (calibrateDialog.rows || []).reduce((s, r) => s + Math.round(Number(r.targetTotalDue || 0) * 100), 0) / 100
+)
+
+function openCalibrateDialog() {
+  calibrateDialog.rows = (notices.value || []).map((n) => ({
+    noticeId: n.id,
+    feeCategory: n.feeCategory,
+    noticeNo: n.noticeNo,
+    tenantName: n.tenantName,
+    unitName: n.unitName,
+    currentTotalDue: Number(n.totalDue || 0),
+    receivedAmount: n.receivedAmount != null ? Number(n.receivedAmount) : null,
+    targetTotalDue: Number(n.totalDue || 0)
+  }))
+  calibrateDialog.visible = true
+}
+
+function calibrateSmallDiffsToReceived() {
+  let hit = 0
+  for (const r of calibrateDialog.rows) {
+    if (r.receivedAmount == null || !(Number(r.receivedAmount) > 0)) continue
+    const diff = Math.abs(Number(r.receivedAmount) - Number(r.currentTotalDue || 0))
+    if (diff >= 0.01 && diff <= 10) {
+      r.targetTotalDue = Number(r.receivedAmount)
+      hit++
+    }
+  }
+  if (!hit) {
+    ElMessage.info('当前没有 10 元以内可按回执实收自动抹平的尾差行，您可直接修改「正确应收金额」列')
+  } else {
+    ElMessage.success(`已按回执实收填充 ${hit} 户尾差行，请核对后点击「确认校准应收」`)
+  }
+}
+
+async function submitCalibration() {
+  const changed = calibrateChangedRows.value
+  if (!period.value?.id || !changed.length) return
+  calibrateDialog.saving = true
+  try {
+    const payload = changed.map((r) => ({
+      noticeId: r.noticeId,
+      targetTotalDue: Number(r.targetTotalDue),
+      remark: '核对实收/人工校准应收差异'
+    }))
+    const res = await leaseFeeApi.calibrate(period.value.id, payload)
+    ElMessage.success(
+      `已校准 ${res?.updatedNotices || changed.length} 户应收金额`
+      + (res?.syncedBills ? `，同步更新 ${res.syncedBills} 张财务账单` : '')
+      + (res?.skippedPaidBills ? `（${res.skippedPaidBills} 张已财务收款账单未改财务模块）` : '')
+    )
+    calibrateDialog.visible = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e?.message || '校准失败')
+  } finally {
+    calibrateDialog.saving = false
+  }
+}
 
 const downloadingPdf = ref('')
 const downloadProgressText = ref('打包中...')
@@ -788,11 +1021,37 @@ function invoiceSaved({ id, invoiceStatus }) {
   if (row) row.invoiceStatus = invoiceStatus
 }
 
-async function deleteOne(row) {
-  await ElMessageBox.confirm(`确定删除通知单「${row.noticeNo} - ${row.tenantName}」？`, '删除通知单', { type: 'warning' })
-  await leaseFeeApi.deleteNotices(period.value.id, [row.id])
-  ElMessage.success('已删除')
+function deleteHint() {
+  return locked.value
+    ? '本期已确认出账：删除通知单会同时删除它生成的未收款账单（已收过款的会被拦下）。'
+    : '删掉的通知单点击「重新生成通知单」时会按合同台账重新出现。'
+}
+
+async function afterDelete(r) {
+  ElMessage.success(`已删除 ${r?.deleted ?? 0} 张通知单${r?.bills ? `，并删除 ${r.bills} 张账单` : ''}`)
   await load()
+  rentTable.value?.clearSelection()
+  propertyTable.value?.clearSelection()
+}
+
+async function deleteOne(row) {
+  await ElMessageBox.confirm(`确定删除通知单「${row.noticeNo} - ${row.tenantName}」？\n${deleteHint()}`, '删除通知单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
+  await afterDelete(await leaseFeeApi.deleteNotices(period.value.id, [row.id]))
+}
+
+async function deleteSelected() {
+  if (!selected.value.length) return
+  await ElMessageBox.confirm(`确定删除选中的 ${selected.value.length} 张通知单？\n${deleteHint()}`, '删除选中的通知单', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
+  await afterDelete(await leaseFeeApi.deleteNotices(period.value.id, selected.value.map((n) => n.id)))
+}
+
+async function deleteAll() {
+  await ElMessageBox.prompt(
+    `将删除 ${monthLabel.value} 的全部 ${notices.value.length} 张通知单，无法恢复。\n${deleteHint()}\n请输入“删除”二字确认：`,
+    '一键删除全部通知单',
+    { type: 'error', confirmButtonText: '全部删除', cancelButtonText: '取消', inputPattern: /^删除$/, inputErrorMessage: '请输入“删除”二字' }
+  )
+  await afterDelete(await leaseFeeApi.deleteAllNotices(period.value.id))
 }
 
 async function confirm() {
@@ -832,7 +1091,7 @@ function noticeSummary({ columns, data }) {
   const sum = (f) => data.reduce((s, r) => s + Number(f(r) || 0), 0)
   const hasReceived = data.some((r) => r.receivedAmount != null)
   return columns.map((col, i) => {
-    if (i === 0) return '合计'
+    if (i === 1) return '合计'
     switch (col.label) {
       case '标准租金':
       case '标准物业费': return '¥' + money(sum((r) => r.standardAmount))
@@ -910,4 +1169,6 @@ function noticeSummary({ columns, data }) {
 .header-scope-tip { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 .received-ok { color: #059669; font-weight: 700; font-variant-numeric: tabular-nums; }
 .received-diff { color: #dc2626; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: underline dotted; }
+.cal-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.cal-summary { margin-left: auto; font-size: 13px; color: var(--el-text-color-regular); }
 </style>

@@ -43,6 +43,8 @@ public class MktWarehouseController {
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired
     private com.zhyq.park.marketing.wh.WhIdentityService identities;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.marketing.wh.WhWorkspaceService whWorkspace;
 
     @Operation(summary = "删除云仓：立即归档并停用关联访问权限")
     @PreAuthorize("hasRole('admin')") @DeleteMapping("/{id}")
@@ -197,6 +199,30 @@ public class MktWarehouseController {
 
     @Operation(summary = "恢复") @PreAuthorize("hasAuthority('crm:marketing:warehouse:audit')") @PostMapping("/{id}/resume")
     public Result<Void> resume(@PathVariable Long id) { onboardingService.resume(id); return Result.ok(); }
+
+    @Operation(summary = "驻仓客户经理 P0 列表（含主账号兜底信息与分配客户数）")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:query') or hasRole('admin')")
+    @GetMapping("/{id}/staff")
+    public Result<Map<String, Object>> listStaff(@PathVariable Long id) {
+        if (whWorkspace == null) throw new BizException(503, "云仓人员服务暂不可用");
+        return Result.ok(whWorkspace.listStaffForAdmin(id));
+    }
+
+    @Operation(summary = "新增云仓驻仓客户经理 P0")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit') or hasRole('admin')")
+    @PostMapping("/{id}/staff")
+    public Result<Map<String, Object>> createStaff(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        if (whWorkspace == null) throw new BizException(503, "云仓人员服务暂不可用");
+        return Result.ok(whWorkspace.saveStaffForAdmin(id, null, body));
+    }
+
+    @Operation(summary = "维护云仓驻仓客户经理 P0")
+    @PreAuthorize("hasAuthority('crm:marketing:warehouse:edit') or hasRole('admin')")
+    @PutMapping("/{id}/staff/{staffId}")
+    public Result<Map<String, Object>> updateStaff(@PathVariable Long id, @PathVariable Long staffId, @RequestBody Map<String, Object> body) {
+        if (whWorkspace == null) throw new BizException(503, "云仓人员服务暂不可用");
+        return Result.ok(whWorkspace.saveStaffForAdmin(id, staffId, body));
+    }
 
     @Operation(summary = "退出(在服客户须为 0)") @PreAuthorize("hasAuthority('crm:marketing:warehouse:audit')") @PostMapping("/{id}/exit")
     public Result<Void> exit(@PathVariable Long id, @RequestBody Map<String, String> body) {

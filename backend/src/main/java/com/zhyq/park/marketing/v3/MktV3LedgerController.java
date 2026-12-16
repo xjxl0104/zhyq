@@ -188,6 +188,67 @@ public class MktV3LedgerController {
         return Result.ok(jdbc.queryForList(sql.toString(), args.toArray()));
     }
 
+    @Operation(summary = "PC后台签发脱敏询价与电子带看核销码（SC2-...）")
+    @PreAuthorize("hasAuthority('crm:marketing:customer:edit') or hasRole('admin')")
+    @PostMapping("/showings/issue")
+    public Result<Map<String, Object>> issueShowingCode(@RequestBody Map<String, Object> body) {
+        Long customerId = body.get("customerId") == null ? null : Long.valueOf(String.valueOf(body.get("customerId")));
+        Long warehouseId = body.get("warehouseId") == null ? null : Long.valueOf(String.valueOf(body.get("warehouseId")));
+        Long promoterId = body.get("promoterId") == null || String.valueOf(body.get("promoterId")).isBlank()
+                ? null : Long.valueOf(String.valueOf(body.get("promoterId")));
+        if (customerId == null || warehouseId == null) {
+            throw new BizException(400, "签发带看核销码必须选择客户和目标云仓");
+        }
+        List<Map<String, Object>> custRows = jdbc.queryForList(
+                "SELECT id, tenant_id, name, credit_code, referrer_id FROM crm_customer WHERE id = ? AND deleted = 0",
+                customerId);
+        if (custRows.isEmpty()) throw new BizException(404, "客户不存在: " + customerId);
+        Map<String, Object> cust = custRows.get(0);
+        List<Map<String, Object>> whRows = jdbc.queryForList(
+                "SELECT id, name, join_status FROM crm_warehouse WHERE id = ? AND deleted = 0", warehouseId);
+        if (whRows.isEmpty()) throw new BizException(404, "云仓不存在: " + warehouseId);
+        long resolvedPromoterId = promoterId != null ? promoterId
+                : (cust.get("referrer_id") == null ? 0L : ((Number) cust.get("referrer_id")).longValue());
+        long tenantId = cust.get("tenant_id") == null ? 1L : ((Number) cust.get("tenant_id")).longValue();
+        String creditCode = cust.get("credit_code") == null ? null : String.valueOf(cust.get("credit_code"));
+        String inquiryNo = "INQ-" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String showingCode = "SC2-" + java.util.UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO crm_wh_inquiry_showing
+                  (tenant_id, inquiry_no, customer_id, credit_code, warehouse_id, promoter_id,
+                   masked_payload, showing_code, p0_real_confirmed, unmasked_after_sign, poach_status,
+                   forfeited_deposit, promoter_comp_amount, platform_risk_amount, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, '{"source":"pc_admin","masked":true}', ?, 0, 0, 'NORMAL', 0, 0, 0, NOW())
+                """, tenantId, inquiryNo, customerId, creditCode, warehouseId, resolvedPromoterId, showingCode);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("inquiryNo", inquiryNo);
+        out.put("showingCode", showingCode);
+        out.put("customerId", customerId);
+        out.put("customerName", cust.get("name"));
+        out.put("warehouseId", warehouseId);
+        out.put("warehouseName", whRows.get(0).get("name"));
+        out.put("promoterId", resolvedPromoterId);
+        return Result.ok(out);
+    }
+
+    @Operation(summary = "PC后台登记驻仓P0现场扫码核销确认（锁死180天保护期并置p0_real_confirmed=1）")
+    @PreAuthorize("hasAuthority('crm:marketing:customer:edit') or hasAuthority('crm:marketing:warehouse:audit') or hasRole('admin')")
+    @PostMapping("/showings/{id}/confirm-scan")
+    public Result<Map<String, Object>> confirmShowingScan(@PathVariable Long id) {
+        int updated = jdbc.update("""
+                UPDATE crm_wh_inquiry_showing
+                   SET p0_real_confirmed = 1,
+                       p0_scanned_at = COALESCE(p0_scanned_at, NOW()),
+                       protect_until = COALESCE(protect_until, DATE_ADD(NOW(), INTERVAL 180 DAY))
+                 WHERE id = ? AND poach_status = 'NORMAL'
+                """, id);
+        if (updated == 0) throw new BizException(404, "带看记录不存在或状态不可核销: " + id);
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT id, showing_code AS showingCode, p0_real_confirmed AS p0RealConfirmed, p0_scanned_at AS p0ScannedAt, protect_until AS protectUntil FROM crm_wh_inquiry_showing WHERE id = ?",
+                id);
+        return Result.ok(row);
+    }
+
     @Operation(summary = "知人发薪 Outbox 队列监控台账（crm_zhiren_outbox）")
     @PreAuthorize("hasAuthority('crm:marketing:settlement:query') or hasAuthority('crm:marketing:promoter:query') or hasRole('admin')")
     @GetMapping("/zhiren-outbox")

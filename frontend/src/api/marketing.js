@@ -126,7 +126,8 @@ export const mktContractApi = {
   renew: (id, data) => request.post(`${BASE}/contract/${id}/renew`, data),
   terminate: (id, data) => request.post(`${BASE}/contract/${id}/terminate`, data),
   remove: (id, data) => request.delete(`${BASE}/contract/${id}`, { data }),
-  void: (id, data) => request.post(`${BASE}/contract/${id}/void`, data)
+  void: (id, data) => request.post(`${BASE}/contract/${id}/void`, data),
+  assignWarehouse: (id, data) => request.post(`${BASE}/contract/${id}/assign-warehouse`, data)
 }
 
 // 合同模板
@@ -158,7 +159,10 @@ export const mktWarehouseApi = {
   signAgreement: (id, data) => request.post(`${BASE}/warehouse/${id}/agreement`, data),
   pause: (id, data) => request.post(`${BASE}/warehouse/${id}/pause`, data),
   resume: (id) => request.post(`${BASE}/warehouse/${id}/resume`),
-  exit: (id, data) => request.post(`${BASE}/warehouse/${id}/exit`, data)
+  exit: (id, data) => request.post(`${BASE}/warehouse/${id}/exit`, data),
+  staff: (id) => request.get(`${BASE}/warehouse/${id}/staff`),
+  createStaff: (id, data) => request.post(`${BASE}/warehouse/${id}/staff`, data),
+  updateStaff: (id, staffId, data) => request.put(`${BASE}/warehouse/${id}/staff/${staffId}`, data)
 }
 
 // 计佣订单
