@@ -93,10 +93,10 @@ it('flattens overview, property service and smart iot menus and organizes park o
   expect(permissionIds([tree[5]])).toEqual([18])
   expect(permissionIds([tree[6]])).toEqual([22, 17, 13, 14])
 })
-it('groups jibao, jibao accounts and vending under the park ecosystem category', () => {
+it('groups jibao, jibao accounts, vending and yaoshi rental under the park ecosystem category', () => {
   const eco = menuTree.find(n => n.title === '园区生态')
   expect(eco.children.map(c => [c.title, c.path])).toEqual([
-    ['集包管理', '/ops/jibao'], ['集包账号', '/ops/jibao-account'], ['小卖部', '/app/vending']
+    ['集包管理', '/ops/jibao'], ['集包账号', '/ops/jibao-account'], ['小卖部', '/app/vending'], ['曜石租赁', '/ops/yaoshi']
   ])
   expect(menuTree.find(n => n.title === '园区运营').children.some(c => c.path === '/ops/jibao')).toBe(false)
   const tree = buildPermissionTree([page(1, '/ops/jibao'), page(2, '/ops/jibao-account'),
