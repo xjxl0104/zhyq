@@ -11,11 +11,27 @@ describe('navigation access', () => {
     const navigation = visibleNavigation(paths)
     expect([...paths].sort()).toEqual(['/property/workorder', '/suggestion/mine'])
     expect(navigation.map(item => [item.title, item.topIndex])).toEqual([
-      ['物业服务', 4], ['建议与反馈', 8]
+      ['物业服务', 4], ['建议与反馈', 10]
     ])
     expect(canAccessNavigation('/system/user', paths)).toBe(false)
     expect(canAccessNavigation('/finance/bill', paths)).toBe(false)
     expect(firstNavigationPath(paths)).toBe('/property/workorder')
+  })
+
+  it('shows a jibao-only account just the park ecosystem jibao entry', () => {
+    const paths = allowedNavigationPaths([
+      { id: 508, parentId: 100, name: '集包管理', type: 2, path: '/ops/jibao', status: 1 }
+    ])
+    expect(visibleNavigation(paths).map(item => [item.title, item.children.map(c => c.path)])).toEqual([
+      ['园区生态', ['/ops/jibao']], ['建议与反馈', ['/suggestion/mine']]
+    ])
+    expect(canAccessNavigation('/ops/jibao-account', paths)).toBe(false)
+  })
+
+  it('shows the vending shop entry to holders of vending grants', () => {
+    const paths = allowedNavigationPaths([{ id: 281, name: '自动售货机-查询', type: 3, perm: 'vending:query', status: 1 }])
+    expect(paths.has('/app/vending')).toBe(true)
+    expect(paths.has('/app/center')).toBe(true)
   })
 
   it('maps shared action grants and never restores a disabled menu', () => {
