@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@Tag(name = "园区生态-集包账号")
+@Tag(name = "系统管理-集包账号")
 @RestController
 @RequestMapping("/ops/jibao-account")
 @RequiredArgsConstructor
