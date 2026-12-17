@@ -194,7 +194,7 @@ public class MktScaleBarriersP2Service {
             List<Long> subWarehouses = jdbc.queryForList("""
                     SELECT s.id FROM crm_contract_sub_warehouse s
                       JOIN crm_service_contract c ON c.id=s.contract_id AND c.deleted=0
-                     WHERE c.customer_id=? AND s.warehouse_id=? AND s.sub_status='ACTIVE' AND s.deleted=0
+                     WHERE c.customer_id=? AND s.warehouse_id=? AND s.sub_status='ACTIVE'
                     """, Long.class, customerId, fromWh);
             if (!atTarget || !subWarehouses.isEmpty()) {
                 Map<String, Object> row = new LinkedHashMap<>();

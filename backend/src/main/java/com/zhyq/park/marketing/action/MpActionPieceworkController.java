@@ -37,6 +37,7 @@ public class MpActionPieceworkController {
     @PostMapping("/submit")
     public Result<ActionPieceworkEntities.ActionRecord> submit(@RequestBody Map<String, Object> body) {
         Long me = MpAuthService.currentPromoterId();
+        actionService.requireActiveDirectStaff(me);
         Long customerId = body.get("customerId") == null ? null : Long.valueOf(String.valueOf(body.get("customerId")));
         String customerName = body.get("customerName") == null ? "" : String.valueOf(body.get("customerName"));
         String brandShopName = body.get("brandShopName") == null ? null : String.valueOf(body.get("brandShopName"));
@@ -55,7 +56,9 @@ public class MpActionPieceworkController {
     @PostMapping(value = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<Map<String, Object>> uploadEvidence(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
                                                      @RequestParam(defaultValue = "image") String kind) {
-        return Result.ok(evidenceService.upload(file, MpAuthService.currentPromoterId(), kind));
+        Long me = MpAuthService.currentPromoterId();
+        actionService.requireActiveDirectStaff(me);
+        return Result.ok(evidenceService.upload(file, me, kind));
     }
 
     @Operation(summary = "查询本人可见客户的地址坐标；未登记时现场动作不能提交")

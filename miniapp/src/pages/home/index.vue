@@ -107,11 +107,11 @@
             </view>
             <view class="dock-label">全国调度台</view>
           </view>
-          <view v-if="Number(me.status) === 1" class="dock-item pressable" @click="go('/pages/allocation/index')">
+          <view v-if="Number(me.status) === 1 && me.positionCode === 'P4'" class="dock-item pressable" @click="go('/pages/allocation/index')">
             <view class="dock-ico-wrap">
               <image class="dock-svg" src="/static/icons/dock-split.png" mode="aspectFit" />
             </view>
-            <view class="dock-label">客户分佣</view>
+            <view class="dock-label">团队绩效配置</view>
           </view>
           <view class="dock-item pressable" @click="go('/pages/position/index')">
             <view class="dock-ico-wrap dock-ico-wrap--warm">
