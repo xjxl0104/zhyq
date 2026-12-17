@@ -64,6 +64,21 @@ public class ActionPieceworkService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    /** 校验提交人必须为园区在职自聘直营人员（INT_D 或 INT_M），拦截外部 P1~P4 与 P0 越权提报动作计件。 */
+    public void requireActiveDirectStaff(Long promoterId) {
+        if (promoterId == null || promoterId <= 0) {
+            throw new BizException(403, "仅园区在职自聘直营人员（D/M）可提报过程动作计件");
+        }
+        V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(
+                new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                        .eq(V3Entities.PromoterTrackExt::getPromoterId, promoterId).last("limit 1"));
+        if (track == null
+                || !Set.of("INT_D", "INT_M").contains(track.getStaffTrack())
+                || !"ACTIVE".equalsIgnoreCase(track.getEmploymentStatus())) {
+            throw new BizException(403, "仅园区在职自聘直营人员（D/M）可提报过程动作计件");
+        }
+    }
+
     public List<ActionPieceworkEntities.ActionPieceRule> listRules() {
         return ruleMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
                 .orderByAsc(ActionPieceworkEntities.ActionPieceRule::getStageCode));
