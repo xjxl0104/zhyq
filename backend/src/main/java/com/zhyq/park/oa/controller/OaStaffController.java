@@ -2,9 +2,13 @@ package com.zhyq.park.oa.controller;
 
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.oa.entity.OaParkStaff;
+import com.zhyq.park.oa.entity.OaStaffDepartment;
 import com.zhyq.park.oa.entity.OaStaffPerfTemplate;
+import com.zhyq.park.oa.entity.OaStaffPosition;
 import com.zhyq.park.oa.entity.OaStaffShift;
 import com.zhyq.park.oa.entity.OaStaffShiftConfig;
+import com.zhyq.park.oa.service.OaStaffIdCardOcrService;
+import com.zhyq.park.oa.service.OaStaffOrgService;
 import com.zhyq.park.oa.service.OaStaffPerformanceService;
 import com.zhyq.park.oa.service.OaStaffRosterService;
 import com.zhyq.park.oa.service.OaStaffService;
@@ -37,6 +41,8 @@ public class OaStaffController {
     private final OaStaffService service;
     private final OaStaffRosterService rosterService;
     private final OaStaffPerformanceService performanceService;
+    private final OaStaffOrgService orgService;
+    private final OaStaffIdCardOcrService idCardOcrService;
 
     @Operation(summary = "员工信息列表")
     @GetMapping("/list")
@@ -59,6 +65,55 @@ public class OaStaffController {
     public Result<Void> deleteStaff(@PathVariable Long id) {
         service.deleteStaff(id);
         return Result.ok();
+    }
+
+    // ---- 部门与岗位管理 ----
+
+    @Operation(summary = "查询部门与岗位树（自动包含现有员工已填部门/岗位）")
+    @GetMapping("/org/tree")
+    public Result<List<Map<String, Object>>> listOrgTree() {
+        return Result.ok(orgService.listOrgTree());
+    }
+
+    @Operation(summary = "新增或修改部门")
+    @PostMapping("/org/departments")
+    public Result<OaStaffDepartment> saveDepartment(@RequestBody OaStaffDepartment req) {
+        return Result.ok(orgService.saveDepartment(req));
+    }
+
+    @Operation(summary = "删除部门")
+    @DeleteMapping("/org/departments/{id}")
+    public Result<Void> deleteDepartment(@PathVariable Long id) {
+        orgService.deleteDepartment(id);
+        return Result.ok();
+    }
+
+    @Operation(summary = "新增或修改岗位")
+    @PostMapping("/org/positions")
+    public Result<OaStaffPosition> savePosition(@RequestBody OaStaffPosition req) {
+        return Result.ok(orgService.savePosition(req));
+    }
+
+    @Operation(summary = "删除岗位")
+    @DeleteMapping("/org/positions/{id}")
+    public Result<Void> deletePosition(@PathVariable Long id) {
+        orgService.deletePosition(id);
+        return Result.ok();
+    }
+
+    // ---- 身份证照片 OCR 自动识别 ----
+
+    @Operation(summary = "按已上传文件ID识别身份证号")
+    @PostMapping("/idcard/ocr")
+    public Result<OaStaffIdCardOcrService.IdCardOcrResult> ocrIdCardByFileId(@RequestBody Map<String, Object> body) {
+        Long fileId = body != null && body.get("fileId") != null ? Long.valueOf(String.valueOf(body.get("fileId"))) : null;
+        return Result.ok(idCardOcrService.recognizeByFileId(fileId));
+    }
+
+    @Operation(summary = "批量识别所有已上传身份证照片但尚未填身份证号的员工并自动回填")
+    @PostMapping("/idcard/batch-ocr")
+    public Result<Map<String, Object>> batchOcrIdCards() {
+        return Result.ok(idCardOcrService.batchRecognizeMissingIdCards());
     }
 
     @Operation(summary = "查询排班矩阵")

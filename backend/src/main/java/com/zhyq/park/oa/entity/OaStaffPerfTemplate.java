@@ -11,6 +11,7 @@ import lombok.EqualsAndHashCode;
 @TableName("oa_staff_perf_template")
 public class OaStaffPerfTemplate extends BaseEntity {
     private String name;
+    private String departmentScope;
     private String positionScope;
     private Integer evalDay;
     private Integer totalScore;

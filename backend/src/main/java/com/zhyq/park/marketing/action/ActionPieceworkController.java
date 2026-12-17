@@ -46,6 +46,7 @@ public class ActionPieceworkController {
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/submit")
     public Result<ActionPieceworkEntities.ActionRecord> submit(@RequestBody ActionPieceworkService.SubmitActionCommand cmd) {
+        if (cmd != null) actionService.requireActiveDirectStaff(cmd.promoterId());
         return Result.ok(actionService.submitAction(cmd));
     }
 
