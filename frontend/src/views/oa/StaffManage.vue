@@ -46,6 +46,19 @@
           <el-button size="small" @click="loadStaff">查询</el-button>
         </div>
         <div class="f-right">
+          <el-button
+            v-if="missingIdCardCount > 0"
+            size="small"
+            plain
+            type="success"
+            :loading="batchOcrLoading"
+            @click="runBatchIdCardOcr"
+          >
+            一键识别已传身份证号 ({{ missingIdCardCount }})
+          </el-button>
+          <el-button size="small" plain type="primary" @click="openOrgDialog">
+            <el-icon><Plus /></el-icon>新增岗位
+          </el-button>
           <el-button size="small" type="primary" @click="openStaffDialog(null)">
             <el-icon><Plus /></el-icon>新增员工
           </el-button>
@@ -165,6 +178,7 @@
     <StaffPerformancePanel
       v-if="activeTab === 'performance'"
       :unit-options="unitOptions"
+      :org-tree="orgTree"
     />
 
     <!-- ==================== 新增/编辑员工弹窗（含身份证双面上传与预览） ==================== -->
@@ -198,10 +212,35 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
-            <el-form-item label="岗位" required><el-input v-model="staffDlg.form.position" placeholder="如：保安队长 / 工程主管 / 保洁员" /></el-form-item>
+            <el-form-item label="部门 / 班组">
+              <el-select
+                v-model="staffDlg.form.department"
+                filterable
+                allow-create
+                clearable
+                default-first-option
+                placeholder="选择或输入所属部门"
+                style="width: 100%"
+                @change="onStaffDeptChange"
+              >
+                <el-option v-for="d in orgTree" :key="d.id" :label="d.name" :value="d.name" />
+              </el-select>
+            </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
-            <el-form-item label="部门 / 班组"><el-input v-model="staffDlg.form.department" placeholder="如：安保部 / 工程部" /></el-form-item>
+            <el-form-item label="岗位" required>
+              <el-select
+                v-model="staffDlg.form.position"
+                filterable
+                allow-create
+                clearable
+                default-first-option
+                placeholder="选择或输入岗位（如：保安队长 / 保洁员）"
+                style="width: 100%"
+              >
+                <el-option v-for="p in staffPositionOptions" :key="p" :label="p" :value="p" />
+              </el-select>
+            </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
             <el-form-item label="手机号" required><el-input v-model="staffDlg.form.phone" placeholder="11位手机号码" /></el-form-item>
@@ -246,7 +285,15 @@
 
           <el-col :span="24">
             <el-form-item label="身份证号">
-              <el-input v-model="staffDlg.form.idCardNo" maxlength="18" placeholder="请输入18位身份证号码" />
+              <el-input
+                v-model="staffDlg.form.idCardNo"
+                maxlength="18"
+                :placeholder="idOcrLoading ? '正在自动识别身份证号...' : '上传身份证照片后自动识别填入，也可手动输入18位身份证号'"
+              >
+                <template #append v-if="staffDlg.form.idCardFrontFileId || staffDlg.form.idCardBackFileId">
+                  <el-button :loading="idOcrLoading" @click="recognizeCurrentStaffIdCard">重新识别</el-button>
+                </template>
+              </el-input>
             </el-form-item>
           </el-col>
 
@@ -264,6 +311,7 @@
                   <span v-else class="muted">加载中...</span>
                   <div class="id-thumb-ops">
                     <el-button link type="primary" size="small" @click="previewSingleFile(staffDlg.form.idCardFrontFileId, '身份证人像面')">预览</el-button>
+                    <el-button link type="success" size="small" :loading="idOcrLoading" @click="recognizeFileId(staffDlg.form.idCardFrontFileId, true)">识别证号</el-button>
                     <el-button link type="danger" size="small" @click="clearIdPhoto('front')">移除</el-button>
                   </div>
                 </div>
@@ -321,6 +369,128 @@
       <template #footer>
         <el-button @click="staffDlg.visible = false">取消</el-button>
         <el-button type="primary" :loading="staffDlg.saving" @click="saveStaff">保存员工信息</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- ==================== 部门与岗位管理弹窗 ==================== -->
+    <el-dialog
+      v-model="orgDlg.visible"
+      title="部门与岗位管理"
+      :width="isMobile ? '96vw' : '780px'"
+      top="5vh"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="org-tip">
+        已自动同步现有员工档案中的部门与岗位；修改部门或岗位名称将自动联动更新关联员工与绩效模板。
+      </div>
+      <div class="org-grid" v-loading="orgLoading">
+        <!-- 左侧：部门列表 -->
+        <div class="org-col">
+          <div class="org-col-head">
+            <strong>部门列表 ({{ orgTree.length }})</strong>
+          </div>
+          <div class="org-add-row">
+            <el-input
+              v-model="orgDlg.newDeptName"
+              size="small"
+              placeholder="输入新部门名称"
+              @keyup.enter="addDepartment"
+            />
+            <el-button size="small" type="primary" :loading="orgDlg.savingDept" @click="addDepartment">新增部门</el-button>
+          </div>
+          <div class="org-list">
+            <div
+              v-for="d in orgTree"
+              :key="d.id"
+              class="org-item"
+              :class="{ active: orgDlg.selectedDeptId === d.id }"
+              @click="orgDlg.selectedDeptId = d.id"
+            >
+              <div class="org-item-main">
+                <template v-if="orgDlg.editingDeptId === d.id">
+                  <el-input
+                    v-model="orgDlg.editingDeptName"
+                    size="small"
+                    style="width: 140px"
+                    @click.stop
+                    @keyup.enter="confirmRenameDept(d)"
+                  />
+                  <el-button link type="primary" size="small" @click.stop="confirmRenameDept(d)">保存</el-button>
+                  <el-button link size="small" @click.stop="orgDlg.editingDeptId = null">取消</el-button>
+                </template>
+                <template v-else>
+                  <span class="org-name">{{ d.name }}</span>
+                  <span class="org-meta">{{ (d.positions || []).length }}岗位 · {{ d.staffCount || 0 }}人</span>
+                </template>
+              </div>
+              <div v-if="orgDlg.editingDeptId !== d.id" class="org-item-ops" @click.stop>
+                <el-button link type="primary" size="small" @click="startRenameDept(d)">改名</el-button>
+                <el-popconfirm
+                  :title="d.staffCount > 0 ? `该部门下仍有${d.staffCount}名员工，需先调整员工部门` : `确认删除部门「${d.name}」及其下岗位？`"
+                  @confirm="removeDepartment(d.id)"
+                >
+                  <template #reference>
+                    <el-button link type="danger" size="small" :disabled="d.staffCount > 0">删除</el-button>
+                  </template>
+                </el-popconfirm>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧：当前部门下的岗位列表 -->
+        <div class="org-col">
+          <div class="org-col-head">
+            <strong>{{ selectedDept ? `${selectedDept.name} · 岗位列表 (${(selectedDept.positions || []).length})` : '请先在左侧选择部门' }}</strong>
+          </div>
+          <div class="org-add-row" v-if="selectedDept">
+            <el-input
+              v-model="orgDlg.newPosName"
+              size="small"
+              :placeholder="`在「${selectedDept.name}」下新增岗位`"
+              @keyup.enter="addPosition"
+            />
+            <el-button size="small" type="primary" :loading="orgDlg.savingPos" @click="addPosition">新增岗位</el-button>
+          </div>
+          <div class="org-list" v-if="selectedDept">
+            <div v-for="p in (selectedDept.positions || [])" :key="p.id" class="org-item pos-item">
+              <div class="org-item-main">
+                <template v-if="orgDlg.editingPosId === p.id">
+                  <el-input
+                    v-model="orgDlg.editingPosName"
+                    size="small"
+                    style="width: 150px"
+                    @keyup.enter="confirmRenamePos(p)"
+                  />
+                  <el-button link type="primary" size="small" @click="confirmRenamePos(p)">保存</el-button>
+                  <el-button link size="small" @click="orgDlg.editingPosId = null">取消</el-button>
+                </template>
+                <template v-else>
+                  <span class="org-name">{{ p.name }}</span>
+                  <span class="org-meta">{{ p.staffCount || 0 }}人</span>
+                </template>
+              </div>
+              <div v-if="orgDlg.editingPosId !== p.id" class="org-item-ops">
+                <el-button link type="primary" size="small" @click="startRenamePos(p)">改名</el-button>
+                <el-popconfirm
+                  :title="p.staffCount > 0 ? `该岗位下仍有${p.staffCount}名员工` : `确认删除岗位「${p.name}」？`"
+                  @confirm="removePosition(p.id)"
+                >
+                  <template #reference>
+                    <el-button link type="danger" size="small" :disabled="p.staffCount > 0">删除</el-button>
+                  </template>
+                </el-popconfirm>
+              </div>
+            </div>
+            <div v-if="!(selectedDept.positions || []).length" class="org-empty">
+              该部门下暂无岗位，请在上方输入岗位名称点击「新增岗位」
+            </div>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="orgDlg.visible = false">完成</el-button>
       </template>
     </el-dialog>
 
@@ -437,7 +607,196 @@ const staffFilter = reactive({ keyword: '', unitName: '', workStatus: '' })
 const onDutyCount = computed(() => staffList.value.filter(s => s.workStatus === 'ON_DUTY').length)
 const outsourceCount = computed(() => staffList.value.filter(s => s.employmentType !== 'FULL_TIME').length)
 const idCardReadyCount = computed(() => staffList.value.filter(s => s.idCardFrontFileId && s.idCardBackFileId).length)
+const missingIdCardCount = computed(() => staffList.value.filter(s => !s.idCardNo?.trim() && (s.idCardFrontFileId || s.idCardBackFileId)).length)
 const unitOptions = computed(() => [...new Set(staffList.value.map(s => s.unitName).filter(Boolean))])
+
+// ---- 部门与岗位树 ----
+const orgLoading = ref(false)
+const orgTree = ref([])
+const orgDlg = reactive({
+  visible: false,
+  selectedDeptId: null,
+  newDeptName: '',
+  savingDept: false,
+  editingDeptId: null,
+  editingDeptName: '',
+  newPosName: '',
+  savingPos: false,
+  editingPosId: null,
+  editingPosName: ''
+})
+
+const selectedDept = computed(() => orgTree.value.find(d => d.id === orgDlg.selectedDeptId) || orgTree.value[0] || null)
+
+const staffPositionOptions = computed(() => {
+  const deptName = (staffDlg.form.department || '').trim()
+  const list = []
+  if (deptName) {
+    const dept = orgTree.value.find(d => d.name === deptName)
+    if (dept?.positions?.length) {
+      dept.positions.forEach(p => list.push(p.name))
+    }
+  } else {
+    orgTree.value.forEach(d => (d.positions || []).forEach(p => list.push(p.name)))
+  }
+  if (staffDlg.form.position && !list.includes(staffDlg.form.position)) {
+    list.unshift(staffDlg.form.position)
+  }
+  return [...new Set(list)]
+})
+
+async function loadOrgTree() {
+  orgLoading.value = true
+  try {
+    orgTree.value = (await parkStaffApi.orgTree()) || []
+    if (!orgDlg.selectedDeptId || !orgTree.value.some(d => d.id === orgDlg.selectedDeptId)) {
+      orgDlg.selectedDeptId = orgTree.value[0]?.id || null
+    }
+  } finally {
+    orgLoading.value = false
+  }
+}
+
+async function openOrgDialog() {
+  orgDlg.visible = true
+  orgDlg.newDeptName = ''
+  orgDlg.newPosName = ''
+  orgDlg.editingDeptId = null
+  orgDlg.editingPosId = null
+  await loadOrgTree()
+}
+
+async function addDepartment() {
+  const name = orgDlg.newDeptName.trim()
+  if (!name) return ElMessage.warning('请输入部门名称')
+  orgDlg.savingDept = true
+  try {
+    const created = await parkStaffApi.saveDepartment({ name })
+    orgDlg.newDeptName = ''
+    ElMessage.success(`已新增部门「${name}」`)
+    await loadOrgTree()
+    if (created?.id) orgDlg.selectedDeptId = created.id
+  } finally {
+    orgDlg.savingDept = false
+  }
+}
+
+function startRenameDept(d) {
+  orgDlg.editingDeptId = d.id
+  orgDlg.editingDeptName = d.name
+}
+
+async function confirmRenameDept(d) {
+  const name = orgDlg.editingDeptName.trim()
+  if (!name) return ElMessage.warning('部门名称不能为空')
+  await parkStaffApi.saveDepartment({ id: d.id, name, sort: d.sort, remark: d.remark })
+  orgDlg.editingDeptId = null
+  ElMessage.success('部门名称已更新并同步关联员工')
+  await Promise.all([loadOrgTree(), loadStaff()])
+}
+
+async function removeDepartment(id) {
+  await parkStaffApi.deleteDepartment(id)
+  ElMessage.success('已删除部门')
+  await loadOrgTree()
+}
+
+async function addPosition() {
+  if (!selectedDept.value) return ElMessage.warning('请先选择所属部门')
+  const name = orgDlg.newPosName.trim()
+  if (!name) return ElMessage.warning('请输入岗位名称')
+  orgDlg.savingPos = true
+  try {
+    await parkStaffApi.savePosition({ departmentId: selectedDept.value.id, name })
+    orgDlg.newPosName = ''
+    ElMessage.success(`已在「${selectedDept.value.name}」下新增岗位「${name}」`)
+    await loadOrgTree()
+  } finally {
+    orgDlg.savingPos = false
+  }
+}
+
+function startRenamePos(p) {
+  orgDlg.editingPosId = p.id
+  orgDlg.editingPosName = p.name
+}
+
+async function confirmRenamePos(p) {
+  const name = orgDlg.editingPosName.trim()
+  if (!name) return ElMessage.warning('岗位名称不能为空')
+  await parkStaffApi.savePosition({ id: p.id, departmentId: p.departmentId, name, sort: p.sort, remark: p.remark })
+  orgDlg.editingPosId = null
+  ElMessage.success('岗位名称已更新并同步关联员工')
+  await Promise.all([loadOrgTree(), loadStaff()])
+}
+
+async function removePosition(id) {
+  await parkStaffApi.deletePosition(id)
+  ElMessage.success('已删除岗位')
+  await loadOrgTree()
+}
+
+function onStaffDeptChange() {
+  // 切换部门时，不强制清空已有岗位，让用户自由选择或保留
+}
+
+// ---- 身份证 OCR 自动识别 ----
+const idOcrLoading = ref(false)
+const batchOcrLoading = ref(false)
+
+async function recognizeFileId(fileId, showWarnOnFail = false) {
+  if (!fileId) return false
+  idOcrLoading.value = true
+  try {
+    const res = await parkStaffApi.ocrIdCard(fileId)
+    if (res?.recognized && res?.idCardNo) {
+      staffDlg.form.idCardNo = res.idCardNo
+      if (!staffDlg.form.gender && res.gender) {
+        staffDlg.form.gender = res.gender
+      }
+      ElMessage.success(`已自动识别并填入身份证号：${res.idCardNo}`)
+      return true
+    }
+    if (showWarnOnFail) {
+      ElMessage.warning(res?.message || '未识别到有效身份证号，请确认照片清晰或手动输入')
+    }
+    return false
+  } catch {
+    if (showWarnOnFail) ElMessage.warning('身份证识别失败，请手动输入')
+    return false
+  } finally {
+    idOcrLoading.value = false
+  }
+}
+
+async function recognizeCurrentStaffIdCard() {
+  const ok = staffDlg.form.idCardFrontFileId
+    ? await recognizeFileId(staffDlg.form.idCardFrontFileId, !staffDlg.form.idCardBackFileId)
+    : false
+  if (!ok && staffDlg.form.idCardBackFileId) {
+    await recognizeFileId(staffDlg.form.idCardBackFileId, true)
+  }
+}
+
+async function runBatchIdCardOcr() {
+  batchOcrLoading.value = true
+  try {
+    const res = await parkStaffApi.batchOcrIdCards()
+    const rec = res?.recognized || 0
+    const total = res?.total || 0
+    const failed = res?.failed || 0
+    if (rec > 0) {
+      ElMessage.success(`已自动识别并填入 ${rec} / ${total} 名员工的身份证号${failed > 0 ? `（${failed} 张未清晰识别，可在编辑中查看）` : ''}`)
+    } else if (total === 0) {
+      ElMessage.info('所有已上传证件照的员工均已填入身份证号')
+    } else {
+      ElMessage.warning(`本次扫描 ${total} 张证件照，未能识别出有效身份证号，请检查照片清晰度`)
+    }
+    await loadStaff()
+  } finally {
+    batchOcrLoading.value = false
+  }
+}
 
 function maskIdCard(no) {
   if (!no) return '-'
@@ -509,7 +868,11 @@ async function uploadIdCard(option, side) {
     staffDlg.form.idCardBackUrl = uploaded.url
   }
   await ensureBlob(uploaded.id)
-  ElMessage.success(side === 'front' ? '身份证人像面上传成功' : '身份证国徽面上传成功')
+  ElMessage.success(side === 'front' ? '身份证人像面上传成功，正在识别身份证号...' : '身份证国徽面上传成功')
+  // 上传人像面自动识别身份证号；若传国徽面且身份证号为空也尝试识别（兼容传反情况）
+  if (side === 'front' || !staffDlg.form.idCardNo?.trim()) {
+    await recognizeFileId(uploaded.id, side === 'front')
+  }
 }
 
 function clearIdPhoto(side) {
@@ -532,7 +895,7 @@ async function saveStaff() {
     await parkStaffApi.save(staffDlg.form)
     ElMessage.success('员工信息已保存')
     staffDlg.visible = false
-    await loadStaff()
+    await Promise.all([loadStaff(), loadOrgTree()])
     if (activeTab.value === 'roster') await loadRoster()
   } finally {
     staffDlg.saving = false
@@ -785,6 +1148,7 @@ function onTabChange(val) {
 onMounted(() => {
   window.addEventListener('resize', updateMobile)
   loadStaff()
+  loadOrgTree()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateMobile)
@@ -869,4 +1233,31 @@ onBeforeUnmount(() => {
 .foot-cell { font-size: 12px; color: #475569; background: #f8fafc; }
 .empty-td { padding: 36px !important; color: #94a3b8; }
 .preset-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.org-tip {
+  font-size: 12px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0;
+  border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;
+}
+.org-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 320px; }
+@media (max-width: 768px) { .org-grid { grid-template-columns: 1fr; } }
+.org-col {
+  border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px; background: #fff;
+}
+.org-col-head { font-size: 13px; color: #1e293b; display: flex; justify-content: space-between; align-items: center; }
+.org-add-row { display: flex; gap: 8px; }
+.org-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.org-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer;
+  transition: all 0.15s; background: #fff;
+}
+.org-item:hover { border-color: #93c5fd; background: #f8fafc; }
+.org-item.active { border-color: #3b82f6; background: #eff6ff; }
+.org-item.pos-item { cursor: default; }
+.org-item-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.org-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+.org-meta { font-size: 11px; color: #64748b; }
+.org-item-ops { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.org-empty { text-align: center; color: #94a3b8; font-size: 12px; padding: 28px 10px; }
 </style>

@@ -141,6 +141,15 @@ export const parkStaffApi = {
   addRosterMember: (data) => request.post('/oa/staff/roster/members/add', data),
   removeRosterMember: (data) => request.post('/oa/staff/roster/members/remove', data),
   resetRosterMembers: (data) => request.post('/oa/staff/roster/members/reset', data),
+  // 部门与岗位配置
+  orgTree: () => request.get('/oa/staff/org/tree'),
+  saveDepartment: (data) => request.post('/oa/staff/org/departments', data),
+  deleteDepartment: (id) => request.delete(`/oa/staff/org/departments/${id}`),
+  savePosition: (data) => request.post('/oa/staff/org/positions', data),
+  deletePosition: (id) => request.delete(`/oa/staff/org/positions/${id}`),
+  // 身份证 OCR 识别
+  ocrIdCard: (fileId) => request.post('/oa/staff/idcard/ocr', { fileId }, { timeout: 60000 }),
+  batchOcrIdCards: () => request.post('/oa/staff/idcard/batch-ocr', {}, { timeout: 180000 }),
   // 绩效管理
   perfTemplates: () => request.get('/oa/staff/performance/templates'),
   savePerfTemplate: (data) => request.post('/oa/staff/performance/templates', data),

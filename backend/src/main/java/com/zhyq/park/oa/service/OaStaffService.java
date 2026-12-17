@@ -72,6 +72,8 @@ public class OaStaffService {
     private final SysFileMapper sysFileMapper;
     @Autowired(required = false)
     private OaStaffShiftConfigMapper shiftConfigMapper;
+    @Autowired(required = false)
+    private OaStaffOrgService staffOrgService;
 
     public List<OaParkStaff> listStaff(String keyword, String unitName, String position, String workStatus) {
         LambdaQueryWrapper<OaParkStaff> qw = new LambdaQueryWrapper<OaParkStaff>()
@@ -131,6 +133,9 @@ public class OaStaffService {
         }
 
         bindIdCardFiles(entity);
+        if (staffOrgService != null && StringUtils.hasText(entity.getDepartment())) {
+            staffOrgService.ensureDepartmentAndPosition(entity.getDepartment(), entity.getPosition());
+        }
         return entity;
     }
 

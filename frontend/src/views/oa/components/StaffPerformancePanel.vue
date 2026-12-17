@@ -66,10 +66,19 @@
     <div class="table-card" v-loading="loading">
       <el-table :data="rows" border stripe>
         <el-table-column type="index" label="#" width="50" align="center" />
-        <el-table-column label="员工 / 岗位" min-width="155">
+        <el-table-column label="员工 / 部门 / 岗位" min-width="175">
           <template #default="{ row }">
             <div><strong>{{ row.name }}</strong> <span class="muted">{{ row.staffNo }}</span></div>
-            <div class="muted">{{ row.position || '-' }} · {{ row.unitName || '-' }}</div>
+            <div class="muted">
+              <span v-if="row.department">{{ row.department }} · </span>{{ row.position || '-' }} · {{ row.unitName || '-' }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="绩效模板" min-width="145" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.evalStatus === 'PENDING' ? 'info' : 'primary'" effect="plain">
+              {{ row.templateName || '默认模板' }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="本月排班出勤参考" min-width="180">
@@ -143,7 +152,9 @@
         <div class="eval-head-card">
           <div>
             <strong>{{ evalDlg.staff.name }}</strong>
-            <span class="muted"> · {{ evalDlg.staff.position || '-' }} · {{ evalDlg.staff.unitName || '-' }}</span>
+            <span class="muted">
+              <span v-if="evalDlg.staff.department"> · {{ evalDlg.staff.department }}</span> · {{ evalDlg.staff.position || '-' }} · {{ evalDlg.staff.unitName || '-' }}
+            </span>
             <div class="muted" style="margin-top: 3px">
               本月排班参考：出勤 <b>{{ evalDlg.staff.attendance?.workDays || 0 }}</b> 天
               （早班 {{ evalDlg.staff.attendance?.morningDays || 0 }} / 晚班 {{ evalDlg.staff.attendance?.nightDays || 0 }} / 休 {{ evalDlg.staff.attendance?.restDays || 0 }} / 假病 {{ (evalDlg.staff.attendance?.sickDays || 0) + (evalDlg.staff.attendance?.leaveDays || 0) }}）
@@ -231,8 +242,17 @@
             <el-tag v-if="row.isDefault === 1" type="success" size="small" style="margin-left: 6px">默认</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="positionScope" label="适用岗位" width="120">
-          <template #default="{ row }">{{ row.positionScope || '全部岗位通用' }}</template>
+        <el-table-column prop="departmentScope" label="适用部门" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.departmentScope" size="small" effect="plain">{{ row.departmentScope }}</el-tag>
+            <span v-else class="muted">全部部门通用</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="positionScope" label="适用岗位" width="125">
+          <template #default="{ row }">
+            <span v-if="row.positionScope">{{ row.positionScope }}</span>
+            <span v-else class="muted">{{ row.departmentScope ? '该部门全部岗位' : '全部岗位通用' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="评估日" width="85" align="center">
           <template #default="{ row }">每月 {{ row.evalDay || 25 }} 日</template>
@@ -254,8 +274,38 @@
     <el-dialog v-model="tplEdit.visible" :title="tplEdit.form.id ? '编辑绩效模板' : '新建绩效模板'" width="680px" append-to-body destroy-on-close>
       <el-form :model="tplEdit.form" label-width="92px" size="small">
         <el-row :gutter="10">
-          <el-col :span="12"><el-form-item label="模板名称" required><el-input v-model="tplEdit.form.name" placeholder="如：物业保安月度绩效模板" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="适用岗位"><el-input v-model="tplEdit.form.positionScope" placeholder="留空表示全部岗位通用" /></el-form-item></el-col>
+          <el-col :span="24"><el-form-item label="模板名称" required><el-input v-model="tplEdit.form.name" placeholder="如：物业保安月度绩效模板" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="适用部门">
+              <el-select
+                v-model="tplEdit.form.departmentScope"
+                clearable
+                filterable
+                allow-create
+                default-first-option
+                placeholder="留空表示全部部门通用"
+                style="width: 100%"
+                @change="onTplDeptChange"
+              >
+                <el-option v-for="d in localOrgTree" :key="d.id" :label="d.name" :value="d.name" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="适用岗位">
+              <el-select
+                v-model="tplEdit.form.positionScope"
+                clearable
+                filterable
+                allow-create
+                default-first-option
+                :placeholder="tplEdit.form.departmentScope ? '可不选（不选则适用该部门全部岗位）' : '留空表示全部岗位通用'"
+                style="width: 100%"
+              >
+                <el-option v-for="p in tplPositionOptions" :key="p" :label="p" :value="p" />
+              </el-select>
+            </el-form-item>
+          </el-col>
           <el-col :span="12"><el-form-item label="每月评估日"><el-input-number v-model="tplEdit.form.evalDay" :min="1" :max="28" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="默认模板"><el-switch v-model="tplEdit.form.isDefault" :active-value="1" :inactive-value="0" active-text="设为默认" /></el-form-item></el-col>
         </el-row>
@@ -291,9 +341,21 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { parkStaffApi } from '@/api/oa'
 
-defineProps({
-  unitOptions: { type: Array, default: () => [] }
+const props = defineProps({
+  unitOptions: { type: Array, default: () => [] },
+  orgTree: { type: Array, default: () => [] }
 })
+
+const fetchedOrgTree = ref([])
+const localOrgTree = computed(() => (props.orgTree?.length ? props.orgTree : fetchedOrgTree.value))
+
+async function ensureOrgTree() {
+  if (!props.orgTree?.length) {
+    try {
+      fetchedOrgTree.value = (await parkStaffApi.orgTree()) || []
+    } catch { /* ignore */ }
+  }
+}
 
 const now = new Date()
 const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
@@ -453,16 +515,40 @@ async function submitEval(evalStatus) {
 const tplMgr = reactive({ visible: false })
 const tplEdit = reactive({ visible: false, saving: false, form: {}, items: [] })
 const tplWeightSum = computed(() => (tplEdit.items || []).reduce((s, it) => s + Number(it.weight || 0), 0))
+const tplPositionOptions = computed(() => {
+  const deptName = (tplEdit.form.departmentScope || '').trim()
+  const list = []
+  if (deptName) {
+    const dept = localOrgTree.value.find((d) => d.name === deptName)
+    if (dept?.positions?.length) dept.positions.forEach((p) => list.push(p.name))
+  } else {
+    localOrgTree.value.forEach((d) => (d.positions || []).forEach((p) => list.push(p.name)))
+  }
+  if (tplEdit.form.positionScope && !list.includes(tplEdit.form.positionScope)) {
+    list.unshift(tplEdit.form.positionScope)
+  }
+  return [...new Set(list)]
+})
 
-function openTemplateMgr() {
+function onTplDeptChange(newDept) {
+  if (!newDept) return
+  const dept = localOrgTree.value.find((d) => d.name === newDept)
+  const validPos = (dept?.positions || []).map((p) => p.name)
+  if (tplEdit.form.positionScope && validPos.length && !validPos.includes(tplEdit.form.positionScope)) {
+    tplEdit.form.positionScope = ''
+  }
+}
+
+async function openTemplateMgr() {
+  await ensureOrgTree()
   tplMgr.visible = true
 }
 function openTplEdit(row) {
   if (row) {
-    tplEdit.form = { ...row }
+    tplEdit.form = { departmentScope: '', ...row }
     tplEdit.items = (row.items || []).map((i) => ({ ...i }))
   } else {
-    tplEdit.form = { id: null, name: '', positionScope: '', evalDay: 25, isDefault: 0, status: 1, remark: '' }
+    tplEdit.form = { id: null, name: '', departmentScope: '', positionScope: '', evalDay: 25, isDefault: 0, status: 1, remark: '' }
     tplEdit.items = [
       { key: 'd1', name: '岗位履职与工作质量', weight: 40, desc: '' },
       { key: 'd2', name: '出勤排班与纪律', weight: 30, desc: '' },
@@ -513,7 +599,10 @@ async function exportExcel() {
 }
 
 watch(month, () => loadBoard())
-onMounted(loadBoard)
+onMounted(() => {
+  loadBoard()
+  ensureOrgTree()
+})
 </script>
 
 <style scoped>

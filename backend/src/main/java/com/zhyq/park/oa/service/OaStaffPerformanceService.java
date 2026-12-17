@@ -85,7 +85,8 @@ public class OaStaffPerformanceService {
             throw new BizException("请填写绩效模板名称");
         }
         req.setName(req.getName().trim());
-        if (req.getPositionScope() == null) req.setPositionScope("");
+        req.setDepartmentScope(nvl(req.getDepartmentScope()));
+        req.setPositionScope(nvl(req.getPositionScope()));
         if (req.getEvalDay() == null || req.getEvalDay() < 1 || req.getEvalDay() > 28) {
             req.setEvalDay(DEFAULT_EVAL_DAY);
         }
@@ -128,7 +129,8 @@ public class OaStaffPerformanceService {
     public Map<String, Object> getMonthlyBoard(String monthStr, String unitName, String position, String keyword) {
         YearMonth ym = parseMonth(monthStr);
         String month = ym.toString();
-        List<Map<String, Object>> templates = listTemplates();
+        List<OaStaffPerfTemplate> rawTemplates = loadAllTemplates();
+        List<Map<String, Object>> templates = rawTemplates.stream().map(this::toTemplateMap).toList();
         Map<String, Object> defaultTpl = templates.get(0);
         int evalDay = defaultTpl.get("evalDay") instanceof Number n ? n.intValue() : DEFAULT_EVAL_DAY;
         LocalDate evalDate = ym.atDay(Math.min(evalDay, ym.lengthOfMonth()));
@@ -178,6 +180,10 @@ public class OaStaffPerformanceService {
             row.put("workStatus", nvl(st.getWorkStatus()));
             row.put("attendance", rosterSummary.getOrDefault(st.getId(), emptyAttendance()));
 
+            OaStaffPerfTemplate matchedTpl = matchTemplateForStaff(st, rawTemplates);
+            row.put("matchedTemplateId", matchedTpl != null ? matchedTpl.getId() : defaultTpl.get("id"));
+            row.put("matchedTemplateName", matchedTpl != null ? nvl(matchedTpl.getName()) : defaultTpl.get("name"));
+
             if (rec != null) {
                 row.put("evalId", rec.getId());
                 row.put("templateId", rec.getTemplateId());
@@ -201,8 +207,8 @@ public class OaStaffPerformanceService {
                 }
             } else {
                 row.put("evalId", null);
-                row.put("templateId", defaultTpl.get("id"));
-                row.put("templateName", defaultTpl.get("name"));
+                row.put("templateId", matchedTpl != null ? matchedTpl.getId() : defaultTpl.get("id"));
+                row.put("templateName", matchedTpl != null ? nvl(matchedTpl.getName()) : defaultTpl.get("name"));
                 row.put("scores", List.of());
                 row.put("totalScore", null);
                 row.put("grade", "");
@@ -264,7 +270,7 @@ public class OaStaffPerformanceService {
         YearMonth ym = parseMonth(req.perfMonth());
         String month = ym.toString();
 
-        OaStaffPerfTemplate tpl = resolveTemplate(req.templateId());
+        OaStaffPerfTemplate tpl = resolveTemplate(req.templateId(), staff);
         List<ScoreItem> scores = req.scores() == null ? List.of() : req.scores();
         BigDecimal total;
         if (!scores.isEmpty()) {
@@ -422,24 +428,112 @@ public class OaStaffPerformanceService {
         return m;
     }
 
-    private OaStaffPerfTemplate resolveTemplate(Long templateId) {
+    private List<OaStaffPerfTemplate> loadAllTemplates() {
+        List<OaStaffPerfTemplate> list = templateMapper.selectList(
+                new LambdaQueryWrapper<OaStaffPerfTemplate>()
+                        .orderByDesc(OaStaffPerfTemplate::getIsDefault)
+                        .orderByAsc(OaStaffPerfTemplate::getId));
+        if (list.isEmpty()) {
+            OaStaffPerfTemplate def = buildDefaultTemplate();
+            templateMapper.insert(def);
+            return new ArrayList<>(List.of(def));
+        }
+        return list;
+    }
+
+    private OaStaffPerfTemplate resolveTemplate(Long templateId, OaParkStaff staff) {
         if (templateId != null) {
             OaStaffPerfTemplate t = templateMapper.selectById(templateId);
             if (t != null) return t;
         }
-        List<OaStaffPerfTemplate> all = templateMapper.selectList(
-                new LambdaQueryWrapper<OaStaffPerfTemplate>()
-                        .orderByDesc(OaStaffPerfTemplate::getIsDefault)
-                        .orderByAsc(OaStaffPerfTemplate::getId));
-        if (!all.isEmpty()) return all.get(0);
-        OaStaffPerfTemplate def = buildDefaultTemplate();
-        templateMapper.insert(def);
-        return def;
+        List<OaStaffPerfTemplate> all = loadAllTemplates();
+        OaStaffPerfTemplate matched = matchTemplateForStaff(staff, all);
+        return matched != null ? matched : all.get(0);
+    }
+
+    /**
+     * 按员工所属部门与岗位自动匹配最合适的绩效模板：
+     * 1) 适用部门 + 适用岗位均精确匹配（最高优先级）
+     * 2) 仅适用部门精确匹配且适用岗位留空（适用该部门全部岗位）
+     * 3) 仅适用岗位匹配且适用部门留空（兼容旧模板）
+     * 4) 兜底按部门关键词匹配未配置适用部门的历史模板（安保部->保安/安保，环境部->保洁/环境，工程部->工程/电工）
+     * 5) 默认模板（isDefault=1）或首个启用模板
+     */
+    public static OaStaffPerfTemplate matchTemplateForStaff(OaParkStaff staff, List<OaStaffPerfTemplate> templates) {
+        if (templates == null || templates.isEmpty()) return null;
+        List<OaStaffPerfTemplate> active = templates.stream()
+                .filter(t -> t.getStatus() == null || t.getStatus() == 1)
+                .toList();
+        if (active.isEmpty()) active = templates;
+
+        String staffDept = staff == null || staff.getDepartment() == null ? "" : staff.getDepartment().trim();
+        String staffPos = staff == null || staff.getPosition() == null ? "" : staff.getPosition().trim();
+
+        // 1) 部门 + 岗位精确匹配
+        if (!staffDept.isEmpty() && !staffPos.isEmpty()) {
+            for (OaStaffPerfTemplate t : active) {
+                String td = t.getDepartmentScope() == null ? "" : t.getDepartmentScope().trim();
+                String tp = t.getPositionScope() == null ? "" : t.getPositionScope().trim();
+                if (td.equals(staffDept) && matchesPositionScope(tp, staffPos)) {
+                    return t;
+                }
+            }
+        }
+
+        // 2) 部门匹配且未限定岗位（适用整个部门）
+        if (!staffDept.isEmpty()) {
+            for (OaStaffPerfTemplate t : active) {
+                String td = t.getDepartmentScope() == null ? "" : t.getDepartmentScope().trim();
+                String tp = t.getPositionScope() == null ? "" : t.getPositionScope().trim();
+                if (td.equals(staffDept) && tp.isEmpty()) {
+                    return t;
+                }
+            }
+        }
+
+        // 3) 未限定部门但岗位匹配（兼容老模板）
+        if (!staffPos.isEmpty()) {
+            for (OaStaffPerfTemplate t : active) {
+                String td = t.getDepartmentScope() == null ? "" : t.getDepartmentScope().trim();
+                String tp = t.getPositionScope() == null ? "" : t.getPositionScope().trim();
+                if (td.isEmpty() && matchesPositionScope(tp, staffPos)) {
+                    return t;
+                }
+            }
+        }
+
+        // 4) 历史模板名称关键词兜底（若管理员新建了模板未选部门）
+        if (!staffDept.isEmpty()) {
+            for (OaStaffPerfTemplate t : active) {
+                String td = t.getDepartmentScope() == null ? "" : t.getDepartmentScope().trim();
+                String tp = t.getPositionScope() == null ? "" : t.getPositionScope().trim();
+                if (!td.isEmpty() || !tp.isEmpty()) continue;
+                String name = t.getName() == null ? "" : t.getName();
+                if (staffDept.contains("安保") && (name.contains("保安") || name.contains("安保"))) return t;
+                if (staffDept.contains("环境") && (name.contains("保洁") || name.contains("环境") || name.contains("清洁"))) return t;
+                if (staffDept.contains("工程") && (name.contains("工程") || name.contains("电工") || name.contains("维修"))) return t;
+            }
+        }
+
+        // 5) 默认模板 / 通用模板 / 首个模板
+        for (OaStaffPerfTemplate t : active) {
+            if (Integer.valueOf(1).equals(t.getIsDefault())) return t;
+        }
+        return active.get(0);
+    }
+
+    private static boolean matchesPositionScope(String scope, String staffPos) {
+        if (scope == null || scope.isBlank() || staffPos == null || staffPos.isBlank()) return false;
+        for (String part : scope.split("[,，/、;；]+")) {
+            if (part.trim().equals(staffPos)) return true;
+        }
+        return false;
     }
 
     private OaStaffPerfTemplate buildDefaultTemplate() {
         OaStaffPerfTemplate t = new OaStaffPerfTemplate();
         t.setName("园区员工月度绩效默认模板");
+        t.setDepartmentScope("");
         t.setPositionScope("");
         t.setEvalDay(DEFAULT_EVAL_DAY);
         t.setTotalScore(100);
@@ -464,6 +558,7 @@ public class OaStaffPerformanceService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", t.getId());
         m.put("name", nvl(t.getName()));
+        m.put("departmentScope", nvl(t.getDepartmentScope()));
         m.put("positionScope", nvl(t.getPositionScope()));
         m.put("evalDay", t.getEvalDay() == null ? DEFAULT_EVAL_DAY : t.getEvalDay());
         m.put("totalScore", t.getTotalScore() == null ? 100 : t.getTotalScore());
