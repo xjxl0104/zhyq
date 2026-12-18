@@ -78,9 +78,36 @@ class ContractTemplateRenderAndDocxTest {
         assertTrue(docx.length > 2000);
 
         String extracted = renderService.extractTextFromDocx(new ByteArrayInputStream(docx));
-        assertTrue(extracted.contains("租赁合同"));
+        assertTrue(extracted.contains("租  赁  合  同"));
         assertTrue(extracted.contains("沈镇湖"));
         assertTrue(extracted.contains("112房"));
         assertTrue(extracted.contains(ContractTemplateRenderService.RENT_TABLE_TOKEN));
+        assertTrue(extracted.contains("乙方（姓名）："));
+        assertTrue(extracted.contains("身份证号："));
+        assertFalse(extracted.contains("统一社会信用代码："));
+    }
+
+    @Test
+    void rendersCompanySignatureBlockWhenLesseeIsCompany() throws Exception {
+        SimpleContract c = new SimpleContract();
+        c.setFloorNo(1);
+        c.setRoomCode("108");
+        c.setLesseeType("COMPANY");
+        c.setCompanyName("广州浩嘉网络科技有限公司");
+        c.setCreditCode("91440114MA5D000001");
+        c.setContactName("张三");
+        c.setContactPhone("13800138000");
+
+        Map<String, String> vars = renderService.buildVariables(c, null);
+        assertEquals("COMPANY", vars.get("lesseeType"));
+        assertEquals("91440114MA5D000001", vars.get("creditCode"));
+
+        byte[] docx = docxExportService.exportDocx(ContractTemplateRenderService.STANDARD_LEASE_TEMPLATE, vars);
+        String extracted = renderService.extractTextFromDocx(new ByteArrayInputStream(docx));
+        assertTrue(extracted.contains("乙方（公司名称）："));
+        assertTrue(extracted.contains("统一社会信用代码："));
+        assertTrue(extracted.contains("91440114MA5D000001"));
+        assertTrue(extracted.contains("法定代表人："));
+        assertFalse(extracted.contains("身份证号："));
     }
 }

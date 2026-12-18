@@ -201,6 +201,12 @@ public class SimpleContractController {
             throw new BizException("请填写注册公司名称");
         }
         c.setCompanyName(c.getCompanyName().trim());
+        if (!StringUtils.hasText(c.getLesseeType())) {
+            c.setLesseeType(ContractTemplateRenderService.inferLesseeType(c.getCompanyName(), c.getCreditCode()));
+        } else {
+            String lt = c.getLesseeType().trim().toUpperCase();
+            c.setLesseeType("COMPANY".equals(lt) ? "COMPANY" : "PERSONAL");
+        }
         if (!StringUtils.hasText(c.getRoomCode())) {
             c.setRoomCode(computeNextRoomCode(c.getFloorNo()));
         } else {

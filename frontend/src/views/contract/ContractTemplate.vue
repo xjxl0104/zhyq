@@ -161,6 +161,7 @@
                     <el-icon><Upload /></el-icon>从 Word 导入正文
                   </el-button>
                   <el-button size="small" type="primary" plain @click="insertAtCursor(RENT_TABLE_TOKEN)">+ 插入租金表</el-button>
+                  <el-button size="small" type="success" plain @click="insertAtCursor(SIGNATURE_BLOCK_TOKEN)">+ 插入双栏签章区</el-button>
                   <input ref="docxInputRef" type="file" accept=".docx" hidden @change="onDocxSelected" />
                 </div>
               </div>
@@ -190,13 +191,20 @@
         </el-tab-pane>
 
         <el-tab-pane label="示例效果预览（A4 排版）" name="preview">
+          <div class="sample-switch-bar">
+            <span>示例乙方主体：</span>
+            <el-radio-group v-model="sampleLesseeType" size="small">
+              <el-radio-button value="PERSONAL">个人（姓名 / 身份证）</el-radio-button>
+              <el-radio-button value="COMPANY">公司（公司名称 / 信用代码 / 法人）</el-radio-button>
+            </el-radio-group>
+          </div>
           <div class="preview-pane-box">
             <ContractPaperPreview
               :source-text="form.content || STANDARD_LEASE_TEMPLATE"
               :vars="editorSampleVars"
               :filename="`${form.name || '租赁合同模板'}_示例`"
               title-label="示例数据自动填充预览"
-              subtitle="使用 112 房 / 50㎡ / 2000元 等示例值展示实际导出效果"
+              subtitle="可切换个人/公司查看右侧签章区排版效果"
             />
           </div>
         </el-tab-pane>
@@ -211,13 +219,20 @@
     <!-- 独立预览弹窗 -->
     <el-dialog v-model="previewDlg.visible" :title="`合同模板效果预览 · ${previewDlg.row?.name || ''}`"
                width="900px" top="3vh" destroy-on-close>
+      <div class="sample-switch-bar">
+        <span>示例乙方主体：</span>
+        <el-radio-group v-model="sampleLesseeType" size="small">
+          <el-radio-button value="PERSONAL">个人（姓名 / 身份证）</el-radio-button>
+          <el-radio-button value="COMPANY">公司（公司名称 / 信用代码 / 法人）</el-radio-button>
+        </el-radio-group>
+      </div>
       <div class="preview-pane-box">
         <ContractPaperPreview
           :source-text="previewDlg.row?.content || STANDARD_LEASE_TEMPLATE"
           :vars="previewSampleVars"
           :filename="`${previewDlg.row?.name || '租赁合同模板'}_示例`"
           title-label="模板正文示例效果"
-          subtitle="新建合同时将按输入字段自动替换蓝色下划线与租金表内容"
+          subtitle="新建合同时将按输入字段与个人/公司主体自动生成双栏签章与租金表"
         />
       </div>
     </el-dialog>
@@ -254,7 +269,9 @@ import {
   DEFAULT_ADDRESS_PREFIX,
   DEFAULT_LESSOR,
   DEFAULT_USAGE,
+  LESSEE_PERSONAL,
   RENT_TABLE_TOKEN,
+  SIGNATURE_BLOCK_TOKEN,
   STANDARD_LEASE_TEMPLATE,
   buildSampleVars
 } from '@/utils/contractTemplate'
@@ -311,8 +328,9 @@ const formFiles = ref([])
 const bodyInputRef = ref(null)
 const docxInputRef = ref(null)
 const importingDocx = ref(false)
+const sampleLesseeType = ref(LESSEE_PERSONAL)
 
-const editorSampleVars = computed(() => buildSampleVars(form))
+const editorSampleVars = computed(() => buildSampleVars(form, sampleLesseeType.value))
 
 async function openDialog(row) {
   formFiles.value = []
@@ -423,7 +441,7 @@ async function remove(row) {
 }
 
 const previewDlg = reactive({ visible: false, row: null })
-const previewSampleVars = computed(() => buildSampleVars(previewDlg.row))
+const previewSampleVars = computed(() => buildSampleVars(previewDlg.row, sampleLesseeType.value))
 function openPreview(row) {
   previewDlg.row = row
   previewDlg.visible = true
@@ -557,6 +575,13 @@ onMounted(load)
 .preview-pane-box {
   height: 70vh;
   min-height: 440px;
+}
+.sample-switch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
 }
 
 @media (max-width: 960px) {

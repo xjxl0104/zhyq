@@ -37,6 +37,9 @@ public class ContractTemplateRenderService {
     public static final String DEFAULT_ADDRESS_PREFIX = "广州市花都区炭步镇茶塘路5号";
     public static final String DEFAULT_USAGE = "仓配";
     public static final String RENT_TABLE_TOKEN = "[[租金表]]";
+    public static final String SIGNATURE_BLOCK_TOKEN = "[[签章区]]";
+    public static final String LESSEE_PERSONAL = "PERSONAL";
+    public static final String LESSEE_COMPANY = "COMPANY";
 
     public static final String STANDARD_LEASE_TEMPLATE = String.join("\n",
             "租赁合同",
@@ -74,16 +77,7 @@ public class ContractTemplateRenderService {
             "第十二条  本合同在履行中如发生争议，双方应协商解决，协商不成时，依法向租赁物业所在地广州市花都区人民法院起诉，或向{{arbitrationCommission}}仲裁委员会申请仲裁。",
             "第十三条  本合同自双方签字之日起生效。",
             "",
-            "甲方（签章）：{{lessorName}}",
-            "法定代表人：{{lessorLegalRep}}",
-            "联系电话：{{lessorPhone}}",
-            "日期：{{signDateCn}}",
-            "",
-            "乙方（签章）：{{lesseeName}}",
-            "姓名：{{contactName}}",
-            "身份证：{{idCardNo}}",
-            "联系电话：{{contactPhone}}",
-            "日期：{{signDateCn}}"
+            SIGNATURE_BLOCK_TOKEN
     );
 
     private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{\\s*([a-zA-Z0-9_]+)\\s*}}");
@@ -116,7 +110,8 @@ public class ContractTemplateRenderService {
                 new PlaceholderMeta("contractNo", "合同编号", "JY-2026-112", "签署条款"),
                 new PlaceholderMeta("lessorLegalRep", "甲方法定代表人", "", "签章信息"),
                 new PlaceholderMeta("lessorPhone", "甲方联系电话", "", "签章信息"),
-                new PlaceholderMeta("contactName", "乙方姓名/联系人", "", "签章信息"),
+                new PlaceholderMeta("creditCode", "乙方统一社会信用代码", "", "签章信息"),
+                new PlaceholderMeta("contactName", "乙方姓名/法定代表人", "", "签章信息"),
                 new PlaceholderMeta("idCardNo", "乙方身份证号", "", "签章信息"),
                 new PlaceholderMeta("contactPhone", "乙方联系电话", "", "签章信息"),
                 new PlaceholderMeta("signDateCn", "签订日期", "    年    月    日", "签章信息")
@@ -134,6 +129,7 @@ public class ContractTemplateRenderService {
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("lessorName", lessor);
         vars.put("lesseeName", "沈镇湖");
+        vars.put("lesseeType", LESSEE_PERSONAL);
         vars.put("floorNo", "1");
         vars.put("floorCn", "一楼");
         vars.put("roomCode", "112");
@@ -152,6 +148,7 @@ public class ContractTemplateRenderService {
         vars.put("contractNo", "JY-2026-112");
         vars.put("lessorLegalRep", "");
         vars.put("lessorPhone", "");
+        vars.put("creditCode", "");
         vars.put("contactName", "");
         vars.put("idCardNo", "");
         vars.put("contactPhone", "");
@@ -202,9 +199,14 @@ public class ContractTemplateRenderService {
         String copies = (c.getCopies() != null && c.getCopies() > 0) ? String.valueOf(c.getCopies()) : "2";
         String signDateCn = c.getSignDate() != null ? formatDateCn(c.getSignDate()) : "    年    月    日";
 
+        String lesseeType = StringUtils.hasText(c.getLesseeType())
+                ? ("COMPANY".equalsIgnoreCase(c.getLesseeType().trim()) ? LESSEE_COMPANY : LESSEE_PERSONAL)
+                : inferLesseeType(lessee, c.getCreditCode());
+
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("lessorName", lessor);
         vars.put("lesseeName", lessee);
+        vars.put("lesseeType", lesseeType);
         vars.put("floorNo", String.valueOf(floorNo));
         vars.put("floorCn", floorCn);
         vars.put("roomCode", roomCode);
@@ -223,6 +225,7 @@ public class ContractTemplateRenderService {
         vars.put("contractNo", firstNonBlank(c.getContractNo(), ""));
         vars.put("lessorLegalRep", firstNonBlank(c.getLessorLegalRep(), ""));
         vars.put("lessorPhone", firstNonBlank(c.getLessorPhone(), ""));
+        vars.put("creditCode", firstNonBlank(c.getCreditCode(), ""));
         vars.put("contactName", firstNonBlank(c.getContactName(), ""));
         vars.put("idCardNo", firstNonBlank(c.getIdCardNo(), ""));
         vars.put("contactPhone", firstNonBlank(c.getContactPhone(), ""));
@@ -255,6 +258,7 @@ public class ContractTemplateRenderService {
         Map<String, String> vars = new LinkedHashMap<>();
         vars.put("lessorName", firstNonBlank(c.getLessorName(), defaultLessor));
         vars.put("lesseeName", firstNonBlank(tenantName, ""));
+        vars.put("lesseeType", inferLesseeType(tenantName, null));
         vars.put("floorNo", "");
         vars.put("floorCn", "");
         vars.put("roomCode", firstNonBlank(c.getLeaseScope(), ""));
@@ -273,11 +277,25 @@ public class ContractTemplateRenderService {
         vars.put("contractNo", firstNonBlank(c.getCode(), ""));
         vars.put("lessorLegalRep", "");
         vars.put("lessorPhone", "");
+        vars.put("creditCode", "");
         vars.put("contactName", "");
         vars.put("idCardNo", "");
         vars.put("contactPhone", "");
         vars.put("signDateCn", c.getSignDate() != null ? formatDateCn(c.getSignDate()) : "    年    月    日");
         return vars;
+    }
+
+    public static String inferLesseeType(String name, String creditCode) {
+        if (StringUtils.hasText(creditCode)) return LESSEE_COMPANY;
+        if (StringUtils.hasText(name)) {
+            String n = name.trim();
+            if (n.contains("公司") || n.contains("企业") || n.contains("商行")
+                    || n.contains("中心") || n.contains("经营部") || n.contains("工作室")
+                    || n.contains("事务所") || n.endsWith("厂")) {
+                return LESSEE_COMPANY;
+            }
+        }
+        return LESSEE_PERSONAL;
     }
 
     /** 将模板正文中的 {{key}} 替换为对应变量值（保留 [[租金表]] 标记以便展示与 Word 导出） */
