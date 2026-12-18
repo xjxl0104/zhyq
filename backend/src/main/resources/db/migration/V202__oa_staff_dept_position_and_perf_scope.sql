@@ -58,9 +58,10 @@ WHERE NOT EXISTS (SELECT 1 FROM oa_staff_department WHERE name = '环境部' AND
 
 -- 自动把 oa_park_staff 中已有但未在部门表里的部门同步进来
 INSERT INTO oa_staff_department (tenant_id, name, sort, remark, create_by)
-SELECT 1, TRIM(s.department), 100, '从现有员工档案自动同步', 'system'
+SELECT 1, s.department, 100, '从现有员工档案自动同步', 'system'
 FROM (
-    SELECT DISTINCT TRIM(department) AS department
+    -- oa_park_staff 是 utf8mb4_0900_ai_ci，新表是 utf8mb4_general_ci，比较前统一排序规则，否则 MySQL 报 1267 Illegal mix of collations
+    SELECT DISTINCT TRIM(department) COLLATE utf8mb4_general_ci AS department
     FROM oa_park_staff
     WHERE deleted = 0 AND department IS NOT NULL AND TRIM(department) <> ''
 ) s
@@ -72,7 +73,8 @@ WHERE NOT EXISTS (
 INSERT INTO oa_staff_position (tenant_id, department_id, department_name, name, sort, remark, create_by)
 SELECT 1, d.id, d.name, s.position, 100, '从现有员工档案自动同步', 'system'
 FROM (
-    SELECT DISTINCT TRIM(department) AS department, TRIM(position) AS position
+    SELECT DISTINCT TRIM(department) COLLATE utf8mb4_general_ci AS department,
+                    TRIM(position) COLLATE utf8mb4_general_ci AS position
     FROM oa_park_staff
     WHERE deleted = 0
       AND department IS NOT NULL AND TRIM(department) <> ''

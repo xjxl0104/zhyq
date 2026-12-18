@@ -143,7 +143,8 @@ const routes = [
       // 应用中心 & 集包管理(园区运营下)
       { path: 'ops/jibao', meta: { title: '集包管理' }, component: () => import('@/views/ops/Jibao.vue') },
       { path: 'ops/yaoshi', meta: { title: '曜石租赁' }, component: () => import('@/views/ops/Yaoshi.vue') },
-      { path: 'ops/jibao-account', meta: { title: '集包账号' }, component: () => import('@/views/ops/JibaoAccount.vue') },
+      // 集包账号已并入用户管理，旧书签直接落到集包账号视图
+      { path: 'ops/jibao-account', redirect: () => ({ path: '/system/user', query: { type: 'jibao' } }) },
       { path: 'ops/value-added', meta: { title: '园区增值看板' }, component: () => import('@/views/ops/ValueAddedHub.vue') },
       { path: 'app/center', meta: { title: '应用中心' }, component: () => import('@/views/app/AppCenter.vue') },
       { path: 'app/vending', meta: { title: '小卖部' }, component: () => import('@/views/app/Vending.vue') },

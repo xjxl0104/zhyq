@@ -43,7 +43,9 @@ const RESOURCE_PATHS = {
   'crm:marketing:position': '/crm/marketing/setting',
   'crm:marketing:grade': '/crm/marketing/setting',
   'crm:marketing:template': '/crm/marketing/contract',
-  'workflow:definition': '/budget/flow', vending: '/app/vending'
+  'workflow:definition': '/budget/flow', vending: '/app/vending',
+  // 集包账号已并入用户管理：持有者在侧边栏看到用户管理，但只进受限的集包账号视图。
+  'ops:jibao-account': '/system/user'
 }
 const SHARED = {
   budget: ['预算管理', '年度 / 月度预算共用操作'],

@@ -1229,4 +1229,12 @@ onMounted(async () => {
 .vf-name { flex: 1; font-size: 13px; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tpl-mgr-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+
+@media (max-width: 767px) {
+  .draft-layout { grid-template-columns: 1fr !important; }
+  .export-toolbar { flex-direction: column; align-items: stretch; }
+  .et-left, .et-right { width: 100%; flex-wrap: wrap; }
+  .et-right .el-button { flex: 1 1 auto; margin-left: 0; }
+  .export-paper-stage { justify-content: flex-start !important; -webkit-overflow-scrolling: touch; }
+}
 </style>

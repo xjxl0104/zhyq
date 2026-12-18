@@ -28,6 +28,25 @@ describe('navigation access', () => {
     expect(canAccessNavigation('/ops/jibao-account', paths)).toBe(false)
   })
 
+  it('shows a jibao-account manager (like linzong) only user management, never role management', () => {
+    const paths = allowedNavigationPaths([
+      { id: 508, parentId: 100, name: '集包管理', type: 2, path: '/ops/jibao', status: 1 },
+      { id: 900, parentId: 131, name: '集包账号-新建编辑', type: 3, perm: 'ops:jibao-account:manage', status: 1 }
+    ])
+    expect(paths.has('/system/user')).toBe(true)
+    expect(paths.has('/system/role')).toBe(false)
+    const system = visibleNavigation(paths).find(item => item.title === '系统管理')
+    expect(system.children.map(c => c.path)).toEqual(['/system/user'])
+    expect(canAccessNavigation('/system/user', paths)).toBe(true)
+  })
+
+  it('drops user management again once the jibao account grant is disabled', () => {
+    const paths = allowedNavigationPaths([
+      { id: 900, name: '集包账号-新建编辑', type: 3, perm: 'ops:jibao-account:manage', status: 0 }
+    ])
+    expect(paths.has('/system/user')).toBe(false)
+  })
+
   it('shows the vending shop entry to holders of vending grants', () => {
     const paths = allowedNavigationPaths([{ id: 281, name: '自动售货机-查询', type: 3, perm: 'vending:query', status: 1 }])
     expect(paths.has('/app/vending')).toBe(true)

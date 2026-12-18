@@ -995,4 +995,13 @@ thead .st-col { background: #f1f5f9; z-index: 7; }
   .charts-grid { grid-template-columns: 1fr; }
   .chart-card.span-2 { grid-column: span 1; }
 }
+@media (max-width: 767px) {
+  /* 手机端仅保留姓名列吸顶，释放 31 天排班网格的可视滑动宽度 */
+  .col-seq, .col-pos, .col-phone { position: static !important; left: auto !important; box-shadow: none !important; }
+  .col-name { left: 0 !important; width: 78px; min-width: 78px; box-shadow: 2px 0 6px rgba(15, 23, 42, 0.08); }
+  .day-th, .dow-th { min-width: 34px; width: 34px; }
+  .day-td { height: 34px; }
+  .cell-badge { width: 28px; height: 26px; font-size: 12.5px; }
+  .qdb-hint { display: none; }
+}
 </style>

@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 集包账号管理：给持有 ops:jibao-account:manage 的人（如林总）新建、编辑“仅集包管理”类账号（如楚微）。
+ * 集包账号管理（前端入口：系统管理 → 用户管理 → 集包账号）：给持有 ops:jibao-account:manage 的人（如林总）新建、编辑“仅集包管理”类账号（如楚微）。
  * 只能碰这一类账号，权限固定为 集包管理 + 我的建议，不能分配角色或其它菜单，也不能删除。
  */
 @Service

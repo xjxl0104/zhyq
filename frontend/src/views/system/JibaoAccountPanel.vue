@@ -1,9 +1,10 @@
+<!-- 用户管理 · 集包账号视图：数据和保存都走 /ops/jibao-account，权限固定为集包管理 + 我的建议，不能删除。 -->
 <template>
-  <div class="page-container">
+  <div>
     <div class="table-card">
       <div class="toolbar">
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新建集包账号</el-button>
-        <span class="toolbar-tip">这里的账号登录后只能看到「集包管理」，不能分配其它权限。</span>
+        <span class="toolbar-tip">这里的账号登录后只能看到「集包管理」和「我的建议」，不能分配角色或其它权限，也不能删除。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe empty-text="还没有仅集包权限的账号">
         <el-table-column type="index" label="序号" width="70" />
@@ -37,7 +38,7 @@
         <el-form-item label="姓名" prop="nickname"><el-input v-model="form.nickname" /></el-form-item>
         <el-form-item label="手机号"><el-input v-model="form.phone" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="form.remark" /></el-form-item>
-        <el-form-item label="权限"><el-tag type="info">仅集包管理</el-tag></el-form-item>
+        <el-form-item label="权限"><el-tag type="info">集包管理 + 我的建议（固定）</el-tag></el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
             <el-radio :value="1">正常</el-radio>
@@ -111,6 +112,7 @@ async function submit() {
 }
 
 onMounted(load)
+defineExpose({ load, openDialog, submit, form })
 </script>
 
 <style scoped>

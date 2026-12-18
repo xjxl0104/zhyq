@@ -22,6 +22,7 @@
         <div class="kpi-card ok"><span>在职人员</span><strong>{{ onDutyCount }}</strong></div>
         <div class="kpi-card warn"><span>外包 / 临时人员</span><strong>{{ outsourceCount }}</strong></div>
         <div class="kpi-card"><span>身份证件双面齐全</span><strong>{{ idCardReadyCount }} / {{ staffList.length }}</strong></div>
+        <div class="kpi-card"><span>无犯罪记录证明齐全</span><strong>{{ noCrimeReadyCount }} / {{ staffList.length }}</strong></div>
       </div>
 
       <div class="filter-bar">
@@ -80,8 +81,15 @@
             <div class="ms-line"><span>岗位：</span>{{ row.position || '-' }} <span v-if="row.department" class="muted">({{ row.department }})</span></div>
             <div class="ms-line"><span>手机：</span>{{ row.phone || '-' }}</div>
             <div class="ms-line"><span>身份证：</span>{{ maskIdCard(row.idCardNo) }}</div>
+            <div class="ms-line">
+              <span>无犯罪证明：</span>
+              <el-tag :type="row.noCrimeFileId ? 'success' : 'warning'" size="small" effect="plain">
+                {{ row.noCrimeFileId ? '已上传✓' : '未上传' }}
+              </el-tag>
+            </div>
             <div class="ms-actions">
               <el-button size="small" plain type="primary" :disabled="!hasIdPhotos(row)" @click="openIdPreview(row)">预览证件</el-button>
+              <el-button v-if="row.noCrimeFileId" size="small" plain type="success" @click="openNoCrimePreview(row)">无犯罪证明</el-button>
               <el-button size="small" plain @click="openStaffDialog(row)">编辑</el-button>
               <el-popconfirm title="确认删除该员工及排班记录？" @confirm="removeStaff(row.id)">
                 <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
@@ -142,6 +150,25 @@
                 @click="openIdPreview(row)"
               >
                 预览证件照
+              </el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="无犯罪记录证明" width="128" align="center">
+            <template #default="{ row }">
+              <div class="id-photo-badges">
+                <el-tag :type="row.noCrimeFileId ? 'success' : 'warning'" size="small" effect="plain">
+                  {{ row.noCrimeFileId ? '已上传✓' : '未上传' }}
+                </el-tag>
+              </div>
+              <el-button
+                v-if="row.noCrimeFileId"
+                link
+                type="primary"
+                size="small"
+                style="margin-top: 2px"
+                @click="openNoCrimePreview(row)"
+              >
+                预览证明
               </el-button>
             </template>
           </el-table-column>
@@ -359,6 +386,44 @@
             </el-form-item>
           </el-col>
 
+          <!-- 无犯罪记录证明上传与预览（支持图片或 PDF） -->
+          <el-col :span="24">
+            <el-form-item label="无犯罪记录证明">
+              <div class="id-upload-box">
+                <div v-if="staffDlg.form.noCrimeFileId" class="id-thumb-wrap no-crime-wrap">
+                  <template v-if="isPdfUrl(staffDlg.form.noCrimeUrl)">
+                    <div class="pdf-badge" @click="previewNoCrimeFile(staffDlg.form.noCrimeFileId, staffDlg.form.noCrimeUrl, '无犯罪记录证明')">
+                      PDF 无犯罪记录证明文件（点击预览）
+                    </div>
+                  </template>
+                  <template v-else>
+                    <img
+                      v-if="blobUrls[staffDlg.form.noCrimeFileId]"
+                      :src="blobUrls[staffDlg.form.noCrimeFileId]"
+                      alt="无犯罪记录证明"
+                      @click="previewNoCrimeFile(staffDlg.form.noCrimeFileId, staffDlg.form.noCrimeUrl, '无犯罪记录证明')"
+                    />
+                    <span v-else class="muted">加载中...</span>
+                  </template>
+                  <div class="id-thumb-ops">
+                    <el-button link type="primary" size="small" @click="previewNoCrimeFile(staffDlg.form.noCrimeFileId, staffDlg.form.noCrimeUrl, '无犯罪记录证明')">预览</el-button>
+                    <el-button link type="danger" size="small" @click="clearNoCrimeFile">移除</el-button>
+                  </div>
+                </div>
+                <el-upload
+                  v-else
+                  :show-file-list="false"
+                  accept="image/*,.pdf"
+                  :http-request="uploadNoCrimeCert"
+                  drag
+                  class="id-dragger"
+                >
+                  <div class="upload-tip">点击或拖拽上传 <strong>无犯罪记录证明</strong>（支持 JPG / PNG 图片或 PDF，≤15MB）</div>
+                </el-upload>
+              </div>
+            </el-form-item>
+          </el-col>
+
           <el-col :span="24">
             <el-form-item label="备注">
               <el-input v-model="staffDlg.form.remark" type="textarea" :rows="2" placeholder="可选：持证情况、合同到期提醒等" />
@@ -511,6 +576,26 @@
       </div>
     </el-dialog>
 
+    <!-- ==================== 无犯罪记录证明预览弹窗（支持图片 & PDF） ==================== -->
+    <el-dialog v-model="noCrimePreview.visible" :title="noCrimePreview.title" :width="isMobile ? '94vw' : '780px'" append-to-body>
+      <div class="cert-preview-body">
+        <template v-if="noCrimePreview.fileId && blobUrls[noCrimePreview.fileId]">
+          <iframe
+            v-if="noCrimePreview.isPdf"
+            :src="blobUrls[noCrimePreview.fileId]"
+            class="cert-pdf-frame"
+            title="无犯罪记录证明预览"
+          />
+          <img v-else :src="blobUrls[noCrimePreview.fileId]" alt="无犯罪记录证明" class="cert-preview-img" />
+        </template>
+        <div v-else class="muted" style="padding: 40px 0">加载中...</div>
+      </div>
+      <template #footer>
+        <el-button v-if="noCrimePreview.fileId && blobUrls[noCrimePreview.fileId]" @click="openBlobInNewTab(noCrimePreview.fileId)">新窗口打开 / 下载</el-button>
+        <el-button type="primary" @click="noCrimePreview.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- ==================== 单个排班格编辑弹窗 ==================== -->
     <el-dialog v-model="cellDlg.visible" :title="`排班设置 · ${cellDlg.staffName} (${cellDlg.shiftDate})`" :width="isMobile ? '94vw' : '460px'" append-to-body>
       <el-form :model="cellDlg" label-width="82px" size="small">
@@ -607,6 +692,7 @@ const staffFilter = reactive({ keyword: '', unitName: '', workStatus: '' })
 const onDutyCount = computed(() => staffList.value.filter(s => s.workStatus === 'ON_DUTY').length)
 const outsourceCount = computed(() => staffList.value.filter(s => s.employmentType !== 'FULL_TIME').length)
 const idCardReadyCount = computed(() => staffList.value.filter(s => s.idCardFrontFileId && s.idCardBackFileId).length)
+const noCrimeReadyCount = computed(() => staffList.value.filter(s => s.noCrimeFileId).length)
 const missingIdCardCount = computed(() => staffList.value.filter(s => !s.idCardNo?.trim() && (s.idCardFrontFileId || s.idCardBackFileId)).length)
 const unitOptions = computed(() => [...new Set(staffList.value.map(s => s.unitName).filter(Boolean))])
 
@@ -835,12 +921,14 @@ function openStaffDialog(row) {
     staffDlg.form = { ...row }
     if (row.idCardFrontFileId) ensureBlob(row.idCardFrontFileId)
     if (row.idCardBackFileId) ensureBlob(row.idCardBackFileId)
+    if (row.noCrimeFileId) ensureBlob(row.noCrimeFileId)
   } else {
     staffDlg.form = {
       id: null, staffNo: '', name: '', gender: '男', unitName: '', department: '',
       position: '', phone: '', emergencyContact: '', emergencyPhone: '',
       idCardNo: '', idCardFrontFileId: null, idCardFrontUrl: '',
-      idCardBackFileId: null, idCardBackUrl: '', entryDate: '',
+      idCardBackFileId: null, idCardBackUrl: '',
+      noCrimeFileId: null, noCrimeUrl: '', entryDate: '',
       employmentType: 'FULL_TIME', workStatus: 'ON_DUTY', remark: ''
     }
   }
@@ -883,6 +971,53 @@ function clearIdPhoto(side) {
     staffDlg.form.idCardBackFileId = null
     staffDlg.form.idCardBackUrl = ''
   }
+}
+
+function isPdfUrl(url) {
+  return typeof url === 'string' && /\.pdf($|\?)/i.test(url)
+}
+
+async function uploadNoCrimeCert(option) {
+  const file = option.file
+  const isImage = file.type?.startsWith('image/')
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')
+  if (!isImage && !isPdf) {
+    return ElMessage.warning('请上传 JPG / PNG 图片或 PDF 格式的无犯罪记录证明')
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    return ElMessage.warning('文件大小不能超过 15MB')
+  }
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('bizType', 'oa_staff_no_crime')
+  if (staffDlg.form.id) fd.append('bizId', String(staffDlg.form.id))
+  const uploaded = await fileApi.upload(fd)
+  staffDlg.form.noCrimeFileId = uploaded.id
+  staffDlg.form.noCrimeUrl = uploaded.url || (isPdf ? `${uploaded.id}.pdf` : '')
+  await ensureBlob(uploaded.id)
+  ElMessage.success('无犯罪记录证明上传成功')
+}
+
+function clearNoCrimeFile() {
+  staffDlg.form.noCrimeFileId = null
+  staffDlg.form.noCrimeUrl = ''
+}
+
+const noCrimePreview = reactive({ visible: false, title: '无犯罪记录证明', fileId: null, isPdf: false })
+async function openNoCrimePreview(row) {
+  await previewNoCrimeFile(row.noCrimeFileId, row.noCrimeUrl, `${row.name} - 无犯罪记录证明`)
+}
+async function previewNoCrimeFile(fileId, url, title) {
+  if (!fileId) return
+  noCrimePreview.title = title || '无犯罪记录证明'
+  noCrimePreview.fileId = fileId
+  noCrimePreview.isPdf = isPdfUrl(url)
+  noCrimePreview.visible = true
+  await ensureBlob(fileId)
+}
+function openBlobInNewTab(fileId) {
+  const url = blobUrls[fileId]
+  if (url) window.open(url, '_blank', 'noopener')
 }
 
 async function saveStaff() {
@@ -1260,4 +1395,13 @@ onBeforeUnmount(() => {
 .org-meta { font-size: 11px; color: #64748b; }
 .org-item-ops { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .org-empty { text-align: center; color: #94a3b8; font-size: 12px; padding: 28px 10px; }
+
+.pdf-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 16px 20px; border-radius: 8px; background: #eef2ff; color: #3730a3;
+  font-size: 13px; font-weight: 600; cursor: pointer; border: 1px dashed #818cf8;
+}
+.cert-preview-body { text-align: center; min-height: 220px; }
+.cert-preview-img { max-width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; }
+.cert-pdf-frame { width: 100%; height: 70vh; border: 1px solid #e2e8f0; border-radius: 8px; }
 </style>

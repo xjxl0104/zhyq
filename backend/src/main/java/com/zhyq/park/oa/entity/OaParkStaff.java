@@ -26,6 +26,8 @@ public class OaParkStaff extends BaseEntity {
     private String idCardFrontUrl;
     private Long idCardBackFileId;
     private String idCardBackUrl;
+    private Long noCrimeFileId;
+    private String noCrimeUrl;
     private LocalDate entryDate;
     private String employmentType;
     private String workStatus;

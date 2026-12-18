@@ -100,10 +100,32 @@
           </transition>
         </router-view>
         <div v-else class="layout-loading" v-loading="true" style="height: 60vh"></div>
+        <IcpFooter v-if="isMobile" compact class="mobile-icp" />
         <FeedbackFab />
       </el-main>
     </el-container>
-    <IcpFooter v-if="isMobile" compact class="mobile-icp" />
+    <nav v-if="isMobile" class="mobile-tabbar" aria-label="移动端快捷导航">
+      <button
+        v-for="tab in mobileQuickTabs"
+        :key="tab.path"
+        type="button"
+        class="mobile-tabbar__item"
+        :class="{ active: isQuickTabActive(tab.path) }"
+        @click="router.push(tab.path)"
+      >
+        <el-icon><component :is="tab.icon" /></el-icon>
+        <span>{{ tab.label }}</span>
+      </button>
+      <button
+        type="button"
+        class="mobile-tabbar__item"
+        :class="{ active: mobileMenuOpen }"
+        @click="mobileMenuOpen = true"
+      >
+        <el-icon><Grid /></el-icon>
+        <span>全部菜单</span>
+      </button>
+    </nav>
   </div>
 </template>
 
@@ -122,7 +144,7 @@ import ProjectSwitcher from './ProjectSwitcher.vue'
 import FeedbackFab from '@/views/suggestion/FeedbackFab.vue'
 import IcpFooter from '@/components/IcpFooter.vue'
 import { useResponsive } from '@/composables/useResponsive'
-import { Menu } from '@element-plus/icons-vue'
+import { Menu, Grid, House, Wallet, List, UserFilled, Document } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -181,6 +203,47 @@ const navGroup = computed(() => navigationGroup(route.path, accessStore.navigati
 const activePath = computed(() => navGroup.value?.path || route.path)
 const currentTitle = computed(() => route.meta.title || '')
 const uname = ref(localStorage.getItem('zhyq_user') || '管理员')
+
+const MOBILE_PREFERRED_TABS = [
+  { path: '/dashboard', label: '工作台', icon: House },
+  { path: '/energy/fee-summary', label: '缴费', icon: Wallet },
+  { path: '/oa/task', label: '任务', icon: List },
+  { path: '/oa/staff', label: '员工', icon: UserFilled },
+  { path: '/oa/document', label: '公文', icon: Document }
+]
+
+function collectLeafPaths(nodes, out = []) {
+  for (const n of nodes || []) {
+    if (n?.path && !n.children?.length) {
+      out.push({ path: n.path, title: n.title || '' })
+    }
+    if (n?.children?.length) collectLeafPaths(n.children, out)
+  }
+  return out
+}
+
+const mobileQuickTabs = computed(() => {
+  const leaves = collectLeafPaths(menuTree.value)
+  const leafSet = new Set(leaves.map((l) => l.path))
+  const picked = []
+  for (const item of MOBILE_PREFERRED_TABS) {
+    if (leafSet.has(item.path) && picked.length < 4) {
+      picked.push(item)
+    }
+  }
+  if (picked.length < 4) {
+    for (const leaf of leaves) {
+      if (picked.length >= 4) break
+      if (picked.some((p) => p.path === leaf.path)) continue
+      picked.push({ path: leaf.path, label: (leaf.title || '页面').slice(0, 4), icon: Document })
+    }
+  }
+  return picked
+})
+
+function isQuickTabActive(path) {
+  return activePath.value === path || route.path === path
+}
 
 
 async function onUserCmd(cmd) {
@@ -583,8 +646,48 @@ function onClick(c) {
 }
 .mobile-icp {
   --icp-text: var(--el-text-color-secondary); --icp-link: var(--el-text-color-secondary); --icp-link-hover: var(--el-color-primary);
-  --icp-pad: 6px max(12px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  flex: 0 0 auto; background: #fff; border-top: 1px solid var(--el-border-color-lighter);
+  --icp-pad: 10px 12px 16px;
+  background: transparent; border-top: none;
+}
+.mobile-tabbar {
+  position: relative;
+  z-index: 25;
+  flex: 0 0 auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: stretch;
+  padding: 5px max(6px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  background: rgba(255, 255, 255, .96);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid #e2e8f0;
+  box-shadow: 0 -4px 14px rgba(15, 23, 42, .06);
+}
+.mobile-tabbar__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 4px 2px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease, transform .1s ease;
+}
+.mobile-tabbar__item .el-icon { font-size: 19px; }
+.mobile-tabbar__item:active { transform: scale(.94); background: #f1f5f9; }
+.mobile-tabbar__item.active {
+  color: #4f46e5;
+  font-weight: 650;
+  background: #eef2ff;
 }
 .mobile-drawer-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mobile-drawer-logo { height: 20px; width: auto; filter: brightness(0) saturate(100%) invert(24%) sepia(79%) saturate(2675%) hue-rotate(234deg) brightness(93%) contrast(94%); flex-shrink: 0; }

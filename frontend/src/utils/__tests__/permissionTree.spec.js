@@ -93,13 +93,20 @@ it('flattens overview, property service and smart iot menus and organizes park o
   expect(permissionIds([tree[5]])).toEqual([18])
   expect(permissionIds([tree[6]])).toEqual([22, 17, 13, 14])
 })
-it('groups jibao, jibao accounts, vending and yaoshi rental under the park ecosystem category', () => {
+it('groups jibao, vending and yaoshi rental under the park ecosystem category', () => {
   const eco = menuTree.find(n => n.title === '园区生态')
   expect(eco.children.map(c => [c.title, c.path])).toEqual([
-    ['集包管理', '/ops/jibao'], ['集包账号', '/ops/jibao-account'], ['小卖部', '/app/vending'], ['曜石租赁', '/ops/yaoshi']
+    ['集包管理', '/ops/jibao'], ['小卖部', '/app/vending'], ['曜石租赁', '/ops/yaoshi']
   ])
   expect(menuTree.find(n => n.title === '园区运营').children.some(c => c.path === '/ops/jibao')).toBe(false)
-  const tree = buildPermissionTree([page(1, '/ops/jibao'), page(2, '/ops/jibao-account'),
-    grant(3, 'ops:jibao-account:manage', '集包账号-管理'), grant(4, 'vending:query', '自动售货机-查询')])
-  expect(permissionIds([tree[top('园区生态')]])).toEqual([1, 2, 3, 4])
+  const tree = buildPermissionTree([page(1, '/ops/jibao'), grant(4, 'vending:query', '自动售货机-查询')])
+  expect(permissionIds([tree[top('园区生态')]])).toEqual([1, 4])
+})
+it('files the jibao account grant under user management, apart from system:user actions', () => {
+  expect(JSON.stringify(menuTree)).not.toMatch(/ops\/jibao-account/)
+  const tree = buildPermissionTree([page(1, '/system/user'), grant(2, 'system:user:add', '用户-新增'),
+    { ...grant(3, 'ops:jibao-account:manage', '集包账号-新建编辑'), parentId: 99 }])
+  const user = tree[top('系统管理')].children.find(n => n.name === '用户管理')
+  expect(user.children.map(n => [n.id, n.name])).toEqual([[1, '页面访问'], [2, '用户-新增'], [3, '集包账号-新建编辑']])
+  expect(permissionIds([tree[top('园区生态')]])).toEqual([])
 })

@@ -1,5 +1,13 @@
 <template>
   <div class="page-container">
+    <!-- 管理员等完整权限：全部用户 / 集包账号 切换；只有集包账号权限的人（如林总）只进集包账号视图 -->
+    <el-tabs v-if="showViewTabs" v-model="view" class="user-view-tabs">
+      <el-tab-pane label="全部用户" name="all" />
+      <el-tab-pane label="集包账号" name="jibao" />
+    </el-tabs>
+    <JibaoAccountPanel v-if="view === 'jibao'" />
+
+    <template v-else>
     <!-- 查询区 -->
     <div class="search-bar">
       <el-form :inline="true" :model="query">
@@ -65,6 +73,7 @@
                      :total="total" v-model:current-page="query.pageNo"
                      v-model:page-size="query.pageSize" :page-sizes="[10,20,50]" @change="load" />
     </div>
+    </template>
 
     <!-- 表单弹窗 -->
     <el-dialog v-model="dialog.visible" :title="dialog.title" width="min(980px, 96vw)" top="5vh" destroy-on-close>
@@ -110,9 +119,29 @@
 <script setup>
 import { computed, nextTick, reactive, ref, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import { userApi, roleApi, menuApi } from '@/api/system'
 import PermissionSelector from '@/components/PermissionSelector.vue'
+import JibaoAccountPanel from './JibaoAccountPanel.vue'
 import { normalizePermissionSelection } from '@/utils/permissionTree'
+import { hasPermission } from '@/utils/permission'
+
+// 只有 ops:jibao-account:manage、没有 system:user:query 的人只能进集包账号视图（新建/编辑，不能删除、不能分配角色菜单）。
+// 这里只决定显示什么；接口权限仍由后端 /system/user 与 /ops/jibao-account 各自的 @PreAuthorize 把关。
+const canManageJibao = hasPermission('ops:jibao-account:manage')
+const jibaoOnly = canManageJibao && !hasPermission('system:user:query')
+const showViewTabs = canManageJibao && !jibaoOnly
+const route = useRoute()
+const router = useRouter()
+const viewOf = type => jibaoOnly || (canManageJibao && type === 'jibao') ? 'jibao' : 'all'
+const view = ref(viewOf(route?.query?.type))
+watch(() => route?.query?.type, type => { view.value = viewOf(type) })
+watch(view, value => {
+  if (!showViewTabs || !router || !route) return
+  const { type, ...rest } = route.query
+  if ((type === 'jibao') === (value === 'jibao')) return
+  router.replace({ query: value === 'jibao' ? { ...rest, type: 'jibao' } : rest })
+})
 
 const loading = ref(false)
 const list = ref([])
@@ -227,10 +256,11 @@ async function remove(id) {
   load()
 }
 
-onMounted(() => Promise.all([load(), loadRoles(), loadMenus()]))
+onMounted(() => jibaoOnly ? undefined : Promise.all([load(), loadRoles(), loadMenus()]))
 </script>
 
 <style scoped>
+.user-view-tabs { margin-bottom: 4px; }
 .pager { margin-top: 16px; justify-content: flex-end; }
 .role-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .muted { color: var(--el-text-color-secondary); }
