@@ -3,7 +3,7 @@
     <!-- 生态资产 KPI -->
     <div class="plant-kpi-grid">
       <div class="pk-card"><span>建档苗木种类</span><strong>{{ summary.total || 0 }}</strong></div>
-      <div class="pk-card"><span>覆盖绿化分区</span><strong>{{ summary.zoneCount || 0 }}</strong></div>
+      <div class="pk-card"><span>图纸已定位</span><strong>{{ summary.locatedCount || 0 }} / {{ summary.total || 0 }}</strong></div>
       <div class="pk-card ok"><span>健康生长</span><strong>{{ summary.healthyCount || 0 }}</strong></div>
       <div class="pk-card" :class="{ warn: (summary.alertCount || 0) > 0 }">
         <span>需关注 / 病虫害预警</span>
@@ -26,8 +26,8 @@
     <!-- 工具栏 -->
     <div class="plant-toolbar">
       <div class="pt-left">
-        <el-input v-model="filter.keyword" placeholder="搜索苗木名 / 别名 / 学名 / 分区" clearable size="small" style="width: 230px" @keyup.enter="load" @clear="load" />
-        <el-select v-model="filter.zoneName" placeholder="全部分区" clearable size="small" style="width: 155px" @change="load">
+        <el-input v-model="filter.keyword" placeholder="搜索苗木名 / 别名 / 学名 / 位置" clearable size="small" style="width: 230px" @keyup.enter="load" @clear="load" />
+        <el-select v-model="filter.zoneName" placeholder="全部位置" clearable size="small" style="width: 155px" @change="load">
           <el-option v-for="z in zones" :key="z" :label="z" :value="z" />
         </el-select>
         <el-select v-model="filter.healthStatus" placeholder="全部健康状态" clearable size="small" style="width: 135px" @change="load">
@@ -39,6 +39,7 @@
         <el-radio-group v-model="viewStyle" size="small">
           <el-radio-button value="grid">图鉴卡片</el-radio-button>
           <el-radio-button value="table">清单表格</el-radio-button>
+          <el-radio-button value="map">苗木地图</el-radio-button>
         </el-radio-group>
       </div>
       <div class="pt-right">
@@ -102,7 +103,7 @@
     </div>
 
     <!-- 清单表格视图 -->
-    <div v-else class="table-card" v-loading="loading">
+    <div v-else-if="viewStyle === 'table'" class="table-card" v-loading="loading">
       <el-table :data="records" border stripe size="small" row-key="id" @selection-change="onTableSelection">
         <el-table-column type="selection" width="44" />
         <el-table-column prop="code" label="编号" width="84" align="center" />
@@ -113,7 +114,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="category" label="分类" width="125" align="center" />
-        <el-table-column prop="zoneName" label="所在分区" min-width="130" show-overflow-tooltip />
+        <el-table-column label="位置" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.zoneName || '-' }}</span>
+            <el-tag v-if="hasPlantCoords(row)" size="small" type="success" effect="plain" style="margin-left: 6px">已标图</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="specDesc" label="规格特征" min-width="180" show-overflow-tooltip />
         <el-table-column label="习性" width="140" align="center">
           <template #default="{ row }">{{ row.lightHabit || '-' }} / {{ row.waterHabit || '-' }}</template>
@@ -136,6 +142,19 @@
           </template>
         </el-table-column>
       </el-table>
+    </div>
+
+    <!-- 苗木地图视图（园区室外图纸聚合展示 + 分类筛选 + 快捷标点） -->
+    <div v-else class="map-view-card" v-loading="loading">
+      <GreeningMapCanvas
+        mode="overview"
+        :plans="outdoorPlans"
+        :plants="records"
+        :blob-urls="blobUrls"
+        @open-detail="openDetail"
+        @open-edit="openEditDialog"
+        @quick-pin="onQuickPinPlant"
+      />
     </div>
 
     <!-- 苗木详情 & 现场养护成长时间轴抽屉 -->
@@ -179,6 +198,18 @@
               <el-button size="small" plain @click="printPlantCard(detailDrawer.plant)">打印苗木标准牌</el-button>
             </div>
           </div>
+        </div>
+
+        <div v-if="hasPlantCoords(detailDrawer.plant)" class="detail-map-box">
+          <div class="dm-title">📍 室外图纸定位</div>
+          <GreeningMapCanvas
+            mode="readonly"
+            :plans="outdoorPlans"
+            :floor-id="detailDrawer.plant.mapFloorId"
+            :plan-file-id="detailDrawer.plant.mapPlanFileId"
+            :points="parsePlantPoints(detailDrawer.plant)"
+            :plant-label="detailDrawer.plant.name"
+          />
         </div>
 
         <div class="std-grid">
@@ -239,7 +270,7 @@
 
     <!-- 新增/编辑苗木档案弹窗 -->
     <el-dialog v-model="editDlg.visible" :title="editForm.id ? `编辑苗木档案 · ${editForm.name}` : '新增苗木档案'"
-               width="820px" top="3vh" destroy-on-close :close-on-click-modal="false">
+               :width="isMobile ? '96vw' : '860px'" top="3vh" destroy-on-close :close-on-click-modal="false">
       <el-form :model="editForm" label-width="96px" size="small">
         <el-row :gutter="12">
           <el-col :span="12">
@@ -265,13 +296,25 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="所在分区">
-              <el-input v-model="editForm.zoneName" placeholder="如：分区一（乔灌木区）" />
+            <el-form-item label="位置">
+              <el-input v-model="editForm.zoneName" placeholder="如：东门入口花坛 / 分区一（乔灌木区）" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="规格特征">
               <el-input v-model="editForm.specDesc" placeholder="如：高度300cm，冠幅250cm" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="室外图纸定位">
+              <GreeningMapCanvas
+                mode="picker"
+                :plans="outdoorPlans"
+                v-model:floor-id="editForm.mapFloorId"
+                v-model:plan-file-id="editForm.mapPlanFileId"
+                v-model:points="editMapPoints"
+                :plant-label="editForm.name || '当前苗木'"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="8">
@@ -315,15 +358,40 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="苗木实景照">
-              <div class="photo-uploader-row">
-                <div v-for="(ph, idx) in editPhotos" :key="ph.fileId" class="up-thumb">
-                  <img v-if="blobUrls[ph.fileId]" :src="blobUrls[ph.fileId]" alt="" />
-                  <span v-if="idx === 0" class="cover-badge">封面</span>
-                  <button type="button" class="up-del" @click="removeEditPhoto(idx)">×</button>
+              <div class="photo-uploader-col">
+                <div v-if="editPhotos.length" class="photo-uploader-row">
+                  <div v-for="(ph, idx) in editPhotos" :key="ph.fileId" class="up-thumb">
+                    <img v-if="blobUrls[ph.fileId]" :src="blobUrls[ph.fileId]" alt="" @click="openLightbox(blobUrls[ph.fileId])" />
+                    <span v-if="idx === 0" class="cover-badge">封面</span>
+                    <button type="button" class="up-del" @click="removeEditPhoto(idx)">×</button>
+                  </div>
                 </div>
-                <el-upload :show-file-list="false" :http-request="uploadPlantPhoto" accept="image/*" multiple>
-                  <el-button size="small" plain :loading="uploadingPhoto"><el-icon><Plus /></el-icon>上传照片</el-button>
-                </el-upload>
+                <div
+                  class="photo-dropzone"
+                  :class="{ dragover: photoDragOver }"
+                  @dragover.prevent="photoDragOver = true"
+                  @dragleave.prevent="photoDragOver = false"
+                  @drop.prevent="onDropPlantPhotos"
+                >
+                  <div class="pdz-actions">
+                    <el-upload :show-file-list="false" :http-request="uploadPlantPhoto" accept="image/*" multiple>
+                      <el-button size="small" type="primary" plain :loading="uploadingPhoto">
+                        <el-icon><Plus /></el-icon>拖拽图片到此 / 点击选图
+                      </el-button>
+                    </el-upload>
+                    <el-button size="small" type="success" plain :loading="uploadingPhoto" @click="triggerCameraUpload">
+                      <el-icon><Camera /></el-icon>手机拍照上传
+                    </el-button>
+                    <input
+                      ref="cameraInputRef"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      style="display: none"
+                      @change="onCameraFilePicked"
+                    />
+                  </div>
+                </div>
               </div>
             </el-form-item>
           </el-col>
@@ -418,10 +486,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { MagicStick, Plus } from '@element-plus/icons-vue'
+import { Camera, MagicStick, Plus } from '@element-plus/icons-vue'
 import { greeningPlantApi } from '@/api/property'
 import { fileApi } from '@/api/file'
 import { useResponsive } from '@/composables/useResponsive'
+import GreeningMapCanvas from './GreeningMapCanvas.vue'
 
 const emit = defineEmits(['template-generated', 'plants-changed'])
 const { isMobile } = useResponsive()
@@ -432,10 +501,58 @@ const records = ref([])
 const allRecords = ref([])
 const zones = ref([])
 const summary = ref({})
+const outdoorPlans = ref([])
 const viewStyle = ref('grid')
 const filter = reactive({ category: '', zoneName: '', healthStatus: '', keyword: '' })
 const selectedIds = ref([])
 const blobUrls = reactive({})
+const editMapPoints = ref([])
+const photoDragOver = ref(false)
+const cameraInputRef = ref(null)
+
+function parsePlantPoints(plant) {
+  if (!plant) return []
+  const pts = []
+  if (plant.mapPointsJson) {
+    try {
+      const arr = JSON.parse(plant.mapPointsJson)
+      if (Array.isArray(arr)) {
+        for (const it of arr) {
+          if (it && it.x != null && it.y != null) pts.push({ x: Number(it.x), y: Number(it.y), label: it.label || '' })
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!pts.length && plant.mapX != null && plant.mapY != null) {
+    pts.push({ x: Number(plant.mapX), y: Number(plant.mapY) })
+  }
+  return pts
+}
+
+function hasPlantCoords(plant) {
+  return parsePlantPoints(plant).length > 0
+}
+
+async function loadOutdoorPlans() {
+  try {
+    const res = await greeningPlantApi.outdoorPlans()
+    outdoorPlans.value = res?.plans || []
+  } catch { /* ignore */ }
+}
+
+async function onQuickPinPlant({ plant, floorId, planFileId, points }) {
+  try {
+    await greeningPlantApi.updateLocation(plant.id, {
+      mapFloorId: floorId,
+      mapPlanFileId: planFileId,
+      mapX: points[0]?.x ?? null,
+      mapY: points[0]?.y ?? null,
+      mapPointsJson: JSON.stringify(points)
+    })
+    ElMessage.success(`已为「${plant.name}」保存图纸定位（共 ${points.length} 处）`)
+    await load()
+  } catch { /* handled by interceptor */ }
+}
 
 const allCount = computed(() => allRecords.value.length)
 const categoryCounts = computed(() => {
@@ -571,39 +688,79 @@ const editPhotos = ref([])
 const uploadingPhoto = ref(false)
 
 function openEditDialog(row) {
+  const defaultPl = outdoorPlans.value[0] || null
   if (row) {
     Object.assign(editForm, { ...row })
+    if (!editForm.mapPlanFileId && defaultPl) {
+      editForm.mapFloorId = defaultPl.floorId
+      editForm.mapPlanFileId = defaultPl.fileId
+    }
+    editMapPoints.value = parsePlantPoints(row)
     editPhotos.value = parsePhotoArr(row.photoUrlsJson)
     if (!editPhotos.value.length && row.coverPhotoFileId) editPhotos.value = [{ fileId: row.coverPhotoFileId }]
     editPhotos.value.forEach((ph) => ensureBlob(ph.fileId))
   } else {
     Object.assign(editForm, {
       id: null, code: '', name: '', aliasName: '', scientificName: '',
-      category: filter.category || '灌木类', zoneName: '', specDesc: '', quantityDesc: '', unit: '棵',
+      category: filter.category || '灌木类', zoneName: '',
+      mapFloorId: defaultPl?.floorId || null,
+      mapPlanFileId: defaultPl?.fileId || null,
+      mapX: null, mapY: null, mapPointsJson: '[]',
+      specDesc: '', quantityDesc: '', unit: '棵',
       lightHabit: '喜阳', waterHabit: '适中', identifyFeature: '', growthHabit: '',
       wateringStd: '', fertilizingStd: '', pruningStd: '', pestControlStd: '', careTips: '',
       healthStatus: 'HEALTHY', sortOrder: 50, status: 1
     })
+    editMapPoints.value = []
     editPhotos.value = []
   }
   editDlg.visible = true
 }
 
-async function uploadPlantPhoto(opt) {
+async function uploadSinglePhotoFile(file) {
+  if (!file) return
+  if (!String(file.type || '').startsWith('image/')) {
+    ElMessage.warning(`「${file.name}」不是图片文件`)
+    return
+  }
   uploadingPhoto.value = true
   try {
     const fd = new FormData()
-    fd.append('file', opt.file)
+    fd.append('file', file)
     fd.append('bizType', 'pm_greening_plant')
     if (editForm.id) fd.append('bizId', editForm.id)
     const sf = await fileApi.upload(fd)
     if (sf?.id) {
-      editPhotos.value.push({ fileId: sf.id, name: sf.originalName || opt.file.name })
+      editPhotos.value.push({ fileId: sf.id, name: sf.originalName || file.name })
       await ensureBlob(sf.id)
       ElMessage.success('照片已上传')
     }
   } finally {
     uploadingPhoto.value = false
+  }
+}
+
+async function uploadPlantPhoto(opt) {
+  await uploadSinglePhotoFile(opt.file)
+}
+
+async function onDropPlantPhotos(e) {
+  photoDragOver.value = false
+  const files = Array.from(e.dataTransfer?.files || [])
+  for (const f of files) {
+    await uploadSinglePhotoFile(f)
+  }
+}
+
+function triggerCameraUpload() {
+  cameraInputRef.value?.click()
+}
+
+async function onCameraFilePicked(e) {
+  const files = Array.from(e.target?.files || [])
+  e.target.value = ''
+  for (const f of files) {
+    await uploadSinglePhotoFile(f)
   }
 }
 
@@ -615,8 +772,12 @@ async function savePlant() {
   if (!editForm.name?.trim()) return ElMessage.warning('请填写苗木名称')
   editDlg.saving = true
   try {
+    const pts = editMapPoints.value || []
     const payload = {
       ...editForm,
+      mapX: pts[0]?.x ?? null,
+      mapY: pts[0]?.y ?? null,
+      mapPointsJson: JSON.stringify(pts),
       coverPhotoFileId: editPhotos.value[0]?.fileId || null,
       photoUrlsJson: JSON.stringify(editPhotos.value)
     }
@@ -745,7 +906,10 @@ function openLightbox(url) {
   lightbox.visible = true
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadOutdoorPlans()
+})
 onBeforeUnmount(() => {
   Object.values(blobUrls).forEach((u) => { if (u) URL.revokeObjectURL(u) })
 })
@@ -860,8 +1024,28 @@ defineExpose({ reload: load, getAllPlants: () => allRecords.value })
 .tl-photos { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .tl-thumb { width: 68px; height: 68px; object-fit: cover; border-radius: 6px; cursor: pointer; border: 1px solid var(--el-border-color); }
 
+.map-view-card {
+  padding: 12px 14px; border-radius: 10px; border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-blank);
+}
+.detail-map-box {
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-blank); display: flex; flex-direction: column; gap: 8px;
+}
+.dm-title { font-size: 13px; font-weight: 700; color: #166534; }
+.photo-uploader-col { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .photo-uploader-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.up-thumb { position: relative; width: 64px; height: 64px; border-radius: 6px; overflow: hidden; border: 1px solid var(--el-border-color); }
+.photo-dropzone {
+  width: 100%; padding: 12px 14px; border-radius: 8px;
+  border: 1.5px dashed var(--el-border-color-darker);
+  background: var(--el-fill-color-lighter);
+  transition: all .15s;
+}
+.photo-dropzone.dragover {
+  border-color: #16a34a; background: #f0fdf4;
+}
+.pdz-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.up-thumb { position: relative; width: 64px; height: 64px; border-radius: 6px; overflow: hidden; border: 1px solid var(--el-border-color); cursor: pointer; }
 .up-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cover-badge { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 10px; background: rgba(22, 163, 74, .85); color: #fff; }
 .up-del { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%; border: none; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; line-height: 16px; padding: 0; }

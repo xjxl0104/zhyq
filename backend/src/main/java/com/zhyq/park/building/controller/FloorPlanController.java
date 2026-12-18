@@ -15,7 +15,7 @@ public class FloorPlanController {
     private final FloorPlanService plans;
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('ROLE_admin', 'building:floorPlan:query', 'building:floorPlan:edit', 'property:workorder:query', 'property:workorder:edit')")
+    @PreAuthorize("hasAnyAuthority('ROLE_admin', 'building:floorPlan:query', 'building:floorPlan:edit', 'property:workorder:query', 'property:workorder:edit', 'MENU:/property/check-green', 'property:check:query', 'property:check:edit')")
     public Result<SysFile> current(@PathVariable Long floorId) {
         return Result.ok(plans.current(floorId));
     }

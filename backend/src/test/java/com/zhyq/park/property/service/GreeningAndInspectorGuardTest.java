@@ -11,10 +11,16 @@ import com.zhyq.park.property.mapper.PmRoutineTaskMapper;
 import com.zhyq.park.property.mapper.PmRoutineTemplateItemMapper;
 import com.zhyq.park.property.mapper.PmRoutineTemplateMapper;
 import com.zhyq.park.property.mapper.WorkOrderMapper;
+import com.zhyq.park.file.mapper.FileBusinessAccessMapper;
 import com.zhyq.park.file.mapper.SysFileMapper;
+import com.zhyq.park.marketing.service.MktDocumentAccessService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
 
@@ -88,5 +94,22 @@ class GreeningAndInspectorGuardTest {
         assertTrue(GreeningPlantService.pickStandardForCareType(plant, "病虫害防治").contains("蚧壳虫"));
         String combo = GreeningPlantService.pickStandardForCareType(plant, "综合养护");
         assertTrue(combo.contains("【浇水】") && combo.contains("【修剪】") && combo.contains("【防虫】"));
+    }
+
+    @AfterEach
+    void clearSecurity() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void allowsGreeningPlantPhotoAndOutdoorFloorPlanAccess() {
+        MktDocumentAccessService access = new MktDocumentAccessService(Mockito.mock(FileBusinessAccessMapper.class));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("gardener", "N/A",
+                        List.of(new SimpleGrantedAuthority("MENU:/property/check-green"))));
+
+        assertDoesNotThrow(() -> access.write("pm_greening_plant"));
+        assertDoesNotThrow(() -> access.read("pm_greening_plant"));
+        assertDoesNotThrow(() -> access.read("floor_plan"));
     }
 }

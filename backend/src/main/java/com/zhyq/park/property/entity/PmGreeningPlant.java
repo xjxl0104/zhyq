@@ -6,6 +6,7 @@ import com.zhyq.park.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -27,8 +28,18 @@ public class PmGreeningPlant extends BaseEntity {
     private String scientificName;
     /** 分类: 乔木类 / 灌木类 / 地被草坪类 / 花境与盆栽植物类 */
     private String category;
-    /** 所在分区/种植区域 */
+    /** 位置描述 */
     private String zoneName;
+    /** 室外图纸所属楼层ID */
+    private Long mapFloorId;
+    /** 室外图纸文件ID */
+    private Long mapPlanFileId;
+    /** 室外图纸主定位X(0~1) */
+    private BigDecimal mapX;
+    /** 室外图纸主定位Y(0~1) */
+    private BigDecimal mapY;
+    /** 室外图纸多点位JSON [{x,y,label}] */
+    private String mapPointsJson;
     /** 规格特征 */
     private String specDesc;
     /** 数量/面积 */

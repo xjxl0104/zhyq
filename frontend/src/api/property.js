@@ -144,13 +144,17 @@ export const routineInspectionApi = {
   deleteReport: (id) => request.delete(`/property/routine/reports/${id}`)
 }
 
-// 绿化养护 - 苗木档案库与智能养护模板生成
+// 绿化养护 - 苗木档案库、室外图纸定位、可编辑四季手册与智能养护模板生成
 export const greeningPlantApi = {
   list: (params) => request.get('/property/greening/plants', { params }),
   detail: (id) => request.get(`/property/greening/plants/${id}`),
   save: (data) => request.post('/property/greening/plants', data),
   remove: (id) => request.delete(`/property/greening/plants/${id}`),
-  generateTemplate: (data) => request.post('/property/greening/plants/generate-template', data)
+  updateLocation: (id, data) => request.put(`/property/greening/plants/${id}/location`, data),
+  generateTemplate: (data) => request.post('/property/greening/plants/generate-template', data),
+  outdoorPlans: () => request.get('/property/greening/plants/outdoor-plans'),
+  getManual: () => request.get('/property/greening/plants/manual'),
+  saveManual: (data) => request.put('/property/greening/plants/manual', data)
 }
 
 // 投诉反馈
