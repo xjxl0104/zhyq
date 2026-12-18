@@ -113,7 +113,7 @@ export const checkApi = {
   rectify: (id) => request.post(`/property/check/${id}/rectify`)
 }
 
-// 统一巡检与检查体系（设备巡检 / 安防巡更 / 保洁检查 / 绿化检查）
+// 统一巡检与检查体系（设备巡检 / 安防巡更 / 保洁检查 / 绿化养护）
 export const routineInspectionApi = {
   serverTime: () => request.get('/property/routine/server-time'),
   // 巡检人花名册
@@ -142,6 +142,15 @@ export const routineInspectionApi = {
   getReport: (id) => request.get(`/property/routine/reports/${id}`),
   generateReport: (data) => request.post('/property/routine/reports/generate', data),
   deleteReport: (id) => request.delete(`/property/routine/reports/${id}`)
+}
+
+// 绿化养护 - 苗木档案库与智能养护模板生成
+export const greeningPlantApi = {
+  list: (params) => request.get('/property/greening/plants', { params }),
+  detail: (id) => request.get(`/property/greening/plants/${id}`),
+  save: (data) => request.post('/property/greening/plants', data),
+  remove: (id) => request.delete(`/property/greening/plants/${id}`),
+  generateTemplate: (data) => request.post('/property/greening/plants/generate-template', data)
 }
 
 // 投诉反馈

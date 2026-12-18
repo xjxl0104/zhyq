@@ -40,7 +40,7 @@ public class RoutineReportService {
             "EQUIPMENT", "设备巡检",
             "PATROL", "安防巡更",
             "CLEANING", "保洁检查",
-            "GREENING", "绿化检查"
+            "GREENING", "绿化养护"
     );
     private static final DateTimeFormatter DATE_COMPACT = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");

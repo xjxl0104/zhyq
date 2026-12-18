@@ -100,7 +100,7 @@ export const menuTree = [
       { title: '设备巡检', path: '/property/inspection' },
       { title: '安防巡更', path: '/property/patrol' },
       { title: '保洁检查', path: '/property/check-clean' },
-      { title: '绿化检查', path: '/property/check-green' },
+      { title: '绿化养护', path: '/property/check-green' },
       { title: '访客预约', path: '/service/visitor' },
       { title: '装修及动火', path: '/service/decoration' }
     ]

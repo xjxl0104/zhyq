@@ -6,12 +6,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.file.entity.SysFile;
 import com.zhyq.park.file.mapper.SysFileMapper;
+import com.zhyq.park.property.entity.PmGreeningPlant;
 import com.zhyq.park.property.entity.PmInspector;
 import com.zhyq.park.property.entity.PmRoutineTask;
 import com.zhyq.park.property.entity.PmRoutineTaskItem;
 import com.zhyq.park.property.entity.PmRoutineTemplate;
 import com.zhyq.park.property.entity.PmRoutineTemplateItem;
 import com.zhyq.park.property.entity.WorkOrder;
+import com.zhyq.park.property.mapper.PmGreeningPlantMapper;
 import com.zhyq.park.property.mapper.PmInspectorMapper;
 import com.zhyq.park.property.mapper.PmRoutineTaskItemMapper;
 import com.zhyq.park.property.mapper.PmRoutineTaskMapper;
@@ -58,6 +60,8 @@ public class RoutineInspectionService {
     private final WorkOrderMapper workOrderMapper;
     private final SysFileMapper sysFileMapper;
     private final ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PmGreeningPlantMapper greeningPlantMapper;
 
     public record SlotDef(String label, LocalDateTime start, LocalDateTime deadline) {}
 
@@ -90,7 +94,10 @@ public class RoutineInspectionService {
             String areaPoint,
             String standard,
             Integer requirePhoto,
-            Integer minPhotos
+            Integer minPhotos,
+            Long plantId,
+            String plantName,
+            String careType
     ) {}
 
     public record PhotoProof(Long fileId, String url, String capturedAt, String watermark) {}
@@ -241,6 +248,9 @@ public class RoutineInspectionService {
             entity.setItemName(it.itemName().trim());
             entity.setAreaPoint(nvl(it.areaPoint()));
             entity.setStandard(nvl(it.standard()));
+            entity.setPlantId(it.plantId());
+            entity.setPlantName(nvl(it.plantName()));
+            entity.setCareType(nvl(it.careType()));
             entity.setRequirePhoto(1); // 严格要求现场即时拍照
             entity.setMinPhotos(it.minPhotos() == null || it.minPhotos() < 1 ? 1 : Math.min(5, it.minPhotos()));
             templateItemMapper.insert(entity);
@@ -357,6 +367,9 @@ public class RoutineInspectionService {
                 PmRoutineTaskItem item = new PmRoutineTaskItem();
                 item.setTaskId(t.getId());
                 item.setTemplateItemId(ti.getId());
+                item.setPlantId(ti.getPlantId());
+                item.setPlantName(ti.getPlantName());
+                item.setCareType(ti.getCareType());
                 item.setSeqNo(seq++);
                 item.setItemName(ti.getItemName());
                 item.setAreaPoint(StringUtils.hasText(ti.getAreaPoint()) ? ti.getAreaPoint() : tpl.getArea());
@@ -406,6 +419,9 @@ public class RoutineInspectionService {
                 PmRoutineTaskItem item = new PmRoutineTaskItem();
                 item.setTaskId(task.getId());
                 item.setTemplateItemId(ti.getId());
+                item.setPlantId(ti.getPlantId());
+                item.setPlantName(ti.getPlantName());
+                item.setCareType(ti.getCareType());
                 item.setSeqNo(seq++);
                 item.setItemName(ti.getItemName());
                 item.setAreaPoint(StringUtils.hasText(ti.getAreaPoint()) ? ti.getAreaPoint() : tpl.getArea());
@@ -694,6 +710,10 @@ public class RoutineInspectionService {
         List<Long> cleanIds = inspectorIds == null ? List.of()
                 : inspectorIds.stream().filter(Objects::nonNull).distinct().toList();
         if (cleanIds.isEmpty()) {
+            if ((task.getCompletedItems() != null && task.getCompletedItems() > 0)
+                    || PmRoutineTask.ST_COMPLETED.equals(task.getStatus())) {
+                throw new BizException("本班次已有现场拍照打卡记录，不可清空巡检人");
+            }
             task.setInspectorId(null);
             task.setInspectorIds("");
             task.setInspectorName("");
@@ -735,6 +755,9 @@ public class RoutineInspectionService {
     public Map<String, Object> submitItemCapture(Long taskId, Long itemId, CaptureItemReq req) {
         PmRoutineTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BizException("巡检任务不存在");
+        if (task.getInspectorId() == null && !StringUtils.hasText(task.getInspectorName())) {
+            throw new BizException("请先选择本班次巡检人后再进行现场拍照打卡");
+        }
         PmRoutineTaskItem item = taskItemMapper.selectById(itemId);
         if (item == null || !Objects.equals(item.getTaskId(), taskId)) {
             throw new BizException("巡检检查项不存在");
@@ -805,12 +828,36 @@ public class RoutineInspectionService {
         }
         taskMapper.updateById(task);
 
+        // 若为绿化养护且关联了苗木档案，自动回写苗木最近养护记录与健康状态
+        syncPlantHealthAfterCapture(item, now);
+
         enrichItemsWithWorkOrderAndCarryover(task, allItems);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("task", task);
         out.put("items", allItems);
         out.put("autoCompleted", PmRoutineTask.ST_COMPLETED.equals(task.getStatus()));
         return out;
+    }
+
+    private void syncPlantHealthAfterCapture(PmRoutineTaskItem item, LocalDateTime now) {
+        if (greeningPlantMapper == null || item == null || item.getPlantId() == null) return;
+        PmGreeningPlant plant = greeningPlantMapper.selectById(item.getPlantId());
+        if (plant == null) return;
+        plant.setLastCareTime(now);
+        plant.setLastCareBy(nvl(item.getCapturedBy()));
+        if ("ABNORMAL".equalsIgnoreCase(item.getResult())) {
+            String desc = (nvl(item.getIssueCategory()) + " " + nvl(item.getIssueDesc()));
+            if (desc.contains("虫") || desc.contains("病")) {
+                plant.setHealthStatus(PmGreeningPlant.HEALTH_PEST_ALERT);
+            } else if (desc.contains("枯") || desc.contains("死") || desc.contains("萎") || desc.contains("烂")) {
+                plant.setHealthStatus(PmGreeningPlant.HEALTH_WEAK);
+            } else {
+                plant.setHealthStatus(PmGreeningPlant.HEALTH_ATTENTION);
+            }
+        } else {
+            plant.setHealthStatus(PmGreeningPlant.HEALTH_HEALTHY);
+        }
+        greeningPlantMapper.updateById(plant);
     }
 
     /** 获取巡检异常项转报修工单的预填草稿（供前端跳转至「物业报修 -> 新增工单」完善信息） */
@@ -1208,7 +1255,7 @@ public class RoutineInspectionService {
         return switch (normalizeModule(mod)) {
             case "PATROL" -> "安防巡更";
             case "CLEANING" -> "保洁检查";
-            case "GREENING" -> "绿化检查";
+            case "GREENING" -> "绿化养护";
             default -> "设备巡检";
         };
     }

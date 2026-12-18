@@ -5,11 +5,13 @@
       <div class="top-left">
         <h3 class="mod-title">{{ moduleMeta.title }}</h3>
         <el-radio-group v-model="activeTab" size="default">
-          <el-radio-button value="tasks">每日巡检任务（24h）</el-radio-button>
-          <el-radio-button value="analytics">可视化汇总与分析</el-radio-button>
-          <el-radio-button value="templates">固定模板与频率</el-radio-button>
-          <el-radio-button value="inspectors">巡检人管理</el-radio-button>
-          <el-radio-button value="reports">巡检报告管理</el-radio-button>
+          <el-radio-button value="tasks">{{ isGreening ? '每日养护任务' : '每日巡检任务（24h）' }}</el-radio-button>
+          <el-radio-button v-if="isGreening" value="plants">苗木档案库</el-radio-button>
+          <el-radio-button v-if="isGreening" value="manual">四季养护手册</el-radio-button>
+          <el-radio-button value="analytics">{{ isGreening ? '可视化分析' : '可视化汇总与分析' }}</el-radio-button>
+          <el-radio-button value="templates">{{ isGreening ? '养护模板与频率' : '固定模板与频率' }}</el-radio-button>
+          <el-radio-button value="inspectors">{{ roleLabel }}管理</el-radio-button>
+          <el-radio-button value="reports">{{ isGreening ? '养护报告管理' : '巡检报告管理' }}</el-radio-button>
         </el-radio-group>
       </div>
     </div>
@@ -31,13 +33,14 @@
             <el-option label="已逾期未完成" value="OVERDUE" />
             <el-option label="已自动完成" value="COMPLETED" />
           </el-select>
-          <el-select v-model="filterInspectorId" placeholder="全部巡检人" clearable size="small" style="width: 145px">
-            <el-option v-for="i in inspectors" :key="i.id" :label="`${i.name}（${i.position || '巡检员'}）`" :value="i.id" />
+          <el-select v-model="filterInspectorId" :placeholder="`全部${roleLabel}`" clearable size="small" style="width: 145px">
+            <el-option v-for="i in inspectors" :key="i.id" :label="`${i.name}（${i.position || roleLabel}）`" :value="i.id" />
           </el-select>
         </div>
         <div class="f-right">
           <el-button size="small" @click="loadTasks">刷新当日任务</el-button>
-          <el-button size="small" type="primary" plain @click="activeTab = 'templates'">配置巡检模板</el-button>
+          <el-button v-if="isGreening" size="small" type="success" plain @click="activeTab = 'plants'">苗木档案库</el-button>
+          <el-button size="small" type="primary" plain @click="activeTab = 'templates'">{{ isGreening ? '配置养护模板' : '配置巡检模板' }}</el-button>
         </div>
       </div>
 
@@ -66,7 +69,7 @@
               <el-tag v-else type="danger" effect="plain" size="small">未完成</el-tag>
             </div>
             <div class="t-name">{{ row.task.templateName }}</div>
-            <div class="t-area">{{ row.task.area || '-' }} · {{ row.task.inspectorName || '待选巡检人' }}</div>
+            <div class="t-area">{{ row.task.area || '-' }} · {{ row.task.inspectorName || `待选${roleLabel}` }}</div>
             <div class="mt-prog">
               <el-progress
                 :percentage="progressPct(row.task)"
@@ -102,13 +105,13 @@
               <div class="t-area">{{ row.task.area || '-' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="巡检人" width="175">
+          <el-table-column :label="roleLabel" width="175">
             <template #default="{ row }">
               <div v-if="row.task.inspectorName">
                 <strong>{{ row.task.inspectorName }}</strong>
                 <span class="muted"> {{ row.task.inspectorPosition }}</span>
               </div>
-              <span v-else class="muted">待选巡检人（点进去选）</span>
+              <span v-else class="muted">待选{{ roleLabel }}（点进去选）</span>
               <div class="muted">{{ row.task.inspectorPhone }}</div>
             </template>
           </el-table-column>
@@ -157,6 +160,16 @@
       </div>
     </template>
 
+    <!-- ==================== Tab：苗木档案库（仅绿化养护） ==================== -->
+    <GreeningPlantArchivePanel
+      v-else-if="isGreening && activeTab === 'plants'"
+      @template-generated="onPlantTemplateGenerated"
+      @plants-changed="onGreeningPlantsChanged"
+    />
+
+    <!-- ==================== Tab：四季养护手册（仅绿化养护） ==================== -->
+    <GreeningManualPanel v-else-if="isGreening && activeTab === 'manual'" />
+
     <!-- ==================== Tab 2：可视化汇总与分析 ==================== -->
     <RoutineAnalyticsPanel v-else-if="activeTab === 'analytics'" ref="analyticsRef" :module-type="moduleType" />
 
@@ -164,7 +177,8 @@
     <template v-else-if="activeTab === 'templates'">
       <div class="table-card" v-loading="templatesLoading">
         <div class="toolbar">
-          <el-button type="primary" @click="openTemplateDialog(null)"><el-icon><Plus /></el-icon>新增巡检模板</el-button>
+          <el-button type="primary" @click="openTemplateDialog(null)"><el-icon><Plus /></el-icon>{{ isGreening ? '新增养护模板' : '新增巡检模板' }}</el-button>
+          <el-button v-if="isGreening" type="success" plain @click="activeTab = 'plants'">从苗木档案一键生成</el-button>
         </div>
         <el-table :data="templateList" border stripe>
           <el-table-column label="模板名称 / 默认区域" min-width="220">
@@ -204,10 +218,10 @@
     </template>
 
     <!-- ==================== Tab 4：巡检人管理（四模块共用） ==================== -->
-    <template v-else>
+    <template v-else-if="activeTab === 'inspectors'">
       <div class="table-card" v-loading="inspectorsLoading">
         <div class="toolbar">
-          <el-button type="primary" @click="openInspectorDialog(null)"><el-icon><Plus /></el-icon>新建巡检人</el-button>
+          <el-button type="primary" @click="openInspectorDialog(null)"><el-icon><Plus /></el-icon>新建{{ roleLabel }}</el-button>
         </div>
         <el-table :data="allInspectors" border stripe>
           <el-table-column prop="name" label="姓名" width="130" />
@@ -225,7 +239,7 @@
           <el-table-column label="操作" width="130" fixed="right" align="center">
             <template #default="{ row }">
               <el-button link type="primary" @click="openInspectorDialog(row)">编辑</el-button>
-              <el-popconfirm title="确认删除该巡检人？" @confirm="removeInspector(row.id)">
+              <el-popconfirm title="确认删除该人员？" @confirm="removeInspector(row.id)">
                 <template #reference><el-button link type="danger">删除</el-button></template>
               </el-popconfirm>
             </template>
@@ -236,7 +250,7 @@
 
     <!-- ==================== Tab 5：巡检报告管理 ==================== -->
     <RoutineReportPanel
-      v-if="activeTab === 'reports'"
+      v-else-if="activeTab === 'reports'"
       :module-type="moduleType"
       :module-title="moduleMeta.title"
     />
@@ -276,32 +290,32 @@
           </el-tag>
         </div>
 
-        <div class="shift-inspector-bar">
-          <span class="sib-label">本班次巡检人（可多选）：</span>
+        <div class="shift-inspector-bar" :class="{ missing: !hasSavedInspector }">
+          <span class="sib-label"><span class="req-star">*</span>本班次{{ roleLabel }}（必选，可多选）：</span>
           <el-select
             v-model="selectedTaskInspectorIds"
             multiple
             filterable
             collapse-tags
             collapse-tags-tooltip
-            placeholder="请选择本班次巡检人（支持多人）"
+            :placeholder="`请先选择本班次${roleLabel}（必选）`"
             size="small"
             style="flex: 1; min-width: 200px"
             :loading="assigningInspectors"
             @change="onTaskInspectorsChange"
           >
-            <el-option v-for="i in inspectors" :key="i.id" :label="`${i.name}（${i.position || '巡检员'} · ${i.phone || '无电话'}）`" :value="i.id" />
+            <el-option v-for="i in inspectors" :key="i.id" :label="`${i.name}（${i.position || roleLabel} · ${i.phone || '无电话'}）`" :value="i.id" />
           </el-select>
-          <el-button size="small" type="primary" plain @click="openInspectorDialog(null, true)">+ 新建巡检人</el-button>
+          <el-button size="small" type="primary" plain @click="openInspectorDialog(null, true)">+ 新建{{ roleLabel }}</el-button>
         </div>
 
         <el-alert
-          v-if="!selectedTaskInspectorIds.length && currentTask.task.status !== 'COMPLETED'"
+          v-if="!hasSavedInspector"
           type="warning"
           show-icon
           :closable="false"
           style="margin-bottom: 10px"
-          title="请先在上方选择本班次的现场巡检人（支持多选），选定后再逐项拍照打卡。"
+          :title="assigningInspectors ? `正在保存本班次${roleLabel}，请稍候...` : `必须先在上方选定本班次${roleLabel}，保存后才可解锁下方现场拍照打卡。`"
         />
 
         <el-alert
@@ -325,6 +339,8 @@
                 <span class="seq-badge">{{ item.seqNo }}</span>
                 <strong>{{ item.itemName }}</strong>
                 <el-tag size="small" effect="plain">{{ item.areaPoint || currentTask.task.area }}</el-tag>
+                <el-tag v-if="isGreening && item.plantName" size="small" type="success" effect="light">🌳 {{ item.plantName }}</el-tag>
+                <el-tag v-if="isGreening && item.careType" size="small" type="primary" effect="plain">{{ item.careType }}</el-tag>
               </div>
               <div class="ci-status">
                 <el-tag v-if="item.checked !== 1" type="danger" size="small" effect="dark">未拍照（标红）</el-tag>
@@ -335,7 +351,27 @@
                 </el-tag>
               </div>
             </div>
-            <div v-if="item.standard" class="ci-std">检查标准：{{ item.standard }}</div>
+            <div v-if="item.standard" class="ci-std">{{ isGreening ? '养护标准' : '检查标准' }}：{{ item.standard }}</div>
+
+            <!-- 绿化养护关联苗木现场速查卡片 -->
+            <div v-if="isGreening && item.plantId && greeningPlantsById[item.plantId]" class="plant-guide-wrap">
+              <el-button link type="success" size="small" @click="togglePlantGuide(item.id)">
+                {{ expandedPlantItems[item.id] ? '收起苗木养护标准' : '展开苗木档案与养护标准' }}
+              </el-button>
+              <div v-if="expandedPlantItems[item.id]" class="plant-guide-card">
+                <div class="pg-tags">
+                  <el-tag size="small" type="success" effect="plain">{{ greeningPlantsById[item.plantId].category }}</el-tag>
+                  <el-tag size="small" effect="plain">{{ greeningPlantsById[item.plantId].lightHabit || '喜阳' }}</el-tag>
+                  <el-tag size="small" type="info" effect="plain">{{ greeningPlantsById[item.plantId].waterHabit || '适中' }}</el-tag>
+                </div>
+                <div v-if="greeningPlantsById[item.plantId].identifyFeature"><strong>识别特征：</strong>{{ greeningPlantsById[item.plantId].identifyFeature }}</div>
+                <div v-if="greeningPlantsById[item.plantId].wateringStd"><strong>浇水：</strong>{{ greeningPlantsById[item.plantId].wateringStd }}</div>
+                <div v-if="greeningPlantsById[item.plantId].pruningStd"><strong>修剪：</strong>{{ greeningPlantsById[item.plantId].pruningStd }}</div>
+                <div v-if="greeningPlantsById[item.plantId].fertilizingStd"><strong>施肥：</strong>{{ greeningPlantsById[item.plantId].fertilizingStd }}</div>
+                <div v-if="greeningPlantsById[item.plantId].pestControlStd"><strong>病虫害：</strong>{{ greeningPlantsById[item.plantId].pestControlStd }}</div>
+                <div v-if="greeningPlantsById[item.plantId].careTips" class="pg-tip"><strong>注意：</strong>{{ greeningPlantsById[item.plantId].careTips }}</div>
+              </div>
+            </div>
 
             <!-- 同位置前期班次已上报且工单尚未处理完成的遗留异常（处理完成后自动消失） -->
             <div v-if="item.carryoverIssues && item.carryoverIssues.length" class="carryover-box">
@@ -371,9 +407,11 @@
                 :type="item.checked === 1 ? 'primary' : 'danger'"
                 :plain="item.checked === 1"
                 size="small"
+                :disabled="!hasSavedInspector"
                 @click="openCaptureDialog(item)"
               >
-                <el-icon><Camera /></el-icon>{{ item.checked === 1 ? '补拍 / 重拍水印照' : '立即现场拍照打卡' }}
+                <el-icon><Camera /></el-icon>
+                {{ !hasSavedInspector ? `请先选${roleLabel}` : (item.checked === 1 ? '补拍 / 重拍水印照' : '立即现场拍照打卡') }}
               </el-button>
               <template v-if="item.checked === 1 && item.result === 'ABNORMAL'">
                 <el-button
@@ -406,9 +444,16 @@
     <el-dialog v-model="captureDlg.visible" title="现场即时拍照打卡" :width="isMobile ? '94vw' : '680px'" top="5vh" destroy-on-close append-to-body>
       <template v-if="captureDlg.item && currentTask">
         <div class="cap-info">
-          <div><strong>检查项：</strong>{{ captureDlg.item.itemName }}</div>
-          <div><strong>检查区域：</strong>{{ captureDlg.item.areaPoint || currentTask.task.area }}</div>
-          <div v-if="captureDlg.item.standard"><strong>检查标准：</strong>{{ captureDlg.item.standard }}</div>
+          <div><strong>{{ isGreening ? '养护项' : '检查项' }}：</strong>{{ captureDlg.item.itemName }}</div>
+          <div><strong>{{ isGreening ? '养护区域' : '检查区域' }}：</strong>{{ captureDlg.item.areaPoint || currentTask.task.area }}</div>
+          <div v-if="captureDlg.item.standard"><strong>{{ isGreening ? '养护标准' : '检查标准' }}：</strong>{{ captureDlg.item.standard }}</div>
+          <template v-if="isGreening && captureDlg.item.plantId && greeningPlantsById[captureDlg.item.plantId]">
+            <div class="cap-plant-tip">
+              <strong>苗木提示（{{ greeningPlantsById[captureDlg.item.plantId].name }}）：</strong>
+              {{ greeningPlantsById[captureDlg.item.plantId].lightHabit }} / {{ greeningPlantsById[captureDlg.item.plantId].waterHabit }}
+              <span v-if="greeningPlantsById[captureDlg.item.plantId].careTips"> · {{ greeningPlantsById[captureDlg.item.plantId].careTips }}</span>
+            </div>
+          </template>
         </div>
 
         <el-form :model="captureDlg" label-width="82px" size="small" style="margin-bottom: 10px">
@@ -563,24 +608,53 @@
         </el-row>
 
         <div class="items-editor-head">
-          <strong>预设检查项清单（全部项现场即时拍照完成后自动结束该次巡检）</strong>
-          <el-button size="small" type="primary" plain @click="addTplItem">+ 添加检查项</el-button>
+          <strong>{{ isGreening ? '预设养护项清单（可关联苗木档案自动带出养护标准）' : '预设检查项清单（全部项现场即时拍照完成后自动结束该次巡检）' }}</strong>
+          <el-button size="small" type="primary" plain @click="addTplItem">+ 添加{{ isGreening ? '养护项' : '检查项' }}</el-button>
         </div>
-        <el-table :data="tplDlg.items" border size="small" max-height="260">
+        <el-table :data="tplDlg.items" border size="small" max-height="280">
           <el-table-column type="index" label="#" width="44" align="center" />
-          <el-table-column label="检查项内容" min-width="200">
-            <template #default="{ row }"><el-input v-model="row.itemName" size="small" placeholder="如：配电柜电压及温升检查" /></template>
+          <el-table-column v-if="isGreening" label="关联苗木（可选）" width="165">
+            <template #default="{ row }">
+              <el-select
+                v-model="row.plantId"
+                clearable
+                filterable
+                size="small"
+                placeholder="选择苗木"
+                style="width: 100%"
+                @change="(pid) => onTplItemPlantChange(row, pid)"
+              >
+                <el-option v-for="p in greeningPlants" :key="p.id" :label="`${p.name}（${p.zoneName || p.category}）`" :value="p.id" />
+              </el-select>
+            </template>
           </el-table-column>
-          <el-table-column label="具体区域/点位" width="150">
+          <el-table-column v-if="isGreening" label="养护类型" width="115">
+            <template #default="{ row }">
+              <el-select
+                v-model="row.careType"
+                clearable
+                size="small"
+                placeholder="类型"
+                style="width: 100%"
+                @change="() => onTplItemCareTypeChange(row)"
+              >
+                <el-option v-for="ct in GREENING_CARE_TYPES" :key="ct" :label="ct" :value="ct" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column :label="isGreening ? '养护项内容' : '检查项内容'" min-width="180">
+            <template #default="{ row }"><el-input v-model="row.itemName" size="small" :placeholder="isGreening ? '如：大叶榕浇水与巡查' : '如：配电柜电压及温升检查'" /></template>
+          </el-table-column>
+          <el-table-column label="具体区域/点位" width="145">
             <template #default="{ row }"><el-input v-model="row.areaPoint" size="small" placeholder="留空沿用默认区域" /></template>
           </el-table-column>
-          <el-table-column label="检查合格标准" min-width="190">
+          <el-table-column :label="isGreening ? '养护合格标准' : '检查合格标准'" min-width="190">
             <template #default="{ row }"><el-input v-model="row.standard" size="small" placeholder="合格判定标准" /></template>
           </el-table-column>
-          <el-table-column label="最少拍照" width="84" align="center">
-            <template #default="{ row }"><el-input-number v-model="row.minPhotos" :min="1" :max="5" :controls="false" size="small" style="width: 56px" /></template>
+          <el-table-column label="最少拍照" width="80" align="center">
+            <template #default="{ row }"><el-input-number v-model="row.minPhotos" :min="1" :max="5" :controls="false" size="small" style="width: 52px" /></template>
           </el-table-column>
-          <el-table-column label="删" width="52" align="center">
+          <el-table-column label="删" width="48" align="center">
             <template #default="{ $index }">
               <el-button link type="danger" size="small" @click="tplDlg.items.splice($index, 1)">删</el-button>
             </template>
@@ -604,7 +678,7 @@
             <el-checkbox value="EQUIPMENT">设备巡检</el-checkbox>
             <el-checkbox value="PATROL">安防巡更</el-checkbox>
             <el-checkbox value="CLEANING">保洁检查</el-checkbox>
-            <el-checkbox value="GREENING">绿化检查</el-checkbox>
+            <el-checkbox value="GREENING">绿化养护</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
         <el-form-item label="状态">
@@ -635,12 +709,14 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Camera, Plus } from '@element-plus/icons-vue'
-import { routineInspectionApi } from '@/api/property'
+import { routineInspectionApi, greeningPlantApi } from '@/api/property'
 import { fileApi } from '@/api/file'
 import { useResponsive } from '@/composables/useResponsive'
 import LiveWatermarkCamera from './LiveWatermarkCamera.vue'
 import RoutineAnalyticsPanel from './RoutineAnalyticsPanel.vue'
 import RoutineReportPanel from './RoutineReportPanel.vue'
+import GreeningPlantArchivePanel from './GreeningPlantArchivePanel.vue'
+import GreeningManualPanel from './GreeningManualPanel.vue'
 
 const router = useRouter()
 const { isMobile } = useResponsive()
@@ -654,10 +730,78 @@ const MODULE_META = {
   EQUIPMENT: { title: '设备巡检', categories: ['设备故障', '仪表异常', '异响温升', '渗漏风险', '安全隐患', '其他异常'] },
   PATROL: { title: '安防巡更', categories: ['消防通道占用', '门禁/道闸异常', '监控/照明故障', '周界安全隐患', '人员/车辆违规', '其他异常'] },
   CLEANING: { title: '保洁检查', categories: ['地面脏污/积水', '卫生间异味/缺耗材', '垃圾满溢未清', '墙面/设施积灰', '消杀不到位', '其他异常'] },
-  GREENING: { title: '绿化检查', categories: ['缺水枯萎', '杂草/垃圾未清', '绿篱未修剪', '病虫害迹象', '苗木倒伏损坏', '其他异常'] }
+  GREENING: { title: '绿化养护', categories: ['黄叶枯枝', '病虫害', '缺水干旱', '积水烂根', '倒伏倾斜', '杂草丛生', '修剪需求', '滴灌故障', '其他异常'] }
 }
+const GREENING_CARE_TYPES = ['浇水', '修剪', '施肥', '病虫害防治', '除草保洁', '综合养护']
 const moduleMeta = computed(() => MODULE_META[props.moduleType] || MODULE_META.EQUIPMENT)
+const isGreening = computed(() => props.moduleType === 'GREENING')
+const roleLabel = computed(() => (isGreening.value ? '养护人' : '巡检人'))
 const issueCategories = computed(() => moduleMeta.value.categories)
+
+const greeningPlants = ref([])
+const greeningPlantsById = computed(() => {
+  const m = {}
+  for (const p of greeningPlants.value) {
+    if (p?.id) m[p.id] = p
+  }
+  return m
+})
+const expandedPlantItems = reactive({})
+
+function togglePlantGuide(itemId) {
+  expandedPlantItems[itemId] = !expandedPlantItems[itemId]
+}
+
+async function loadGreeningPlants() {
+  if (!isGreening.value) return
+  try {
+    const res = await greeningPlantApi.list({})
+    greeningPlants.value = res?.records || []
+  } catch { /* ignore */ }
+}
+
+function onGreeningPlantsChanged(list) {
+  if (Array.isArray(list)) greeningPlants.value = list
+}
+
+async function onPlantTemplateGenerated() {
+  await Promise.all([loadTemplates(), loadTasks()])
+  activeTab.value = 'tasks'
+}
+
+function buildPlantCareStandard(plant, careType) {
+  if (!plant) return ''
+  if (careType === '浇水') return plant.wateringStd || plant.careTips || ''
+  if (careType === '修剪') return plant.pruningStd || plant.careTips || ''
+  if (careType === '施肥') return plant.fertilizingStd || plant.careTips || ''
+  if (careType === '病虫害防治') return plant.pestControlStd || plant.careTips || ''
+  const parts = []
+  if (plant.wateringStd) parts.push(`浇水：${plant.wateringStd}`)
+  if (plant.pruningStd) parts.push(`修剪：${plant.pruningStd}`)
+  if (plant.pestControlStd) parts.push(`防治：${plant.pestControlStd}`)
+  return parts.join('；').slice(0, 220)
+}
+
+function onTplItemPlantChange(row, plantId) {
+  const p = plantId ? greeningPlantsById.value[plantId] : null
+  if (!p) {
+    row.plantName = ''
+    return
+  }
+  row.plantName = p.name
+  if (!row.careType) row.careType = '综合养护'
+  if (!row.areaPoint) row.areaPoint = p.zoneName || ''
+  row.itemName = `${p.name} · ${row.careType}`
+  row.standard = buildPlantCareStandard(p, row.careType)
+}
+
+function onTplItemCareTypeChange(row) {
+  const p = row.plantId ? greeningPlantsById.value[row.plantId] : null
+  if (!p) return
+  const ct = row.careType || '综合养护'
+  row.itemName = `${p.name} · ${ct}`
+  row.standard = buildPlantCareStandard(p, ct)
+}
 
 const weekdayOptions = [
   { val: '1', label: '周一' }, { val: '2', label: '周二' }, { val: '3', label: '周三' },
@@ -725,7 +869,7 @@ function weekdaysText(w) {
 
 function scopeLabel(scope) {
   if (!scope || scope === 'ALL') return '全部四条线'
-  const map = { EQUIPMENT: '设备巡检', PATROL: '安防巡更', CLEANING: '保洁检查', GREENING: '绿化检查' }
+  const map = { EQUIPMENT: '设备巡检', PATROL: '安防巡更', CLEANING: '保洁检查', GREENING: '绿化养护' }
   return scope.split(',').map((s) => map[s.trim()] || s).join(' / ')
 }
 
@@ -805,6 +949,12 @@ const currentTask = ref(null)
 const selectedTaskInspectorIds = ref([])
 const assigningInspectors = ref(false)
 const drawerTitle = computed(() => currentTask.value ? `${moduleMeta.value.title} · 现场拍照打卡` : '现场拍照打卡')
+const hasSavedInspector = computed(() => {
+  if (assigningInspectors.value) return false
+  const task = currentTask.value?.task
+  if (!task) return false
+  return selectedTaskInspectorIds.value.length > 0 && Boolean(String(task.inspectorName || '').trim())
+})
 
 function parseTaskInspectorIds(task) {
   if (!task) return []
@@ -818,17 +968,27 @@ async function openTaskDrawer(row) {
   currentTask.value = await routineInspectionApi.getTask(row.task.id)
   selectedTaskInspectorIds.value = parseTaskInspectorIds(currentTask.value.task)
   ;(currentTask.value.items || []).forEach((it) => parsePhotos(it))
+  if (isGreening.value && !greeningPlants.value.length) loadGreeningPlants()
   drawerVisible.value = true
 }
 
 async function onTaskInspectorsChange(ids) {
   if (!currentTask.value?.task?.id) return
+  const task = currentTask.value.task
+  if ((!ids || !ids.length) && ((task.completedItems || 0) > 0 || task.status === 'COMPLETED')) {
+    ElMessage.warning(`本班次已有现场拍照记录，不能清空${roleLabel.value}`)
+    selectedTaskInspectorIds.value = parseTaskInspectorIds(task)
+    return
+  }
   assigningInspectors.value = true
   try {
-    const updated = await routineInspectionApi.assignTaskInspectors(currentTask.value.task.id, ids || [])
+    const updated = await routineInspectionApi.assignTaskInspectors(task.id, ids || [])
     currentTask.value = updated
     selectedTaskInspectorIds.value = parseTaskInspectorIds(updated.task)
     await loadTasks()
+  } catch (err) {
+    selectedTaskInspectorIds.value = parseTaskInspectorIds(currentTask.value.task)
+    throw err
   } finally {
     assigningInspectors.value = false
   }
@@ -846,8 +1006,11 @@ const captureDlg = reactive({
 })
 
 function openCaptureDialog(item) {
-  if (!selectedTaskInspectorIds.value.length && !currentTask.value?.task?.inspectorName) {
-    return ElMessage.warning('请先在上方选择本班次巡检人')
+  if (assigningInspectors.value) {
+    return ElMessage.warning(`正在保存本班次${roleLabel.value}，请稍候...`)
+  }
+  if (!hasSavedInspector.value) {
+    return ElMessage.warning(`必须先在上方选定本班次${roleLabel.value}后才能现场拍照打卡`)
   }
   captureDlg.item = item
   captureDlg.result = item.result === 'ABNORMAL' ? 'ABNORMAL' : 'NORMAL'
@@ -864,6 +1027,7 @@ function onPhotoUploaded(proof) {
 }
 
 async function submitCapture() {
+  if (!hasSavedInspector.value) return ElMessage.warning(`请先选定本班次${roleLabel.value}`)
   if (!captureDlg.photos.length) return ElMessage.warning('请先现场即时拍照')
   if (captureDlg.result === 'ABNORMAL' && !captureDlg.issueDesc.trim()) {
     return ElMessage.warning('发现异常时请填写问题描述')
@@ -881,11 +1045,12 @@ async function submitCapture() {
     ;(res.items || []).forEach((it) => parsePhotos(it))
     captureDlg.visible = false
     if (res.autoCompleted) {
-      ElMessage.success('全部预设检查项均已完成现场拍照，系统已自动完成本次巡检任务！')
+      ElMessage.success(isGreening.value ? '全部预设养护项均已完成现场拍照，系统已自动完成本次养护任务！' : '全部预设检查项均已完成现场拍照，系统已自动完成本次巡检任务！')
     } else {
       ElMessage.success('本项现场水印拍照打卡已保存')
     }
     await loadTasks()
+    if (isGreening.value) loadGreeningPlants()
   } finally {
     captureDlg.submitting = false
   }
@@ -938,13 +1103,14 @@ function openTemplateDialog(row) {
       remark: ''
     }
     tplDlg.weekdayArr = ['1', '2', '3', '4', '5', '6', '7']
-    tplDlg.items = [{ itemName: '', areaPoint: '', standard: '', minPhotos: 1 }]
+    tplDlg.items = [{ itemName: '', areaPoint: '', standard: '', minPhotos: 1, plantId: null, plantName: '', careType: '' }]
   }
+  if (isGreening.value && !greeningPlants.value.length) loadGreeningPlants()
   tplDlg.visible = true
 }
 
 function addTplItem() {
-  tplDlg.items.push({ itemName: '', areaPoint: '', standard: '', minPhotos: 1 })
+  tplDlg.items.push({ itemName: '', areaPoint: '', standard: '', minPhotos: 1, plantId: null, plantName: '', careType: '' })
 }
 
 async function saveTemplate() {
@@ -1028,13 +1194,16 @@ watch([taskDate, filterStatus, filterInspectorId], () => {
 })
 watch(activeTab, (tab) => {
   if (tab === 'tasks') loadTasks()
-  else if (tab === 'templates') loadTemplates()
+  else if (tab === 'templates') {
+    loadTemplates()
+    if (isGreening.value) loadGreeningPlants()
+  }
   else if (tab === 'inspectors') loadInspectors()
   else if (tab === 'analytics') analyticsRef.value?.refresh?.()
 })
 watch(() => props.moduleType, async () => {
   activeTab.value = 'tasks'
-  await Promise.all([loadInspectors(), loadTemplates(), loadTasks()])
+  await Promise.all([loadInspectors(), loadTemplates(), loadTasks(), loadGreeningPlants()])
 }, { immediate: true })
 
 onBeforeUnmount(() => {
@@ -1131,6 +1300,24 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
   padding: 10px 12px; margin-bottom: 10px; border-radius: 8px;
   background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color);
+}
+.shift-inspector-bar.missing {
+  background: #fffbeb; border-color: #f59e0b;
+}
+.req-star { color: #dc2626; margin-right: 2px; font-weight: 700; }
+.plant-guide-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.plant-guide-card {
+  width: 100%; box-sizing: border-box;
+  padding: 8px 12px; border-radius: 8px;
+  background: #f0fdf4; border: 1px solid #bbf7d0;
+  font-size: 12px; line-height: 1.65; color: #1e293b;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.pg-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 2px; }
+.pg-tip { color: #92400e; background: #fffbeb; padding: 4px 8px; border-radius: 6px; margin-top: 2px; }
+.cap-plant-tip {
+  margin-top: 4px; padding: 5px 8px; border-radius: 6px;
+  background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534;
 }
 .sib-label { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); white-space: nowrap; }
 .items-editor-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 8px; font-size: 13px; }
