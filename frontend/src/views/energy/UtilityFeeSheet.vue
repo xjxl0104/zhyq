@@ -80,17 +80,6 @@
             <el-button type="primary" :disabled="locked" :loading="state.saving" @click="saveHeader">保存总量</el-button>
           </el-form-item>
         </el-form>
-        <div v-if="isElectric" class="formula-note">
-          公式：总用电度数 = 南网用电 + 光伏用电；总费用 = 南网用电 × 南网单价（¥{{ money(liveGridCost) }}）+ 光伏用电 × 光伏单价（¥{{ money(liveSolarCost) }}）= ¥{{ money(liveElectricTotalCost) }}；综合单价 = 总费用 ÷ 总用电度数 = <strong>¥{{ liveElectricCompositePriceText }} 元/度</strong>（点击「保存总量」后，下表电费与公摊费将按综合单价实时重算）。
-        </div>
-        <div v-else class="formula-note">
-          <template v-if="hasWaterMainReadings">
-            公式：总表用水量 = 本期总表读数（{{ num(form.waterMainCurrReading, 2) }}）− 上期总表读数（{{ num(form.waterMainPrevReading, 2) }}）= <strong>{{ num(liveWaterTotalUsage, 2) }} m³</strong>；总水费成本 = 总表用水量 × 单价（¥{{ num(form.waterPrice, 4) }}）= <strong>¥{{ money(liveWaterTotalCost) }}</strong>（下月新建账期将自动沿用本期总表读数作为上期读数）。
-          </template>
-          <template v-else>
-            提示：填写「上期总表读数」和「本期总表读数」后，系统将自动计算总表用水量（本期 − 上期）；历史已填的总表用水量（如 1081 m³）在未补录上下期读数前仍保持原值不变。
-          </template>
-        </div>
       </div>
 
       <div v-if="sheet" class="summary-grid">
@@ -123,11 +112,6 @@
             <el-icon><Document /></el-icon>水电表抄表单
           </el-button>
           <el-button link type="primary" @click="$router.push('/energy/summary')">去缴费汇总生成通知单 →</el-button>
-          <span class="toolbar-tip">
-            {{ isElectric
-              ? '上期读数已锁定（自动沿用上月本期读数），仅录入本期读数即可；保存后前往「缴费汇总」统一生成通知单。公摊度数 = 南网 + 光伏 − 参与公摊租户用量，按用量占比摊回。'
-              : '上期读数已锁定（自动沿用上月本期读数），仅录入本期读数即可；保存后前往「缴费汇总」统一生成通知单。公摊度数 = 总表度数 − 参与公摊租户用量，按用量占比摊回。' }}
-          </span>
         </div>
         <FeeFilterBar :model="filter" :companies="opts.companies" :floors="opts.floors">
           检索结果 {{ viewRows.length }} / {{ rows.length }} 块表 · 合计 ¥{{ money(viewRows.reduce((s, r) => s + Number(r.totalFee || 0), 0)) }}（表格底部合计行同步汇总）

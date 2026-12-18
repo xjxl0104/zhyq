@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <div class="page-title">电子印章管理</div>
-        <div class="page-sub">集中管理园区电子印章（透明底 PNG），可在「缴费汇总」通知单模板及「装修及动火」审批表中直接调用与拖拽盖章</div>
       </div>
       <div class="head-actions">
         <el-button type="primary" @click="openAdd">+ 上传电子印章</el-button>

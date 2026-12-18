@@ -7,7 +7,6 @@
         <div class="ov-head">
           <div class="ov-title-group">
             <h4 class="ov-title">本月缴费情况</h4>
-            <span class="ov-sub">仅统计已生成缴费通知单的账期</span>
           </div>
           <div class="ov-head-actions">
             <el-select

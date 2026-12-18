@@ -1,8 +1,7 @@
 <template>
   <div class="ai-box">
     <div class="ai-head">
-      <strong>保证金回执 / 收据批量拖拽上传（PaddleOCR + DeepSeek 自动识别核准）</strong>
-      <span>支持点击或直接拖拽多个文件（JPG / PNG / PDF）到下方对应区域；自动核对付款方、收取单位、账号及保证金金额，一致后自动归档改名并标记「已缴纳」。</span>
+      <strong>保证金回执 / 收据批量上传</strong>
     </div>
 
     <div class="ai-grid">
@@ -34,8 +33,8 @@
         </div>
         <div class="card-desc">
           {{ draggingCat === 'RENT'
-            ? '松开鼠标即可开始 PaddleOCR + DeepSeek 自动识别核对租金保证金回执...'
-            : '拖拽租赁保证金银行回执/收据（JPG / PNG / PDF）或点击上传；核对一致后自动按「保证金_租户_租金保证金回执_金额」归档并标记已缴纳。' }}
+            ? '松开鼠标即可开始自动识别核对租金保证金回执...'
+            : '拖拽或点击上传租赁保证金回执/收据（JPG / PNG / PDF）' }}
         </div>
       </div>
 
@@ -67,8 +66,8 @@
         </div>
         <div class="card-desc">
           {{ draggingCat === 'PROPERTY'
-            ? '松开鼠标即可开始 PaddleOCR + DeepSeek 自动识别核对物业保证金回执...'
-            : '拖拽物业保证金银行回执/收据（JPG / PNG / PDF）或点击上传；核对一致后自动按「保证金_租户_物业保证金回执_金额」归档并标记已缴纳。' }}
+            ? '松开鼠标即可开始自动识别核对物业保证金回执...'
+            : '拖拽或点击上传物业保证金回执/收据（JPG / PNG / PDF）' }}
         </div>
       </div>
     </div>

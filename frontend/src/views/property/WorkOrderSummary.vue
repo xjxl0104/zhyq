@@ -12,9 +12,6 @@
         <el-form-item>
           <el-button type="primary" @click="load"><el-icon><Refresh /></el-icon>刷新</el-button>
         </el-form-item>
-        <el-form-item>
-          <span class="hint">趋势与 SLA 按所选范围统计；状态与分类为全量口径</span>
-        </el-form-item>
       </el-form>
     </div>
 
@@ -39,7 +36,7 @@
 
     <!-- SLA -->
     <div class="table-card">
-      <div class="card-title">SLA 达成情况<span class="sub">仅统计已完成/已关闭的工单</span></div>
+      <div class="card-title">SLA 达成情况</div>
       <div class="sla-row">
         <div class="sla-item">
           <div class="sla-label">已结单</div>

@@ -22,10 +22,7 @@
 
     <div class="table-card">
       <div class="toolbar">
-        <span class="section-title">
-          {{ planTypeLabel }}
-          <span class="hint">— 点「采购申请」为该计划提报采购单,附件与审批人在申请里设置</span>
-        </span>
+        <span class="section-title">{{ planTypeLabel }}</span>
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增{{ planTypeLabel }}</el-button>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>

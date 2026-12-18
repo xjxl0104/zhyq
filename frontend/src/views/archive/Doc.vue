@@ -451,7 +451,6 @@ onBeforeUnmount(() => { active = false; treeRequest++; breadcrumbRequest++; file
     <div class="page-header">
       <div class="ph-title">
         <h2>资料库</h2>
-        <p>像电脑文件夹一样管理园区资料：新建文件夹、拖拽上传、自动编号</p>
       </div>
       <div class="toolbar">
         <el-input v-model="keyword" placeholder="搜索资料" clearable style="width: 200px"

@@ -30,9 +30,6 @@
         <el-input v-model="keyword" placeholder="搜索租户名称 / 楼层区域 / 合同编号" clearable style="width: 260px" />
         <el-checkbox v-model="showDisabled">显示停用合同</el-checkbox>
       </div>
-      <div class="toolbar-tip">
-        本台账是「缴费管理」下保证金、租金、物业费等所有收费模块的统一合同数据源。点击「同步完善正式合同」会以本台账的合同编号与条款为准，单向同步完善招商「正式合同」（不会改动本台账已有数据）；后续新租户在「招商租赁 → 正式合同」录入正式合同时，也会自动同步新增到本台账。
-      </div>
 
       <el-table :data="viewRows" v-loading="loading" border size="small" row-key="id" show-summary :summary-method="tableSummary">
         <el-table-column prop="seqNo" label="序号" width="55" align="center" />

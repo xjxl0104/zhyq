@@ -47,9 +47,6 @@
         </el-button>
         <el-button @click="openHeader">收取单位与通知单抬头</el-button>
         <el-button :type="dingTalkEnabled ? 'success' : ''" plain @click="openDingTalkConfig('webhook')">钉钉联动配置</el-button>
-        <el-badge :value="inboxPendingCount" :hidden="inboxPendingCount <= 0" type="danger">
-          <el-button type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
-        </el-badge>
         <el-badge :value="pendingInvoiceNotices.length" :hidden="pendingInvoiceNotices.length <= 0" type="warning">
           <el-button type="warning" plain :loading="notifyingInvoice" :disabled="!propertyNotices.length" @click="notifyInvoiceBatch">
             通知财务开票
@@ -103,9 +100,6 @@
         <el-button v-if="notices.length" type="warning" plain @click="openCalibrateDialog">
           校准应收（核对原表/尾差）
         </el-button>
-      </div>
-      <div class="toolbar-tip">
-        租金与物业管理费的收取单位不同，系统按租户自动分别生成「租金缴费通知单」和「物业管理费缴费通知单」（同一租户多份合同合并在一张单内分行列示）。确认出账后将分别生成「租金」和「物业费」两类财务账单。
       </div>
 
       <FeeFilterBar :model="filter" :companies="opts.companies" :floors="opts.floors">
@@ -405,11 +399,6 @@
       @saved="onSealSaved"
     />
     <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" :default-tab="dingTalkTab" @saved="onDingTalkSaved" />
-    <DingTalkInvoiceInboxDialog
-      v-model="inboxVisible"
-      @open-config="openDingTalkConfig('stream')"
-      @changed="onInboxChanged"
-    />
 
     <!-- 校准应收（核对原表/尾差） -->
     <el-dialog
@@ -500,15 +489,12 @@ import LeaseNoticePayment from './LeaseNoticePayment.vue'
 import NoticeInvoiceDialog from './NoticeInvoiceDialog.vue'
 import NoticeSealDesigner from './NoticeSealDesigner.vue'
 import DingTalkInvoiceConfigDialog from './DingTalkInvoiceConfigDialog.vue'
-import DingTalkInvoiceInboxDialog from './DingTalkInvoiceInboxDialog.vue'
 
 const props = defineProps({ month: { type: String, required: true } })
 defineEmits(['back'])
 const dingTalkVisible = ref(false)
 const dingTalkTab = ref('webhook')
 const dingTalkEnabled = ref(false)
-const inboxVisible = ref(false)
-const inboxPendingCount = ref(0)
 const notifyingInvoice = ref(false)
 const notifyingRowId = ref(null)
 const rentTable = ref(null)
@@ -524,25 +510,13 @@ function openDingTalkConfig(tab = 'webhook') {
 
 async function loadDingTalkStatus() {
   try {
-    const [cfg, st] = await Promise.all([
-      noticeAiApi.getDingTalkConfig(),
-      noticeAiApi.getDingTalkStreamStatus().catch(() => null)
-    ])
+    const cfg = await noticeAiApi.getDingTalkConfig()
     dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
-    if (st) {
-      inboxPendingCount.value = Number(st.pendingCount || 0)
-    }
   } catch { /* ignore */ }
 }
 
 function onDingTalkSaved(cfg) {
   dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
-  setTimeout(loadDingTalkStatus, 1200)
-}
-
-async function onInboxChanged() {
-  await loadDingTalkStatus()
-  await load()
 }
 
 onMounted(() => loadDingTalkStatus())

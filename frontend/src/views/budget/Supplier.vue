@@ -55,7 +55,6 @@
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增供应商</el-button>
         <el-button @click="importVisible = true"><el-icon><Upload /></el-icon>表格导入</el-button>
         <el-button @click="openTenantContacts">租客联系人</el-button>
-        <span class="toolbar-tip">类别不够用?到「系统管理 → 字典管理 → 供应商类别」里自己加</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column type="index" label="序号" width="70" />

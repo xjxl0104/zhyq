@@ -90,7 +90,6 @@
           <span class="shift-chip sc-LEAVE">假</span>
           <span class="shift-chip sc-ONBOARD">入</span>
           <span class="shift-chip sc-RESIGNED">离</span>
-          <span class="qdb-hint">点格切班 · 点姓名旁「移出」可调整本月人员（次月默认取员工信息表在职人员）</span>
         </div>
         <div class="qdb-right">
           <el-button v-if="hasCustomMembers" link type="warning" size="small" @click="resetMembers">恢复默认员工名单</el-button>

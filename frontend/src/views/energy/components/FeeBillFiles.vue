@@ -2,7 +2,6 @@
   <div class="bills">
     <div class="bills-head">
       <strong>当月供应商账单（留存单据）</strong>
-      <span>支持点击或直接拖拽文件到下方对应框内上传，上传后永久保存在本月下；仅上传者本人或管理员可删除。</span>
     </div>
     <div class="bill-grid">
       <div
@@ -35,7 +34,7 @@
           </li>
         </ul>
         <div v-else class="empty">
-          {{ draggingKey === k.key ? '松开鼠标即可上传' : `还没有上传${k.label}（可将文件拖拽到此处）` }}
+          {{ draggingKey === k.key ? '松开鼠标即可上传' : '拖拽文件到此处或点击上传' }}
         </div>
       </div>
     </div>
