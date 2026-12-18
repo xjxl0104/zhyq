@@ -58,4 +58,31 @@ public class GreeningPlantController {
     public Result<Map<String, Object>> generateTemplate(@RequestBody GreeningPlantService.GenerateTemplateReq req) {
         return Result.ok(service.generateTemplateFromPlants(req));
     }
+
+    @Operation(summary = "快捷更新苗木室外图纸定位点")
+    @OperationLog(module = "绿化养护-苗木档案", action = "图纸定位")
+    @PutMapping("/{id}/location")
+    public Result<PmGreeningPlant> updateLocation(@PathVariable Long id,
+                                                  @RequestBody GreeningPlantService.PlantLocationReq req) {
+        return Result.ok(service.updatePlantLocation(id, req));
+    }
+
+    @Operation(summary = "获取系统室外图纸/平面图列表（自动优先匹配室外图纸）")
+    @GetMapping("/outdoor-plans")
+    public Result<Map<String, Object>> outdoorPlans() {
+        return Result.ok(service.listOutdoorPlans());
+    }
+
+    @Operation(summary = "获取可编辑的四季养护手册内容")
+    @GetMapping("/manual")
+    public Result<Map<String, Object>> getManual() {
+        return Result.ok(service.getManual());
+    }
+
+    @Operation(summary = "保存四季养护手册内容")
+    @OperationLog(module = "绿化养护-四季养护手册", action = "保存手册")
+    @PutMapping("/manual")
+    public Result<Map<String, Object>> saveManual(@RequestBody GreeningPlantService.ManualSaveReq req) {
+        return Result.ok(service.saveManual(req));
+    }
 }

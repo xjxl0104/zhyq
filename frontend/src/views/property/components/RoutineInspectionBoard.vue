@@ -9,9 +9,7 @@
           <el-radio-button v-if="isGreening" value="plants">苗木档案库</el-radio-button>
           <el-radio-button v-if="isGreening" value="manual">四季养护手册</el-radio-button>
           <el-radio-button value="analytics">{{ isGreening ? '可视化分析' : '可视化汇总与分析' }}</el-radio-button>
-          <el-radio-button value="templates">{{ isGreening ? '养护模板与频率' : '固定模板与频率' }}</el-radio-button>
-          <el-radio-button value="inspectors">{{ roleLabel }}管理</el-radio-button>
-          <el-radio-button value="reports">{{ isGreening ? '养护报告管理' : '巡检报告管理' }}</el-radio-button>
+          <el-radio-button value="templates">{{ isGreening ? '养护模板' : '巡检模板' }}</el-radio-button>
         </el-radio-group>
       </div>
     </div>
@@ -155,7 +153,7 @@
         </el-table>
 
         <div v-if="!tasksLoading && !taskList.length" class="empty-box">
-          {{ taskDate }} 暂无排班巡检任务；请到「固定模板与频率」启用或新增巡检模板。
+          {{ taskDate }} 暂无排班任务；请到「{{ isGreening ? '养护模板' : '巡检模板' }}」启用或新增模板。
         </div>
       </div>
     </template>
@@ -173,9 +171,17 @@
     <!-- ==================== Tab 2：可视化汇总与分析 ==================== -->
     <RoutineAnalyticsPanel v-else-if="activeTab === 'analytics'" ref="analyticsRef" :module-type="moduleType" />
 
-    <!-- ==================== Tab 3：固定巡检模板与24h频率 ==================== -->
+    <!-- ==================== Tab：巡检模板 / 养护模板（内含模板配置、巡检人/养护人管理、报告管理） ==================== -->
     <template v-else-if="activeTab === 'templates'">
-      <div class="table-card" v-loading="templatesLoading">
+      <div class="tpl-sub-bar">
+        <el-radio-group v-model="templateSubTab" size="small">
+          <el-radio-button value="list">{{ isGreening ? '养护模板配置' : '巡检模板配置' }}</el-radio-button>
+          <el-radio-button value="inspectors">{{ roleLabel }}管理</el-radio-button>
+          <el-radio-button value="reports">{{ isGreening ? '养护报告管理' : '巡检报告管理' }}</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <div v-if="templateSubTab === 'list'" class="table-card" v-loading="templatesLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openTemplateDialog(null)"><el-icon><Plus /></el-icon>{{ isGreening ? '新增养护模板' : '新增巡检模板' }}</el-button>
           <el-button v-if="isGreening" type="success" plain @click="activeTab = 'plants'">从苗木档案一键生成</el-button>
@@ -187,7 +193,7 @@
               <div class="t-area">{{ row.template.area || '-' }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="巡检频率" min-width="210">
+          <el-table-column label="频率" min-width="210">
             <template #default="{ row }">
               <el-tag size="small" :type="row.template.freqType === 'MONTHLY' ? 'warning' : 'primary'" effect="plain">{{ freqSummary(row.template) }}</el-tag>
               <div class="muted" style="margin-top: 3px">
@@ -195,7 +201,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="预设检查项" width="100" align="center">
+          <el-table-column :label="isGreening ? '预设养护项' : '预设检查项'" width="100" align="center">
             <template #default="{ row }">{{ (row.items || []).length }} 项</template>
           </el-table-column>
           <el-table-column label="状态" width="85" align="center">
@@ -208,18 +214,16 @@
           <el-table-column label="操作" width="145" fixed="right" align="center">
             <template #default="{ row }">
               <el-button link type="primary" @click="openTemplateDialog(row)">编辑模板</el-button>
-              <el-popconfirm title="确认删除该巡检模板？（将同步删除当天的巡检任务）" @confirm="removeTemplate(row.template.id)">
+              <el-popconfirm title="确认删除该模板？（将同步删除当天的关联任务）" @confirm="removeTemplate(row.template.id)">
                 <template #reference><el-button link type="danger">删除</el-button></template>
               </el-popconfirm>
             </template>
           </el-table-column>
         </el-table>
       </div>
-    </template>
 
-    <!-- ==================== Tab 4：巡检人管理（四模块共用） ==================== -->
-    <template v-else-if="activeTab === 'inspectors'">
-      <div class="table-card" v-loading="inspectorsLoading">
+      <!-- 子Tab：巡检人 / 养护人管理 -->
+      <div v-else-if="templateSubTab === 'inspectors'" class="table-card" v-loading="inspectorsLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openInspectorDialog(null)"><el-icon><Plus /></el-icon>新建{{ roleLabel }}</el-button>
         </div>
@@ -246,14 +250,14 @@
           </el-table-column>
         </el-table>
       </div>
-    </template>
 
-    <!-- ==================== Tab 5：巡检报告管理 ==================== -->
-    <RoutineReportPanel
-      v-else-if="activeTab === 'reports'"
-      :module-type="moduleType"
-      :module-title="moduleMeta.title"
-    />
+      <!-- 子Tab：巡检报告 / 养护报告管理 -->
+      <RoutineReportPanel
+        v-else
+        :module-type="moduleType"
+        :module-title="moduleMeta.title"
+      />
+    </template>
 
     <!-- ==================== 任务执行抽屉（逐项即时拍照打卡） ==================== -->
     <el-drawer
@@ -811,6 +815,7 @@ const weekdayOptions = [
 const _now = new Date()
 const todayStr = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '0')}-${String(_now.getDate()).padStart(2, '0')}`
 const activeTab = ref('tasks')
+const templateSubTab = ref('list')
 const taskDate = ref(todayStr)
 const filterStatus = ref('')
 const filterInspectorId = ref(null)
@@ -1195,14 +1200,27 @@ watch([taskDate, filterStatus, filterInspectorId], () => {
 watch(activeTab, (tab) => {
   if (tab === 'tasks') loadTasks()
   else if (tab === 'templates') {
+    if (templateSubTab.value === 'list') {
+      loadTemplates()
+      if (isGreening.value) loadGreeningPlants()
+    } else if (templateSubTab.value === 'inspectors') {
+      loadInspectors()
+    }
+  }
+  else if (tab === 'analytics') analyticsRef.value?.refresh?.()
+})
+watch(templateSubTab, (sub) => {
+  if (activeTab.value !== 'templates') return
+  if (sub === 'list') {
     loadTemplates()
     if (isGreening.value) loadGreeningPlants()
+  } else if (sub === 'inspectors') {
+    loadInspectors()
   }
-  else if (tab === 'inspectors') loadInspectors()
-  else if (tab === 'analytics') analyticsRef.value?.refresh?.()
 })
 watch(() => props.moduleType, async () => {
   activeTab.value = 'tasks'
+  templateSubTab.value = 'list'
   await Promise.all([loadInspectors(), loadTemplates(), loadTasks(), loadGreeningPlants()])
 }, { immediate: true })
 
@@ -1213,6 +1231,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .routine-page { display: flex; flex-direction: column; gap: 12px; }
+.tpl-sub-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; border-radius: 10px;
+  background: var(--el-fill-color-blank); border: 1px solid var(--el-border-color-lighter);
+}
 .top-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 12px 16px; border-radius: 10px; background: var(--el-fill-color-blank); border: 1px solid var(--el-border-color-lighter);

@@ -4,21 +4,32 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhyq.park.building.entity.Building;
+import com.zhyq.park.building.entity.Floor;
+import com.zhyq.park.building.mapper.BuildingMapper;
+import com.zhyq.park.building.mapper.FloorMapper;
+import com.zhyq.park.building.service.FloorPlanService;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.file.entity.SysFile;
 import com.zhyq.park.file.mapper.SysFileMapper;
+import com.zhyq.park.property.entity.PmGreeningManual;
 import com.zhyq.park.property.entity.PmGreeningPlant;
 import com.zhyq.park.property.entity.PmRoutineTask;
 import com.zhyq.park.property.entity.PmRoutineTaskItem;
+import com.zhyq.park.property.mapper.PmGreeningManualMapper;
 import com.zhyq.park.property.mapper.PmGreeningPlantMapper;
 import com.zhyq.park.property.mapper.PmRoutineTaskItemMapper;
 import com.zhyq.park.property.mapper.PmRoutineTaskMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,6 +55,24 @@ public class GreeningPlantService {
     private final SysFileMapper sysFileMapper;
     private final RoutineInspectionService routineInspectionService;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private PmGreeningManualMapper manualMapper;
+    @Autowired(required = false)
+    private FloorMapper floorMapper;
+    @Autowired(required = false)
+    private BuildingMapper buildingMapper;
+
+    public record PlantLocationReq(
+            String zoneName,
+            Long mapFloorId,
+            Long mapPlanFileId,
+            BigDecimal mapX,
+            BigDecimal mapY,
+            String mapPointsJson
+    ) {}
+
+    public record ManualSaveReq(String contentJson) {}
 
     public record GenerateTemplateReq(
             String name,
@@ -86,12 +115,14 @@ public class GreeningPlantService {
         int healthy = 0;
         int alert = 0;
         int withPhoto = 0;
+        int located = 0;
         for (PmGreeningPlant p : all) {
             p.setCareCount(careCounts.getOrDefault(p.getId(), 0));
             if (StringUtils.hasText(p.getZoneName())) zones.add(p.getZoneName().trim());
             if (PmGreeningPlant.HEALTH_HEALTHY.equalsIgnoreCase(p.getHealthStatus())) healthy++;
             else alert++;
             if (p.getCoverPhotoFileId() != null || hasPhotoJson(p.getPhotoUrlsJson())) withPhoto++;
+            if (hasMapLocation(p)) located++;
         }
 
         String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase() : "";
@@ -119,6 +150,7 @@ public class GreeningPlantService {
         summary.put("healthyCount", healthy);
         summary.put("alertCount", alert);
         summary.put("withPhotoCount", withPhoto);
+        summary.put("locatedCount", located);
         summary.put("zoneCount", zones.size());
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -198,6 +230,7 @@ public class GreeningPlantService {
         entity.setScientificName(nvl(req.getScientificName()));
         entity.setCategory(nvl(req.getCategory(), "灌木类"));
         entity.setZoneName(nvl(req.getZoneName()));
+        applyMapLocation(entity, req.getMapFloorId(), req.getMapPlanFileId(), req.getMapX(), req.getMapY(), req.getMapPointsJson());
         entity.setSpecDesc(nvl(req.getSpecDesc()));
         entity.setQuantityDesc(nvl(req.getQuantityDesc()));
         entity.setUnit(nvl(req.getUnit(), "棵"));
@@ -232,6 +265,189 @@ public class GreeningPlantService {
         if (id != null) {
             plantMapper.deleteById(id);
         }
+    }
+
+    /** 快捷更新单个苗木在室外图纸上的定位点位（供苗木地图直接点选标点） */
+    @Transactional(rollbackFor = Exception.class)
+    public PmGreeningPlant updatePlantLocation(Long id, PlantLocationReq req) {
+        PmGreeningPlant entity = plantMapper.selectById(id);
+        if (entity == null) throw new BizException(404, "苗木档案不存在");
+        if (req != null) {
+            if (req.zoneName() != null) {
+                entity.setZoneName(req.zoneName().trim());
+            }
+            applyMapLocation(entity, req.mapFloorId(), req.mapPlanFileId(), req.mapX(), req.mapY(), req.mapPointsJson());
+            plantMapper.updateById(entity);
+        }
+        return entity;
+    }
+
+    /** 查询系统内已上传的平面图列表，并优先识别「室外」图纸作为绿化地图默认底图 */
+    public Map<String, Object> listOutdoorPlans() {
+        List<Map<String, Object>> plans = new ArrayList<>();
+        if (floorMapper != null && sysFileMapper != null) {
+            List<SysFile> planFiles = sysFileMapper.selectList(new LambdaQueryWrapper<SysFile>()
+                    .eq(SysFile::getBizType, FloorPlanService.BIZ_TYPE)
+                    .isNotNull(SysFile::getBizId)
+                    .orderByDesc(SysFile::getId));
+            // 每个 floorId 仅取最新版本平面图
+            Map<Long, SysFile> latestByFloor = new LinkedHashMap<>();
+            for (SysFile sf : planFiles) {
+                if (sf.getBizId() != null) {
+                    latestByFloor.putIfAbsent(sf.getBizId(), sf);
+                }
+            }
+            if (!latestByFloor.isEmpty()) {
+                List<Floor> floors = floorMapper.selectBatchIds(latestByFloor.keySet());
+                Map<Long, Building> buildingMap = new LinkedHashMap<>();
+                if (buildingMapper != null && floors != null) {
+                    List<Long> bIds = floors.stream().map(Floor::getBuildingId).filter(Objects::nonNull).distinct().toList();
+                    if (!bIds.isEmpty()) {
+                        for (Building b : buildingMapper.selectBatchIds(bIds)) {
+                            if (b != null) buildingMap.put(b.getId(), b);
+                        }
+                    }
+                }
+                if (floors != null) {
+                    for (Floor f : floors) {
+                        if (f == null) continue;
+                        SysFile sf = latestByFloor.get(f.getId());
+                        if (sf == null) continue;
+                        Building b = buildingMap.get(f.getBuildingId());
+                        String bName = b != null ? nvl(b.getName()) : "";
+                        String fName = nvl(f.getName());
+                        String label = StringUtils.hasText(bName) ? (bName + " - " + fName) : fName;
+                        boolean isOutdoor = isOutdoorPlanName(fName) || isOutdoorPlanName(bName) || isOutdoorPlanName(sf.getOriginalName());
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("floorId", f.getId());
+                        item.put("buildingId", f.getBuildingId());
+                        item.put("buildingName", bName);
+                        item.put("floorName", fName);
+                        item.put("label", label);
+                        item.put("fileId", sf.getId());
+                        item.put("fileName", nvl(sf.getOriginalName()));
+                        item.put("isOutdoor", isOutdoor);
+                        plans.add(item);
+                    }
+                }
+            }
+            plans.sort(Comparator
+                    .comparing((Map<String, Object> m) -> !Boolean.TRUE.equals(m.get("isOutdoor")))
+                    .thenComparing(m -> nvl((String) m.get("label"))));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("plans", plans);
+        out.put("defaultPlan", plans.isEmpty() ? null : plans.get(0));
+        return out;
+    }
+
+    public Map<String, Object> getManual() {
+        PmGreeningManual m = manualMapper == null ? null : manualMapper.selectOne(
+                new LambdaQueryWrapper<PmGreeningManual>()
+                        .eq(PmGreeningManual::getManualKey, PmGreeningManual.KEY_DEFAULT)
+                        .last("limit 1"));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("contentJson", m != null ? m.getContentJson() : null);
+        out.put("updateTime", m != null ? m.getUpdateTime() : null);
+        out.put("updateBy", m != null ? m.getUpdateBy() : null);
+        return out;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveManual(ManualSaveReq req) {
+        if (manualMapper == null) throw new BizException("手册存储未初始化");
+        String json = req == null ? null : req.contentJson();
+        if (!StringUtils.hasText(json)) {
+            throw new BizException("手册内容不能为空");
+        }
+        try {
+            objectMapper.readTree(json);
+        } catch (Exception e) {
+            throw new BizException("手册数据格式无效");
+        }
+        PmGreeningManual existing = manualMapper.selectOne(
+                new LambdaQueryWrapper<PmGreeningManual>()
+                        .eq(PmGreeningManual::getManualKey, PmGreeningManual.KEY_DEFAULT)
+                        .last("limit 1"));
+        if (existing == null) {
+            PmGreeningManual m = new PmGreeningManual();
+            m.setManualKey(PmGreeningManual.KEY_DEFAULT);
+            m.setContentJson(json);
+            manualMapper.insert(m);
+            existing = m;
+        } else {
+            existing.setContentJson(json);
+            manualMapper.updateById(existing);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("contentJson", existing.getContentJson());
+        out.put("updateTime", existing.getUpdateTime());
+        out.put("updateBy", existing.getUpdateBy());
+        return out;
+    }
+
+    private void applyMapLocation(PmGreeningPlant entity, Long floorId, Long planFileId,
+                                  BigDecimal mapX, BigDecimal mapY, String pointsJson) {
+        List<Map<String, Object>> normalizedPoints = new ArrayList<>();
+        if (StringUtils.hasText(pointsJson)) {
+            try {
+                List<Map<String, Object>> raw = objectMapper.readValue(pointsJson, new TypeReference<>() {});
+                if (raw != null) {
+                    for (Map<String, Object> pt : raw) {
+                        if (pt == null || pt.get("x") == null || pt.get("y") == null) continue;
+                        double x = clamp01(Double.parseDouble(String.valueOf(pt.get("x"))));
+                        double y = clamp01(Double.parseDouble(String.valueOf(pt.get("y"))));
+                        Map<String, Object> clean = new LinkedHashMap<>();
+                        clean.put("x", BigDecimal.valueOf(x).setScale(6, RoundingMode.HALF_UP));
+                        clean.put("y", BigDecimal.valueOf(y).setScale(6, RoundingMode.HALF_UP));
+                        if (pt.get("label") != null && StringUtils.hasText(String.valueOf(pt.get("label")))) {
+                            clean.put("label", String.valueOf(pt.get("label")).trim());
+                        }
+                        normalizedPoints.add(clean);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (normalizedPoints.isEmpty() && mapX != null && mapY != null) {
+            Map<String, Object> single = new LinkedHashMap<>();
+            single.put("x", BigDecimal.valueOf(clamp01(mapX.doubleValue())).setScale(6, RoundingMode.HALF_UP));
+            single.put("y", BigDecimal.valueOf(clamp01(mapY.doubleValue())).setScale(6, RoundingMode.HALF_UP));
+            normalizedPoints.add(single);
+        }
+        if (normalizedPoints.isEmpty()) {
+            entity.setMapFloorId(floorId);
+            entity.setMapPlanFileId(planFileId);
+            entity.setMapX(null);
+            entity.setMapY(null);
+            entity.setMapPointsJson("[]");
+        } else {
+            entity.setMapFloorId(floorId);
+            entity.setMapPlanFileId(planFileId);
+            entity.setMapX((BigDecimal) normalizedPoints.get(0).get("x"));
+            entity.setMapY((BigDecimal) normalizedPoints.get(0).get("y"));
+            try {
+                entity.setMapPointsJson(objectMapper.writeValueAsString(normalizedPoints));
+            } catch (Exception e) {
+                entity.setMapPointsJson("[]");
+            }
+        }
+    }
+
+    private boolean hasMapLocation(PmGreeningPlant p) {
+        if (p == null) return false;
+        if (p.getMapX() != null && p.getMapY() != null) return true;
+        return StringUtils.hasText(p.getMapPointsJson()) && p.getMapPointsJson().contains("\"x\"");
+    }
+
+    private static double clamp01(double v) {
+        return Math.max(0.0, Math.min(1.0, v));
+    }
+
+    private static boolean isOutdoorPlanName(String name) {
+        if (!StringUtils.hasText(name)) return false;
+        return name.contains("室外") || name.contains("总平") || name.contains("外围")
+                || name.contains("园区") || name.contains("绿化") || name.contains("户外");
     }
 
     /** 根据勾选的苗木档案与养护类型，一键智能生成带专业养护标准的绿化养护模板 */

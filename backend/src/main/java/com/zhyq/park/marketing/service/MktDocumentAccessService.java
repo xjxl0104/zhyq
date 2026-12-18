@@ -83,7 +83,15 @@ public class MktDocumentAccessService {
         if ("floor_plan".equals(type)) {
             // Uploads go through FloorPlanController to validate image and floor ownership.
             if (write) throw new BizException(403, "请在建筑管理的楼层平面图入口上传");
-            permissions = List.of("building:floorPlan:query", "building:floorPlan:edit", "property:workorder:query", "property:workorder:edit");
+            permissions = List.of(
+                    "building:floorPlan:query", "building:floorPlan:edit",
+                    "property:workorder:query", "property:workorder:edit",
+                    "MENU:/property/check-green", "property:check:query", "property:check:edit");
+        } else if ("pm_greening_plant".equals(type)) {
+            // 绿化养护苗木实景照片（支持菜单权限与细粒度操作权限）
+            permissions = write
+                    ? List.of("MENU:/property/check-green", "property:check:add", "property:check:edit")
+                    : List.of("MENU:/property/check-green", "property:check:query", "property:check:add", "property:check:edit");
         } else if ("pm_routine_photo".equals(type)) {
             // 设备巡检 / 安防巡更 / 保洁检查 / 绿化检查 现场即时水印照片（支持菜单权限与细粒度操作权限）
             permissions = write
