@@ -115,6 +115,8 @@ public class OaStaffService {
         entity.setIdCardFrontUrl(nvl(req.getIdCardFrontUrl()));
         entity.setIdCardBackFileId(req.getIdCardBackFileId());
         entity.setIdCardBackUrl(nvl(req.getIdCardBackUrl()));
+        entity.setNoCrimeFileId(req.getNoCrimeFileId());
+        entity.setNoCrimeUrl(nvl(req.getNoCrimeUrl()));
         entity.setEntryDate(req.getEntryDate());
         entity.setEmploymentType(StringUtils.hasText(req.getEmploymentType()) ? req.getEmploymentType().trim() : "FULL_TIME");
         entity.setWorkStatus(StringUtils.hasText(req.getWorkStatus()) ? req.getWorkStatus().trim() : "ON_DUTY");
@@ -305,17 +307,24 @@ public class OaStaffService {
 
     private void bindIdCardFiles(OaParkStaff staff) {
         if (sysFileMapper == null || staff.getId() == null) return;
-        List<Long> fileIds = new ArrayList<>();
+        List<Long> idCardIds = new ArrayList<>();
         if (staff.getIdCardFrontFileId() != null && staff.getIdCardFrontFileId() > 0) {
-            fileIds.add(staff.getIdCardFrontFileId());
+            idCardIds.add(staff.getIdCardFrontFileId());
         }
         if (staff.getIdCardBackFileId() != null && staff.getIdCardBackFileId() > 0) {
-            fileIds.add(staff.getIdCardBackFileId());
+            idCardIds.add(staff.getIdCardBackFileId());
         }
-        if (!fileIds.isEmpty()) {
+        if (!idCardIds.isEmpty()) {
             sysFileMapper.update(null, new UpdateWrapper<SysFile>()
-                    .in("id", fileIds)
+                    .in("id", idCardIds)
                     .eq("biz_type", "oa_staff_idcard")
+                    .isNull("biz_id")
+                    .set("biz_id", staff.getId()));
+        }
+        if (staff.getNoCrimeFileId() != null && staff.getNoCrimeFileId() > 0) {
+            sysFileMapper.update(null, new UpdateWrapper<SysFile>()
+                    .eq("id", staff.getNoCrimeFileId())
+                    .eq("biz_type", "oa_staff_no_crime")
                     .isNull("biz_id")
                     .set("biz_id", staff.getId()));
         }

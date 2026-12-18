@@ -160,7 +160,7 @@ onUnmounted(() => document.removeEventListener('paste', handlePaste))
   .feedback-fab {
     width: 42px; height: 42px;
     right: max(12px, env(safe-area-inset-right));
-    bottom: calc(46px + env(safe-area-inset-bottom));
+    bottom: calc(70px + env(safe-area-inset-bottom));
     z-index: 100;
     opacity: .92;
     box-shadow: 0 6px 16px rgba(79, 70, 229, .32);

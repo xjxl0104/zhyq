@@ -64,7 +64,44 @@
 
     <!-- 员工月度绩效清单 -->
     <div class="table-card" v-loading="loading">
-      <el-table :data="rows" border stripe>
+      <!-- 手机端卡片流 -->
+      <div v-if="isMobile" class="mobile-perf-list">
+        <div v-for="row in rows" :key="row.staffId" class="m-perf-card">
+          <div class="mp-head">
+            <div>
+              <strong>{{ row.name }}</strong>
+              <span class="muted" style="margin-left: 6px">{{ row.staffNo }}</span>
+            </div>
+            <el-tag v-if="row.evalStatus === 'SUBMITTED'" type="success" effect="dark" size="small">已提交</el-tag>
+            <el-tag v-else-if="row.evalStatus === 'DRAFT'" type="warning" effect="plain" size="small">草稿</el-tag>
+            <el-tag v-else type="info" effect="plain" size="small">待评估</el-tag>
+          </div>
+          <div class="mp-meta">
+            <span v-if="row.department">{{ row.department }} · </span>{{ row.position || '-' }} · {{ row.unitName || '-' }}
+          </div>
+          <div class="mp-tags">
+            <el-tag size="small" effect="plain">出勤 {{ row.attendance?.workDays || 0 }}天</el-tag>
+            <el-tag size="small" type="info" effect="plain">{{ row.templateName || '默认模板' }}</el-tag>
+            <span v-if="row.totalScore != null" class="mp-score">
+              <strong>{{ row.totalScore }}分</strong>
+              <span v-if="row.grade" class="grade-pill" :class="`g-${row.grade}`">{{ row.grade }}级</span>
+            </span>
+          </div>
+          <div v-if="row.summaryComment" class="mp-comment">{{ row.summaryComment }}</div>
+          <el-button
+            size="small"
+            :type="row.evalStatus === 'SUBMITTED' ? 'success' : 'primary'"
+            :plain="row.evalStatus === 'SUBMITTED'"
+            style="width: 100%; margin-top: 8px"
+            @click="openEvalDialog(row)"
+          >
+            {{ row.evalStatus === 'SUBMITTED' ? '查看 / 修改评估' : '在线评估' }}
+          </el-button>
+        </div>
+      </div>
+
+      <!-- PC 端表格 -->
+      <el-table v-else :data="rows" border stripe>
         <el-table-column type="index" label="#" width="50" align="center" />
         <el-table-column label="员工 / 部门 / 岗位" min-width="175">
           <template #default="{ row }">
@@ -189,7 +226,24 @@
           </el-row>
         </el-form>
 
-        <el-table :data="evalDlg.form.scores" border size="small" style="margin-bottom: 12px">
+        <!-- 手机端堆叠评分卡 -->
+        <div v-if="isMobile" class="mobile-score-list">
+          <div v-for="(row, idx) in evalDlg.form.scores" :key="row.key || idx" class="m-score-card">
+            <div class="ms-title-row">
+              <strong>{{ idx + 1 }}. {{ row.name }}</strong>
+              <span class="muted">满分 {{ row.weight }} 分</span>
+            </div>
+            <div v-if="row.desc" class="muted" style="margin-bottom: 6px">{{ row.desc }}</div>
+            <div class="ms-input-row">
+              <span>本次得分</span>
+              <el-input-number v-model="row.score" :min="0" :max="row.weight || 100" :precision="1" :step="1" size="small" style="width: 130px" />
+            </div>
+            <el-input v-model="row.comment" size="small" placeholder="选填扣分/加分原因" style="margin-top: 6px" />
+          </div>
+        </div>
+
+        <!-- PC 端评分表 -->
+        <el-table v-else :data="evalDlg.form.scores" border size="small" style="margin-bottom: 12px">
           <el-table-column type="index" label="#" width="42" align="center" />
           <el-table-column prop="name" label="考核维度" min-width="150">
             <template #default="{ row }">
@@ -340,6 +394,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { parkStaffApi } from '@/api/oa'
+import { useResponsive } from '@/composables/useResponsive'
+
+const { isMobile } = useResponsive()
 
 const props = defineProps({
   unitOptions: { type: Array, default: () => [] },
@@ -648,4 +705,19 @@ onMounted(() => {
 .eval-live-score { display: flex; align-items: center; gap: 8px; }
 .eval-live-score strong { font-size: 24px; color: #1d4ed8; }
 .tpl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+
+.mobile-perf-list { display: flex; flex-direction: column; gap: 10px; }
+.m-perf-card {
+  border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; background: #fff;
+}
+.mp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mp-meta { font-size: 12.5px; color: #475569; margin-bottom: 8px; }
+.mp-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mp-score { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: #1e40af; }
+.mp-comment { font-size: 12px; color: #64748b; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e2e8f0; }
+
+.mobile-score-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.m-score-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #f8fafc; }
+.ms-title-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.ms-input-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #334155; }
 </style>
