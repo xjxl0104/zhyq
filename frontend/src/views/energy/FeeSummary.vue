@@ -4,17 +4,10 @@
       <div class="dingtalk-top-bar">
         <div class="dt-left">
           <el-tag :type="dingTalkEnabled ? 'success' : 'info'" size="small" effect="plain">
-            {{ dingTalkEnabled ? '钉钉自动开票通知：已启用' : '钉钉自动开票通知：未启用' }}
+            {{ dingTalkEnabled ? '钉钉开票通知：已启用' : '钉钉开票通知：未启用' }}
           </el-tag>
-          <el-tag :type="streamTagType" size="small" effect="plain">
-            {{ streamTagLabel }}
-          </el-tag>
-          <span class="dt-hint">回执导入自动发开票提醒，钉钉群发发票自动归档对应账期缴费单</span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <el-badge :value="inboxPendingCount" :hidden="inboxPendingCount <= 0" type="danger">
-            <el-button size="small" type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
-          </el-badge>
           <el-button size="small" type="primary" plain @click="openDingTalkConfig('webhook')">配置钉钉联动</el-button>
         </div>
       </div>
@@ -67,9 +60,6 @@
           </el-button>
           <el-button @click="openHeader">通知单抬头</el-button>
           <el-button :type="dingTalkEnabled ? 'success' : ''" plain @click="openDingTalkConfig('webhook')">钉钉联动配置</el-button>
-          <el-badge :value="inboxPendingCount" :hidden="inboxPendingCount <= 0" type="danger">
-            <el-button type="success" plain @click="inboxVisible = true">钉钉收票箱</el-button>
-          </el-badge>
           <el-badge :value="pendingInvoiceNotices.length" :hidden="pendingInvoiceNotices.length <= 0" type="warning">
             <el-button type="warning" plain :loading="notifyingInvoice" :disabled="!notices.length" @click="notifyInvoiceBatch">
               通知财务开票
@@ -112,7 +102,6 @@
             校准应收（核对原表/尾差）
           </el-button>
         </div>
-        <div class="toolbar-tip">先在「电费 / 水费 / 垃圾处理费」填好总量与读数，这里按租户生成通知单（一个租户一张，名下各区域的水电垃圾费按区域分行列在同一张单上）、核对、打印；确认出账后每个租户生成一张能源费账单，可在财务收款。删掉的通知单重新生成时会按读数重新出现，要永久去掉某个区域/用户请到电费、水费页删除对应区域。</div>
         <el-alert v-for="(w, i) in warnings" :key="i" :title="w" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
 
         <!-- 检索:按公司、楼层;下面的明细表、通知单列表和各合计都跟着检索结果走 -->
@@ -366,11 +355,6 @@
       @saved="(p) => (sealPlacement = p)"
     />
     <DingTalkInvoiceConfigDialog v-model="dingTalkVisible" :default-tab="dingTalkTab" @saved="onDingTalkSaved" />
-    <DingTalkInvoiceInboxDialog
-      v-model="inboxVisible"
-      @open-config="openDingTalkConfig('stream')"
-      @changed="onInboxChanged"
-    />
 
     <!-- 应收金额校准弹窗（核对原导入表格 / 一键按实收抹平微差，支持已出账月份） -->
     <el-dialog
@@ -470,7 +454,6 @@ import NoticeSealDesigner from './components/NoticeSealDesigner.vue'
 import LeaseMonthPicker from './components/LeaseMonthPicker.vue'
 import LeaseFeeSummaryDetail from './components/LeaseFeeSummaryDetail.vue'
 import DingTalkInvoiceConfigDialog from './components/DingTalkInvoiceConfigDialog.vue'
-import DingTalkInvoiceInboxDialog from './components/DingTalkInvoiceInboxDialog.vue'
 import PaymentOverviewPanel from './components/PaymentOverviewPanel.vue'
 
 const leaseMonth = ref(null)
@@ -479,22 +462,6 @@ const paymentOverview = ref(null)
 const dingTalkVisible = ref(false)
 const dingTalkTab = ref('webhook')
 const dingTalkEnabled = ref(false)
-const inboxVisible = ref(false)
-const inboxPendingCount = ref(0)
-const streamState = ref('STOPPED')
-
-const streamTagType = computed(() => {
-  if (streamState.value === 'CONNECTED') return 'success'
-  if (streamState.value === 'CONNECTING' || streamState.value === 'RECONNECTING') return 'warning'
-  if (streamState.value === 'ERROR') return 'danger'
-  return 'info'
-})
-const streamTagLabel = computed(() => {
-  if (streamState.value === 'CONNECTED') return '钉钉自动收票：在线'
-  if (streamState.value === 'CONNECTING' || streamState.value === 'RECONNECTING') return '钉钉自动收票：连接中'
-  if (streamState.value === 'ERROR') return '钉钉自动收票：连接异常'
-  return '钉钉自动收票：未启用'
-})
 
 function openDingTalkConfig(tab = 'webhook') {
   dingTalkTab.value = tab
@@ -517,24 +484,12 @@ function onOverviewChanged() {
 
 async function loadDingTalkStatus() {
   try {
-    const [cfg, st] = await Promise.all([
-      noticeAiApi.getDingTalkConfig(),
-      noticeAiApi.getDingTalkStreamStatus().catch(() => null)
-    ])
+    const cfg = await noticeAiApi.getDingTalkConfig()
     dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
-    if (st) {
-      streamState.value = st.state || 'STOPPED'
-      inboxPendingCount.value = Number(st.pendingCount || 0)
-    }
   } catch {}
 }
 function onDingTalkSaved(cfg) {
   dingTalkEnabled.value = cfg?.enabled === 1 && !!cfg?.webhookUrl
-  setTimeout(loadDingTalkStatus, 1200)
-}
-async function onInboxChanged() {
-  await loadDingTalkStatus()
-  if (period.value) await loadNotices()
 }
 onMounted(() => loadDingTalkStatus())
 

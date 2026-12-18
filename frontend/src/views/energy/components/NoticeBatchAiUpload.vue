@@ -1,8 +1,7 @@
 <template>
   <div class="ai-box">
     <div class="ai-head">
-      <strong>租户缴费回执与发票批量上传（PaddleOCR + DeepSeek 自动识别核准）</strong>
-      <span>支持点击或直接拖拽多个文件（JPG / PNG / PDF / OFD）到下方对应区域；核对完全一致将自动归入对应通知单并更新状态，存在差异时将拦截并支持一键手动绑定。</span>
+      <strong>租户缴费回执与发票批量上传</strong>
       <el-button
         v-if="notices.length"
         size="small"
@@ -44,8 +43,8 @@
         </div>
         <div class="card-desc">
           {{ draggingType === 'RECEIPT'
-            ? '松开鼠标即可开始 PaddleOCR + DeepSeek 自动识别核对回执...'
-            : '拖拽银行电子回单（支持 JPG / PNG / PDF）或点击上传。自动核对：支付单位名称、接收单位名称及账号、支付金额；完全一致后自动归入对应通知单「缴费」并标记已缴费。' }}
+            ? '松开鼠标即可开始自动识别核对回执...'
+            : '拖拽或点击上传银行电子回单（JPG / PNG / PDF）' }}
         </div>
       </div>
 
@@ -77,8 +76,8 @@
         </div>
         <div class="card-desc">
           {{ draggingType === 'INVOICE'
-            ? '松开鼠标即可开始 PaddleOCR + DeepSeek 自动识别核对发票...'
-            : '拖拽数智云仓/昌记开具的电子发票（支持 JPG / PNG / PDF / OFD）或点击上传。自动核对：购买方、销售方、发票含税金额及与回执实收金额一致；完全一致后自动归入对应通知单「发票」并标记已开票。' }}
+            ? '松开鼠标即可开始自动识别核对发票...'
+            : '拖拽或点击上传电子发票（JPG / PNG / PDF / OFD）' }}
         </div>
       </div>
     </div>

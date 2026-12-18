@@ -10,9 +10,6 @@
           <el-radio-button value="performance">绩效管理</el-radio-button>
         </el-radio-group>
       </div>
-      <div class="top-right">
-        <span class="rule-badge">员工档案 · 月度排班与可视化分析 · 每月25日绩效评估</span>
-      </div>
     </div>
 
     <!-- ==================== Tab 1：员工信息 ==================== -->

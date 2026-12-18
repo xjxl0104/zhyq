@@ -3,10 +3,7 @@
              @update:model-value="(v) => emit('update:modelValue', v)" @open="load">
     <div class="table-card">
       <div class="toolbar">
-        <span class="section-title">
-          采购申请
-          <span class="hint">— 提交后按「审批流程」页配置的审批人逐级审批</span>
-        </span>
+        <span class="section-title">采购申请</span>
         <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增采购申请</el-button>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>

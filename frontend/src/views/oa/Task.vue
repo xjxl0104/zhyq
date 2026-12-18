@@ -7,9 +7,6 @@
           <el-radio-button value="matrix">年度周期任务年月表</el-radio-button>
           <el-radio-button value="adhoc">临时 / 单次任务</el-radio-button>
         </el-radio-group>
-        <span class="header-desc" v-if="viewMode === 'matrix'">
-          直观呈现消防检测、电梯维保、配电巡检、化粪池清理等周期性任务与每月节点的关系
-        </span>
       </div>
       <div class="header-right" v-if="viewMode === 'matrix'">
         <el-button-group>
@@ -66,7 +63,6 @@
           <span class="leg-item"><i class="dot doing">●</i>进行中</span>
           <span class="leg-item"><i class="dot planned">○</i>计划节点</span>
           <span class="leg-item"><i class="dot overdue">!</i>逾期/异常</span>
-          <span class="leg-tip">拖动任务左侧 ⋮⋮ 可自由调整顺序 · 点击任意节点可打卡或上传报告</span>
         </div>
       </div>
 

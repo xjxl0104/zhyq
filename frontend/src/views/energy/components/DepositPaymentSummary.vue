@@ -71,9 +71,6 @@
           <el-icon><Download /></el-icon>{{ downloadingPdf === 'PROPERTY' ? downloadProgressText : '下载全部物业保证金' }}
         </el-button>
       </div>
-      <div class="toolbar-tip">
-        保证金按合同 <strong>2个月租金</strong>（收取单位：{{ config?.rentPayeeName || '昌记' }}）与 <strong>2个月物业管理费</strong>（收取单位：{{ config?.propertyPayeeName || '数智云仓' }}）分开出单，同一租户多份合同自动合并在一张通知单内分行列示；保证金一次性收取、无需开具发票，缴纳后上传回执整行变绿。
-      </div>
 
       <FeeFilterBar :model="filter" :companies="opts.companies" :floors="opts.floors">
         分租户汇总 {{ viewSummaryRows.length }} / {{ summaryRows.length }} 户 · 应收合计 ¥{{ money(viewSummaryRows.reduce((s, r) => s + r.totalDue, 0)) }} · 已缴 ¥{{ money(viewSummaryRows.reduce((s, r) => s + r.totalPaid, 0)) }}

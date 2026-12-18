@@ -2,8 +2,7 @@
   <section class="fee-charts">
     <div class="chart-card">
       <div class="chart-head">
-        <strong>{{ isRent ? '园区月度应付租金趋势' : '园区月度应付物业管理费趋势' }}</strong>
-        <span class="chart-sub">{{ year }} 年 · 跟随上面年月表翻到的年份</span>
+        <strong>{{ isRent ? '园区月度应付租金趋势' : '园区月度应付物业管理费趋势' }}（{{ year }} 年）</strong>
       </div>
       <div class="chart-wrap" v-loading="loading">
         <div ref="lineEl" class="chart chart-line" />

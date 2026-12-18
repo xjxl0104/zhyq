@@ -3,8 +3,7 @@
     <!-- 全园区按月的曲线 -->
     <div class="chart-card">
       <div class="chart-head">
-        <strong>{{ cfg.lineTitle }}</strong>
-        <span class="chart-sub">{{ year }} 年 · 跟随上面年月表翻到的年份</span>
+        <strong>{{ cfg.lineTitle }}（{{ year }} 年）</strong>
       </div>
       <div class="chart-wrap" v-loading="loading">
         <div ref="lineEl" class="chart chart-line" />
@@ -20,7 +19,6 @@
                    :disabled="!months.length" @change="loadTenants">
           <el-option v-for="m in months" :key="m.value" :label="m.label" :value="m.value" />
         </el-select>
-        <span class="chart-sub">数据来自该月生成的缴费通知单</span>
       </div>
       <div class="chart-wrap chart-pair" v-loading="tenantLoading">
         <div class="chart-half">

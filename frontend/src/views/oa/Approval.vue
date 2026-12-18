@@ -56,7 +56,6 @@
 
     <!-- 表格区 -->
     <el-alert v-if="activeError" :title="activeError" type="error" :closable="false" class="notice"><el-button link @click="load">重新加载</el-button></el-alert>
-    <p v-if="isTasks" class="task-help">通过或驳回只办理当前获派节点。多级审批将在最后一个节点通过后完成；不需要流程配置权限。</p>
     <div class="table-card">
       <MobileRecordList v-if="isMobile" :items="list" :loading="loading" :empty-text="isTasks ? '暂无符合条件的待办；未轮到当前用户的节点不会显示' : '暂无审批记录'">
         <template #title="{ row }">

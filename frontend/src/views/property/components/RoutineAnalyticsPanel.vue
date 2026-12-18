@@ -79,7 +79,6 @@
     <div class="chart-card">
       <div class="card-head">
         <strong>{{ trendTitle }}</strong>
-        <span>绿色=已自动完成，红色=未完成/逾期，折线=完成率(%)</span>
       </div>
       <div ref="trendEl" class="chart-box" />
     </div>
@@ -89,7 +88,6 @@
       <div class="chart-card">
         <div class="card-head">
           <strong>巡检人执行情况汇总</strong>
-          <span>按巡检完成率排序，未完成自动标红</span>
         </div>
         <div ref="inspectorEl" class="chart-box-sm" />
         <el-table :data="byInspector" border size="small" style="margin-top: 10px" max-height="240">
@@ -116,7 +114,6 @@
       <div class="chart-card">
         <div class="card-head">
           <strong>巡检问题分析（分类占比 & 高频异常区域）</strong>
-          <span>辅助定位薄弱环节与高频隐患点</span>
         </div>
         <div class="issue-charts">
           <div ref="catPieEl" class="chart-box-sm" />

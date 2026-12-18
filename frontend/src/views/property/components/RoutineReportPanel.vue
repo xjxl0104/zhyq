@@ -24,11 +24,6 @@
       </div>
     </div>
 
-    <!-- 简明提示 -->
-    <div class="rp-tip">
-      <span>支持按单选、多选或一键全选巡检班次生成{{ moduleTitle }}报告，采用高清大图排版直接输出为 PNG 图片格式，支持在线查看或一键下载图片转发归档。</span>
-    </div>
-
     <!-- 巡检报告列表 -->
     <div class="rp-table-card" v-loading="loading">
       <div v-if="isMobile" class="rp-mobile-list">

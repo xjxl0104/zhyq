@@ -12,9 +12,6 @@
           <el-radio-button value="reports">巡检报告管理</el-radio-button>
         </el-radio-group>
       </div>
-      <div class="top-right">
-        <span class="rule-badge">强制现场即时拍照 · 自动水印 · 全项拍完自动完成</span>
-      </div>
     </div>
 
     <!-- ==================== Tab 1：每日巡检任务（24小时周期，未完成标红） ==================== -->
@@ -168,7 +165,6 @@
       <div class="table-card" v-loading="templatesLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openTemplateDialog(null)"><el-icon><Plus /></el-icon>新增巡检模板</el-button>
-          <span class="tip">每个模板可预设固定检查项（随时可改）、配置 24 小时周期内的巡检频率；启用后每天自动生成巡检班次，点进班次时再选择现场巡检人（支持多人）。</span>
         </div>
         <el-table :data="templateList" border stripe>
           <el-table-column label="模板名称 / 默认区域" min-width="220">
@@ -212,7 +208,6 @@
       <div class="table-card" v-loading="inspectorsLoading">
         <div class="toolbar">
           <el-button type="primary" @click="openInspectorDialog(null)"><el-icon><Plus /></el-icon>新建巡检人</el-button>
-          <span class="tip">巡检人库在设备巡检、安防巡更、保洁检查、绿化检查四个模块间共用，配置后可在每日巡检班次中多选巡检人并自动带入拍照水印。</span>
         </div>
         <el-table :data="allInspectors" border stripe>
           <el-table-column prop="name" label="姓名" width="130" />

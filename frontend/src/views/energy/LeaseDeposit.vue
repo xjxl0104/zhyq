@@ -51,9 +51,6 @@
         <el-checkbox v-model="showDisabled">显示停用合同</el-checkbox>
         <div class="spacer" />
       </div>
-      <div class="toolbar-tip">
-        保证金按合同一次性收取（无需开具发票），系统按租户合同逐份管理租金保证金与物业保证金；点击「缴纳 / 回执」上传汇款回执或收据后即可标记为「已缴纳」。
-      </div>
 
       <el-table :data="viewRows" v-loading="loading" border size="small" row-key="id"
                 :row-class-name="rowClass" show-summary :summary-method="tableSummary">
