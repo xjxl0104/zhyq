@@ -111,7 +111,7 @@ const routes = [
       { path: 'property/inspection', meta: { title: '设备巡检' }, component: () => import('@/views/property/Inspection.vue') },
       { path: 'property/patrol', meta: { title: '安防巡更' }, component: () => import('@/views/property/Patrol.vue') },
       { path: 'property/check-clean', meta: { title: '保洁检查', ctype: '保洁' }, component: () => import('@/views/property/Check.vue') },
-      { path: 'property/check-green', meta: { title: '绿化检查', ctype: '绿化' }, component: () => import('@/views/property/Check.vue') },
+      { path: 'property/check-green', meta: { title: '绿化养护', ctype: '绿化' }, component: () => import('@/views/property/Check.vue') },
       // 菜单已下线;保留隐藏路由仅用于历史工单「查看来源记录(FEEDBACK)」防死链
       { path: 'property/feedback', meta: { title: '意见反馈', ftype: '意见' }, component: () => import('@/views/property/Feedback.vue') },
 
