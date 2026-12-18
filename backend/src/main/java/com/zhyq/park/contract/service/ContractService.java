@@ -71,7 +71,11 @@ public class ContractService {
                 .set(request.getCode() != null, Contract::getCode, request.getCode())
                 .set(request.getTenantRefId() != null, Contract::getTenantRefId, request.getTenantRefId())
                 .set(request.getProjectId() != null, Contract::getProjectId, request.getProjectId())
+                .set(request.getTemplateId() != null, Contract::getTemplateId, request.getTemplateId())
+                .set(request.getLessorName() != null, Contract::getLessorName, request.getLessorName())
                 .set(request.getLeaseScope() != null, Contract::getLeaseScope, request.getLeaseScope())
+                .set(request.getPropertyCertNo() != null, Contract::getPropertyCertNo, request.getPropertyCertNo())
+                .set(request.getUsagePurpose() != null, Contract::getUsagePurpose, request.getUsagePurpose())
                 .set(request.getContractType() != null, Contract::getContractType, request.getContractType())
                 .set(request.getStartDate() != null, Contract::getStartDate, request.getStartDate())
                 .set(request.getEndDate() != null, Contract::getEndDate, request.getEndDate())
@@ -85,7 +89,8 @@ public class ContractService {
                 .set(request.getFreeMonths() != null, Contract::getFreeMonths, request.getFreeMonths())
                 .set(request.getIncreaseRate() != null, Contract::getIncreaseRate, request.getIncreaseRate())
                 .set(request.getGrade() != null, Contract::getGrade, request.getGrade())
-                .set(request.getRemark() != null, Contract::getRemark, request.getRemark());
+                .set(request.getRemark() != null, Contract::getRemark, request.getRemark())
+                .set(request.getRenderedContent() != null, Contract::getRenderedContent, request.getRenderedContent());
         if (contractMapper.update(null, update) != 1) throw new BizException("合同状态已变化，请刷新后重试");
     }
 

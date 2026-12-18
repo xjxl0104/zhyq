@@ -7,7 +7,10 @@ import { fileApi } from '@/api/file'
 
 const { push }=vi.hoisted(()=>({push:vi.fn()}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
-vi.mock('@/api/contract', () => ({ contractApi: { page: vi.fn(), defaults: vi.fn(), add: vi.fn(), update: vi.fn() } }))
+vi.mock('@/api/contract', () => ({
+  contractApi: { page: vi.fn(), defaults: vi.fn(), add: vi.fn(), update: vi.fn() },
+  contractTemplateApi: { list: vi.fn().mockResolvedValue([]) }
+}))
 vi.mock('@/api/tenant', () => ({ tenantApi: { list: vi.fn().mockResolvedValue([{ id: 3, name: '测试租客' }]) } }))
 vi.mock('@/api/building', () => ({ projectApi: { list: vi.fn().mockResolvedValue([{ id: 4, name: '测试园区' }]) } }))
 vi.mock('@/api/file', () => ({ fileApi: { attachVerified: vi.fn(), list: vi.fn(), remove: vi.fn() } }))
