@@ -17,7 +17,8 @@ export const contractApi = {
   submit: (id) => request.post(`/contract/${id}/submit`),
   approve: (id) => request.post(`/contract/${id}/approve`),
   terminate: (id) => request.post(`/contract/${id}/terminate`),
-  archive: (id) => request.post(`/contract/${id}/archive`)
+  archive: (id) => request.post(`/contract/${id}/archive`),
+  exportDocx: (id) => request.get(`/contract/${id}/export-docx`, { responseType: 'blob' })
 }
 
 // 简易合同(注册公司用,按楼层 + 自编号房号 X01/X02)
@@ -26,12 +27,17 @@ export const simpleContractApi = {
   nextRoom: (floorNo) => request.get('/contract/simple/next-room', { params: { floorNo } }),
   add: (data) => request.post('/contract/simple', data),
   update: (data) => request.put('/contract/simple', data),
-  remove: (id) => request.delete(`/contract/simple/${id}`)
+  remove: (id) => request.delete(`/contract/simple/${id}`),
+  exportDocx: (id) => request.get(`/contract/simple/${id}/export-docx`, { responseType: 'blob' }),
+  previewDocx: (data) => request.post('/contract/simple/export-docx', data, { responseType: 'blob' })
 }
 
 // 合同模板库(租赁合同 / 物业合同 / 简易合同 / 补充协议等)
 export const contractTemplateApi = {
   list: (params) => request.get('/contract/template/list', { params }),
+  placeholders: () => request.get('/contract/template/placeholders'),
+  importDocx: (formData) => request.post('/contract/template/import-docx', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  exportDocx: (data) => request.post('/contract/template/export-docx', data, { responseType: 'blob' }),
   add: (data) => request.post('/contract/template', data),
   update: (data) => request.put('/contract/template', data),
   remove: (id) => request.delete(`/contract/template/${id}`)

@@ -24,6 +24,16 @@ public class ParkContractTemplate extends BaseEntity {
     private Integer status;
     private Integer sort;
     private String remark;
+    /** 合同模板正文(支持 {{占位符}} 与 [[租金表]] 自动填充) */
+    private String content;
+    /** 默认出租人(甲方) */
+    private String defaultLessor;
+    /** 默认房屋坐落地址前缀 */
+    private String defaultAddressPrefix;
+    /** 默认租赁用途 */
+    private String defaultUsage;
+    /** 是否该分类默认模板:1是 0否 */
+    private Integer isDefault;
 
     @TableField(exist = false)
     private List<SysFile> files;

@@ -79,6 +79,7 @@
         </template>
         <template #actions="{ row }">
           <el-button :aria-label="`查看合同 ${row.code} 详情`" link type="primary" @click="showDetail(row)">详情</el-button>
+          <el-button link type="success" @click="openDocPreview(row)">合同正文</el-button>
           <el-button link type="primary" @click="openAttachments(row)">合同附件</el-button>
           <el-button v-if="row.status === 1" :aria-label="`编辑合同 ${row.code}`" link type="primary" @click="openDialog(row)">编辑</el-button>
           <el-popconfirm v-if="row.status === 1" title="确认提交审批?" @confirm="submit(row.id)">
@@ -133,9 +134,10 @@
             <el-tag :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="310" fixed="right">
+        <el-table-column label="操作" width="365" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
+            <el-button link type="success" @click="openDocPreview(row)">合同正文</el-button>
             <el-button link type="primary" @click="openAttachments(row)">合同附件</el-button>
             <el-button v-if="row.status === 1" link type="primary" @click="openDialog(row)">编辑</el-button>
             <!-- 草稿:提交审批 -->
@@ -209,8 +211,28 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
+            <el-form-item label="合同模板">
+              <div class="tenant-picker">
+                <el-select v-model="form.templateId" placeholder="可选：选择带正文的模板，自动填充房号/面积/期限/租金" clearable style="flex: 1; min-width: 0" @change="onFormalTemplateChange">
+                  <el-option v-for="t in bodyTemplates" :key="t.id" :label="`${t.name}（${t.category}）`" :value="t.id" />
+                </el-select>
+                <el-button type="success" plain @click="openFormDocPreview">预览/导出正文</el-button>
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="出租人(甲方)">
+              <el-input v-model="form.lessorName" placeholder="如：广州市昌记供应链有限公司" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="租赁用途">
+              <el-input v-model="form.usagePurpose" placeholder="如：仓配" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
             <el-form-item label="租赁区域">
-              <el-input v-model="form.leaseScope" placeholder="如：DI PARK数智云仓产业园第二层 / 首层A区（留空自动按关联房源显示）" />
+              <el-input v-model="form.leaseScope" placeholder="如：广州市花都区炭步镇茶塘路5号一楼自编号112房（留空自动按关联房源显示）" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -336,6 +358,26 @@
       </div>
     </el-dialog>
 
+    <!-- 正式合同正文预览与导出弹窗 -->
+    <el-dialog v-model="docPreviewDlg.visible" :title="`合同正文自动填充预览 · ${docPreviewDlg.code || '新建合同'}`"
+               width="900px" top="3vh" destroy-on-close>
+      <div v-if="bodyTemplates.length > 1" class="doc-tpl-switch">
+        <span>套用模板：</span>
+        <el-select v-model="docPreviewDlg.templateId" size="small" style="width: 300px">
+          <el-option v-for="t in bodyTemplates" :key="t.id" :label="`${t.name}（${t.category}）`" :value="t.id" />
+        </el-select>
+      </div>
+      <div class="doc-preview-box">
+        <ContractPaperPreview
+          :source-text="docPreviewSource"
+          :vars="docPreviewVars"
+          :filename="docPreviewFilename"
+          title-label="合同正文自动填充效果"
+          subtitle="自动带入租客、区域、面积、起止日期、租金与保证金，可直接导出 Word / PDF 或打印"
+        />
+      </div>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -345,10 +387,18 @@ import { useRouter } from 'vue-router'
 import { money } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload, UploadFilled, Camera, Download } from '@element-plus/icons-vue'
-import { contractApi } from '@/api/contract'
+import { contractApi, contractTemplateApi } from '@/api/contract'
 import { fileApi } from '@/api/file'
 import { startFileDownload } from '@/utils/fileDownload'
+import {
+  DEFAULT_LESSOR,
+  DEFAULT_USAGE,
+  STANDARD_LEASE_TEMPLATE,
+  buildFormalContractVars,
+  renderTemplatePlain
+} from '@/utils/contractTemplate'
 import FileUpload from '@/components/FileUpload.vue'
+import ContractPaperPreview from './components/ContractPaperPreview.vue'
 import { tenantApi } from '@/api/tenant'
 import { projectApi } from '@/api/building'
 import MobileRecordList from '@/components/MobileRecordList.vue'
@@ -357,13 +407,35 @@ import { useResponsive } from '@/composables/useResponsive'
 const router = useRouter()
 const { isMobile } = useResponsive()
 
-// 租客/园区 名称映射(下拉 + 表格名称解析)
+// 租客/园区/合同模板 名称映射(下拉 + 表格名称解析)
 const tenants = ref([])
 const projects = ref([])
+const contractTemplates = ref([])
+const bodyTemplates = computed(() => {
+  const withBody = (contractTemplates.value || []).filter((t) => t.status === 1 && t.content && t.content.trim())
+  return withBody.length ? withBody : [{
+    id: null,
+    name: '租赁合同（注册公司标准模板）',
+    category: '简易合同',
+    content: STANDARD_LEASE_TEMPLATE,
+    defaultLessor: DEFAULT_LESSOR,
+    defaultUsage: DEFAULT_USAGE
+  }]
+})
+const findFormalTemplate = (id) => {
+  if (!id) return bodyTemplates.value[0]
+  return contractTemplates.value.find((t) => Number(t.id) === Number(id)) || bodyTemplates.value[0]
+}
 const tenantName = (id) => tenants.value.find(t => t.id === id)?.name ?? (id ?? '-')
 const projectName = (id) => projects.value.find(p => p.id === id)?.name ?? (id ?? '-')
 async function loadTenants() {
   tenants.value = await tenantApi.list() || []
+}
+async function loadContractTemplates() {
+  try {
+    if (!contractTemplateApi?.list) return
+    contractTemplates.value = await contractTemplateApi.list({ status: 1 }) || []
+  } catch (e) { /* 模板读取失败不阻塞列表 */ }
 }
 async function loadRefs() {
   try {
@@ -371,6 +443,7 @@ async function loadRefs() {
     tenants.value = t || []
     projects.value = p || []
   } catch (e) { /* 下拉数据失败不阻塞列表 */ }
+  loadContractTemplates()
 }
 async function onTenantDropdownVisible(visible) {
   if (!visible) return
@@ -590,11 +663,48 @@ async function doPdfImport() {
 }
 const dialog = reactive({ visible: false, title: '' })
 const emptyForm = () => ({
-  id: null, code: '', contractType: 1, tenantRefId: null, projectId: null, leaseScope: '',
-  startDate: '', endDate: '', rentPrice: 0, propertyPrice: 0, rentArea: 0,
-  deposit: 0, chargeMode: 1, payCycle: 3, freeMonths: 0, remark: ''
+  id: null, code: '', contractType: 1, tenantRefId: null, projectId: null,
+  templateId: null, lessorName: DEFAULT_LESSOR, propertyCertNo: '/', usagePurpose: DEFAULT_USAGE,
+  leaseScope: '', startDate: '', endDate: '', rentPrice: 0, propertyPrice: 0, rentArea: 0,
+  deposit: 0, chargeMode: 1, payCycle: 3, freeMonths: 0, remark: '', renderedContent: ''
 })
 const form = reactive(emptyForm())
+
+function onFormalTemplateChange(tplId) {
+  const tpl = findFormalTemplate(tplId)
+  if (!tpl) return
+  if (!form.lessorName && tpl.defaultLessor) form.lessorName = tpl.defaultLessor
+  if (!form.usagePurpose && tpl.defaultUsage) form.usagePurpose = tpl.defaultUsage
+}
+
+const docPreviewDlg = reactive({ visible: false, code: '', record: null, templateId: null })
+const docPreviewTpl = computed(() => findFormalTemplate(docPreviewDlg.templateId))
+const docPreviewVars = computed(() => {
+  const rec = docPreviewDlg.record || {}
+  const tName = rec.tenantName || (rec.tenantRefId ? tenantName(rec.tenantRefId) : '')
+  return buildFormalContractVars(rec, tName === '-' ? '' : tName, docPreviewTpl.value)
+})
+const docPreviewSource = computed(() => docPreviewTpl.value?.content || STANDARD_LEASE_TEMPLATE)
+const docPreviewFilename = computed(() => {
+  const rec = docPreviewDlg.record || {}
+  const tName = rec.tenantName || (rec.tenantRefId ? tenantName(rec.tenantRefId) : '')
+  const parts = ['租赁合同', rec.code, tName && tName !== '-' ? tName : ''].filter(Boolean)
+  return parts.join('_')
+})
+async function openDocPreview(row) {
+  if (!contractTemplates.value.length) await loadContractTemplates()
+  docPreviewDlg.record = { ...row }
+  docPreviewDlg.code = row.code || ''
+  docPreviewDlg.templateId = row.templateId ?? bodyTemplates.value[0]?.id ?? null
+  docPreviewDlg.visible = true
+}
+async function openFormDocPreview() {
+  if (!contractTemplates.value.length) await loadContractTemplates()
+  docPreviewDlg.record = { ...form }
+  docPreviewDlg.code = form.code || '新建合同'
+  docPreviewDlg.templateId = form.templateId ?? bodyTemplates.value[0]?.id ?? null
+  docPreviewDlg.visible = true
+}
 const attachFiles = ref([])
 const initialFiles = ref([])
 let savedDraft = null
@@ -674,6 +784,14 @@ async function submitForm() {
   savingContract.value = true
   try {
     await formRef.value.validate()
+    if (form.templateId) {
+      const tpl = findFormalTemplate(form.templateId)
+      const tName = form.tenantRefId ? tenantName(form.tenantRefId) : ''
+      form.renderedContent = renderTemplatePlain(
+        tpl?.content || STANDARD_LEASE_TEMPLATE,
+        buildFormalContractVars(form, tName === '-' ? '' : tName, tpl)
+      )
+    }
     if (form.id) {
       if (savedDraft !== JSON.stringify(form)) await contractApi.update(form)
     } else {
@@ -745,4 +863,6 @@ onMounted(() => { loadRefs(); load(); loadExpiryAlerts() })
 .expiry-warning__items { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 13px; }
 .expiry-warning__item { display: flex; align-items: center; gap: 8px; color: var(--el-text-color-regular); }
 .expiry-warning__item strong { color: var(--el-text-color-primary); }
+.doc-tpl-switch { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+.doc-preview-box { height: 72vh; min-height: 440px; }
 </style>

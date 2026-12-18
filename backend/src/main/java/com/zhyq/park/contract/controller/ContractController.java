@@ -67,6 +67,12 @@ public class ContractController {
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zhyq.park.energy.service.LeaseFeeService leaseFeeService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.contract.mapper.ParkContractTemplateMapper contractTemplateMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.contract.service.ContractTemplateRenderService templateRenderService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.contract.service.ContractDocxExportService docxExportService;
 
     @Operation(summary = "分页查询合同")
     @PreAuthorize("hasAuthority('contract:query')")
@@ -114,6 +120,40 @@ public class ContractController {
         headers.setContentDisposition(ContentDisposition.attachment()
                 .filename("合同档案.xlsx", StandardCharsets.UTF_8).build());
         return ResponseEntity.ok().headers(headers).body(contractArchiveExportService.export(contracts));
+    }
+
+    @Operation(summary = "导出正式合同正文 Word(.docx)")
+    @PreAuthorize("hasAuthority('contract:query')")
+    @GetMapping("/{id}/export-docx")
+    public ResponseEntity<byte[]> exportDocx(@PathVariable Long id) throws java.io.IOException {
+        Contract contract = contractMapper.selectById(id);
+        if (contract == null) throw new BizException(404, "合同不存在");
+        fillTenantNames(List.of(contract));
+        fillLeaseScopes(List.of(contract));
+        com.zhyq.park.contract.entity.ParkContractTemplate tpl = null;
+        if (contractTemplateMapper != null && contract.getTemplateId() != null) {
+            tpl = contractTemplateMapper.selectById(contract.getTemplateId());
+        }
+        Map<String, String> vars = templateRenderService.buildVariables(contract, contract.getTenantName(), tpl);
+        String tplSource = (tpl != null && StringUtils.hasText(tpl.getContent()))
+                ? tpl.getContent()
+                : com.zhyq.park.contract.service.ContractTemplateRenderService.STANDARD_LEASE_TEMPLATE;
+        String source;
+        if (StringUtils.hasText(contract.getRenderedContent())) {
+            String expectedPlain = templateRenderService.render(tplSource, vars);
+            source = expectedPlain.trim().equals(contract.getRenderedContent().trim()) ? tplSource : contract.getRenderedContent();
+        } else {
+            source = tplSource;
+        }
+        byte[] bytes = docxExportService.exportDocx(source, vars);
+        String namePart = StringUtils.hasText(contract.getCode()) ? ("_" + contract.getCode().trim()) : "";
+        String tenantPart = StringUtils.hasText(contract.getTenantName()) ? ("_" + contract.getTenantName().trim()) : "";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename("租赁合同" + namePart + tenantPart + ".docx", StandardCharsets.UTF_8).build());
+        return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
     @Operation(summary = "合同到期预警")
