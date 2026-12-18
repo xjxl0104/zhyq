@@ -19,9 +19,14 @@
     </div>
 
     <div class="paper-stage" :class="{ 'is-compact': compact }">
-      <div ref="paperRef" class="contract-paper">
+      <div ref="paperRef" class="contract-paper" :class="{ 'is-exporting': exportingPdf }">
+        <div v-if="vars?.contractNo" class="cp-contract-no">合同编号：{{ vars.contractNo }}</div>
+
         <template v-for="(block, idx) in blocks" :key="idx">
-          <h1 v-if="block.type === 'title'" class="cp-title">{{ block.text }}</h1>
+          <div v-if="block.type === 'title'" class="cp-title-wrap">
+            <h1 class="cp-title">{{ block.text }}</h1>
+            <div class="cp-title-rule" />
+          </div>
 
           <div v-else-if="block.type === 'spacer'" class="cp-spacer" />
 
@@ -54,17 +59,44 @@
             </tbody>
           </table>
 
-          <p v-else-if="block.type === 'article'" class="cp-line">
+          <div v-else-if="block.type === 'signatureBlock'" class="cp-sign-section">
+            <div class="cp-sign-divider" />
+            <div class="cp-sign-grid">
+              <div class="cp-sign-col">
+                <div v-for="(item, rIdx) in block.left" :key="rIdx" class="cp-sign-row" :class="{ 'is-primary': item.isPrimary }">
+                  <span class="cp-sign-label">{{ item.label }}</span>
+                  <span v-if="item.isDate" class="cp-sign-date">{{ item.value }}</span>
+                  <span v-else class="cp-sign-val" :class="{ 'is-blank': !item.value }">{{ item.value || '\u00A0' }}</span>
+                </div>
+              </div>
+              <div class="cp-sign-col">
+                <div v-for="(item, rIdx) in block.right" :key="rIdx" class="cp-sign-row" :class="{ 'is-primary': item.isPrimary }">
+                  <span class="cp-sign-label">{{ item.label }}</span>
+                  <span v-if="item.isDate" class="cp-sign-date">{{ item.value }}</span>
+                  <span v-else class="cp-sign-val" :class="{ 'is-blank': !item.value }">{{ item.value || '\u00A0' }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p v-else-if="block.type === 'article'" class="cp-line cp-article">
             <strong class="cp-article-head">{{ block.head }}</strong>
             <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
-              <span v-if="seg.isVar && seg.underline" class="cp-fill" :class="{ 'is-empty': seg.empty }">{{ seg.empty ? '待填写' : seg.text }}</span>
+              <span v-if="seg.isVar && seg.underline" class="cp-fill" :class="{ 'is-empty': seg.empty }">{{ seg.empty ? '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0' : seg.text }}</span>
+              <span v-else>{{ seg.text }}</span>
+            </template>
+          </p>
+
+          <p v-else-if="block.type === 'party'" class="cp-line cp-party">
+            <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
+              <span v-if="seg.isVar && seg.underline" class="cp-fill cp-fill--wide" :class="{ 'is-empty': seg.empty }">{{ seg.empty ? '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0' : seg.text }}</span>
               <span v-else>{{ seg.text }}</span>
             </template>
           </p>
 
           <p v-else class="cp-line">
             <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
-              <span v-if="seg.isVar && seg.underline" class="cp-fill" :class="{ 'is-empty': seg.empty }">{{ seg.empty ? '待填写' : seg.text }}</span>
+              <span v-if="seg.isVar && seg.underline" class="cp-fill" :class="{ 'is-empty': seg.empty }">{{ seg.empty ? '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0' : seg.text }}</span>
               <span v-else>{{ seg.text }}</span>
             </template>
           </p>
@@ -75,7 +107,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Document, Download, Printer } from '@element-plus/icons-vue'
 import html2canvas from 'html2canvas'
@@ -99,6 +131,7 @@ const emit = defineEmits(['export-word'])
 const paperRef = ref(null)
 const wordLoading = ref(false)
 const pdfLoading = ref(false)
+const exportingPdf = ref(false)
 
 const blocks = computed(() => parseContractBlocks(props.sourceText, props.vars))
 
@@ -125,7 +158,9 @@ async function handleExportPdf() {
   const el = paperRef.value
   if (!el || pdfLoading.value) return
   pdfLoading.value = true
+  exportingPdf.value = true
   try {
+    await nextTick()
     const canvas = await html2canvas(el, {
       scale: 2,
       useCORS: true,
@@ -157,6 +192,7 @@ async function handleExportPdf() {
   } catch {
     ElMessage.error('导出 PDF 失败，请稍后重试')
   } finally {
+    exportingPdf.value = false
     pdfLoading.value = false
   }
 }
@@ -164,7 +200,7 @@ async function handleExportPdf() {
 function handlePrint() {
   const el = paperRef.value
   if (!el) return
-  const win = window.open('', '_blank', 'width=900,height=1000')
+  const win = window.open('', '_blank', 'width=920,height=1040')
   if (!win) {
     ElMessage.warning('浏览器拦截了打印窗口，请允许弹窗后重试')
     return
@@ -175,20 +211,36 @@ function handlePrint() {
 <meta charset="utf-8" />
 <title>${props.filename || '租赁合同'}</title>
 <style>
-  @page { size: A4; margin: 18mm 20mm; }
+  @page { size: A4; margin: 20mm 22mm; }
   body { margin: 0; padding: 0; font-family: "SimSun", "Songti SC", "STSong", "Noto Serif CJK SC", serif; color: #111; background: #fff; }
-  .cp-title { text-align: center; font-size: 22px; font-weight: 700; margin: 0 0 18px; letter-spacing: 3px; }
-  .cp-line { margin: 0 0 8px; font-size: 14.5px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; }
+  .cp-contract-no { text-align: right; font-size: 12px; color: #555; margin-bottom: 6px; letter-spacing: 0.5px; }
+  .cp-title-wrap { text-align: center; margin-bottom: 22px; }
+  .cp-title { font-family: "SimHei", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 24px; font-weight: 700; margin: 0 0 12px; letter-spacing: 0.45em; padding-left: 0.45em; }
+  .cp-title-rule { height: 2px; border-top: 1.5px solid #111; border-bottom: 0.5px solid #111; }
+  .cp-line { margin: 0 0 8px; font-size: 14.5px; line-height: 1.95; text-indent: 2em; text-align: justify; white-space: pre-wrap; word-break: break-word; }
+  .cp-article { margin-top: 12px; }
   .cp-article-head { font-weight: 700; }
-  .cp-spacer { height: 14px; }
-  .cp-fill { border-bottom: 1px solid #111; padding: 0 6px 1px; display: inline; }
-  .cp-fill.is-empty { color: transparent; min-width: 64px; display: inline-block; }
+  .cp-party { line-height: 2.1; margin-bottom: 6px; }
+  .cp-spacer { height: 10px; }
+  .cp-fill { border-bottom: 1px solid #111; padding: 0 8px 1px; display: inline; }
+  .cp-fill--wide { display: inline-block; min-width: 240px; text-indent: 0; padding: 0 10px 1px; }
+  .cp-fill.is-empty { color: transparent; min-width: 72px; display: inline-block; text-indent: 0; }
   .cp-empty-hint { color: transparent; }
-  .cp-rent-table { width: 100%; border-collapse: collapse; margin: 10px 0 12px; font-size: 14px; }
-  .cp-rent-table th, .cp-rent-table td { border: 1px solid #111; padding: 8px 10px; text-align: center; vertical-align: middle; font-weight: 400; }
+  .cp-rent-table { width: 100%; border-collapse: collapse; margin: 12px 0 14px; font-size: 14px; break-inside: avoid; }
+  .cp-rent-table th, .cp-rent-table td { border: 1px solid #111; padding: 9px 10px; text-align: center; vertical-align: middle; }
+  .cp-rent-table thead th { background: #f3f4f6; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .col-period { width: 48%; }
   .col-lower { width: 18%; }
   .col-upper { width: 34%; }
+  .cp-sign-section { margin-top: 28px; break-inside: avoid; }
+  .cp-sign-divider { border-top: 1px solid #d1d5db; margin-bottom: 20px; }
+  .cp-sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .cp-sign-col { display: flex; flex-direction: column; gap: 16px; }
+  .cp-sign-row { display: flex; align-items: baseline; font-size: 14px; line-height: 1.7; }
+  .cp-sign-row.is-primary .cp-sign-label { font-weight: 700; }
+  .cp-sign-label { white-space: nowrap; flex-shrink: 0; }
+  .cp-sign-val { flex: 1; border-bottom: 1px solid #111; padding: 0 6px 1px; min-height: 20px; word-break: break-all; }
+  .cp-sign-date { letter-spacing: 1px; }
 </style>
 </head>
 <body>${el.innerHTML}</body>
@@ -251,96 +303,200 @@ defineExpose({ handleExportWord, handleExportPdf, handlePrint })
 .paper-stage {
   flex: 1;
   overflow: auto;
-  padding: 18px;
-  background: #e9edf3;
+  padding: 20px;
+  background: #e5e9f0;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 0 0 8px 8px;
 }
 .paper-stage.is-compact {
-  padding: 12px;
+  padding: 14px;
 }
 .contract-paper {
-  max-width: 720px;
+  max-width: 740px;
   margin: 0 auto;
-  padding: 44px 48px 52px;
+  padding: 46px 52px 60px;
   background: #fff;
   color: #111827;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12);
   border-radius: 2px;
   font-family: "SimSun", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
 }
 .paper-stage.is-compact .contract-paper {
-  padding: 28px 30px 36px;
+  padding: 32px 38px 46px;
+}
+.cp-contract-no {
+  text-align: right;
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 6px;
+  letter-spacing: 0.5px;
+}
+.cp-title-wrap {
+  text-align: center;
+  margin-bottom: 22px;
 }
 .cp-title {
-  text-align: center;
-  font-size: 22px;
+  font-family: "SimHei", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 23px;
   font-weight: 700;
-  letter-spacing: 4px;
-  margin: 0 0 18px;
+  letter-spacing: 0.45em;
+  padding-left: 0.45em;
+  margin: 0 0 12px;
   color: #111;
+}
+.cp-title-rule {
+  height: 2px;
+  border-top: 1.5px solid #1f2937;
+  border-bottom: 0.5px solid #1f2937;
 }
 .cp-line {
   margin: 0 0 8px;
   font-size: 14px;
-  line-height: 1.85;
+  line-height: 1.92;
+  text-indent: 2em;
+  text-align: justify;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #111;
+  color: #111827;
+}
+.cp-article {
+  margin-top: 12px;
 }
 .cp-article-head {
   font-weight: 700;
+  color: #111;
+}
+.cp-party {
+  line-height: 2.05;
+  margin-bottom: 6px;
 }
 .cp-spacer {
-  height: 12px;
+  height: 10px;
 }
 .cp-fill {
   border-bottom: 1px solid #1f2937;
-  padding: 0 6px 1px;
-  color: #0f3a8a;
-  background: rgba(59, 130, 246, 0.06);
+  padding: 0 8px 1px;
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.05);
   border-radius: 2px 2px 0 0;
 }
+.cp-fill--wide {
+  display: inline-block;
+  min-width: 220px;
+  text-indent: 0;
+  padding: 0 10px 1px;
+}
 .cp-fill.is-empty {
-  color: #d97706;
-  background: rgba(245, 158, 11, 0.1);
-  border-bottom: 1px dashed #d97706;
-  font-size: 12px;
+  display: inline-block;
+  min-width: 68px;
+  text-indent: 0;
+  background: rgba(245, 158, 11, 0.08);
+  border-bottom: 1px solid #9ca3af;
 }
 .cp-empty-hint {
-  color: #d97706;
+  color: #9ca3af;
   font-size: 12px;
 }
 .cp-rent-table {
   width: 100%;
   border-collapse: collapse;
-  margin: 10px 0 12px;
+  margin: 12px 0 14px;
   font-size: 13.5px;
   color: #111;
 }
 .cp-rent-table th,
 .cp-rent-table td {
   border: 1px solid #1f2937;
-  padding: 8px 10px;
+  padding: 9px 10px;
   text-align: center;
   vertical-align: middle;
-  font-weight: 400;
+}
+.cp-rent-table thead th {
+  background: #f3f4f6;
+  font-weight: 700;
+  color: #111;
 }
 .cp-rent-table tbody td {
-  color: #0f3a8a;
-  background: rgba(59, 130, 246, 0.03);
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.025);
+  min-height: 36px;
 }
 .col-period { width: 48%; }
 .col-lower { width: 18%; }
 .col-upper { width: 34%; }
 
+/* 正规左右双栏签章区 */
+.cp-sign-section {
+  margin-top: 26px;
+  padding-bottom: 16px;
+}
+.cp-sign-divider {
+  border-top: 1px solid #d1d5db;
+  margin-bottom: 20px;
+}
+.cp-sign-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+.cp-sign-col {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.cp-sign-row {
+  display: flex;
+  align-items: baseline;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: #111;
+}
+.cp-sign-row.is-primary .cp-sign-label {
+  font-weight: 700;
+}
+.cp-sign-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cp-sign-val {
+  flex: 1;
+  min-width: 60px;
+  border-bottom: 1px solid #1f2937;
+  padding: 0 6px 1px;
+  color: #1d4ed8;
+  word-break: break-all;
+}
+.cp-sign-val.is-blank {
+  color: transparent;
+}
+.cp-sign-date {
+  letter-spacing: 1px;
+  color: #111;
+}
+
+/* PDF 导出瞬间切换为纯黑白公文质感 */
+.contract-paper.is-exporting .cp-fill,
+.contract-paper.is-exporting .cp-rent-table tbody td,
+.contract-paper.is-exporting .cp-sign-val {
+  color: #111 !important;
+  background: transparent !important;
+}
+.contract-paper.is-exporting .cp-fill.is-empty,
+.contract-paper.is-exporting .cp-empty-hint {
+  color: transparent !important;
+  background: transparent !important;
+  border-bottom-color: #111 !important;
+}
+
 @media (max-width: 768px) {
   .paper-stage { padding: 8px; }
   .contract-paper,
-  .paper-stage.is-compact .contract-paper { padding: 18px 16px 24px; }
-  .cp-title { font-size: 18px; }
-  .cp-line { font-size: 13px; line-height: 1.75; }
+  .paper-stage.is-compact .contract-paper { padding: 20px 18px 28px; }
+  .cp-title { font-size: 19px; letter-spacing: 0.3em; padding-left: 0.3em; }
+  .cp-line { font-size: 13px; line-height: 1.8; }
+  .cp-fill--wide { min-width: 140px; }
   .cp-rent-table { font-size: 12px; }
   .cp-rent-table th, .cp-rent-table td { padding: 6px 4px; }
+  .cp-sign-grid { grid-template-columns: 1fr; gap: 22px; }
 }
 </style>

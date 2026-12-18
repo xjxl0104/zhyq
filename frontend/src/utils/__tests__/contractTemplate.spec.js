@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   RENT_TABLE_TOKEN,
+  SIGNATURE_BLOCK_TOKEN,
   STANDARD_LEASE_TEMPLATE,
   buildPropertyAddress,
+  buildSignatureBlockData,
   buildSimpleContractVars,
   computeEndDate,
+  inferLesseeType,
   parseContractBlocks,
   renderTemplatePlain,
   toChineseFloor,
@@ -62,5 +65,31 @@ describe('contractTemplate utils', () => {
       monthlyRent: '2000',
       monthlyRentUpper: '贰仟元整'
     })
+    const sigBlock = blocks.find((b) => b.type === 'signatureBlock')
+    expect(sigBlock.isCompany).toBe(false)
+    expect(sigBlock.right.map((r) => r.label)).toEqual(['乙方（姓名）：', '身份证号：', '联系电话：', '日期：'])
+    expect(plain).toContain(SIGNATURE_BLOCK_TOKEN)
+  })
+
+  it('switches signature block cleanly between personal and company lessees', () => {
+    expect(inferLesseeType('沈镇湖')).toBe('PERSONAL')
+    expect(inferLesseeType('广州浩嘉网络科技有限公司')).toBe('COMPANY')
+
+    const companySig = buildSignatureBlockData({
+      lesseeType: 'COMPANY',
+      lessorName: '广州市昌记供应链有限公司',
+      lesseeName: '广州浩嘉网络科技有限公司',
+      creditCode: '91440114MA5D000001',
+      contactName: '张三',
+      contactPhone: '13800138000'
+    })
+    expect(companySig.isCompany).toBe(true)
+    expect(companySig.right.map((r) => r.label)).toEqual([
+      '乙方（公司名称）：',
+      '统一社会信用代码：',
+      '法定代表人：',
+      '联系电话：',
+      '日期：'
+    ])
   })
 })

@@ -2,6 +2,9 @@ export const DEFAULT_LESSOR = '广州市昌记供应链有限公司'
 export const DEFAULT_ADDRESS_PREFIX = '广州市花都区炭步镇茶塘路5号'
 export const DEFAULT_USAGE = '仓配'
 export const RENT_TABLE_TOKEN = '[[租金表]]'
+export const SIGNATURE_BLOCK_TOKEN = '[[签章区]]'
+export const LESSEE_PERSONAL = 'PERSONAL'
+export const LESSEE_COMPANY = 'COMPANY'
 
 export const STANDARD_LEASE_TEMPLATE = [
   '租赁合同',
@@ -39,16 +42,7 @@ export const STANDARD_LEASE_TEMPLATE = [
   '第十二条  本合同在履行中如发生争议，双方应协商解决，协商不成时，依法向租赁物业所在地广州市花都区人民法院起诉，或向{{arbitrationCommission}}仲裁委员会申请仲裁。',
   '第十三条  本合同自双方签字之日起生效。',
   '',
-  '甲方（签章）：{{lessorName}}',
-  '法定代表人：{{lessorLegalRep}}',
-  '联系电话：{{lessorPhone}}',
-  '日期：{{signDateCn}}',
-  '',
-  '乙方（签章）：{{lesseeName}}',
-  '姓名：{{contactName}}',
-  '身份证：{{idCardNo}}',
-  '联系电话：{{contactPhone}}',
-  '日期：{{signDateCn}}'
+  SIGNATURE_BLOCK_TOKEN
 ].join('\n')
 
 export const CONTRACT_PLACEHOLDERS = [
@@ -71,7 +65,8 @@ export const CONTRACT_PLACEHOLDERS = [
   { key: 'contractNo', label: '合同编号', sample: 'JY-2026-112', group: '签署条款' },
   { key: 'lessorLegalRep', label: '甲方法定代表人', sample: '', group: '签章信息' },
   { key: 'lessorPhone', label: '甲方联系电话', sample: '', group: '签章信息' },
-  { key: 'contactName', label: '乙方姓名', sample: '', group: '签章信息' },
+  { key: 'creditCode', label: '乙方信用代码', sample: '', group: '签章信息' },
+  { key: 'contactName', label: '乙方姓名/法人', sample: '', group: '签章信息' },
   { key: 'idCardNo', label: '乙方身份证号', sample: '', group: '签章信息' },
   { key: 'contactPhone', label: '乙方联系电话', sample: '', group: '签章信息' },
   { key: 'signDateCn', label: '签订日期', sample: '    年    月    日', group: '签章信息' }
@@ -81,9 +76,18 @@ const CN_DIGITS = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌'
 const CN_RADICES = ['', '拾', '佰', '仟']
 const CN_BIG_RADICES = ['', '万', '亿', '兆']
 const FLOOR_CN = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九']
-const NO_UNDERLINE_KEYS = new Set(['signDateCn', 'lessorLegalRep', 'lessorPhone', 'contactName', 'idCardNo', 'contactPhone'])
+const NO_UNDERLINE_KEYS = new Set(['signDateCn', 'lessorLegalRep', 'lessorPhone', 'contactName', 'idCardNo', 'contactPhone', 'creditCode'])
 const PLACEHOLDER_REGEX = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g
 const ARTICLE_HEAD_REGEX = /^(第[一二三四五六七八九十百]+条)(\s*)(.*)$/
+
+export function inferLesseeType(name = '', creditCode = '') {
+  if (String(creditCode || '').trim()) return LESSEE_COMPANY
+  const n = String(name || '').trim()
+  if (/公司|企业|商行|中心|经营部|工作室|事务所|厂$/.test(n)) {
+    return LESSEE_COMPANY
+  }
+  return LESSEE_PERSONAL
+}
 
 export function toChineseFloor(floorNo) {
   const n = Number(floorNo)
@@ -178,13 +182,15 @@ export function toChineseMoney(amount) {
   return out
 }
 
-export function buildSampleVars(tpl = null) {
+export function buildSampleVars(tpl = null, lesseeType = LESSEE_PERSONAL) {
   const lessor = (tpl?.defaultLessor || '').trim() || DEFAULT_LESSOR
   const prefix = (tpl?.defaultAddressPrefix || '').trim() || DEFAULT_ADDRESS_PREFIX
   const usage = (tpl?.defaultUsage || '').trim() || DEFAULT_USAGE
+  const isCompany = lesseeType === LESSEE_COMPANY
   return {
     lessorName: lessor,
-    lesseeName: '沈镇湖',
+    lesseeName: isCompany ? '广州浩嘉网络科技有限公司' : '沈镇湖',
+    lesseeType: isCompany ? LESSEE_COMPANY : LESSEE_PERSONAL,
     floorNo: '1',
     floorCn: '一楼',
     roomCode: '112',
@@ -203,9 +209,10 @@ export function buildSampleVars(tpl = null) {
     contractNo: 'JY-2026-112',
     lessorLegalRep: '',
     lessorPhone: '',
-    contactName: '',
-    idCardNo: '',
-    contactPhone: '',
+    creditCode: isCompany ? '91440114MA5D000001' : '',
+    contactName: isCompany ? '张明' : '',
+    idCardNo: isCompany ? '' : '44011419900101001X',
+    contactPhone: '13800138000',
     signDateCn: '    年    月    日'
   }
 }
@@ -228,10 +235,14 @@ export function buildSimpleContractVars(form = {}, tpl = null) {
   const rentLower = formatCleanNumber(rentNum)
   const rentUpper = (form.monthlyRentUpper || '').trim() || toChineseMoney(rentNum)
   const deposit = Number(form.deposit || 0) > 0 ? formatCleanNumber(form.deposit) : '/'
+  const lesseeType = form.lesseeType
+    ? (String(form.lesseeType).toUpperCase() === LESSEE_COMPANY ? LESSEE_COMPANY : LESSEE_PERSONAL)
+    : inferLesseeType(form.companyName, form.creditCode)
 
   return {
     lessorName: lessor,
     lesseeName: (form.companyName || '').trim(),
+    lesseeType,
     floorNo: String(floorNo),
     floorCn: toChineseFloor(floorNo),
     roomCode,
@@ -250,6 +261,7 @@ export function buildSimpleContractVars(form = {}, tpl = null) {
     contractNo: (form.contractNo || '').trim(),
     lessorLegalRep: (form.lessorLegalRep || '').trim(),
     lessorPhone: (form.lessorPhone || '').trim(),
+    creditCode: (form.creditCode || '').trim(),
     contactName: (form.contactName || '').trim(),
     idCardNo: (form.idCardNo || '').trim(),
     contactPhone: (form.contactPhone || '').trim(),
@@ -269,10 +281,12 @@ export function buildFormalContractVars(form = {}, tenantName = '', tpl = null) 
   const area = Number(form.rentArea || 0)
   const monthlyRent = Number(form.chargeMode) === 2 ? price : (price > 0 && area > 0 ? Number((price * area).toFixed(2)) : 0)
   const deposit = Number(form.deposit || 0) > 0 ? formatCleanNumber(form.deposit) : '/'
+  const finalTenant = (tenantName || form.tenantName || '').trim()
 
   return {
     lessorName: lessor,
-    lesseeName: (tenantName || form.tenantName || '').trim(),
+    lesseeName: finalTenant,
+    lesseeType: form.lesseeType || inferLesseeType(finalTenant, form.creditCode),
     floorNo: '',
     floorCn: '',
     roomCode: (form.leaseScope || '').trim(),
@@ -291,9 +305,10 @@ export function buildFormalContractVars(form = {}, tenantName = '', tpl = null) 
     contractNo: (form.code || '').trim(),
     lessorLegalRep: '',
     lessorPhone: '',
-    contactName: '',
-    idCardNo: '',
-    contactPhone: '',
+    creditCode: (form.creditCode || '').trim(),
+    contactName: (form.contactName || '').trim(),
+    idCardNo: (form.idCardNo || '').trim(),
+    contactPhone: (form.contactPhone || '').trim(),
     signDateCn: form.signDate ? formatDateCn(form.signDate) : '    年    月    日'
   }
 }
@@ -330,6 +345,32 @@ function splitLineSegments(text, vars) {
   return segments
 }
 
+export function buildSignatureBlockData(vars = {}) {
+  const isCompany = String(vars.lesseeType || LESSEE_PERSONAL).toUpperCase() === LESSEE_COMPANY
+  const dateText = vars.signDateCn || '    年    月    日'
+  const left = [
+    { label: '甲方（签章）：', value: vars.lessorName || '', isPrimary: true },
+    { label: '法定代表人：', value: vars.lessorLegalRep || '' },
+    { label: '联系电话：', value: vars.lessorPhone || '' },
+    { label: '日期：', value: dateText, isDate: true }
+  ]
+  const right = isCompany
+    ? [
+        { label: '乙方（公司名称）：', value: vars.lesseeName || '', isPrimary: true },
+        { label: '统一社会信用代码：', value: vars.creditCode || '' },
+        { label: '法定代表人：', value: vars.contactName || '' },
+        { label: '联系电话：', value: vars.contactPhone || '' },
+        { label: '日期：', value: dateText, isDate: true }
+      ]
+    : [
+        { label: '乙方（姓名）：', value: vars.lesseeName || '', isPrimary: true },
+        { label: '身份证号：', value: vars.idCardNo || '' },
+        { label: '联系电话：', value: vars.contactPhone || '' },
+        { label: '日期：', value: dateText, isDate: true }
+      ]
+  return { isCompany, left, right }
+}
+
 export function parseContractBlocks(sourceText, vars = {}) {
   const src = (sourceText || '').trim() ? sourceText : STANDARD_LEASE_TEMPLATE
   const lines = src.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
@@ -347,6 +388,13 @@ export function parseContractBlocks(sourceText, vars = {}) {
       })
       continue
     }
+    if (trimmed === SIGNATURE_BLOCK_TOKEN) {
+      blocks.push({
+        type: 'signatureBlock',
+        ...buildSignatureBlockData(vars)
+      })
+      continue
+    }
     if (!titleDone && trimmed) {
       titleDone = true
       blocks.push({
@@ -359,17 +407,22 @@ export function parseContractBlocks(sourceText, vars = {}) {
       blocks.push({ type: 'spacer' })
       continue
     }
-    const art = rawLine.match(ARTICLE_HEAD_REGEX)
+    const art = trimmed.match(ARTICLE_HEAD_REGEX)
     if (art) {
       blocks.push({
         type: 'article',
         head: art[1],
         segments: splitLineSegments((art[2] || '  ') + (art[3] || ''), vars)
       })
+    } else if (/^(出租人（甲方）|承租人（乙方）)/.test(trimmed)) {
+      blocks.push({
+        type: 'party',
+        segments: splitLineSegments(trimmed, vars)
+      })
     } else {
       blocks.push({
         type: 'paragraph',
-        segments: splitLineSegments(rawLine, vars)
+        segments: splitLineSegments(trimmed, vars)
       })
     }
   }

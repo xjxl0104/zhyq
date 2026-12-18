@@ -361,11 +361,18 @@
     <!-- 正式合同正文预览与导出弹窗 -->
     <el-dialog v-model="docPreviewDlg.visible" :title="`合同正文自动填充预览 · ${docPreviewDlg.code || '新建合同'}`"
                width="900px" top="3vh" destroy-on-close>
-      <div v-if="bodyTemplates.length > 1" class="doc-tpl-switch">
-        <span>套用模板：</span>
-        <el-select v-model="docPreviewDlg.templateId" size="small" style="width: 300px">
-          <el-option v-for="t in bodyTemplates" :key="t.id" :label="`${t.name}（${t.category}）`" :value="t.id" />
-        </el-select>
+      <div class="doc-tpl-switch">
+        <template v-if="bodyTemplates.length > 1">
+          <span>套用模板：</span>
+          <el-select v-model="docPreviewDlg.templateId" size="small" style="width: 260px">
+            <el-option v-for="t in bodyTemplates" :key="t.id" :label="`${t.name}（${t.category}）`" :value="t.id" />
+          </el-select>
+        </template>
+        <span>乙方签章主体：</span>
+        <el-radio-group v-model="docPreviewDlg.lesseeType" size="small">
+          <el-radio-button value="COMPANY">公司</el-radio-button>
+          <el-radio-button value="PERSONAL">个人</el-radio-button>
+        </el-radio-group>
       </div>
       <div class="doc-preview-box">
         <ContractPaperPreview
@@ -395,6 +402,7 @@ import {
   DEFAULT_USAGE,
   STANDARD_LEASE_TEMPLATE,
   buildFormalContractVars,
+  inferLesseeType,
   renderTemplatePlain
 } from '@/utils/contractTemplate'
 import FileUpload from '@/components/FileUpload.vue'
@@ -677,10 +685,10 @@ function onFormalTemplateChange(tplId) {
   if (!form.usagePurpose && tpl.defaultUsage) form.usagePurpose = tpl.defaultUsage
 }
 
-const docPreviewDlg = reactive({ visible: false, code: '', record: null, templateId: null })
+const docPreviewDlg = reactive({ visible: false, code: '', record: null, templateId: null, lesseeType: 'COMPANY' })
 const docPreviewTpl = computed(() => findFormalTemplate(docPreviewDlg.templateId))
 const docPreviewVars = computed(() => {
-  const rec = docPreviewDlg.record || {}
+  const rec = { ...(docPreviewDlg.record || {}), lesseeType: docPreviewDlg.lesseeType }
   const tName = rec.tenantName || (rec.tenantRefId ? tenantName(rec.tenantRefId) : '')
   return buildFormalContractVars(rec, tName === '-' ? '' : tName, docPreviewTpl.value)
 })
@@ -693,16 +701,20 @@ const docPreviewFilename = computed(() => {
 })
 async function openDocPreview(row) {
   if (!contractTemplates.value.length) await loadContractTemplates()
+  const tName = row.tenantName || (row.tenantRefId ? tenantName(row.tenantRefId) : '')
   docPreviewDlg.record = { ...row }
   docPreviewDlg.code = row.code || ''
   docPreviewDlg.templateId = row.templateId ?? bodyTemplates.value[0]?.id ?? null
+  docPreviewDlg.lesseeType = inferLesseeType(tName === '-' ? '' : tName, row.creditCode)
   docPreviewDlg.visible = true
 }
 async function openFormDocPreview() {
   if (!contractTemplates.value.length) await loadContractTemplates()
+  const tName = form.tenantRefId ? tenantName(form.tenantRefId) : ''
   docPreviewDlg.record = { ...form }
   docPreviewDlg.code = form.code || '新建合同'
   docPreviewDlg.templateId = form.templateId ?? bodyTemplates.value[0]?.id ?? null
+  docPreviewDlg.lesseeType = inferLesseeType(tName === '-' ? '' : tName, form.creditCode)
   docPreviewDlg.visible = true
 }
 const attachFiles = ref([])

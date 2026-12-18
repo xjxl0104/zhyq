@@ -27,6 +27,8 @@ public class SimpleContract extends BaseEntity {
     private String contractNo;
     /** 承租人(乙方 / 注册公司或个人姓名) */
     private String companyName;
+    /** 乙方主体类型: PERSONAL 个人 / COMPANY 公司 */
+    private String lesseeType;
     /** 出租人(甲方) */
     private String lessorName;
     /** 甲方法定代表人 */

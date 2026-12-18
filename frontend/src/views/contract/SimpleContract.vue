@@ -84,7 +84,16 @@
             <strong class="room-code">{{ row.roomCode }}</strong>
           </template>
         </el-table-column>
-        <el-table-column prop="companyName" label="承租人 / 注册公司" min-width="175" show-overflow-tooltip />
+        <el-table-column label="承租人 / 注册公司" min-width="185" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="lessee-cell">
+              <el-tag size="small" :type="resolveRowLesseeType(row) === 'COMPANY' ? 'primary' : 'info'" effect="plain">
+                {{ resolveRowLesseeType(row) === 'COMPANY' ? '公司' : '个人' }}
+              </el-tag>
+              <span>{{ row.companyName }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="regAddress" label="房屋坐落 / 注册地址" min-width="210" show-overflow-tooltip />
         <el-table-column label="面积(㎡)" width="84" align="right">
           <template #default="{ row }">{{ Number(row.rentArea || 0) ? `${row.rentArea} ㎡` : '-' }}</template>
@@ -155,8 +164,18 @@
                 </el-form-item>
               </el-col>
               <el-col :span="24">
-                <el-form-item label="承租人(乙方)" required>
-                  <el-input v-model="form.companyName" placeholder="请输入承租人姓名或工商注册公司全称" />
+                <el-form-item label="乙方主体" required>
+                  <el-radio-group v-model="form.lesseeType" @change="lesseeTypeTouched = true">
+                    <el-radio-button value="PERSONAL">个人（姓名 / 身份证）</el-radio-button>
+                    <el-radio-button value="COMPANY">公司（公司名称 / 信用代码 / 法人）</el-radio-button>
+                  </el-radio-group>
+                </el-form-item>
+              </el-col>
+              <el-col :span="24">
+                <el-form-item :label="form.lesseeType === 'COMPANY' ? '乙方公司名称' : '乙方姓名'" required>
+                  <el-input v-model="form.companyName"
+                            :placeholder="form.lesseeType === 'COMPANY' ? '请输入工商注册公司全称' : '请输入承租人个人姓名'"
+                            @input="onCompanyNameInput" />
                 </el-form-item>
               </el-col>
               <el-col :span="24">
@@ -224,28 +243,42 @@
               </el-col>
             </el-row>
 
-            <div class="sec-title">3. 签署双方与台账信息</div>
+            <div class="sec-title">3. 签署双方与台账信息（自动同步右侧双栏签章区）</div>
             <el-row :gutter="10">
               <el-col :span="24">
                 <el-form-item label="出租人(甲方)">
                   <el-input v-model="form.lessorName" placeholder="广州市昌记供应链有限公司" />
                 </el-form-item>
               </el-col>
-              <el-col :span="12">
-                <el-form-item label="乙方姓名">
-                  <el-input v-model="form.contactName" placeholder="签章处姓名(选填)" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="乙方电话">
-                  <el-input v-model="form.contactPhone" placeholder="联系电话(选填)" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="乙方身份证">
-                  <el-input v-model="form.idCardNo" placeholder="选填" />
-                </el-form-item>
-              </el-col>
+              <template v-if="form.lesseeType === 'COMPANY'">
+                <el-col :span="24">
+                  <el-form-item label="统一信用代码">
+                    <el-input v-model="form.creditCode" placeholder="公司统一社会信用代码（留空签章处手填）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="法定代表人">
+                    <el-input v-model="form.contactName" placeholder="公司法定代表人（选填）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="联系电话">
+                    <el-input v-model="form.contactPhone" placeholder="乙方联系电话（选填）" />
+                  </el-form-item>
+                </el-col>
+              </template>
+              <template v-else>
+                <el-col :span="12">
+                  <el-form-item label="身份证号">
+                    <el-input v-model="form.idCardNo" placeholder="个人身份证号（选填）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="联系电话">
+                    <el-input v-model="form.contactPhone" placeholder="个人联系电话（选填）" />
+                  </el-form-item>
+                </el-col>
+              </template>
               <el-col :span="12">
                 <el-form-item label="签订日期">
                   <el-date-picker v-model="form.signDate" type="date" value-format="YYYY-MM-DD"
@@ -258,22 +291,17 @@
                 </el-form-item>
               </el-col>
               <el-col :span="12">
+                <el-form-item label="合同编号">
+                  <el-input v-model="form.contractNo" placeholder="留空自动生成" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
                 <el-form-item label="合同状态">
                   <el-select v-model="form.status" style="width: 100%">
                     <el-option label="生效中" :value="1" />
                     <el-option label="已到期" :value="2" />
                     <el-option label="已注销" :value="3" />
                   </el-select>
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="合同编号">
-                  <el-input v-model="form.contractNo" placeholder="留空自动生成" />
-                </el-form-item>
-              </el-col>
-              <el-col :span="12">
-                <el-form-item label="信用代码">
-                  <el-input v-model="form.creditCode" placeholder="选填" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -402,11 +430,14 @@ import {
   DEFAULT_ADDRESS_PREFIX,
   DEFAULT_LESSOR,
   DEFAULT_USAGE,
+  LESSEE_COMPANY,
+  LESSEE_PERSONAL,
   STANDARD_LEASE_TEMPLATE,
   buildPropertyAddress,
   buildSimpleContractVars,
   computeEndDate,
   downloadBlobResponse,
+  inferLesseeType,
   renderTemplatePlain,
   toChineseMoney
 } from '@/utils/contractTemplate'
@@ -493,6 +524,10 @@ const floorGroups = computed(() => {
 })
 
 function selectFloor(f) { floorFilter.value = f }
+function resolveRowLesseeType(row) {
+  if (row?.lesseeType) return String(row.lesseeType).toUpperCase() === LESSEE_COMPANY ? LESSEE_COMPANY : LESSEE_PERSONAL
+  return inferLesseeType(row?.companyName, row?.creditCode)
+}
 function displayRent(row) {
   return Number(row.monthlyRent || 0) > 0 ? Number(row.monthlyRent) : Number(row.annualFee || 0)
 }
@@ -527,6 +562,7 @@ const form = reactive({})
 const formFiles = ref([])
 const addressTouched = ref(false)
 const rentUpperTouched = ref(false)
+const lesseeTypeTouched = ref(false)
 const customBodyEnabled = ref(false)
 const customBodyText = ref('')
 const editorPreviewRef = ref(null)
@@ -578,6 +614,12 @@ function onRoomCodeInput() {
   }
 }
 
+function onCompanyNameInput() {
+  if (!lesseeTypeTouched.value) {
+    form.lesseeType = inferLesseeType(form.companyName, form.creditCode)
+  }
+}
+
 function onMonthlyRentChange(val) {
   form.annualFee = Number(val || 0)
   if (!rentUpperTouched.value) {
@@ -626,6 +668,7 @@ async function openDialog(row, presetFloor = 1) {
     Object.assign(form, {
       ...row,
       templateId: row.templateId ?? tpl?.id ?? null,
+      lesseeType: resolveRowLesseeType(row),
       lessorName: row.lessorName || tpl?.defaultLessor || DEFAULT_LESSOR,
       lessorLegalRep: row.lessorLegalRep || '',
       lessorPhone: row.lessorPhone || '',
@@ -642,6 +685,7 @@ async function openDialog(row, presetFloor = 1) {
     })
     addressTouched.value = Boolean(row.regAddress)
     rentUpperTouched.value = Boolean(row.monthlyRentUpper)
+    lesseeTypeTouched.value = Boolean(row.lesseeType)
 
     // 如果保存过的正文与模板自动渲染结果不一致，则识别为已手工微调
     if (row.renderedContent && row.renderedContent.trim()) {
@@ -667,6 +711,7 @@ async function openDialog(row, presetFloor = 1) {
       roomCode: '',
       contractNo: '',
       companyName: '',
+      lesseeType: LESSEE_PERSONAL,
       lessorName: tpl?.defaultLessor || DEFAULT_LESSOR,
       lessorLegalRep: '',
       lessorPhone: '',
@@ -691,6 +736,7 @@ async function openDialog(row, presetFloor = 1) {
     })
     addressTouched.value = false
     rentUpperTouched.value = false
+    lesseeTypeTouched.value = false
     dialog.visible = true
     await fetchNextRoom(f)
   }
@@ -856,6 +902,7 @@ onMounted(async () => {
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .toolbar-tip { font-size: 12px; color: var(--el-text-color-secondary); }
 .room-code { color: var(--el-color-primary); font-variant-numeric: tabular-nums; }
+.lessee-cell { display: inline-flex; align-items: center; gap: 6px; }
 .room-input-row { display: flex; gap: 6px; width: 100%; }
 .attach-uploader { margin-top: 14px; }
 .attach-downloads { margin-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }

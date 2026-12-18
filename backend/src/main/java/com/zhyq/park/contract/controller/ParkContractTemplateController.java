@@ -78,6 +78,7 @@ public class ParkContractTemplateController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("placeholders", renderService.listPlaceholders());
         data.put("rentTableToken", ContractTemplateRenderService.RENT_TABLE_TOKEN);
+        data.put("signatureBlockToken", ContractTemplateRenderService.SIGNATURE_BLOCK_TOKEN);
         data.put("standardTemplate", ContractTemplateRenderService.STANDARD_LEASE_TEMPLATE);
         data.put("sampleVars", renderService.buildSampleVariables(null));
         return Result.ok(data);
