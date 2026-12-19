@@ -145,7 +145,7 @@
     </el-dialog>
 
     <el-dialog v-model="assignment.visible" title="分派承接云仓" width="min(560px, 94vw)">
-      <el-alert type="info" :closable="false" title="分派后商家需要查看并确认平台服务费（返点）后再确认承接；确认后该返点将锁定为总计佣单价（不可手动调整）。" />
+      <el-alert type="info" :closable="false" title="分派后商家需要查看并确认平台服务费（返点）后再确认承接；确认后该返点将锁定为总绩效单价（不可手动调整）。" />
       <el-form label-width="115px" style="margin-top:20px">
         <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已启用云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
         <el-form-item label="平台服务费确认" required>
@@ -228,7 +228,7 @@
       <el-radio-group v-model="sign.value">
         <el-radio :value="1">园区签(客户 ↔ 园区,园区付云仓)</el-radio>
       </el-radio-group>
-      <p class="hint">客户已有生效合同时不允许更改;新合同可另选。</p>
+      <p class="hint">V3.1 强制 100% 园区主签，客户已有生效合同时不允许更改。</p>
       <template #footer><el-button @click="sign.visible = false">取消</el-button><el-button type="primary" @click="submitSign">确定</el-button></template>
     </el-dialog>
 

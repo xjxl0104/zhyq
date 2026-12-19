@@ -306,6 +306,13 @@ public class WarehousePerformancePaymentService {
         return view(row);
     }
 
+    /** 仅纳入平台统收(SETTLE_PARK)或未建 V3 扩展的合同流水，排除过渡期云仓代收(SETTLE_TRUST_WH)防止重复付款。 */
+    private static final String SETTLE_PARK_ONLY_CONDITION =
+            "NOT EXISTS (SELECT 1 FROM crm_contract_v3_ext e "
+                    + "WHERE e.contract_id = crm_commission_v3_ledger.contract_id "
+                    + "AND e.tenant_id = crm_commission_v3_ledger.tenant_id "
+                    + "AND COALESCE(e.settle_channel, 'SETTLE_PARK') <> 'SETTLE_PARK')";
+
     /** 结算月及之前已解冻、尚未并入付款的云仓履约款流水。 */
     private List<V3Entities.CommissionV3Ledger> sources(Long warehouseId, String settleMonth, Long tenantId,
                                                         boolean lock) {
@@ -314,6 +321,7 @@ public class WarehousePerformancePaymentService {
                 .eq(V3Entities.CommissionV3Ledger::getPayeeId, warehouseId)
                 .eq(tenantId != null, V3Entities.CommissionV3Ledger::getTenantId, tenantId)
                 .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
+                .apply(SETTLE_PARK_ONLY_CONDITION)
                 .le(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
                 .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
                 .apply("payroll_claim_month IS NULL")
@@ -329,6 +337,7 @@ public class WarehousePerformancePaymentService {
                 .eq(V3Entities.CommissionV3Ledger::getPayeeRole, ROLE)
                 .gt(V3Entities.CommissionV3Ledger::getPayeeId, 0L)
                 .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
+                .apply(SETTLE_PARK_ONLY_CONDITION)
                 .le(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
                 .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
                 .apply("payroll_claim_month IS NULL")

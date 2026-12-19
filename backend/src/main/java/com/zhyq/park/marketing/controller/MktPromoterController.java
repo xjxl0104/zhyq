@@ -25,6 +25,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -242,6 +243,7 @@ public class MktPromoterController {
     @Operation(summary = "后台手工录入伙伴(P1-P4 必绑直营管理)")
     @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
     @PostMapping("/manual")
+    @Transactional
     public Result<MktPromoter> manual(@RequestBody ManualReq req) {
         String effectiveCode = StringUtils.hasText(req.getPositionCode())
                 ? req.getPositionCode().trim().toUpperCase() : "P1";
@@ -325,11 +327,13 @@ public class MktPromoterController {
         return Result.ok();
     }
 
-    @Operation(summary = "退出(份额园区留存)")
+    @Operation(summary = "退出(正常退网下级上移 / 违纪BANNED冲销未发)")
     @PreAuthorize("hasAuthority('crm:marketing:promoter:edit')")
     @PostMapping("/{id}/exit")
     public Result<Void> exit(@PathVariable Long id, @RequestBody Map<String, String> body) {
-        promoterService.exit(id, body.get("reason"));
+        boolean banned = body != null && ("BANNED".equalsIgnoreCase(body.get("exitType"))
+                || "true".equalsIgnoreCase(body.get("banned")));
+        promoterService.exit(id, body == null ? null : body.get("reason"), banned);
         return Result.ok();
     }
 

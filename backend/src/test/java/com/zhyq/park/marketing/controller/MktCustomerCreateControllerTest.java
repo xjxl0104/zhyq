@@ -92,4 +92,11 @@ class MktCustomerCreateControllerTest {
         assertThrows(BizException.class, () -> controller.create(body));
         verify(customers, never()).insert(any(Customer.class));
     }
+    @Test void strictCloudIsolationBlocksServiceType4() {
+        controller.setStrictCloudIsolation(true);
+        Map<String, Object> body = body();
+        body.put("serviceType", 4);
+        assertThrows(BizException.class, () -> controller.create(body));
+        verify(customers, never()).insert(any(Customer.class));
+    }
 }

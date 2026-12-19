@@ -178,6 +178,21 @@
             </template>
           </el-table-column>
           <el-table-column prop="ledgerStatus" label="台账状态" width="120" />
+          <el-table-column label="操作" width="125" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="Number(row.conversionFrozen) === 1"
+                link
+                type="warning"
+                size="small"
+                :data-testid="`btn-unfreeze-ledger-${row.id}`"
+                @click="doUnfreezeLedger(row)"
+              >
+                运营总监解冻
+              </el-button>
+              <span v-else class="sub-note">—</span>
+            </template>
+          </el-table-column>
         </el-table>
       </el-tab-pane>
 
@@ -546,7 +561,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { marketingV3Api } from '@/api/marketingV3'
 import { mktDirectStaffApi, mktCustomerApi } from '@/api/marketing'
 
@@ -978,6 +993,26 @@ async function runLockDay5() {
     await loadAll()
   } catch (e) {
     ElMessage.error(e?.message || '5日锁单失败')
+  }
+}
+
+async function doUnfreezeLedger(row) {
+  let reason = ''
+  try {
+    const { value } = await ElMessageBox.prompt('请填写运营总监解冻理由（写入审计日志）', '运营总监解冻转化率熔断', {
+      inputPattern: /\S+/,
+      inputErrorMessage: '解冻原因不能为空'
+    })
+    reason = value.trim()
+  } catch {
+    return
+  }
+  try {
+    await marketingV3Api.unfreezeActionLedger(row.id, reason)
+    ElMessage.success('已解除转化率熔断并写入审计日志')
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '解冻失败')
   }
 }
 

@@ -11,7 +11,9 @@ export const warehouseAuthApi = {
 }
 export const warehouseApi = {
   showingEnabled: () => whGet('/v3/showing-enabled'),
-  confirmShowing: showingCode => whPost('/v3/showing-code/scan', { showingCode }),
+  confirmShowing: (showingCode, p0RealConfirmed = true) => whPost('/v3/showing-code/scan', { showingCode, p0RealConfirmed }),
+  v3Inquiries: () => whGet('/v3/inquiries'),
+  quoteV3Inquiry: (id, data) => whPost(`/v3/inquiries/${id}/quote`, data),
   expansionEnabled: () => whGet('/v3/expansion-enabled'),
   pendingExpansions: () => whGet('/v3/expansions/pending'),
   expansionCustomers: () => whGet('/v3/expansions/customers'),

@@ -72,14 +72,24 @@ export function buildActionPayload(stage, draft) {
     contactPhone: String(draft.contactPhone).trim(),
     stageCode: stage
   }
-  if (stage === 'S1') return { ...base, evidence: { callDurationSec: Number(draft.callDurationSec), callRecording: draft.callRecording } }
+  if (stage === 'S1') {
+    const evidence = { callDurationSec: Number(draft.callDurationSec), callRecording: draft.callRecording }
+    if (notBlank(draft.estDailyOrders) && Number(draft.estDailyOrders) > 0) {
+      evidence.estDailyOrders = Math.round(Number(draft.estDailyOrders))
+    }
+    return { ...base, evidence }
+  }
   if (stage === 'S2') {
     const profile = {}
     for (const field of S2_PROFILE_FIELDS) profile[field.key] = String(draft.profile[field.key] ?? '').trim()
     return { ...base, creditCode: profile.creditCode || base.creditCode, evidence: { profile, wechatScreenshot: draft.wechatScreenshot, shopScreenshot: draft.shopScreenshot } }
   }
   if (stage === 'S4') {
-    return { ...base, evidence: { source: 'mp_action_workbench', quoteSummary: String(draft.quoteSummary || '').trim() } }
+    const evidence = { source: 'mp_action_workbench', quoteSummary: String(draft.quoteSummary || '').trim() }
+    if (FILE_REFERENCE.test(draft.feedbackScreenshot || '')) {
+      evidence.feedbackScreenshot = draft.feedbackScreenshot
+    }
+    return { ...base, evidence }
   }
   if (stage === 'S5') {
     return { ...base, showingCode: String(draft.showingCode || '').trim(), evidence: { source: 'mp_action_workbench' } }
@@ -118,6 +128,17 @@ export function haversineMeters(lat1, lng1, lat2, lng2) {
   const dLng = (lng2 - lng1) * rad
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2
   return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)))
+}
+
+export function parseActionEvidence(raw) {
+  if (!raw) return null
+  if (typeof raw === 'object') return raw
+  try {
+    const parsed = JSON.parse(String(raw))
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
 }
 
 /** 把接口返回的错误码转成适合业务员看的提示。 */

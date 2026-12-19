@@ -26,6 +26,7 @@ public final class ActionEvidenceGuard {
             "currentCostPerOrder", "painPoints", "specialRequirements", "expectedSwitchTime", "decisionMakerWechat");
 
     public static final int S1_MIN_CALL_SECONDS = 90;
+    public static final int S1_MIN_EST_DAILY_ORDERS = 200;
     public static final int S3_MIN_WATERMARK_PHOTOS = 2;
     public static final int LBS_MAX_METERS = 500;
 
@@ -42,6 +43,7 @@ public final class ActionEvidenceGuard {
                             + seconds + " 秒）");
                 }
                 if (isBlank(ev.get("callRecording"))) throw new BizException(400, "S1 校验未通过：须挂载通话录音");
+                validateS1DailyOrders(ev);
             }
             case "S2" -> {
                 Object profile = ev.get("profile");
@@ -66,7 +68,34 @@ public final class ActionEvidenceGuard {
                     throw new BizException(400, "S3 校验未通过：须附名片、执照或面单照之一");
                 }
             }
+            case "S4" -> {
+                boolean hasQuoteEvidence = !isBlank(ev.get("quoteSummary"))
+                        || !isBlank(ev.get("inquiryNo"))
+                        || !isBlank(ev.get("quoteId"))
+                        || !isBlank(ev.get("feedbackScreenshot"))
+                        || !isBlank(ev.get("remark"));
+                if (!hasQuoteEvidence) {
+                    throw new BizException(400, "S4 校验未通过：须提供定制报价与比价方案凭证（quoteSummary / inquiryNo / quoteId / feedbackScreenshot）");
+                }
+            }
             default -> { }
+        }
+    }
+
+    /**
+     * 表 13.1 S1 有效电话摸底单量门槛校验：若提报证据或画像中包含预估日均单量（estDailyOrders / estimatedDailyOrders），
+     * 必须 >= 200 单/天。
+     */
+    public static void validateS1DailyOrders(Map<String, Object> evidence) {
+        if (evidence == null || evidence.isEmpty()) return;
+        Object raw = firstNonBlank(evidence.get("estDailyOrders"), evidence.get("estimatedDailyOrders"));
+        if (raw == null && evidence.get("profile") instanceof Map<?, ?> profile) {
+            raw = firstNonBlank(profile.get("estDailyOrders"), profile.get("estimatedDailyOrders"));
+        }
+        if (raw == null) return;
+        BigDecimal orders = decimalOrNull(raw);
+        if (orders == null || orders.compareTo(BigDecimal.valueOf(S1_MIN_EST_DAILY_ORDERS)) < 0) {
+            throw new BizException(400, "S1 有效电话摸底要求客户预估日均单量 >= 200 单/天");
         }
     }
 
@@ -119,6 +148,22 @@ public final class ActionEvidenceGuard {
             return value == null ? 0 : Integer.parseInt(String.valueOf(value).trim());
         } catch (NumberFormatException notNumber) {
             return 0;
+        }
+    }
+
+    private static Object firstNonBlank(Object a, Object b) {
+        if (!isBlank(a)) return a;
+        if (!isBlank(b)) return b;
+        return null;
+    }
+
+    private static BigDecimal decimalOrNull(Object value) {
+        if (value instanceof BigDecimal bd) return bd;
+        if (value instanceof Number num) return BigDecimal.valueOf(num.doubleValue());
+        try {
+            return new BigDecimal(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 

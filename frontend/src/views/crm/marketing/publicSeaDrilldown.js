@@ -28,7 +28,7 @@ function buildChannelRoiRow(funnel, fetchedAt) {
       : '待产生签约转化样本后自动计算各获客渠道投产比',
     evidence: {
       rawTable: breakdown || `totalLeads=${totLeads}, claimed=${totClaimed}, signed=${totSigned}`,
-      sourceNote: `crm_public_sea_meta JOIN crm_customer 同源漏斗聚合 · ${fetchedAt}`,
+      sourceNote: `公海线索与客户台账同源漏斗聚合 · ${fetchedAt}`,
       formula: totLeads > 0 ? `综合签约转化率 = 已签约(${totSigned}) ÷ 总入池(${totLeads}) × 100% = ${rate}` : '总入池为 0，记 0.0%',
       actionLabel: '前往「服务合同」查看已生效合同',
       toPath: '/crm/marketing/contract',
@@ -71,7 +71,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
     badgeType: poolBadge.type,
     footText: `算价/飞鱼 ${fmtInt(calcHot)} · 店铺榜 ${fmtInt(chanmama)} · 高德扫楼 ${fmtInt(amapPoi)} · 回流/调剂 ${fmtInt(tungeeJob + expireReturn + parkCrm)}`,
     question: '当前内部公海池的可跟进广东货主从哪 6 条低成本数据源管线归集而来？热询盘占比如何计算？',
-    logicNote: '直接读取 crm_public_sea_meta 关联 crm_customer（referrer_id IS NULL 且 status=1 未归档冷宫）按 sea_source 同源计数；对外部 P1–P4 完全不可见。',
+    logicNote: '直接读取公海活跃线索与直营客户台账（未归档冷宫）按来源渠道同源计数；对外部 P1–P4 完全不可见。',
     rows: [
       {
         key: 'pool-hot',
@@ -151,7 +151,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
     badgeType: within5km > 0 ? 'primary' : 'info',
     footText: `广州 ${fmtInt(gzCnt)} · 东莞 ${fmtInt(dgCnt)} · 佛山 ${fmtInt(fsCnt)} · 深圳/粤东 ${fmtInt(szCnt + ydCnt)}`,
     question: '多少公海货主位于本园加盟云仓 5km（货车 15 分钟）黄金揽收圈内？哪些写字楼适合一次上门扫多户？',
-    logicNote: '基于 crm_public_sea_meta 的 GCJ-02 坐标测算 dist_nearest_wh_km <= 5.0 黄金圈户数，并按 building_name 聚合识别同楼 >=2 户的电商大厦。',
+    logicNote: '基于公海线索 GCJ-02 坐标测算距最近云仓 ≤5.0km 的黄金圈户数，并按楼宇名称聚合识别同楼 ≥2 户的电商大厦。',
     rows: [
       {
         key: 'map-5km',
@@ -174,7 +174,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         verdict: '同一栋大厦或直播基地聚集 ≥2 家待开发货主，专员进一趟楼可连访多户',
         evidence: {
           rawTable: `clusterBuildingCount=${clusterBldgs}, zoneCounts={GZ:${gzCnt}, DG:${dgCnt}, FS:${fsCnt}, SZ:${szCnt}, YD:${ydCnt}}`,
-          sourceNote: `crm_public_sea_meta.building_name GROUP BY HAVING COUNT>=2 · ${fetchedAt}`,
+          sourceNote: `公海楼宇聚集台账（同栋 ≥2 户）· ${fetchedAt}`,
           formula: null,
           actionLabel: '筛选查看「同栋大厦聚集」货主',
           filterDist: 'CLUSTER',
@@ -206,7 +206,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
     badgeType: dishonestRisk > 0 ? 'danger' : 'success',
     footText: `外省锁跳过 ${fmtInt(skippedOut)} 行 · 命中30天缓存 ${fmtInt(cacheHits)} 次 · 三道闸护客 ${fmtInt(totalBlocked)} 行`,
     question: '类目榜单导入时，广东定向省钱锁与 30 天本地缓存省下了多少次外部 API 扣费？三道防撞闸拦截了多少冲突与失信主体？',
-    logicNote: '汇总 crm_public_sea_shop 1客多店矩阵、crm_public_sea_meta 失信预警及近 30 天 crm_public_sea_wash_batch 洗数批次台账。',
+    logicNote: '汇总公海 1 客多店矩阵、失信主体预警及近 30 天导入洗数批次审计台账。',
     rows: [
       {
         key: 'qcc-lock-cache',
@@ -215,7 +215,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         verdict: `外省主体自动跳过 ${fmtInt(skippedOut)} 行 + 30天缓存命中 ${fmtInt(cacheHits)} 次（实际外发 API ${fmtInt(apiCalls)} 次）`,
         evidence: {
           rawTable: `skippedOutProvince=${skippedOut}, qccCacheHits=${cacheHits}, qccApiCalls=${apiCalls}`,
-          sourceNote: `MktExtDataGateway + crm_ext_company_cache · ${fetchedAt}`,
+          sourceNote: `外部数据省钱锁与 30 天本地工商缓存台账 · ${fetchedAt}`,
           formula: `免扣费拦截合计 = 外省跳过(${skippedOut}) + 本地缓存命中(${cacheHits}) = ${skippedOut + cacheHits} 次`,
           actionLabel: '打开「类目TOP500店铺榜对齐导入」',
           openImport: true,
@@ -229,7 +229,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         verdict: `近30天洗数 ${fmtInt(washTotal)} 行 → 护私海 ${fmtInt(blkPrivate)} · 护云仓老客 ${fmtInt(blkHmac)} · 剔代账号 ${fmtInt(blkAgency)} · 净入 ${fmtInt(washInserted)} 户`,
         evidence: {
           rawTable: `washTotal=${washTotal}, blockedPrivate=${blkPrivate}, blockedHmac=${blkHmac}, blockedAgency=${blkAgency}, inserted=${washInserted}`,
-          sourceNote: `crm_public_sea_wash_batch 近30天审计汇总 · ${fetchedAt}`,
+          sourceNote: `公海近 30 天洗数批次审计汇总 · ${fetchedAt}`,
           formula: washTotal > 0 ? `三道闸综合拦截率 = (${blkPrivate} + ${blkHmac} + ${blkAgency}) ÷ ${washTotal} × 100% = ${blockRateStr}` : '近30天暂无导入批次，记 0.0%',
           actionLabel: '前往「客户管理」核对在锁归属',
           toPath: '/crm/marketing/customer',
@@ -243,7 +243,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         verdict: dishonestRisk > 0 ? '已自动标记红牌预警：仅允许预充值发货，严禁开放月结账期' : '当前在池主体均未命中失信被执行记录',
         evidence: {
           rawTable: `dishonestRiskCount=${dishonestRisk}, totalLinkedShops=${totalShops}`,
-          sourceNote: `crm_public_sea_meta.dishonest_count > 0 · ${fetchedAt}`,
+          sourceNote: `公海主体失信预警审计台账 · ${fetchedAt}`,
           formula: null,
           actionLabel: dishonestRisk > 0 ? '筛选查看「失信预警」风险主体' : null,
           filterRisk: dishonestRisk > 0 ? 'RISK' : null,
@@ -277,7 +277,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
     badgeType: nearExpire > 0 ? 'warning' : 'success',
     footText: `专员 ${fmtInt(adminTouched)}/${fmtInt(adminClaimed)} · 云仓 ${fmtInt(whTouched)}/${fmtInt(whClaimed)}（日限${whDailyCap}/在途${whActiveCap}户）`,
     question: `认领后的客户是否在 ${slaHours}h 内完成电销首触达？有多少户通过现场 ≤${checkinMaxM}m 拍照打卡获得了 ${protectDays} 天深度地推保护？`,
-    logicNote: `电销认领启动 ${slaHours}h 倒计时；外勤到达客户坐标 ≤${checkinMaxM}m 实拍门头打卡后，自动写入 crm_public_sea_checkin 并解锁 ${protectDays} 天地推保护期。`,
+    logicNote: `电销认领启动 ${slaHours}h 倒计时；外勤到达客户坐标 ≤${checkinMaxM}m 实拍门头打卡后，自动写入现场打卡留痕台账并解锁 ${protectDays} 天地推保护期。`,
     rows: [
       {
         key: 'sla-visit',
@@ -286,7 +286,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
         verdict: `球面测距 Haversine ≤${checkinMaxM}m 严防异地虚拟打卡，通过后享 ${protectDays} 天深度跟进保护`,
         evidence: {
           rawTable: `visitProtectedCount=${visitProtected}, sea_checkin_max_meters=${checkinMaxM}, sea_visit_protect_days=${protectDays}`,
-          sourceNote: `crm_public_sea_checkin 审计留痕表 · ${fetchedAt}`,
+          sourceNote: `外勤现场打卡审计留痕台账 · ${fetchedAt}`,
           formula: `实测偏差米数 ≤ ${checkinMaxM}m 且含门头实拍照 → visit_protected_until = NOW() + ${protectDays} 天`,
           actionLabel: '筛选查看「15天地推保护中」客户',
           filterClaimStatus: 'VISIT_15D',
@@ -302,7 +302,7 @@ export function buildPublicSeaDrilldownCards(rawSummary = {}) {
           : `专员 ${fmtInt(adminTouched)}/${fmtInt(adminClaimed)} · 云仓 ${fmtInt(whTouched)}/${fmtInt(whClaimed)}（日限${whDailyCap}/在途${whActiveCap}户）`,
         evidence: {
           rawTable: `admin=${adminTouched}/${adminClaimed}, wh=${whTouched}/${whClaimed}, nearExpire=${nearExpire}`,
-          sourceNote: `crm_public_sea_meta + MktPublicSeaSlaJob · ${fetchedAt}`,
+          sourceNote: `公海线索保活与超期弹回巡检台账 · ${fetchedAt}`,
           formula: totalClaimed > 0 ? `综合首触达率 = (${adminTouched} + ${whTouched}) ÷ (${adminClaimed} + ${whClaimed}) × 100% = ${slaRateStr}` : '当前无在途认领单，记 100.0%',
           actionLabel: '前往「规则与字典」调整保活与外部连接器参数',
           toPath: '/crm/marketing/setting',

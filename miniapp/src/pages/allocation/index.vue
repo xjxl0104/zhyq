@@ -1,19 +1,19 @@
 <template>
   <view class="page-wrap allocation-list-page">
     <view class="card introduction">
-      <view class="title">客户分佣</view>
-      <view class="note">{{ canPrice ? '按已签约合同查看客户，选择一项设置每单分佣。平台服务费为总绩效的 10%，云仓业务员（P0）固定绩效 0.020 元/单。' : '查看已分配给您的合同、客户和每单金额。' }}</view>
+      <view class="title">客户绩效分配</view>
+      <view class="note">{{ canPrice ? '按已签约合同查看客户，选择一项设置每单绩效分配。平台服务费为总绩效的 10%，驻仓 P0 绩效按 V3.1 池一 15% + 池二 5%Δ 核算。' : '查看已分配给您的合同、客户和每单金额。' }}</view>
     </view>
-    <view v-if="loading" class="card state">正在加载客户分佣…</view>
+    <view v-if="loading" class="card state">正在加载客户绩效分配…</view>
     <view v-else-if="loadError" class="card"><view class="error-text">{{ loadError }}</view><button class="btn secondary" @click="load">重新加载</button></view>
-    <view v-else-if="!visibleItems.length" class="card state">{{ canPrice ? '暂无可分佣的已签约合同或客户' : '暂无分配给您的客户绩效' }}</view>
+    <view v-else-if="!visibleItems.length" class="card state">{{ canPrice ? '暂无可分配的已签约合同或客户' : '暂无分配给您的客户绩效' }}</view>
     <view v-for="item in visibleItems" :key="item.key" class="card allocation-card">
-      <view class="row"><text class="customer-name">{{ item.customerName }}</text><text v-if="canPrice" class="tag" :class="item.configured ? 'ok' : 'warn'">{{ item.configured ? '已配置' : '待分佣' }}</text></view>
-      <view class="note">{{ item.contractNo ? '合同：' + item.contractNo : '已签约客户 · 客户分佣方案' }}</view>
+      <view class="row"><text class="customer-name">{{ item.customerName }}</text><text v-if="canPrice" class="tag" :class="item.configured ? 'ok' : 'warn'">{{ item.configured ? '已配置' : '待分配' }}</text></view>
+      <view class="note">{{ item.contractNo ? '合同：' + item.contractNo : '已签约客户 · 客户绩效分配方案' }}</view>
       <view v-if="item.contractStatus" class="note">{{ statusLabel(item.contractStatus) }}</view>
-      <view class="row own-amount"><text>本人每单分佣</text><text class="money">{{ item.amountPerOrder == null ? '待配置' : formatPerOrder(item.amountPerOrder) + ' 元／单' }}</text></view>
-      <button v-if="canPrice && item.canEdit" class="btn secondary" @click="openItem(item)">进入分佣 ›</button>
-      <view v-else-if="canPrice" class="note">该合同已结束，分佣记录仅供查看。</view>
+      <view class="row own-amount"><text>本人每单绩效</text><text class="money">{{ item.amountPerOrder == null ? '待配置' : formatPerOrder(item.amountPerOrder) + ' 元／单' }}</text></view>
+      <button v-if="canPrice && item.canEdit" class="btn secondary" @click="openItem(item)">进入绩效分配 ›</button>
+      <view v-else-if="canPrice" class="note">该合同已结束，绩效分配记录仅供查看。</view>
     </view>
     <view v-if="!loading && !loadError && visibleItems.length" class="note count">共 {{ visibleItems.length }} 项</view>
   </view>
@@ -54,7 +54,7 @@ async function load() {
   } catch (error) {
     if (sequence !== requestSequence) return
     items.value = []
-    loadError.value = error.message || '客户分佣加载失败，请重试'
+    loadError.value = error.message || '客户绩效分配加载失败，请重试'
   } finally {
     if (sequence === requestSequence) { loading.value = false; loaded = true }
   }

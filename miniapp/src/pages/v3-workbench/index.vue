@@ -42,15 +42,83 @@
     <!-- 直营经理 M 48h 待审团队动作卡片 -->
     <view v-if="pendingTeamActions.length" class="card">
       <view class="heading">待我 48h 审核的团队动作（{{ pendingTeamActions.length }}）</view>
-      <view class="muted">请核对下属提交的动作证据并及时在 48 小时内审核。</view>
-      <view v-for="pa in pendingTeamActions" :key="pa.id" class="line">
-        <view>
-          <view>{{ pa.stageCode }} · {{ pa.customerName || '客户' }}（¥{{ pa.basePaidAmount }}）</view>
-          <view class="muted">电话 {{ pa.contactPhone || '-' }} · {{ (pa.submittedAt || '').replace('T', ' ').slice(0, 16) }}</view>
+      <view class="muted">请逐项核查录音、十项画像、水印照与定位等证据，在 48 小时内填写意见并审核。</view>
+      <view v-for="pa in pendingTeamActions" :key="pa.id" class="audit-card">
+        <view class="audit-head">
+          <view class="audit-meta">
+            <view class="audit-title">{{ pa.stageCode }} · {{ pa.customerName || '客户' }}（¥{{ pa.basePaidAmount }}）</view>
+            <view class="muted">电话 {{ pa.contactPhone || '-' }} · {{ (pa.submittedAt || '').replace('T', ' ').slice(0, 16) }}</view>
+          </view>
+          <button class="btn ghost" size="mini" @click="toggleAuditDetail(pa.id)">
+            {{ expandedAuditId === pa.id ? '收起证据' : '核查证据' }}
+          </button>
         </view>
+
+        <view v-if="expandedAuditId === pa.id" class="audit-evidence">
+          <template v-if="pa.stageCode === 'S1'">
+            <view class="ev-line">有效通话时长：{{ evidenceOf(pa)?.callDurationSec ?? '—' }} 秒（门槛 ≥ 90 秒）</view>
+            <view v-if="evidenceOf(pa)?.estDailyOrders" class="ev-line">预估日均单量：{{ evidenceOf(pa).estDailyOrders }} 单/天</view>
+            <view v-if="evidenceOf(pa)?.callRecording" class="ev-actions">
+              <button class="btn ghost" size="mini" :disabled="busy" @click="togglePlayAudio(pa.id, evidenceOf(pa).callRecording)">
+                {{ playingAudioId === pa.id ? '停止播放录音' : '播放 S1 录音' }}
+              </button>
+            </view>
+            <view v-else class="muted">未附通话录音</view>
+          </template>
+
+          <template v-else-if="pa.stageCode === 'S2'">
+            <view v-if="evidenceOf(pa)?.profile" class="ev-profile">
+              <view v-for="field in profileFields" :key="field.key" class="ev-line">
+                {{ field.label }}：{{ evidenceOf(pa).profile[field.key] || '—' }}
+              </view>
+            </view>
+            <view class="ev-actions">
+              <button v-if="evidenceOf(pa)?.wechatScreenshot" class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages([evidenceOf(pa).wechatScreenshot])">
+                预览微信截图
+              </button>
+              <button v-if="evidenceOf(pa)?.shopScreenshot" class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages([evidenceOf(pa).shopScreenshot])">
+                预览店铺截图
+              </button>
+            </view>
+          </template>
+
+          <template v-else-if="pa.stageCode === 'S3'">
+            <view class="ev-line">服务端定位测距：{{ pa.gpsDistanceM != null ? pa.gpsDistanceM + ' 米（要求 ≤ 500 米）' : '待核验' }}</view>
+            <view v-if="evidenceOf(pa)?.deviceLocation" class="ev-line">
+              打卡坐标：{{ evidenceOf(pa).deviceLocation.longitude }}, {{ evidenceOf(pa).deviceLocation.latitude }}（{{ evidenceOf(pa).deviceLocation.recordedAt || '' }}）
+            </view>
+            <view class="ev-actions">
+              <button v-if="evidenceOf(pa)?.watermarkPhotos?.length" class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages(evidenceOf(pa).watermarkPhotos)">
+                预览水印照（{{ evidenceOf(pa).watermarkPhotos.length }}张）
+              </button>
+              <button v-if="evidenceOf(pa)?.auxEvidenceFile" class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages([evidenceOf(pa).auxEvidenceFile])">
+                预览名片/执照/面单
+              </button>
+            </view>
+          </template>
+
+          <template v-else-if="pa.stageCode === 'S4'">
+            <view class="ev-line">定制报价与比价方案：{{ evidenceOf(pa)?.quoteSummary || '—' }}</view>
+            <view v-if="evidenceOf(pa)?.feedbackScreenshot" class="ev-actions">
+              <button class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages([evidenceOf(pa).feedbackScreenshot])">
+                预览客户反馈截图
+              </button>
+            </view>
+          </template>
+
+          <template v-else-if="pa.stageCode === 'S5'">
+            <view class="ev-line">驻仓 P0 扫码核销码：{{ pa.showingCode || evidenceOf(pa)?.showingCode || '—' }}</view>
+          </template>
+        </view>
+
+        <input
+          v-model="auditNotes[pa.id]"
+          class="input audit-note-input"
+          placeholder="填写审核意见或驳回原因（驳回时必填）"
+        />
         <view class="audit-btns">
-          <button class="btn primary" size="mini" :disabled="busy" @click="auditTeamAction(pa, true)">通过</button>
-          <button class="btn ghost" size="mini" :disabled="busy" @click="auditTeamAction(pa, false)">驳回</button>
+          <button class="btn primary" size="mini" :disabled="busy" @click="auditTeamAction(pa, true)">审核通过</button>
+          <button class="btn ghost" size="mini" :disabled="busy" @click="auditTeamAction(pa, false)">填写原因驳回</button>
         </view>
       </view>
     </view>
@@ -71,6 +139,7 @@
         <input v-if="form.stage !== 'S2'" v-model="form.creditCode" class="input" maxlength="18" placeholder="统一社会信用代码（选填）" />
         <template v-if="form.stage === 'S1'">
           <input v-model="form.callDurationSec" class="input" type="number" placeholder="通话时长（秒，不少于 90）" />
+          <input v-model="form.estDailyOrders" class="input" type="number" placeholder="预估日均单量（选填，门槛 ≥ 200 单/天）" />
           <view class="field">
             <text>通话录音</text>
             <button class="btn ghost" size="mini" :disabled="busy" @click="pickRecording">{{ form.callRecording ? '已上传，重新选择' : '从聊天选择录音' }}</button>
@@ -103,6 +172,10 @@
         </template>
         <template v-if="form.stage === 'S4'">
           <input v-model="form.quoteSummary" class="input" placeholder="定制报价区间、对标竞品仓与比价方案说明（必填）" />
+          <view class="field">
+            <text>客户反馈截图（选填）</text>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('feedbackScreenshot')">{{ form.feedbackScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+          </view>
         </template>
         <template v-if="form.stage === 'S5'">
           <input v-model="form.showingCode" class="input" placeholder="驻仓 P0 现场扫码确认的 SHOWING_CODE（必填）" />
@@ -130,7 +203,7 @@ export default { mixins: [appShareMixin] }
 import { ref, reactive, computed, watch } from 'vue'
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app'
 import { bizApi, meApi, v3WorkbenchApi } from '@/api'
-import { ACTION_STAGES, S2_PROFILE_FIELDS, validateActionDraft, buildActionPayload, watermarkText, normalizeLocation, haversineMeters, describeActionError } from '@/utils/action-evidence.mjs'
+import { ACTION_STAGES, S2_PROFILE_FIELDS, validateActionDraft, buildActionPayload, parseActionEvidence, watermarkText, normalizeLocation, haversineMeters, describeActionError } from '@/utils/action-evidence.mjs'
 import { watermarkPhoto } from '@/utils/action-watermark.js'
 
 const records = ref([])
@@ -142,8 +215,31 @@ const statuses = { APPROVED: '已通过', PENDING_M_AUDIT: '待审核', REJECTED
 const pending = computed(() => records.value.filter(r => r.auditStatus === 'PENDING_M_AUDIT').length)
 const approved = computed(() => records.value.filter(r => r.auditStatus === 'APPROVED').length)
 let request = 0
+const expandedAuditId = ref(null)
+const auditNotes = reactive({})
+const playingAudioId = ref(null)
+let audioCtx = null
+
+function stopAudio() {
+  if (audioCtx) {
+    try { audioCtx.stop() } catch (_) {}
+    try { audioCtx.destroy() } catch (_) {}
+    audioCtx = null
+  }
+  playingAudioId.value = null
+}
+
+function evidenceOf(item) {
+  return parseActionEvidence(item?.evidenceJson)
+}
+
+function toggleAuditDetail(id) {
+  expandedAuditId.value = expandedAuditId.value === id ? null : id
+}
+
 function clear() {
   request++
+  stopAudio()
   records.value = []
   pendingTeamActions.value = []
   rules.value = []
@@ -186,6 +282,7 @@ const form = reactive({
   brandShopName: '',
   creditCode: '',
   callDurationSec: '',
+  estDailyOrders: '',
   callRecording: '',
   profile: Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, ''])),
   wechatScreenshot: '',
@@ -194,6 +291,7 @@ const form = reactive({
   watermarkPhotos: [],
   auxEvidenceFile: '',
   quoteSummary: '',
+  feedbackScreenshot: '',
   showingCode: ''
 })
 const customerNames = computed(() => customers.value.map(item => item.name || `客户 #${item.id}`))
@@ -258,7 +356,7 @@ function chooseImage() {
   return new Promise((resolve, reject) => uni.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: resolve, fail: reject }))
 }
 function choosePhotos(count) {
-  return new Promise((resolve, reject) => uni.chooseImage({ count, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: resolve, fail: reject }))
+  return new Promise((resolve, reject) => uni.chooseImage({ count, sizeType: ['compressed'], sourceType: ['camera'], success: resolve, fail: reject }))
 }
 async function run(task) {
   busy.value = true
@@ -308,9 +406,71 @@ function locate() {
     form.watermarkPhotos = []
   })
 }
+function togglePlayAudio(actionId, fileRef) {
+  if (playingAudioId.value === actionId) {
+    stopAudio()
+    return
+  }
+  return run(async () => {
+    stopAudio()
+    const localSrc = await v3WorkbenchApi.downloadEvidenceFile(fileRef)
+    const ctx = uni.createInnerAudioContext()
+    audioCtx = ctx
+    playingAudioId.value = actionId
+    ctx.src = localSrc
+    ctx.onEnded(() => { if (audioCtx === ctx) stopAudio() })
+    ctx.onError(() => {
+      if (audioCtx === ctx) stopAudio()
+      uni.showToast({ title: '录音播放失败，请稍后重试', icon: 'none' })
+    })
+    ctx.play()
+  })
+}
+
+function previewEvidenceImages(fileRefs) {
+  const refs = (fileRefs || []).filter(Boolean)
+  if (!refs.length) return
+  return run(async () => {
+    const urls = []
+    for (const refItem of refs) {
+      urls.push(await v3WorkbenchApi.downloadEvidenceFile(refItem))
+    }
+    uni.previewImage({ current: urls[0], urls })
+  })
+}
+
+function promptAuditRemark(approve, initialNote) {
+  return new Promise(resolve => {
+    uni.showModal({
+      title: approve ? '确认审核通过' : '填写驳回原因',
+      editable: true,
+      content: initialNote || '',
+      placeholderText: approve ? '选填审核备注（默认：直营经理48h审核通过）' : '请填写驳回原因（必填）',
+      success: res => {
+        if (!res.confirm) return resolve(null)
+        resolve(String(res.content || '').trim())
+      },
+      fail: () => resolve(null)
+    })
+  })
+}
+
 function auditTeamAction(item, approve) {
   return run(async () => {
-    await v3WorkbenchApi.auditAction(item.id, { approve, note: approve ? '直营经理48h审核通过' : '证据不足驳回' })
+    let note = String(auditNotes[item.id] || '').trim()
+    if (!note) {
+      const entered = await promptAuditRemark(approve, '')
+      if (entered === null) return
+      note = entered
+    }
+    if (!approve && !note) {
+      uni.showToast({ title: '驳回时请填写具体驳回原因', icon: 'none' })
+      return
+    }
+    const finalNote = note || (approve ? '直营经理48h审核通过' : '证据不足驳回')
+    await v3WorkbenchApi.auditAction(item.id, { approve, note: finalNote })
+    auditNotes[item.id] = ''
+    if (expandedAuditId.value === item.id) expandedAuditId.value = null
     uni.showToast({ title: approve ? '已审核通过' : '已驳回', icon: 'none' })
     await load()
   })
@@ -323,6 +483,7 @@ function submit() {
     uni.showToast({ title: `已提交，等待审核（#${saved?.id ?? ''}）`, icon: 'none' })
     form.contactPhone = ''
     form.callDurationSec = ''
+    form.estDailyOrders = ''
     form.callRecording = ''
     form.profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, '']))
     form.wechatScreenshot = ''
@@ -331,6 +492,7 @@ function submit() {
     form.watermarkPhotos = []
     form.auxEvidenceFile = ''
     form.quoteSummary = ''
+    form.feedbackScreenshot = ''
     form.showingCode = ''
     await load()
   })
@@ -351,5 +513,14 @@ function submit() {
 .invite-row { display:flex; align-items:center; justify-content:space-between; gap:16rpx; margin-bottom:16rpx }
 .invite-badge { font-size:34rpx; font-weight:700; letter-spacing:3rpx; color:#1d4ed8; font-family:monospace; flex-shrink:0 }
 .invite-actions { display:flex; gap:16rpx }
-.audit-btns { display:flex; gap:10rpx; flex-shrink:0 }
+.audit-btns { display:flex; gap:12rpx; flex-shrink:0; margin-top:12rpx }
+.audit-card { border-top:1rpx solid #e8edf4; padding:22rpx 0 }
+.audit-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16rpx }
+.audit-meta { min-width:0; flex:1 }
+.audit-title { font-size:28rpx; font-weight:650; color:var(--park-ink) }
+.audit-evidence { margin-top:14rpx; padding:16rpx 18rpx; border-radius:14rpx; background:#f6f9ff; border:1rpx solid #e2ecff }
+.ev-line { font-size:24rpx; color:#334155; line-height:1.65; word-break:break-all }
+.ev-profile { margin-bottom:10rpx }
+.ev-actions { display:flex; flex-wrap:wrap; gap:10rpx; margin-top:10rpx }
+.audit-note-input { margin:12rpx 0 0; font-size:25rpx }
 </style>

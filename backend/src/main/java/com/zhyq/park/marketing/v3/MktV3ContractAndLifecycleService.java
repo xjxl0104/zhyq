@@ -232,7 +232,7 @@ public class MktV3ContractAndLifecycleService {
             if (!latest.isEmpty()) return latest.get(0);
         }
         V3Entities.WarehouseClaim claim = new V3Entities.WarehouseClaim();
-        claim.setTenantId(1L);
+        claim.setTenantId(resolveTenantId(contractId, warehouseId, null));
         claim.setClaimNo("CLM-" + System.currentTimeMillis());
         claim.setContractId(contractId);
         claim.setWarehouseId(warehouseId);
@@ -366,7 +366,7 @@ public class MktV3ContractAndLifecycleService {
                     .set(remain.signum() <= 0, V3Entities.WarehouseDispatchExt::getFreezeNewLeads, 1));
         }
         V3Entities.WarehouseClaim claim = new V3Entities.WarehouseClaim();
-        claim.setTenantId(1L);
+        claim.setTenantId(resolveTenantId(contractId, warehouseId, ext));
         claim.setClaimNo("DEP-" + System.currentTimeMillis());
         claim.setContractId(contractId);
         claim.setWarehouseId(warehouseId);
@@ -377,5 +377,33 @@ public class MktV3ContractAndLifecycleService {
         claim.setCreatedAt(LocalDateTime.now());
         claimMapper.insert(claim);
         return deducted;
+    }
+
+    private long resolveTenantId(Long contractId, Long warehouseId, V3Entities.WarehouseDispatchExt existingExt) {
+        if (existingExt != null && existingExt.getTenantId() != null) return existingExt.getTenantId();
+        if (warehouseId != null && existingExt == null) {
+            V3Entities.WarehouseDispatchExt whExt = whExtMapper.selectById(warehouseId);
+            if (whExt != null && whExt.getTenantId() != null) return whExt.getTenantId();
+        }
+        if (contractId != null) {
+            V3Entities.ContractV3Ext cExt = contractExtMapper.selectById(contractId);
+            if (cExt != null && cExt.getTenantId() != null) return cExt.getTenantId();
+            if (serviceContracts != null) {
+                var c = serviceContracts.selectById(contractId);
+                if (c != null && c.getTenantId() != null) return c.getTenantId();
+            }
+        }
+        if (jdbc != null) {
+            try {
+                var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+                if (auth != null && auth.isAuthenticated() && auth.getName() != null && !"anonymousUser".equals(auth.getName())) {
+                    List<Long> ids = jdbc.queryForList(
+                            "SELECT tenant_id FROM sys_user WHERE username=? AND deleted=0 LIMIT 1",
+                            Long.class, auth.getName());
+                    if (!ids.isEmpty() && ids.get(0) != null) return ids.get(0);
+                }
+            } catch (Exception ignored) {}
+        }
+        return com.zhyq.park.common.config.MyMetaObjectHandler.DEFAULT_TENANT_ID;
     }
 }

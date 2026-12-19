@@ -18,7 +18,9 @@ public final class BusinessRouteAccess {
         if (grants.contains("ROLE_PK")) return path.startsWith("/pk/v1/");
         if (path.startsWith("/auth/") || path.startsWith("/file/")
                 || path.startsWith("/mp/v1/") || path.startsWith("/wh/v1/")
-                || path.startsWith("/open/v1/")) return true;
+                || path.startsWith("/open/v1/")
+                || ("POST".equals(method) && (path.equals("/mkt/open/zhiren/staff-sync")
+                || path.equals("/open/mkt/zhiren/staff-sync")))) return true;
         if (path.startsWith("/pk/v1/")) return false;
         if ((path.equals("/suggestion") && "POST".equals(method))
                 || path.equals("/building/project/list") || path.equals("/suggestion/mine")

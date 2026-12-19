@@ -113,6 +113,15 @@ public class MktServiceContractService {
     @lombok.Setter
     private com.zhyq.park.marketing.v3.persistence.V3Mappers.WhInquiryShowingMapper showingMapper;
 
+    /** 非构造注入：V3.1 合同终止时同步落库 90 天原团队归属冷却期与分仓终止状态。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.ContractV3ExtMapper contractV3ExtMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @lombok.Setter
+    private com.zhyq.park.marketing.v3.persistence.V3Mappers.ContractSubWarehouseMapper contractSubWarehouseMapper;
+
     /** 冻结当前成交伙伴职级与分佣标准快照到合同实体（若已有锁定快照则保持不变）。 */
     private void applyCommissionStandardSnapshot(MktServiceContract c, boolean persistUpdate) {
         if (c == null || c.getPartnerId() == null || promoterMapper == null) return;
@@ -504,6 +513,18 @@ public class MktServiceContractService {
                 .set(MktServiceContract::getStatus, ST_TERMINATED)
                 .set(MktServiceContract::getTerminateReason, reason));
         requireUpdated(updated, id);
+        LocalDateTime now = LocalDateTime.now();
+        if (contractV3ExtMapper != null) {
+            contractV3ExtMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.ContractV3Ext>()
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.ContractV3Ext::getContractId, id)
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.ContractV3Ext::getCooldownUntil, now.plusDays(90))
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.ContractV3Ext::getUpdatedAt, now));
+        }
+        if (contractSubWarehouseMapper != null) {
+            contractSubWarehouseMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.ContractSubWarehouse>()
+                    .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.ContractSubWarehouse::getContractId, id)
+                    .set(com.zhyq.park.marketing.v3.persistence.V3Entities.ContractSubWarehouse::getSubStatus, "TERMINATED"));
+        }
         closeCustomer(c, "合同终止");
         auditService.log("contract.terminate", BIZ_TYPE, id, reason);
         commissionService.voidUnsettledBySource(MktCommissionService.SOURCE_CONTRACT_BONUS, id, "合同终止:" + reason);

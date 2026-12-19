@@ -271,6 +271,21 @@ class MktLeaseCommissionListenerTest {
         verify(commissionService, never()).refreezeByOrder(any());
     }
 
+    @Test void strictCloudIsolationGuardsLeaseReceiptReversalAndTermination() {
+        listener.setStrictCloudIsolation(true);
+        var bill = rentBill(500L, "1000", 5);
+        when(billMapper.selectById(500L)).thenReturn(bill);
+
+        listener.onPaymentReceived(new DomainEvent.PaymentReceived(500L, 10L, LocalDateTime.now()));
+        listener.onPaymentReversed(new DomainEvent.PaymentReversed(700L, 500L, 10L, LocalDateTime.now()));
+        listener.onContractTerminated(new DomainEvent.ContractTerminated(10L, "HT-1", 7L, 1L, LocalDateTime.now()));
+
+        verify(commissionService, never()).unfreezeByOrderInTransaction(any());
+        verify(commissionService, never()).refreezeByOrder(any());
+        verify(commissionService, never()).clawbackBySource(org.mockito.ArgumentMatchers.anyInt(), any(), any());
+        verify(commissionService, never()).voidUnsettledBySource(org.mockito.ArgumentMatchers.anyInt(), any(), any());
+    }
+
     private static com.zhyq.park.finance.entity.Bill rentBill(Long id, String paid, int status) {
         var b = new com.zhyq.park.finance.entity.Bill(); b.setId(id); b.setContractId(10L); b.setDirection(1); b.setFeeType("租金");
         b.setSource("合同计划"); b.setAmount(new BigDecimal("1000")); b.setPaidAmount(new BigDecimal(paid)); b.setStatus(status);

@@ -208,7 +208,7 @@ public final class V3WarehouseDispatchEngine {
         if (dealPrice == null || stdPrice == null || whCostFloor == null) {
             throw new BizException("价格参数不能为空");
         }
-        if (stdOrderFactor == null || stdOrderFactor.signum() <= 0
+        if (stdOrderFactor == null || stdOrderFactor.compareTo(BigDecimal.ONE) < 0
                 || stdOrderFactor.compareTo(new BigDecimal("5.00")) > 0) {
             throw new BizException("标单折算系数缺失或超出 1.00~5.00 范围，无法校验负毛利");
         }

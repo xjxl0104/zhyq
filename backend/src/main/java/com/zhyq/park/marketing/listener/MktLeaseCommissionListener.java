@@ -83,6 +83,10 @@ public class MktLeaseCommissionListener {
 
     @EventListener
     public void onContractTerminated(DomainEvent.ContractTerminated e) {
+        if (strictCloudIsolation) {
+            log.info("[mkt-v3] 严格云仓物理隔离已开启,自有物业租赁合同 {} 退租不触碰云仓绩效池", e.contractId());
+            return;
+        }
         Contract c = contractMapper.selectById(e.contractId());
         if (c == null || c.getStartDate() == null) return;
         int days = Math.max(0, bizSettings.getInt(MODULE, "lease_clawback_days", 90));
@@ -133,6 +137,10 @@ public class MktLeaseCommissionListener {
             return;
         }
         if (bill != null && SERVICE_BILL_SOURCE.equals(bill.getSource())) return;
+        if (strictCloudIsolation) {
+            log.info("[mkt-v3] 严格云仓物理隔离已开启,自有物业租赁回款不解冻租赁佣金(contractId={}, billId={})", contractId, billId);
+            return;
+        }
         List<Bill> first = firstLeaseRentBills(contractId);
         if (bill != null && first.stream().anyMatch(b -> java.util.Objects.equals(b.getId(), billId))
                 && !first.isEmpty() && first.stream().allMatch(MktLeaseCommissionListener::fullyReceived))
@@ -146,6 +154,10 @@ public class MktLeaseCommissionListener {
         if (SERVICE_BILL_SOURCE.equals(bill.getSource()) && !serviceFirst) return;
         if (serviceFirst && fullyReceived(bill)) return;
         if (!serviceFirst) {
+            if (strictCloudIsolation) {
+                log.info("[mkt-v3] 严格云仓物理隔离已开启,自有物业租赁冲红不重冻租赁佣金(contractId={}, billId={})", contractId, billId);
+                return;
+            }
             List<Bill> first = firstLeaseRentBills(contractId);
             if (first.stream().noneMatch(b -> java.util.Objects.equals(b.getId(), billId))
                     || first.stream().allMatch(MktLeaseCommissionListener::fullyReceived)) return;

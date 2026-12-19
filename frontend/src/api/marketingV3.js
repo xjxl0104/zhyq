@@ -32,6 +32,8 @@ export const marketingV3Api = {
   actionLedgers: (params) => request.get(`${base}/actions/monthly-ledgers`, { params }),
   lockActionLedgers: (bizMonth, minWageFloor) =>
     request.post(`${base}/actions/monthly-ledgers/lock`, null, { params: { bizMonth, minWageFloor } }),
+  unfreezeActionLedger: (id, reason) =>
+    request.post(`${base}/actions/ledgers/${id}/unfreeze`, { reason }),
   // 动作计件硬校验与阶段B可视化新增
   uploadActionEvidence: (formData) =>
     request.post(`${base}/actions/evidence/upload`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),

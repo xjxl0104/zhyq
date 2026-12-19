@@ -86,6 +86,35 @@
         </view>
       </view>
 
+      <!-- 直营专属：今日动作赚钱台（V3.1 零底薪 S1~S6 动作计件 · 不限户数不设封顶） -->
+      <view v-if="isDirectStaff" class="card action-desk-card">
+        <view class="action-desk-head">
+          <view class="action-desk-title">今日动作赚钱台</view>
+          <text class="action-desk-pill">不限户数 · 不设封顶</text>
+        </view>
+        <view class="action-desk-grid">
+          <view class="action-desk-item">
+            <view class="action-desk-label">今日已赚动作费(元)</view>
+            <view class="action-desk-val primary">{{ fmt(todayActionEarned) }}</view>
+            <view class="action-desk-sub">今日提交 {{ actionProgress?.todaySubmitted ?? 0 }} 笔</view>
+          </view>
+          <view class="action-desk-item">
+            <view class="action-desk-label">本月待审 / 已通过</view>
+            <view class="action-desk-val">{{ actionProgress?.monthPendingAudit ?? 0 }} / {{ actionProgress?.monthApproved ?? 0 }}</view>
+            <view class="action-desk-sub">M 48h 审核入账</view>
+          </view>
+          <view class="action-desk-item">
+            <view class="action-desk-label">S6 首月定档补差(元)</view>
+            <view class="action-desk-val">{{ fmt(actionProgress?.monthTrueupAmount ?? 0) }}</view>
+            <view class="action-desk-sub">不限户数 · 不设封顶</view>
+          </view>
+        </view>
+        <view class="action-desk-btns">
+          <view class="desk-btn desk-btn--primary pressable" @click="go('/pages/v3-workbench/index')">去提报动作</view>
+          <view v-if="isDirectManager" class="desk-btn desk-btn--ghost pressable" @click="go('/pages/v3-workbench/index?tab=audit')">48h 待审台</view>
+        </view>
+      </view>
+
       <!-- 高频主操作栏 -->
       <view class="action-bar">
         <view class="cta-primary pressable" @click="go('/pages/referral/index')">
@@ -161,7 +190,7 @@ export default { mixins: [appShareMixin] }
 <script setup>
 import { ref, computed, onUnmounted } from 'vue'
 import { onShow, onHide } from '@dcloudio/uni-app'
-import { meApi } from '@/api'
+import { meApi, v3WorkbenchApi } from '@/api'
 import { navigateTo, switchTab } from '@/utils/nav.mjs'
 import { token } from '@/utils/request'
 import { shipmentNavigation, formatVolume } from '@/utils/shipments.mjs'
@@ -206,6 +235,30 @@ const balanceShares = computed(() => {
 const error = ref(''), loading = ref(false)
 const REFRESH_MS = 10000
 const bench = ref(null)
+const actionProgress = ref(null)
+const isDirectStaff = computed(() =>
+  /^[DM]\d+$/i.test(me.value?.positionCode || '') ||
+  String(me.value?.staffTrack || '').startsWith('INT_')
+)
+const isDirectManager = computed(() =>
+  /^M\d+$/i.test(me.value?.positionCode || '') ||
+  String(me.value?.staffTrack || '') === 'INT_M'
+)
+const todayActionEarned = computed(() => {
+  const p = actionProgress.value
+  if (!p) return 0
+  return p.todayEarnedAmount ?? p.todayApprovedAmount ?? p.todayAmount ?? p.monthApprovedAmount ?? 0
+})
+async function loadActionProgress(request) {
+  if (!isDirectStaff.value) { actionProgress.value = null; return }
+  if (typeof v3WorkbenchApi === 'undefined' || typeof v3WorkbenchApi?.myActionProgress !== 'function') return
+  try {
+    const progress = await v3WorkbenchApi.myActionProgress()
+    if (request === requestNo && progress && typeof progress === 'object') {
+      actionProgress.value = progress
+    }
+  } catch (_) { /* 进度读取失败不影响首页主资产展示 */ }
+}
 // 首页金额显示到分；3 位小数的精确值保留在收益明细里。
 const fmt = (v) => {
   if (v == null) return '—'
@@ -219,6 +272,7 @@ async function load() {
   const request = ++requestNo
   home.value = null
   bench.value = null
+  actionProgress.value = null
   if (token.get() !== validatedToken) { me.value = {}; activeView.value = 'personal' }
   error.value = ''
   loading.value = false
@@ -232,6 +286,7 @@ async function load() {
     validatedToken = token.get()
     if (!profile.superAdmin) activeView.value = 'personal'
     bench.value = workbench
+    void loadActionProgress(request)
   } catch (failure) {
     if (request === requestNo) error.value = failure.message || '收益读取失败，请重新加载'
   } finally {
@@ -248,6 +303,7 @@ async function refresh() {
     if (request !== requestNo) return
     home.value = summary
     bench.value = workbench
+    void loadActionProgress(request)
   } catch (failure) { /* 下一轮重试 */ }
 }
 function stopRefresh() { if (timer) { clearInterval(timer); timer = null } }
@@ -331,6 +387,54 @@ onUnmounted(() => { stopRefresh(); requestNo++ })
 }
 .pulse-val.primary { color: var(--park-blue); }
 .pulse-sub { margin-top: 8rpx; color: var(--park-subtle); font-size: 20rpx; }
+
+.action-desk-card {
+  margin: 0 24rpx 18rpx;
+  padding: 24rpx 22rpx;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1rpx solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+.action-desk-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+.action-desk-title { font-size: 30rpx; font-weight: 750; color: var(--park-ink); }
+.action-desk-pill {
+  padding: 4rpx 14rpx; border-radius: 999rpx;
+  background: rgba(16, 185, 129, 0.12); color: #0f766e;
+  font-size: 21rpx; font-weight: 650;
+}
+.action-desk-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12rpx;
+  padding: 16rpx 14rpx; border-radius: 16rpx;
+  background: rgba(241, 247, 255, 0.78);
+}
+.action-desk-item { min-width: 0; }
+.action-desk-label { font-size: 20rpx; color: var(--park-muted); }
+.action-desk-val {
+  margin-top: 8rpx; font-size: 32rpx; font-weight: 750; color: var(--park-ink);
+  font-family: var(--font-display); font-variant-numeric: tabular-nums;
+}
+.action-desk-val.primary { color: var(--park-blue); }
+.action-desk-sub { margin-top: 6rpx; font-size: 19rpx; color: var(--park-subtle); }
+.action-desk-btns { display: flex; gap: 12rpx; margin-top: 18rpx; }
+.desk-btn {
+  flex: 1; height: 72rpx; border-radius: 14rpx;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26rpx; font-weight: 650;
+}
+.desk-btn--primary {
+  background: linear-gradient(135deg, #2b55e6 0%, #3f8ef5 100%);
+  color: #ffffff;
+}
+.desk-btn--ghost {
+  background: var(--glass-bg-strong);
+  border: 1rpx solid rgba(31, 63, 209, 0.22);
+  color: var(--park-blue);
+}
 
 .action-bar { display: flex; gap: 14rpx; margin: 0 24rpx 18rpx; }
 .cta-primary {

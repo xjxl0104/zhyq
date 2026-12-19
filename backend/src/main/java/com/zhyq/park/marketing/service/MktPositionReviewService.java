@@ -328,10 +328,38 @@ public class MktPositionReviewService {
 
     private void preserveDirectOwnerAndMentorOnAutoP4(MktPromoter p) {
         try {
+            Long directParentP4Id = findNearestUpstreamP4(p);
+            if (directParentP4Id == null || directParentP4Id <= 0 || directParentP4Id.equals(p.getId())) {
+                return;
+            }
             var ext = trackExtMapper.selectById(p.getId());
-            Long mentorP4 = findNearestUpstreamP4(p);
-            if (ext != null && ext.getMentorP4Id() == null && mentorP4 != null) {
-                ext.setMentorP4Id(mentorP4);
+            var parentExt = trackExtMapper.selectById(directParentP4Id);
+            if (ext == null) {
+                ext = new com.zhyq.park.marketing.v3.persistence.V3Entities.PromoterTrackExt();
+                ext.setPromoterId(p.getId());
+                ext.setTenantId(p.getTenantId() == null ? 1L : p.getTenantId());
+                ext.setStaffTrack("EXT_P");
+                ext.setMentorP4Id(directParentP4Id);
+                if (parentExt != null && parentExt.getInternalOwnerId() != null && parentExt.getInternalOwnerId() > 0) {
+                    ext.setInternalOwnerId(parentExt.getInternalOwnerId());
+                }
+                ext.setEmploymentStatus("ACTIVE");
+                ext.setUpdatedAt(LocalDateTime.now());
+                trackExtMapper.insert(ext);
+                return;
+            }
+            boolean changed = false;
+            // 单层孵化硬规则：P3 晋升独立建制 P4 时，mentorP4Id 必须绑定最近一位直属上级 P4（B，而非祖父级 A）
+            if (!directParentP4Id.equals(ext.getMentorP4Id())) {
+                ext.setMentorP4Id(directParentP4Id);
+                changed = true;
+            }
+            if ((ext.getInternalOwnerId() == null || ext.getInternalOwnerId() <= 0)
+                    && parentExt != null && parentExt.getInternalOwnerId() != null && parentExt.getInternalOwnerId() > 0) {
+                ext.setInternalOwnerId(parentExt.getInternalOwnerId());
+                changed = true;
+            }
+            if (changed) {
                 ext.setUpdatedAt(LocalDateTime.now());
                 trackExtMapper.updateById(ext);
             }
@@ -442,6 +470,13 @@ public class MktPositionReviewService {
             throw new BizException("岗位不存在: " + toCode);
         }
         change(p, toCode, REASON_MANUAL, note);
+        String target = toCode == null ? "" : toCode.trim().toUpperCase();
+        if (trackExtMapper != null && ("P2".equals(target) || "P3".equals(target) || "P4".equals(target))) {
+            promoteScatterP1ToVirtualP4IfNeeded(p, target);
+        }
+        if ("P4".equals(target) && trackExtMapper != null) {
+            preserveDirectOwnerAndMentorOnAutoP4(p);
+        }
     }
 
     private static boolean meets(MktPosition pos, BigDecimal amount, int count) {

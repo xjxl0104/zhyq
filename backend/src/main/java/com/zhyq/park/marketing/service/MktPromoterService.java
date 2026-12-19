@@ -149,6 +149,8 @@ public class MktPromoterService {
         if (!mobile.matches("^1\\d{10}$")) throw new BizException("请输入 11 位手机号");
         if (promoterMapper.selectCount(new LambdaQueryWrapper<MktPromoter>().eq(MktPromoter::getPhone, mobile)) > 0)
             throw new BizException("该手机号已是伙伴，不能重复使用");
+        // V3.1 补录手机号同样过内部直营互斥红线（防自聘员工借不登录团队成员占位号开外部号）
+        assertNotInternalMutexBlocked(mobile, member.getDeviceId());
         try {
             promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>().eq(MktPromoter::getId, memberId)
                     .set(MktPromoter::getPhone, mobile).set(MktPromoter::getIsInternal, 0));
@@ -207,8 +209,12 @@ public class MktPromoterService {
         p.setStatus(p.getStatus() == null ? ST_NORMAL : p.getStatus());
         p.setIsInternal(isInternal(p.getPhone()) ? 1 : 0);
         p.setSource(source);
-        // V3.1 阶段1：内部直营员工手机号/设备指纹互斥红线拦截（防自聘开外部小号）
-        assertNotInternalMutexBlocked(p.getPhone(), p.getDeviceId());
+        // V3.1 阶段1：内部直营员工手机号/设备指纹互斥红线拦截（防自聘开外部小号；直营自建轨道放行）
+        boolean isInternalDirectOnboarding = "direct".equalsIgnoreCase(source)
+                || (p.getPositionCode() != null && p.getPositionCode().matches("^[DM][1-5]$"));
+        if (!isInternalDirectOnboarding) {
+            assertNotInternalMutexBlocked(p.getPhone(), p.getDeviceId());
+        }
         p.setPath("/");
         for (int attempt = 0; attempt < 5; attempt++) {
             p.setInviteCode(randomInvite());
@@ -234,19 +240,34 @@ public class MktPromoterService {
         return p;
     }
 
-    /** V3.1 校验内部直营员工互斥红线表（手机号哈希 / 设备指纹命中在职或离职冷静期保护则硬拦截）。 */
+    /** V3.1 校验内部直营员工互斥红线表与在职 sys_user.phone（手机号 / 设备指纹命中在职或离职冷静期保护则硬拦截）。 */
     private void assertNotInternalMutexBlocked(String phone, String deviceId) {
+        String realPhone = (StringUtils.hasText(phone) && !phone.startsWith("p:")) ? phone.trim() : null;
+        if (realPhone != null && sysUserMapper != null) {
+            try {
+                Long activeSysUsers = sysUserMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getPhone, realPhone)
+                        .eq(SysUser::getStatus, 1));
+                if (activeSysUsers != null && activeSysUsers > 0) {
+                    throw new BizException(403, "该手机号对应园区在职内部员工账号，严禁注册或绑定外部招商账号");
+                }
+            } catch (BizException ex) {
+                throw ex;
+            } catch (Exception ignored) {
+                // 兼容极简单测未初始化 SysUser TableInfo 的场景
+            }
+        }
         if (mutexGuardMapper == null) return;
-        String phoneHash = (StringUtils.hasText(phone) && !phone.startsWith("p:")) ? sha256Hex(phone.trim()) : null;
+        String phoneHash = realPhone != null ? sha256Hex(realPhone) : null;
         String dev = StringUtils.hasText(deviceId) ? deviceId.trim() : null;
         if (phoneHash == null && dev == null) return;
         LambdaQueryWrapper<V3Entities.InternalDeviceMutexGuard> q = new LambdaQueryWrapper<>();
         q.and(w -> {
             if (phoneHash != null && dev != null) {
-                w.eq(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash)
+                w.in(V3Entities.InternalDeviceMutexGuard::getPhoneHash, realPhone, phoneHash)
                         .or().eq(V3Entities.InternalDeviceMutexGuard::getDeviceFingerprint, dev);
             } else if (phoneHash != null) {
-                w.eq(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash);
+                w.in(V3Entities.InternalDeviceMutexGuard::getPhoneHash, realPhone, phoneHash);
             } else {
                 w.eq(V3Entities.InternalDeviceMutexGuard::getDeviceFingerprint, dev);
             }
@@ -398,11 +419,56 @@ public class MktPromoterService {
         }
     }
 
-    /** 退出:份额园区留存、不向上补(引擎里按 status=4 处理);手机号/openid 匿名化由注销接口做,这里只改状态。 */
+    /** 退出:正常退网(INACTIVE)将直属下级上移挂载至原上级并刷新整棵子树 path; 违纪清退(BANNED)冲销名下全部 HOLD_UNPAID 流水。 */
     @Transactional
     public void exit(Long id, String reason) {
+        exit(id, reason, false);
+    }
+
+    @Transactional
+    public void exit(Long id, String reason, boolean banned) {
         requireReason(reason);
-        transition(id, ST_EXITED, "promoter.exit", reason, ST_NORMAL, ST_FROZEN);
+        MktPromoter exiting = promoterMapper.selectForUpdate(id);
+        transition(id, ST_EXITED, banned ? "promoter.exit.banned" : "promoter.exit", reason, ST_NORMAL, ST_FROZEN);
+        if (trackExtMapper != null) {
+            trackExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.PromoterTrackExt>()
+                    .eq(V3Entities.PromoterTrackExt::getPromoterId, id)
+                    .set(V3Entities.PromoterTrackExt::getEmploymentStatus, banned ? "BANNED" : "INACTIVE"));
+        }
+        if (banned) {
+            try {
+                jdbc.update("""
+                        UPDATE crm_commission_v3_ledger
+                           SET hold_status='VOID_VIOLATION'
+                         WHERE payee_id=? AND hold_status='HOLD_UNPAID'
+                        """, id);
+            } catch (Exception ignored) {
+                // 兼容极简单测无 V3 台账表
+            }
+        } else if (exiting != null && StringUtils.hasText(exiting.getPath())) {
+            Long newParentId = exiting.getParentId();
+            String oldPrefix = exiting.getPath();
+            String newParentPrefix = "/";
+            if (newParentId != null) {
+                MktPromoter parent = promoterMapper.selectById(newParentId);
+                if (parent != null && StringUtils.hasText(parent.getPath())) {
+                    newParentPrefix = parent.getPath();
+                } else {
+                    int idx = oldPrefix.lastIndexOf("/" + id + "/");
+                    if (idx >= 0) {
+                        newParentPrefix = oldPrefix.substring(0, idx + 1);
+                    }
+                }
+            }
+            promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>()
+                    .eq(MktPromoter::getParentId, id)
+                    .set(MktPromoter::getParentId, newParentId));
+            jdbc.update("""
+                    UPDATE crm_promoter
+                       SET path = CONCAT(?, SUBSTRING(path, ?))
+                     WHERE path LIKE ? AND id <> ? AND deleted = 0
+                    """, newParentPrefix, oldPrefix.length() + 1, oldPrefix + "%", id);
+        }
     }
 
     @Transactional

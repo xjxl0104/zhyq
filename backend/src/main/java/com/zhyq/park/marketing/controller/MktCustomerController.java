@@ -58,6 +58,10 @@ public class MktCustomerController {
     private com.zhyq.park.marketing.quote.QuoteIntakeService quoteIntakeService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    /** V3.0 物理隔离守卫：开启后废除 2 云仓直签，强制走 1 园区平台主签。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
+    @lombok.Setter
+    private boolean strictCloudIsolation;
 
     @Operation(summary = "分页(附推荐人姓名、轨道、S1~S6动作进度与锁定状态)")
     @PreAuthorize("hasAuthority('crm:marketing:customer:query')")
@@ -220,6 +224,9 @@ public class MktCustomerController {
     public Result<Void> signMode(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
         Integer mode = body.get("signMode");
         if (mode == null || (mode != 1 && mode != 2)) throw new BizException("签约方式只能是 1 园区签 / 2 云仓直签");
+        if (strictCloudIsolation && mode == 2) {
+            throw new BizException("云仓物理隔离拦截：V3.0 已废除云仓直签(signMode=2)，须统一走园区平台主签(signMode=1)");
+        }
         Customer c = require(id);
         long active = contractMapper.selectCount(new LambdaQueryWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getCustomerId, id)

@@ -3,9 +3,50 @@
     <view class="wh-topbar"><button class="switch-role pressable" @click="switchRole">切换身份 ›</button></view>
     <WarehouseDashboard :profile="profile" :stats="stats" :loading="loading" :error="error" @open="go" @refresh="load" />
     <view v-if="showingEnabled" class="card notice-strip">
-      <text>客户带看核销</text>
-      <button size="mini" :disabled="confirmingShowing" @click="scanShowing">扫码</button>
-      <button size="mini" :disabled="confirmingShowing" @click="enterShowing">输入带看码</button>
+      <view class="wh-showing-head">
+        <text class="wh-section-title">客户带看核销</text>
+        <view class="wh-showing-btns">
+          <button size="mini" :disabled="confirmingShowing" @click="scanShowing">扫码</button>
+          <button size="mini" :disabled="confirmingShowing" @click="enterShowing">输入带看码</button>
+        </view>
+      </view>
+      <view v-if="pendingShowingCode" class="wh-showing-confirm">
+        <view class="wh-note">待核销带看码：<text class="wh-code">{{ pendingShowingCode }}</text></view>
+        <view class="wh-confirm-check" @click="toggleP0RealConfirmed">
+          <switch :checked="p0RealConfirmed" color="#2b55e6" @change="onP0RealChange" />
+          <text class="wh-confirm-label">我已现场核实到场客户为真实决策人（非凑数）</text>
+        </view>
+        <view class="wh-showing-btns">
+          <button size="mini" :disabled="confirmingShowing" @click="cancelPendingShowing">取消</button>
+          <button size="mini" type="primary" :disabled="confirmingShowing || !p0RealConfirmed" @click="submitConfirmShowing">
+            {{ confirmingShowing ? '核销中…' : '确认核销带看码' }}
+          </button>
+        </view>
+      </view>
+    </view>
+    <view v-if="showingEnabled" class="card">
+      <view class="wh-showing-head">
+        <text class="wh-section-title">待报价脱敏询价（{{ v3Inquiries.length }}）</text>
+        <button size="mini" :disabled="inquiriesLoading" @click="loadV3Inquiries">刷新</button>
+      </view>
+      <view v-if="!v3Inquiries.length" class="wh-note">暂无待报价脱敏询价</view>
+      <view v-for="inq in v3Inquiries" :key="inq.id" class="wh-inquiry-item">
+        <view class="wh-note">
+          #{{ inq.id }} · {{ inq.category || '电商货盘' }} · 日均 {{ inq.estDailyOrders ?? '—' }} 单
+          <text v-if="inq.avgWeightKg != null"> · 均重 {{ inq.avgWeightKg }}kg</text>
+        </view>
+        <view v-if="quotingInquiryId === inq.id" class="wh-quote-form">
+          <input v-model="quoteDraft.quotedUnitPrice" class="wh-quote-input" type="digit" placeholder="填写标准单票报价（元/单）" />
+          <input v-model="quoteDraft.quoteNote" class="wh-quote-input" placeholder="选填报价备注（如含耗材/揽收时效）" />
+          <view class="wh-showing-btns">
+            <button size="mini" :disabled="quotingBusy" @click="quotingInquiryId = null">取消</button>
+            <button size="mini" type="primary" :disabled="quotingBusy" @click="submitInquiryQuote(inq)">提交报价</button>
+          </view>
+        </view>
+        <view v-else class="wh-showing-btns">
+          <button size="mini" @click="openInquiryQuote(inq)">2h 脱敏核价</button>
+        </view>
+      </view>
     </view>
     <view v-if="expansionEnabled && expansionCustomers.length" class="card">
       <view>分仓承接客户</view>
@@ -71,25 +112,96 @@ function decideExpansion(id, approved) {
 }
 
 const showingEnabled = ref(false), confirmingShowing = ref(false)
+const pendingShowingCode = ref('')
+const p0RealConfirmed = ref(false)
+const v3Inquiries = ref([])
+const inquiriesLoading = ref(false)
+const quotingInquiryId = ref(null)
+const quotingBusy = ref(false)
+const quoteDraft = reactive({ quotedUnitPrice: '', quoteNote: '' })
+
+async function loadV3Inquiries() {
+  if (!showingEnabled.value || typeof warehouseApi.v3Inquiries !== 'function') return
+  inquiriesLoading.value = true
+  try {
+    const list = await warehouseApi.v3Inquiries()
+    v3Inquiries.value = Array.isArray(list) ? list : (list?.records || [])
+  } catch {
+    v3Inquiries.value = []
+  } finally {
+    inquiriesLoading.value = false
+  }
+}
+
 onShow(async () => {
   try { showingEnabled.value = (await warehouseApi.showingEnabled()) === true } catch { showingEnabled.value = false }
+  if (showingEnabled.value) void loadV3Inquiries()
 })
+function prepareShowingConfirm(code) {
+  const trimmed = String(code || '').trim()
+  if (!trimmed) return
+  pendingShowingCode.value = trimmed
+  p0RealConfirmed.value = false
+}
+function toggleP0RealConfirmed() {
+  p0RealConfirmed.value = !p0RealConfirmed.value
+}
+function onP0RealChange(event) {
+  p0RealConfirmed.value = Boolean(event?.detail?.value)
+}
+function cancelPendingShowing() {
+  pendingShowingCode.value = ''
+  p0RealConfirmed.value = false
+}
 function scanShowing() {
-  uni.scanCode({ onlyFromCamera: true, success: result => confirmShowing(result.result) })
+  uni.scanCode({ onlyFromCamera: true, success: result => prepareShowingConfirm(result.result) })
 }
 function enterShowing() {
   uni.showModal({ title: '输入带看码', editable: true, placeholderText: '粘贴客户带看码',
-    success: result => { if (result.confirm) confirmShowing(result.content) } })
+    success: result => { if (result.confirm) prepareShowingConfirm(result.content) } })
 }
-async function confirmShowing(code) {
-  if (confirmingShowing.value || !code?.trim()) return
+async function submitConfirmShowing() {
+  if (confirmingShowing.value || !pendingShowingCode.value) return
+  if (!p0RealConfirmed.value) {
+    uni.showToast({ title: '请先勾选核实真实决策人确认项', icon: 'none' })
+    return
+  }
   confirmingShowing.value = true
   try {
-    const result = await warehouseApi.confirmShowing(code.trim())
+    const result = await warehouseApi.confirmShowing(pendingShowingCode.value, true)
+    pendingShowingCode.value = ''
+    p0RealConfirmed.value = false
     uni.showModal({ title: '核销成功', content: '保护至 ' + String(result.protectUntil).slice(0, 10), showCancel: false })
   } catch (e) {
     uni.showModal({ title: '核销失败', content: e.message, showCancel: false })
   } finally { confirmingShowing.value = false }
+}
+function openInquiryQuote(inq) {
+  quotingInquiryId.value = inq.id
+  quoteDraft.quotedUnitPrice = ''
+  quoteDraft.quoteNote = ''
+}
+async function submitInquiryQuote(inq) {
+  if (quotingBusy.value) return
+  const price = Number(quoteDraft.quotedUnitPrice)
+  if (!Number.isFinite(price) || price <= 0) {
+    uni.showToast({ title: '请填写大于 0 的报价单价', icon: 'none' })
+    return
+  }
+  quotingBusy.value = true
+  try {
+    await warehouseApi.quoteV3Inquiry(inq.id, {
+      quotedUnitPrice: price,
+      quoteNote: quoteDraft.quoteNote.trim()
+    })
+    quotingInquiryId.value = null
+    uni.showToast({ title: '脱敏报价已提交', icon: 'success' })
+    await loadV3Inquiries()
+  } catch (e) {
+    uni.showToast({ title: e?.message || '报价提交失败', icon: 'none' })
+  } finally {
+    quotingBusy.value = false
+  }
 }
 
 async function load() {
@@ -134,4 +246,14 @@ onShow(() => { hideHomeButton(); load() })
 .wh-topbar { display:flex; justify-content:flex-end; padding:0 24rpx 12rpx; }
 .switch-role { margin:0; padding:10rpx 24rpx; font-size:24rpx; line-height:1.4; color:var(--park-blue); background:var(--glass-bg-strong); border:1rpx solid var(--glass-border); border-radius:999rpx; }
 .switch-role::after { border:none; }
+.wh-showing-head { display:flex; align-items:center; justify-content:space-between; gap:12rpx; flex-wrap:wrap; }
+.wh-section-title { font-size:28rpx; font-weight:700; color:var(--park-ink); }
+.wh-showing-btns { display:flex; gap:12rpx; align-items:center; margin-top:10rpx; }
+.wh-showing-confirm { margin-top:16rpx; padding:18rpx; border-radius:14rpx; background:#f4f8ff; border:1rpx solid #dbeafe; }
+.wh-code { font-family:monospace; font-weight:700; color:var(--park-blue); }
+.wh-confirm-check { display:flex; align-items:center; gap:12rpx; margin:14rpx 0; }
+.wh-confirm-label { flex:1; font-size:24rpx; color:#1e293b; line-height:1.5; }
+.wh-inquiry-item { margin-top:14rpx; padding-top:14rpx; border-top:1rpx solid var(--park-line); }
+.wh-quote-form { margin-top:10rpx; }
+.wh-quote-input { box-sizing:border-box; width:100%; margin:8rpx 0; padding:14rpx 18rpx; border-radius:12rpx; background:#f1f7ff; font-size:25rpx; }
 </style>

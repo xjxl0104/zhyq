@@ -1,16 +1,20 @@
 package com.zhyq.park.marketing.action;
 
+import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * V3.1 零底薪 S1~S6 过程动作计件引擎控制器（PC 运营控制台 + 小程序动作赚钱台共用）。
@@ -36,9 +40,9 @@ public class ActionPieceworkController {
     public Result<ActionPieceworkEntities.ActionPieceRule> updateRule(
             @PathVariable String stageCode,
             @RequestBody Map<String, Object> body) {
-        BigDecimal small = new BigDecimal(String.valueOf(body.get("smallPrice")));
-        BigDecimal mid = new BigDecimal(String.valueOf(body.get("midPrice")));
-        BigDecimal large = new BigDecimal(String.valueOf(body.get("largePrice")));
+        BigDecimal small = parseRequiredDecimal(body, "smallPrice");
+        BigDecimal mid = parseRequiredDecimal(body, "midPrice");
+        BigDecimal large = parseRequiredDecimal(body, "largePrice");
         return Result.ok(actionService.updateRule(stageCode, small, mid, large));
     }
 
@@ -46,7 +50,10 @@ public class ActionPieceworkController {
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/submit")
     public Result<ActionPieceworkEntities.ActionRecord> submit(@RequestBody ActionPieceworkService.SubmitActionCommand cmd) {
-        if (cmd != null) actionService.requireActiveDirectStaff(cmd.promoterId());
+        if (cmd != null) {
+            verifyCallerMatchesPromoterOrAdmin(cmd.promoterId(), currentAuth());
+            actionService.requireActiveDirectStaff(cmd.promoterId());
+        }
         return Result.ok(actionService.submitAction(cmd));
     }
 
@@ -66,13 +73,17 @@ public class ActionPieceworkController {
     public Result<ActionPieceworkEntities.ActionRecord> audit(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body) {
-        Long managerId = body.get("managerId") == null || String.valueOf(body.get("managerId")).isBlank()
-                ? null : Long.valueOf(String.valueOf(body.get("managerId")));
-        boolean approve = Boolean.TRUE.equals(body.get("approve"));
-        String note = body.get("note") == null ? "" : String.valueOf(body.get("note"));
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        boolean isAdminOrOps = auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()) || "crm:marketing:setting:edit".equals(a.getAuthority()));
+        Long managerId = parseOptionalLong(body == null ? null : body.get("managerId"), "managerId");
+        boolean approve = body != null && Boolean.TRUE.equals(body.get("approve"));
+        String note = (body == null || body.get("note") == null) ? "" : String.valueOf(body.get("note"));
+        Authentication auth = currentAuth();
+        boolean isAdminOrOps = isAdminOrDirector(auth);
+        if (!isAdminOrOps) {
+            if (managerId == null) {
+                throw new BizException(403, "非管理员审核动作须使用本人直营经理身份");
+            }
+            verifyCallerMatchesPromoterOrAdmin(managerId, auth);
+        }
         String operator = auth == null ? "管理员" : auth.getName();
         return Result.ok(actionService.auditByManager(id, managerId, approve, note, isAdminOrOps, operator));
     }
@@ -81,8 +92,8 @@ public class ActionPieceworkController {
     @PreAuthorize("hasAuthority('crm:marketing:setting:edit') or hasRole('admin')")
     @PostMapping("/s6-trueup")
     public Result<Map<String, Object>> s6TrueUp(@RequestBody Map<String, Object> body) {
-        Long customerId = Long.valueOf(String.valueOf(body.get("customerId")));
-        Long promoterId = Long.valueOf(String.valueOf(body.get("promoterId")));
+        Long customerId = parseRequiredLong(body, "customerId");
+        Long promoterId = parseRequiredLong(body, "promoterId");
         return Result.ok(verifiedTrueUp.trigger(customerId, promoterId));
     }
 
@@ -98,8 +109,10 @@ public class ActionPieceworkController {
             @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
             @RequestParam("kind") String kind,
             @RequestParam("promoterId") Long promoterId) {
+        verifyCallerMatchesPromoterOrAdmin(promoterId, currentAuth());
+        actionService.requireActiveDirectStaff(promoterId);
         if (evidenceService == null) {
-            throw new com.zhyq.park.common.exception.BizException(503, "证据存储服务未就绪");
+            throw new BizException(503, "证据存储服务未就绪");
         }
         return Result.ok(evidenceService.upload(file, promoterId, kind));
     }
@@ -205,5 +218,82 @@ public class ActionPieceworkController {
     @GetMapping("/monthly-ledgers")
     public Result<List<ActionPieceworkEntities.ActionMonthlyLedger>> monthlyLedgers(@RequestParam(required = false) String bizMonth) {
         return Result.ok(actionService.listMonthlyLedgers(bizMonth));
+    }
+
+    @Operation(summary = "解冻第3月转化率熔断红灯台账（总监/运营复核放行并重算应发总额）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('crm:marketing:setting:edit') or hasAuthority('crm:marketing:promoter:edit') or hasAuthority('crm:marketing:direct:edit')")
+    @PostMapping("/ledgers/{id}/unfreeze")
+    public Result<ActionPieceworkEntities.ActionMonthlyLedger> unfreezeLedger(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body) {
+        Authentication auth = currentAuth();
+        String operator = auth == null ? "管理员" : auth.getName();
+        String reason = (body == null || body.get("reason") == null) ? "" : String.valueOf(body.get("reason"));
+        return Result.ok(actionService.unfreezeConversionRedLight(id, operator, reason));
+    }
+
+    private static Authentication currentAuth() {
+        return SecurityContextHolder.getContext().getAuthentication();
+    }
+
+    private static boolean isAdminOrDirector(Authentication auth) {
+        if (auth == null || !auth.isAuthenticated()) return false;
+        return auth.getAuthorities().stream().anyMatch(a -> {
+            String g = a.getAuthority();
+            return "ROLE_admin".equals(g)
+                    || "ROLE_director".equalsIgnoreCase(g)
+                    || "crm:marketing:setting:edit".equals(g)
+                    || "crm:marketing:direct:edit".equals(g);
+        });
+    }
+
+    private void verifyCallerMatchesPromoterOrAdmin(Long targetPromoterId, Authentication auth) {
+        if (auth == null || !auth.isAuthenticated()) {
+            throw new BizException(401, "请先登录后操作");
+        }
+        if (isAdminOrDirector(auth)) {
+            return;
+        }
+        if (targetPromoterId == null || targetPromoterId <= 0) {
+            throw new BizException(403, "请指定本人有效的直营人员编号");
+        }
+        Long callerPromoterId = actionService.resolvePromoterIdForUsername(auth.getName());
+        if (callerPromoterId == null || !Objects.equals(callerPromoterId, targetPromoterId)) {
+            throw new BizException(403, "无权冒用他人直营身份操作，仅本人或管理员可执行该操作");
+        }
+    }
+
+    private static BigDecimal parseRequiredDecimal(Map<String, Object> body, String field) {
+        if (body == null || body.get(field) == null) {
+            throw new BizException(400, "缺少必填金额参数: " + field);
+        }
+        String raw = String.valueOf(body.get(field)).trim();
+        if (raw.isEmpty()) {
+            throw new BizException(400, "金额参数不能为空: " + field);
+        }
+        try {
+            return new BigDecimal(raw);
+        } catch (NumberFormatException ex) {
+            throw new BizException(400, "金额参数格式无效: " + field);
+        }
+    }
+
+    private static Long parseRequiredLong(Map<String, Object> body, String field) {
+        Long val = parseOptionalLong(body == null ? null : body.get(field), field);
+        if (val == null) {
+            throw new BizException(400, "缺少必填参数: " + field);
+        }
+        return val;
+    }
+
+    private static Long parseOptionalLong(Object raw, String field) {
+        if (raw == null) return null;
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) return null;
+        try {
+            return Long.valueOf(text);
+        } catch (NumberFormatException ex) {
+            throw new BizException(400, "参数格式无效: " + field);
+        }
     }
 }

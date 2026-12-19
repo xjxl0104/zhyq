@@ -80,7 +80,7 @@ public class MktCustomerAssignmentService {
             boolean yunshan = MktWarehouseOnboardingService.isYunshanMode(warehouse.getOrderMode());
             boolean gates = yunshan || Integer.valueOf(1).equals(ext.getErpPassed4gates());
             boolean deposit = ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0;
-            boolean notFrozen = !Integer.valueOf(1).equals(ext.getFreezeNewLeads());
+            boolean notFrozen = ext.getFreezeNewLeads() == null || ext.getFreezeNewLeads() == 0;
             String tier = ext.getTierGrade() == null ? "" : ext.getTierGrade().trim().toUpperCase(java.util.Locale.ROOT);
             if (!gates || !deposit || !notFrozen || !("S".equals(tier) || "A".equals(tier))) {
                 throw new BizException(409, "派单准入拦截：云仓 #" + warehouseId
@@ -92,6 +92,72 @@ public class MktCustomerAssignmentService {
             throw new BizException(403, "不能跨园区分派客户");
         }
         return warehouse;
+    }
+
+    /**
+     * V3.1 派单候选云仓过滤与排序：
+     * 开启 dispatchGateEnabled 时，仅保留 crm_warehouse_dispatch_ext.freeze_new_leads=0、保证金>0、
+     * 过准入四关且 tier_grade IN ('S','A') 的云仓，并按 S 级优先（dispatch_weight 降序、service_score 降序）排序。
+     */
+    public java.util.List<MktWarehouse> filterAndSortDispatchWarehouses(java.util.List<MktWarehouse> candidates) {
+        if (candidates == null || candidates.isEmpty()) return java.util.List.of();
+        java.util.List<MktWarehouse> online = new java.util.ArrayList<>();
+        for (MktWarehouse w : candidates) {
+            if (w == null || !Integer.valueOf(MktWarehouseOnboardingService.JS_ONLINE).equals(w.getJoinStatus())) continue;
+            if (!MktWarehouseOnboardingService.isYunshanMode(w.getOrderMode())
+                    && !Integer.valueOf(MktWarehouseOnboardingService.ERP_LIVE).equals(w.getErpStatus())) continue;
+            if (erpConnections != null && !erpConnections.canDispatch(w, LocalDateTime.now())) continue;
+            online.add(w);
+        }
+        if (!dispatchGateEnabled || dispatchExtMapper == null) {
+            return online;
+        }
+        java.util.List<Long> ids = online.stream().map(MktWarehouse::getId).filter(Objects::nonNull).toList();
+        if (ids.isEmpty()) return java.util.List.of();
+        Map<Long, com.zhyq.park.marketing.v3.persistence.V3Entities.WarehouseDispatchExt> extMap = new HashMap<>();
+        java.util.List<com.zhyq.park.marketing.v3.persistence.V3Entities.WarehouseDispatchExt> exts = dispatchExtMapper.selectBatchIds(ids);
+        if (exts != null) {
+            for (var ext : exts) {
+                if (ext != null && ext.getWarehouseId() != null) extMap.put(ext.getWarehouseId(), ext);
+            }
+        }
+        java.util.List<MktWarehouse> eligible = new java.util.ArrayList<>();
+        for (MktWarehouse w : online) {
+            var ext = extMap.get(w.getId());
+            if (ext == null) continue;
+            boolean yunshan = MktWarehouseOnboardingService.isYunshanMode(w.getOrderMode());
+            boolean gates = yunshan || Integer.valueOf(1).equals(ext.getErpPassed4gates());
+            boolean deposit = ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0;
+            boolean notFrozen = ext.getFreezeNewLeads() == null || ext.getFreezeNewLeads() == 0;
+            String tier = ext.getTierGrade() == null ? "" : ext.getTierGrade().trim().toUpperCase(java.util.Locale.ROOT);
+            if (gates && deposit && notFrozen && ("S".equals(tier) || "A".equals(tier))) {
+                eligible.add(w);
+            }
+        }
+        eligible.sort((a, b) -> {
+            var ea = extMap.get(a.getId());
+            var eb = extMap.get(b.getId());
+            int tierA = "S".equalsIgnoreCase(ea.getTierGrade()) ? 2 : 1;
+            int tierB = "S".equalsIgnoreCase(eb.getTierGrade()) ? 2 : 1;
+            if (tierA != tierB) return Integer.compare(tierB, tierA);
+            BigDecimal wa = ea.getDispatchWeight() == null ? BigDecimal.ZERO : ea.getDispatchWeight();
+            BigDecimal wb = eb.getDispatchWeight() == null ? BigDecimal.ZERO : eb.getDispatchWeight();
+            int cmpW = wb.compareTo(wa);
+            if (cmpW != 0) return cmpW;
+            BigDecimal sa = ea.getServiceScore() == null ? BigDecimal.ZERO : ea.getServiceScore();
+            BigDecimal sb = eb.getServiceScore() == null ? BigDecimal.ZERO : eb.getServiceScore();
+            int cmpS = sb.compareTo(sa);
+            if (cmpS != 0) return cmpS;
+            return Long.compare(a.getId(), b.getId());
+        });
+        return eligible;
+    }
+
+    public java.util.List<MktWarehouse> listEligibleWarehouses(Long projectId) {
+        java.util.List<MktWarehouse> all = warehouses.selectList(new LambdaQueryWrapper<MktWarehouse>()
+                .eq(projectId != null, MktWarehouse::getProjectId, projectId)
+                .eq(MktWarehouse::getJoinStatus, MktWarehouseOnboardingService.JS_ONLINE));
+        return filterAndSortDispatchWarehouses(all);
     }
 
     @Transactional
@@ -231,8 +297,8 @@ public class MktCustomerAssignmentService {
             }
             return customer;
         }
-        if (!isParkMaster && (!Objects.equals(contract.getWarehouseId(), customer.getAssignedWarehouseId())
-                || !Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus()))) {
+        if (!Objects.equals(contract.getWarehouseId(), customer.getAssignedWarehouseId())
+                || !Integer.valueOf(ACCEPTED).equals(customer.getWarehouseAssignmentStatus())) {
             throw new BizException("合同云仓必须是后台分派且已确认承接的云仓");
         }
         requireAvailableWarehouse(contract.getWarehouseId(), customer.getProjectId());

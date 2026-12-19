@@ -50,6 +50,11 @@
         </view>
         <text class="tag" :class="lockClass(c)">{{ lockText(c) }}</text>
       </view>
+      <view v-if="slaPill(c)" class="sla-strip">
+        <text :class="['sla-pill', slaPill(c).urgent ? 'sla-pill--danger' : 'sla-pill--warn']">
+          {{ slaPill(c).label }}
+        </text>
+      </view>
       <view class="cust-foot">
         <text :class="['stage-pill', c.status === 2 ? 'ok' : c.status === 3 ? 'danger' : 'blue']">
           {{ STATUS[c.status] || '跟进中' }}
@@ -75,7 +80,7 @@ export default { mixins: [appShareMixin] }
 
 <script setup>
 import { ref, reactive, computed, onUnmounted } from 'vue'
-import { onShow, onReachBottom } from '@dcloudio/uni-app'
+import { onShow, onHide, onReachBottom } from '@dcloudio/uni-app'
 import { bizApi } from '@/api'
 import { navigateTo } from '@/utils/nav.mjs'
 import { createPager } from '@/utils/pagination.mjs'
@@ -100,10 +105,32 @@ const filteredList = computed(() => {
 })
 const lockText = (c) => !c.lockStatus ? '未锁定' : [1, 2].includes(c.lockStatus) ? `剩 ${c.lockDaysLeft} 天` : c.lockStatus === 3 ? '长期有效' : '已释放'
 const lockClass = (c) => c.lockStatus === 2 || c.lockStatus === 3 ? 'ok' : c.lockStatus === 1 ? 'warn' : 'neutral'
+const slaNowTs = ref(Date.now())
+let slaTimer = null
+function slaPill(c) {
+  const raw = c?.slaDeadlineAt || c?.firstRespDeadline
+  if (!raw || c?.firstTouchedAt || Number(c?.status) === 2) return null
+  const deadline = new Date(String(raw).replace(' ', 'T')).getTime()
+  if (!Number.isFinite(deadline)) return null
+  const diffMin = Math.ceil((deadline - slaNowTs.value) / 60000)
+  if (diffMin <= 0) {
+    return { urgent: true, label: `30分钟首响已超时 ${Math.abs(diffMin)} 分 · SYSTEM_LEAD` }
+  }
+  return { urgent: diffMin <= 10, label: `30分钟首响倒计时 ${diffMin} 分 · SYSTEM_LEAD` }
+}
+function stopSlaTimer() {
+  if (slaTimer) { clearInterval(slaTimer); slaTimer = null }
+}
 
-onShow(() => pager.refresh())
+onShow(() => {
+  stopSlaTimer()
+  slaNowTs.value = Date.now()
+  slaTimer = setInterval(() => { slaNowTs.value = Date.now() }, 30000)
+  pager.refresh()
+})
+onHide(stopSlaTimer)
 onReachBottom(() => pager.load(false))
-onUnmounted(pager.invalidate)
+onUnmounted(() => { stopSlaTimer(); pager.invalidate() })
 </script>
 
 <style scoped>
@@ -145,6 +172,13 @@ onUnmounted(pager.invalidate)
   flex-shrink: 0; padding: 2rpx 10rpx; border-radius: 8rpx;
   background: #f1f5f9; color: var(--park-text-2); font-size: 20rpx; font-weight: 600;
 }
+.sla-strip { margin-top: 12rpx; }
+.sla-pill {
+  display: inline-block; padding: 6rpx 16rpx; border-radius: 999rpx;
+  font-size: 21rpx; font-weight: 650;
+}
+.sla-pill--warn { background: #fef3c7; color: #92400e; }
+.sla-pill--danger { background: #fee2e2; color: #b91c1c; }
 .cust-foot {
   display: flex; align-items: center; justify-content: space-between;
   margin-top: 18rpx; padding-top: 16rpx;

@@ -134,7 +134,8 @@ class V3Phase2DailyBatchTest {
             "SYS_20,true,0,20,0,0,25,0",
             "GROUND_40,false,33,7,0,20,5,0",
             "GROUND_40,true,0,40,0,0,25,0",
-            "COACH_SCATTER_P1,false,6,2,49,7,3,35"
+            "COACH_SCATTER_P1,false,6,2,49,7,3,35",
+            "COACH_SCATTER_P1,true,0,8,49,0,10,35"
     })
     void directSceneMatchesManualAndConservesBothPools(V3DualPoolEngine.DirectScenario scenario, boolean solo,
             int d1, int m1, int p1, int d2, int m2, int p2) {
@@ -356,6 +357,92 @@ class V3Phase2DailyBatchTest {
         assertEquals(new BigDecimal("280.50"), amount(rows, 91, "DIRECT_D", "BASE_POOL1")
                 .add(amount(rows, 92, "DIRECT_D", "BASE_POOL1")));
         assertEquals(List.of(7L), rows.stream().map(V3Entities.CommissionV3Ledger::getTenantId).distinct().toList());
+    }
+
+    @Test
+    void virtualP4D1ButlerFallbackAndManagerCoachingScatterP1AndBannedSkipWorkWithoutCrash() {
+        var extMapper = mock(V3Mappers.ContractV3ExtMapper.class);
+        var pricing = mock(V3Mappers.ContractSubWarehouseMapper.class);
+        var ledger = mock(V3Mappers.CommissionV3LedgerMapper.class);
+        var plans = mock(MktV3PersistenceService.class);
+        var contracts = mock(MktServiceContractMapper.class);
+        var promoters = mock(MktPromoterMapper.class);
+        var tracks = mock(V3Mappers.PromoterTrackExtMapper.class);
+        var service = new MktV3DailyAccrualService(extMapper, pricing, ledger, plans);
+        ReflectionTestUtils.setField(service, "serviceContractMapper", contracts);
+        ReflectionTestUtils.setField(service, "promoterMapper", promoters);
+        ReflectionTestUtils.setField(service, "trackExtMapper", tracks);
+
+        // 1) Virtual P4 (P4=null, P2=2L) + D1 butler (91L) falling back to direct INT_M (90L)
+        var config = extension(11, 91, "1.00");
+        config.setChainTopology("P4_P2");
+        config.setMentorP4Id(0L);
+        when(extMapper.selectById(11L)).thenReturn(config);
+        when(pricing.selectList(any())).thenReturn(List.of(warehouse(11, 101, 81)));
+        when(plans.resolveWeightsForContractAndMonth(11L, "2026-12", "P4_P2"))
+                .thenReturn(V3DualPoolEngine.defaultTeamWeights("P4_P2"));
+        var c11 = contract(11, 101);
+        c11.setPartnerId(2L);
+        when(contracts.selectById(11L)).thenReturn(c11);
+
+        var p2 = new MktPromoter(); p2.setId(2L); p2.setTenantId(7L); p2.setPositionCode("P2"); p2.setStatus(1);
+        var p0 = new MktPromoter(); p0.setId(81L); p0.setTenantId(7L); p0.setPositionCode("P0"); p0.setStatus(1);
+        var d1 = new MktPromoter(); d1.setId(91L); d1.setTenantId(7L); d1.setParentId(90L); d1.setStatus(1);
+        var m = new MktPromoter(); m.setId(90L); m.setTenantId(7L); m.setStatus(1);
+        when(promoters.selectById(2L)).thenReturn(p2);
+        when(promoters.selectById(81L)).thenReturn(p0);
+        when(promoters.selectById(91L)).thenReturn(d1);
+        when(promoters.selectById(90L)).thenReturn(m);
+
+        var d1Track = new V3Entities.PromoterTrackExt();
+        d1Track.setPromoterId(91L); d1Track.setTenantId(7L); d1Track.setStaffTrack("INT_D"); d1Track.setDirectGrade("D1");
+        var mTrack = new V3Entities.PromoterTrackExt();
+        mTrack.setPromoterId(90L); mTrack.setTenantId(7L); mTrack.setStaffTrack("INT_M"); mTrack.setDirectGrade("M2");
+        when(tracks.selectById(91L)).thenReturn(d1Track);
+        when(tracks.selectById(90L)).thenReturn(mTrack);
+
+        List<V3Entities.CommissionV3Ledger> rows = new ArrayList<>();
+        when(ledger.insert(any(V3Entities.CommissionV3Ledger.class))).thenAnswer(inv -> {
+            rows.add(inv.getArgument(0));
+            return 1;
+        });
+
+        service.accrueContractDailyShipments(11L, DATE,
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)), false);
+        // Pool 1 = 15.00; Virtual P4 share (25% of 70% = 2.62) routed to PLATFORM_NET; butler falls back to M #90
+        assertEquals(new BigDecimal("15.00"), total(rows, "BASE_POOL1"));
+        assertEquals(new BigDecimal("100.00"), total(rows, "BONUS_POOL2"));
+        assertEquals(BigDecimal.ZERO, amount(rows, 0, "EXT_P4", "BASE_POOL1"));
+        assertEquals(new BigDecimal("0.30"), amount(rows, 90, "INTERNAL_BUTLER", "BASE_POOL1"));
+        assertEquals(new BigDecimal("2.00"), amount(rows, 90, "INTERNAL_BUTLER", "BONUS_POOL2"));
+        assertEquals(new BigDecimal("33.00"), amount(rows, 0, "PLATFORM_NET", "BONUS_POOL2"));
+
+        // 2) INT_M directly coaching SCATTER_P1 (no INT_D): M gets 8% Pool1 + 10% Pool2 without DIRECT_D crash
+        rows.clear();
+        var scatterExt = extension(12, 90, "1.00");
+        scatterExt.setChainTopology("SCATTER_P1");
+        when(extMapper.selectById(12L)).thenReturn(scatterExt);
+        when(pricing.selectList(any())).thenReturn(List.of(warehouse(12, 101, 81)));
+        var c12 = contract(12, 101);
+        c12.setPartnerId(2L);
+        when(contracts.selectById(12L)).thenReturn(c12);
+
+        service.accrueContractDailyShipments(12L, DATE,
+                List.of(new MktV3DailyAccrualService.WarehouseDailyShipments(101L, 100, 0, 0, false)), false);
+        assertEquals(new BigDecimal("15.00"), total(rows, "BASE_POOL1"));
+        assertEquals(new BigDecimal("100.00"), total(rows, "BONUS_POOL2"));
+        assertEquals(new BigDecimal("1.20"), amount(rows, 90, "DIRECT_M", "BASE_POOL1"));
+        assertEquals(new BigDecimal("10.00"), amount(rows, 90, "DIRECT_M", "BONUS_POOL2"));
+        assertEquals(BigDecimal.ZERO, amount(rows, 90, "DIRECT_D", "BASE_POOL1"));
+
+        // 3) recordCrossMonthReversalInDb rejects same/earlier settleMonth
+        var orig = new V3Entities.CommissionV3Ledger();
+        orig.setId(500L); orig.setAmount(new BigDecimal("10.00")); orig.setSettleMonth("2026-12");
+        when(ledger.selectById(500L)).thenReturn(orig);
+        org.junit.jupiter.api.Assertions.assertThrows(com.zhyq.park.common.exception.BizException.class,
+                () -> service.recordCrossMonthReversalInDb(500L, "2026-12", "同月应拦截"));
+        org.junit.jupiter.api.Assertions.assertThrows(com.zhyq.park.common.exception.BizException.class,
+                () -> service.recordCrossMonthReversalInDb(500L, "2026-11", "早月应拦截"));
     }
 
     private static BigDecimal total(List<V3Entities.CommissionV3Ledger> rows, String pool) {

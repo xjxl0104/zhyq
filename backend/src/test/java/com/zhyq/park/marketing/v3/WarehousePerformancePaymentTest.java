@@ -66,6 +66,10 @@ class WarehousePerformancePaymentTest {
                 CREATE TABLE crm_promoter (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 1, name VARCHAR(64),
                   deleted INT DEFAULT 0)
                 """);
+        jdbc.execute("""
+                CREATE TABLE crm_promoter_track_ext (promoter_id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 1,
+                  staff_track VARCHAR(16))
+                """);
         runMigration("V188__warehouse_performance_payment.sql");
         jdbc.update("INSERT INTO crm_warehouse(id, tenant_id, name) VALUES (101,1,'云仓甲'),(102,1,'云仓乙')");
         jdbc.update("INSERT INTO crm_promoter(id, tenant_id, name) VALUES (21,1,'个人甲')");
@@ -102,6 +106,7 @@ class WarehousePerformancePaymentTest {
     @BeforeEach
     void openSession() {
         jdbc.update("DELETE FROM crm_commission_v3_ledger");
+        jdbc.update("DELETE FROM crm_contract_v3_ext");
         jdbc.update("DELETE FROM crm_mkt_warehouse_invoice");
         jdbc.update("DELETE FROM crm_mkt_warehouse_payment");
         jdbc.update("DELETE FROM crm_warehouse_claim_order");
@@ -279,5 +284,22 @@ class WarehousePerformancePaymentTest {
         assertTrue(csv.startsWith("\uFEFF所得人姓名,身份证号码,结算月"));
         assertTrue(csv.contains("个人甲,110101199001011234,2026-11,26000.00,20800.00,30,2000.00,4240.00,BANK-009"), csv);
         assertTrue(externalPayoutService.taxDeclaration("2026-10").isEmpty());
+    }
+
+    @Test
+    @DisplayName("过渡期云仓代收(SETTLE_TRUST_WH)合同不进入平台差额履约款付款，防止重复付款")
+    void excludesTrustCollectionContractsFromWarehousePerformancePayment() {
+        // 合同 11 为平台统收(SETTLE_PARK)，合同 12 为过渡期云仓代收(SETTLE_TRUST_WH)
+        jdbc.update("INSERT INTO crm_contract_v3_ext(contract_id, tenant_id, settle_channel) VALUES (11,1,'SETTLE_PARK'),(12,1,'SETTLE_TRUST_WH')");
+        jdbc.update("INSERT INTO crm_commission_v3_ledger (id, tenant_id, biz_date, settle_month, contract_id, warehouse_id,"
+                + " payee_role, payee_id, pool_type, amount, hold_status) VALUES "
+                + "(1,1,'2026-11-15','2026-11',11,101,'WAREHOUSE',101,'BONUS_POOL2',500.00,'CUSTOMER_PAID'),"
+                + "(2,1,'2026-11-15','2026-11',12,101,'WAREHOUSE',101,'BONUS_POOL2',900.00,'CUSTOMER_PAID'),"
+                + "(3,1,'2026-11-15','2026-11',12,102,'WAREHOUSE',102,'BONUS_POOL2',800.00,'CUSTOMER_PAID')");
+
+        var bills = service.preview(MONTH);
+        assertEquals(1, bills.size(), "仅包含 SETTLE_PARK 合同所属云仓 101，纯 SETTLE_TRUST_WH 的云仓 102 不应出现");
+        assertEquals(101L, bills.get(0).warehouseId());
+        assertEquals(new BigDecimal("500.00"), bills.get(0).payable());
     }
 }

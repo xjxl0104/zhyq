@@ -1,16 +1,21 @@
 package com.zhyq.park.marketing.v3;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.util.*;
 
 /**
@@ -27,6 +32,8 @@ import java.util.*;
 @RequestMapping("/crm/marketing/v3/ledgers")
 @RequiredArgsConstructor
 public class MktV3LedgerController {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcTemplate jdbc;
 
@@ -91,7 +98,7 @@ public class MktV3LedgerController {
             if (amt.signum() < 0) reversalTotal = reversalTotal.add(amt);
             if (pt.contains("POOL1")) pool1Total = pool1Total.add(amt);
             else if (pt.contains("POOL2")) pool2Total = pool2Total.add(amt);
-            if ("RELEASED".equalsIgnoreCase(hs) || "PAID".equalsIgnoreCase(hs)) releasedTotal = releasedTotal.add(amt);
+            if ("CUSTOMER_PAID".equalsIgnoreCase(hs) || "PAID_OUT".equalsIgnoreCase(hs)) releasedTotal = releasedTotal.add(amt);
             else if (hs.toUpperCase().contains("HOLD")) holdTotal = holdTotal.add(amt);
         }
 
@@ -281,10 +288,101 @@ public class MktV3LedgerController {
     @PostMapping("/zhiren-outbox/{id}/retry")
     public Result<Void> retryZhirenOutbox(@PathVariable Long id) {
         int updated = jdbc.update(
-                "UPDATE crm_zhiren_outbox SET sync_status = 'PENDING', retry_count = COALESCE(retry_count, 0) + 1, last_error = NULL, updated_at = NOW() WHERE id = ?",
+                "UPDATE crm_zhiren_outbox SET sync_status = 'QUEUED_RETRY', retry_count = COALESCE(retry_count, 0) + 1, last_error = NULL, updated_at = NOW() WHERE id = ?",
                 id);
         if (updated == 0) throw new BizException(404, "Outbox 记录不存在: " + id);
         return Result.ok();
+    }
+
+    @Operation(summary = "导出 16 日直营员工双池提成发薪明细 CSV（UTF-8 BOM，对应知人 commission-bill）")
+    @PreAuthorize("hasAuthority('crm:marketing:settlement:pay') or hasAuthority('crm:marketing:settlement:query') or hasRole('admin')")
+    @GetMapping("/direct-payroll/export")
+    public void exportDirectPayrollCsv(@RequestParam String settleMonth, HttpServletResponse response) throws IOException {
+        String month;
+        try {
+            month = YearMonth.parse(settleMonth == null ? "" : settleMonth.trim()).toString();
+        } catch (Exception ex) {
+            throw new BizException(400, "结算月格式须为 YYYY-MM");
+        }
+        List<Map<String, Object>> outboxRows = jdbc.queryForList("""
+                SELECT id, message_id AS messageId, payload_json AS payloadJson,
+                       sync_status AS syncStatus, created_at AS createdAt
+                  FROM crm_zhiren_outbox
+                 WHERE bill_type = 'commission-bill'
+                   AND message_id LIKE ?
+                 ORDER BY id ASC
+                """, "ZHIREN-COMM-%" + month + "-%");
+
+        List<Map<String, Object>> matched = new ArrayList<>();
+        Set<Long> promoterIds = new LinkedHashSet<>();
+        for (Map<String, Object> row : outboxRows) {
+            String json = row.get("payloadJson") == null ? "" : String.valueOf(row.get("payloadJson"));
+            try {
+                JsonNode node = JSON.readTree(json);
+                if (!month.equals(node.path("settleMonth").asText(""))) continue;
+                long pid = node.path("promoterId").asLong(0L);
+                if (pid > 0) promoterIds.add(pid);
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("messageId", row.get("messageId"));
+                item.put("promoterId", pid);
+                item.put("zhirenEmpNo", node.path("zhirenEmpNo").asText(""));
+                item.put("commissionAmount", node.path("commissionAmount").asText("0.00"));
+                item.put("floorTopupOffset", node.path("floorTopupOffset").asText("0.00"));
+                item.put("taxType", node.path("taxType").asText("PAYROLL_SALARY"));
+                item.put("syncStatus", row.get("syncStatus"));
+                item.put("createdAt", row.get("createdAt"));
+                matched.add(item);
+            } catch (Exception ignored) {
+                // 跳过无法解析的异常报文行
+            }
+        }
+
+        Map<Long, Map<String, Object>> staffInfo = new HashMap<>();
+        if (!promoterIds.isEmpty()) {
+            String ph = String.join(",", Collections.nCopies(promoterIds.size(), "?"));
+            List<Map<String, Object>> infoRows = jdbc.queryForList(
+                    "SELECT p.id, p.name, t.zhiren_emp_no AS zhirenEmpNo, t.staff_track AS staffTrack, t.direct_grade AS directGrade "
+                            + "FROM crm_promoter p LEFT JOIN crm_promoter_track_ext t ON t.promoter_id = p.id "
+                            + "WHERE p.id IN (" + ph + ")",
+                    promoterIds.toArray());
+            for (Map<String, Object> info : infoRows) {
+                Object idVal = info.get("id");
+                if (idVal instanceof Number n) staffInfo.put(n.longValue(), info);
+            }
+        }
+
+        StringBuilder csv = new StringBuilder("\uFEFF");
+        csv.append("结算月,消息流水号,员工ID,知人工号,员工姓名,直营轨道,直营职级,应发双池提成(元),最低工资托底抵扣(元),计税口径,同步状态,创建时间\r\n");
+        for (Map<String, Object> item : matched) {
+            long pid = ((Number) item.get("promoterId")).longValue();
+            Map<String, Object> info = staffInfo.getOrDefault(pid, Map.of());
+            String empNo = String.valueOf(item.getOrDefault("zhirenEmpNo", ""));
+            if (!StringUtils.hasText(empNo) && info.get("zhirenEmpNo") != null) {
+                empNo = String.valueOf(info.get("zhirenEmpNo"));
+            }
+            csv.append(csvCell(month)).append(',')
+                    .append(csvCell(item.get("messageId"))).append(',')
+                    .append(pid).append(',')
+                    .append(csvCell(empNo)).append(',')
+                    .append(csvCell(info.get("name"))).append(',')
+                    .append(csvCell(info.get("staffTrack"))).append(',')
+                    .append(csvCell(info.get("directGrade"))).append(',')
+                    .append(csvCell(item.get("commissionAmount"))).append(',')
+                    .append(csvCell(item.get("floorTopupOffset"))).append(',')
+                    .append(csvCell(item.get("taxType"))).append(',')
+                    .append(csvCell(item.get("syncStatus"))).append(',')
+                    .append(csvCell(item.get("createdAt"))).append("\r\n");
+        }
+        response.setContentType("text/csv; charset=UTF-8");
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=direct-commission-payroll-" + month + ".csv");
+        response.getWriter().write(csv.toString());
+    }
+
+    private static String csvCell(Object value) {
+        String text = value == null ? "" : String.valueOf(value);
+        return text.indexOf(',') >= 0 || text.indexOf('"') >= 0 || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0
+                ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
     }
 
     @Operation(summary = "内部直营设备/手机互斥红线库（crm_internal_device_mutex_guard）")

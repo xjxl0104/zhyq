@@ -253,7 +253,8 @@ public final class V3DualPoolEngine {
         BigDecimal whBonus = round2(exDay.multiply(bd("0.25")));
         BigDecimal p0Pool2 = round2(exDay.multiply(bd("0.05")));
         BigDecimal directPool2 = round2(exDay.multiply(bd("0.35")));
-        BigDecimal upperPool2 = in.hasUpperSupervisor() ? round2(exDay.multiply(bd("0.10"))) : ZERO;
+        boolean effectiveUpper = resolvePool2SupervisorRole(in.topology()) != null && in.hasUpperSupervisor();
+        BigDecimal upperPool2 = effectiveUpper ? round2(exDay.multiply(bd("0.10"))) : ZERO;
         BigDecimal butlerPool2 = round2(exDay.multiply(bd("0.02")));
         BigDecimal platNetPool2 = round2(exDay.subtract(whBonus).subtract(p0Pool2).subtract(directPool2).subtract(upperPool2).subtract(butlerPool2));
 
@@ -380,12 +381,20 @@ public final class V3DualPoolEngine {
             }
         } else if (scenario == DirectScenario.COACH_SCATTER_P1) {
             p1Base = round2(bDay.multiply(bd("0.49")));
-            d1 = round2(bDay.multiply(bd("0.06")));
-            m1 = hasManagerM ? round2(bDay.multiply(bd("0.02"))) : ZERO;
+            if (managerPersonalSolo) {
+                m1 = round2(bDay.multiply(bd("0.08")));
+            } else {
+                d1 = round2(bDay.multiply(bd("0.06")));
+                m1 = hasManagerM ? round2(bDay.multiply(bd("0.02"))) : ZERO;
+            }
 
             p1Bonus = round2(exDay.multiply(bd("0.35")));
-            d2 = round2(exDay.multiply(bd("0.07")));
-            m2 = hasManagerM ? round2(exDay.multiply(bd("0.03"))) : ZERO;
+            if (managerPersonalSolo) {
+                m2 = round2(exDay.multiply(bd("0.10")));
+            } else {
+                d2 = round2(exDay.multiply(bd("0.07")));
+                m2 = hasManagerM ? round2(exDay.multiply(bd("0.03"))) : ZERO;
+            }
         }
 
         BigDecimal plat1 = round2(bDay.subtract(p01).subtract(d1).subtract(m1).subtract(p1Base));

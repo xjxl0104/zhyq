@@ -76,7 +76,13 @@ class MktV3ControllerTest {
             assertEquals(List.of(), data.get("warehouses"));
             assertEquals("LIVE_MYSQL_DB", data.get("dataSourceMode"));
             assertEquals(42, ((Map<?, ?>) data.get("summaryCards")).get("activeShowingProtectionCount"));
+            assertEquals(0, ((Map<?, ?>) data.get("summaryCards")).get("disputedHoldContracts"));
             assertEquals("84120.00", ((Map<?, ?>) data.get("summaryCards")).get("platformNetRetained").toString());
+            @SuppressWarnings("unchecked")
+            Map<String, Object> dPayroll = (Map<String, Object>) ((Map<?, ?>) data.get("directStaffSample")).get("payroll");
+            assertEquals("V31_ZERO_BASE_ACTION_PIECEWORK", dPayroll.get("payModel"));
+            assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) dPayroll.get("basePay")));
+            assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) dPayroll.get("processKpiPay")));
             var golden = (V3DualPoolEngine.ExternalSplitResult) ((Map<?, ?>) data.get("masterContractDemo")).get("dailySplit");
             assertEquals(0, new BigDecimal("23200.00").compareTo(golden.contractGross()));
             Mockito.verify(jdbc).queryForList(Mockito.contains("w.project_id=?"), Mockito.eq("2026-11"),
@@ -112,6 +118,34 @@ class MktV3ControllerTest {
         assertThrows(BizException.class, () -> guard.preHandle(request, null, poach));
         setSwitch(guard, "poachPenaltyEnabled", true);
         assertTrue(guard.preHandle(request, null, poach));
+
+        var ctrl = newController();
+        var plan = new org.springframework.web.method.HandlerMethod(ctrl, "saveCommissionPlan", Map.class);
+        var bind = new org.springframework.web.method.HandlerMethod(ctrl, "bindMasterContract", Map.class);
+        var reclaim = new org.springframework.web.method.HandlerMethod(ctrl, "reclaimTrustToPark", Map.class);
+        var claim = new org.springframework.web.method.HandlerMethod(ctrl, "backToBackClaim", Map.class);
+        var release = new org.springframework.web.method.HandlerMethod(ctrl, "releaseCustomerPaid", Map.class);
+        var evalScore = new org.springframework.web.method.HandlerMethod(ctrl, "evaluateWarehouseScore",
+                V3WarehouseDispatchEngine.ServiceScoreInput.class);
+        var quote = new org.springframework.web.method.HandlerMethod(ctrl, "submitMaskedInquiryQuote", Long.class, Map.class);
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, plan));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, bind));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, reclaim));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, claim));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, release));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, evalScore));
+        assertThrows(BizException.class, () -> guard.preHandle(request, null, quote));
+        setSwitch(guard, "expansionEnabled", true);
+        assertTrue(guard.preHandle(request, null, plan));
+        assertTrue(guard.preHandle(request, null, bind));
+        assertTrue(guard.preHandle(request, null, reclaim));
+        setSwitch(guard, "financeCutoverEnabled", true);
+        assertTrue(guard.preHandle(request, null, claim));
+        assertTrue(guard.preHandle(request, null, release));
+        setSwitch(guard, "warehouseScoreEvalEnabled", true);
+        assertTrue(guard.preHandle(request, null, evalScore));
+        setSwitch(guard, "showingEnabled", true);
+        assertTrue(guard.preHandle(request, null, quote));
 
         var actions = new com.zhyq.park.marketing.action.ActionPieceworkController(Mockito.mock(
                 com.zhyq.park.marketing.action.ActionPieceworkService.class));
@@ -174,15 +208,52 @@ class MktV3ControllerTest {
         assertEquals(true, visit.get("validForProcessKpi"));
         assertEquals(true, visit.get("coManagerInvited"));
 
-        Map<String, Object> zr = ctrl.zhirenStaffSync(Map.of(
+        Map<String, Object> syncBody = Map.of(
                 "zhirenEmpNo", "ZR-10086",
                 "eventType", "RESIGNED",
                 "departedPromoterId", 301L,
                 "replacementOwnerId", 302L
-        )).getData();
-        assertEquals("RESIGNED", zr.get("employmentStatus"));
-        assertEquals(302L, zr.get("reassignedInternalOwnerId"));
-        assertEquals(true, zr.get("externalTeamRightsUntouched"));
+        );
+        // 未认证且无签名时硬拦截 401
+        BizException unauth = assertThrows(BizException.class, () -> ctrl.zhirenStaffSync(syncBody));
+        assertEquals(401, unauth.getCode());
+
+        // 有效管理员身份放行
+        try {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                            "admin", "",
+                            org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_admin")));
+            Map<String, Object> zr = ctrl.zhirenStaffSync(syncBody).getData();
+            assertEquals("RESIGNED", zr.get("employmentStatus"));
+            assertEquals(302L, zr.get("reassignedInternalOwnerId"));
+            assertEquals(true, zr.get("externalTeamRightsUntouched"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+
+        // 有效 HMAC-SHA256 签名放行，篡改签名拦截 403
+        org.springframework.test.util.ReflectionTestUtils.setField(ctrl, "zhirenSigningSecret", "test-secret-key");
+        try {
+            var badReq = new org.springframework.mock.web.MockHttpServletRequest();
+            badReq.addHeader("X-Zhiren-Signature", "deadbeef");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(badReq));
+            BizException badSig = assertThrows(BizException.class, () -> ctrl.zhirenStaffSync(syncBody));
+            assertEquals(403, badSig.getCode());
+
+            var goodReq = new org.springframework.mock.web.MockHttpServletRequest();
+            String sig = MktV3OpsSlaAndZhirenGatewayService.hmacSha256Hex(
+                    "test-secret-key",
+                    com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService.toJson(syncBody));
+            goodReq.addHeader("X-Zhiren-Signature", sig);
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(goodReq));
+            Map<String, Object> signedRes = ctrl.zhirenStaffSync(syncBody).getData();
+            assertEquals("RESIGNED", signedRes.get("employmentStatus"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     @Test

@@ -23,9 +23,15 @@ vi.mock('@/api/marketingV3', () => ({
     actionDedup90d: vi.fn().mockResolvedValue([]),
     s6Candidates: vi.fn().mockResolvedValue([]),
     auditAction: vi.fn().mockRejectedValue(new Error('经理不能审核本人提交的动作')),
-    simulateZhirenSync: vi.fn().mockResolvedValue({
-      data: { zhirenEmpNo: 'ZR-10086', reassignedToOwnerId: 302 }
-    })
+    sampleSpotChecks: vi.fn().mockResolvedValue({ sampledCount: 2 }),
+    resolveSpotCheck: vi.fn().mockResolvedValue({}),
+    lockActionLedgers: vi.fn().mockResolvedValue({ staffCount: 1, enqueuedOutbox: 1 }),
+    unfreezeActionLedger: vi.fn().mockResolvedValue({}),
+    exportActionPayslips: vi.fn().mockResolvedValue(new Blob(['ok'])),
+    v3ZhirenOutbox: vi.fn().mockResolvedValue([
+      { id: 9, bizMonth: '2026-12', empName: '实盘直营员工', eventType: 'ACTION_PAYROLL', syncStatus: 'FAILED', errorMsg: '待重试' }
+    ]),
+    retryV3ZhirenOutbox: vi.fn().mockResolvedValue({ id: 9, syncStatus: 'PENDING' })
   }
 }))
 
@@ -34,7 +40,7 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     vi.clearAllMocks()
   })
 
-  it('1. 渲染红黄绿灯督办榜并支持打开 L1→L2→L3 三层透明下钻抽屉', async () => {
+  it('1. 渲染红黄绿灯督办榜并支持打开 L1→L2→L3 三层透明下钻抽屉（零硬编码假数据）', async () => {
     const wrapper = mount(DirectKpiSupervision, {
       global: {
         plugins: [ElementPlus],
@@ -45,6 +51,9 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     expect(wrapper.text()).toContain('园区自聘直营过程督导')
     expect(wrapper.text()).toContain('绿灯达标')
     expect(wrapper.text()).toContain('红灯预警')
+    for (const fakeName of ['陈志强', '周晓雯', '林涛', '刘宇', 'ZR-10086']) {
+      expect(wrapper.text()).not.toContain(fakeName)
+    }
 
     await wrapper.get('[data-testid="sup-drill-greenRate"]').trigger('click')
     await flushPromises()
@@ -55,7 +64,7 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     wrapper.unmount()
   })
 
-  it('2. 支持48h异常申诉复核与一键推送知人(Zhiren)网关同步', async () => {
+  it('2. 真实对接后端 5日锁单、知人 Outbox 同步箱查询与失败重试', async () => {
     const wrapper = mount(DirectKpiSupervision, {
       global: {
         plugins: [ElementPlus],
@@ -65,8 +74,11 @@ describe('DirectKpiSupervision 直营督导专页与附件七受限词 CI 阻断
     await flushPromises()
     await wrapper.get('[data-testid="btn-sync-zhiren"]').trigger('click')
     await flushPromises()
-    expect(marketingV3Api.simulateZhirenSync).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('ZR-10086')
+    expect(marketingV3Api.v3ZhirenOutbox).toHaveBeenCalled()
+    expect(wrapper.text()).toContain('实盘直营员工')
+    await wrapper.get('[data-testid="btn-retry-outbox-9"]').trigger('click')
+    await flushPromises()
+    expect(marketingV3Api.retryV3ZhirenOutbox).toHaveBeenCalledWith(9)
     wrapper.unmount()
   })
 

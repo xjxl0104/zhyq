@@ -250,4 +250,22 @@ class SelfWarehouseGuardTest {
         assertTrue(selfRoles.stream().noneMatch(r -> r.startsWith("EXT_")));
         assertTrue(otherRoles.stream().anyMatch(r -> r.startsWith("EXT_")));
     }
+
+    @Test
+    @DisplayName("散客 P1 形态命中自拓自接时同样将外部 P1 份额清零归平台净留并保持双池守恒")
+    void scatterP1SelfWarehouseZeroesExternalP1Share() {
+        var normal = new WarehouseReplay(11L, 101L, 100, BigDecimal.ONE, new BigDecimal("1.00"), 5L, "SCATTER_P1",
+                false, 0L, false, 31L, false, PAYEES, Map.of("topology", BigDecimal.ONE), false);
+        var self = new WarehouseReplay(11L, 101L, 100, BigDecimal.ONE, new BigDecimal("1.00"), 5L, "SCATTER_P1",
+                false, 0L, false, 31L, false, PAYEES, Map.of("topology", BigDecimal.ONE), true);
+
+        var normalLines = service().replayWarehouseDay(List.of(normal), Map.of());
+        var selfLines = service().replayWarehouseDay(List.of(self), Map.of());
+
+        assertEquals(sum(normalLines, "BASE_POOL1"), sum(selfLines, "BASE_POOL1"));
+        assertEquals(sum(normalLines, "BONUS_POOL2"), sum(selfLines, "BONUS_POOL2"));
+        assertTrue(byRole(normalLines, "BASE_POOL1").containsKey("SCATTER_P1"));
+        assertFalse(byRole(selfLines, "BASE_POOL1").containsKey("SCATTER_P1"));
+        assertFalse(byRole(selfLines, "BONUS_POOL2").containsKey("SCATTER_P1"));
+    }
 }
