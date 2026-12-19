@@ -61,6 +61,13 @@ public class MktV3DailyAccrualService {
     @Autowired(required = false)
     private V3Mappers.PromoterTrackExtMapper trackExtMapper;
 
+    @Autowired(required = false)
+    private V3Mappers.ContractCommissionPlanMapper planMapper;
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper FALLBACK_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final long BANNED_PAYEE_SENTINEL = -1L;
+
     @Autowired private com.zhyq.park.crm.mapper.CustomerMapper customerMapper;
     @Autowired private com.zhyq.park.marketing.mapper.MktYunshanDailyVolumeMapper volumeMapper;
     @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
@@ -186,10 +193,24 @@ public class MktV3DailyAccrualService {
         Map<Long, BigDecimal> whPool1Map = batchPool1 != null ? batchPool1 : V3DualPoolEngine.allocateMultiWarehousePool1(whStdOrders);
         String bizMonth = YearMonth.from(bizDate).toString();
         if (whStdOrders.isEmpty()) return new DailyAccrualSummary(contractId, bizDate, 0, BigDecimal.ZERO, BigDecimal.ZERO, 0, Map.of());
+        Long tenant = ext != null && ext.getTenantId() != null ? ext.getTenantId() : 1L;
+        V3Entities.ContractCommissionPlan activePlan = isDirectOrScatterTopology(topology)
+                ? null : findEffectiveCommissionPlan(contractId, bizMonth);
+        if (activePlan != null && StringUtils.hasText(activePlan.getChainTopology())) {
+            topology = activePlan.getChainTopology().trim().toUpperCase(Locale.ROOT);
+        }
         boolean isDirectOrScatter = isDirectOrScatterTopology(topology);
-        Map<String, BigDecimal> teamWeights = isDirectOrScatter
-                ? Map.of("topology", BigDecimal.ONE)
-                : persistenceService.resolveWeightsForContractAndMonth(contractId, bizMonth, topology);
+        Map<String, BigDecimal> teamWeights;
+        if (isDirectOrScatter) {
+            teamWeights = Map.of("topology", BigDecimal.ONE);
+        } else if (activePlan != null && StringUtils.hasText(activePlan.getMemberWeightsJson())) {
+            Map<String, BigDecimal> parsed = MktV3PersistenceService.parseWeights(activePlan.getMemberWeightsJson());
+            teamWeights = parsed.isEmpty()
+                    ? persistenceService.resolveWeightsForContractAndMonth(contractId, bizMonth, topology)
+                    : parsed;
+        } else {
+            teamWeights = persistenceService.resolveWeightsForContractAndMonth(contractId, bizMonth, topology);
+        }
 
         BigDecimal sumPool1 = BigDecimal.ZERO;
         BigDecimal sumPool2 = BigDecimal.ZERO;
@@ -197,7 +218,24 @@ public class MktV3DailyAccrualService {
         boolean isPublicSea = "PUBLIC_SEA_AD".equalsIgnoreCase(leadSource)
                 || "SYSTEM_LEAD".equalsIgnoreCase(leadSource)
                 || "DIRECT_PUBLIC_SEA".equalsIgnoreCase(topology);
-        Map<String, Long> chainPayees = resolveChainPayees(contractId, internalOwnerId);
+        Map<String, Long> chainPayees = resolveChainPayees(contractId, internalOwnerId, tenant);
+        if (!isDirectOrScatter && activePlan != null) {
+            applyCommissionPlanBindings(chainPayees, activePlan, topology);
+        }
+
+        Long mentor = ext == null ? null : ext.getMentorP4Id();
+        boolean effectiveMentorActive = mentorSideActiveThisMonth;
+        if (mentor != null && mentor > 0 && isBannedOrExited(tenant, mentor)) {
+            effectiveMentorActive = false;
+        }
+        ButlerResolution butler = isDirectOrScatter
+                ? new ButlerResolution(internalOwnerId, false)
+                : resolveAssistedButler(ext, tenant, internalOwnerId, chainPayees);
+        Long effectiveInternalOwnerId = butler.effectiveOwnerId();
+        if (effectiveInternalOwnerId != null && effectiveInternalOwnerId > 0 && isBannedOrExited(tenant, effectiveInternalOwnerId)) {
+            effectiveInternalOwnerId = BANNED_PAYEE_SENTINEL;
+        }
+        sanitizeBannedPayees(tenant, chainPayees);
 
         for (Map.Entry<Long, Integer> entry : whStdOrders.entrySet()) {
             Long whId = entry.getKey();
@@ -209,6 +247,9 @@ public class MktV3DailyAccrualService {
             BigDecimal stdPrice = subCfg != null ? subCfg.getStdPriceSnapshot() : new BigDecimal("2.50");
             BigDecimal dealPrice = subCfg != null ? subCfg.getDealPrice() : new BigDecimal("2.50");
             Long p0Id = subCfg != null && subCfg.getP0PromoterId() != null ? subCfg.getP0PromoterId() : whId;
+            if (p0Id != null && p0Id > 0 && isBannedOrExited(tenant, p0Id)) {
+                p0Id = BANNED_PAYEE_SENTINEL;
+            }
 
             // V3.1 CHG-01：优先取方案 A 锁定的分仓固定溢价 fixed_delta，且池二严格按真实出库票数 vRawWh 核算（防大件穿仓）
             BigDecimal delta = (subCfg != null && subCfg.getFixedDelta() != null && subCfg.getFixedDelta().signum() >= 0)
@@ -218,12 +259,9 @@ public class MktV3DailyAccrualService {
             BigDecimal exWh = V3DualPoolEngine.round2(delta.multiply(BigDecimal.valueOf(vRawWh)));
             sumPool2 = sumPool2.add(exWh);
 
-            Long mentor = ext == null ? null : ext.getMentorP4Id();
-            boolean assisted = !isDirectOrScatter && resolveAssistedButler(ext, internalOwnerId, chainPayees.get("DIRECT_M"));
             var rules = new WarehouseReplay(contractId, whId, vRawWh, factor, delta, p0Id, topology, isPublicSea,
-                    mentor, mentorSideActiveThisMonth, internalOwnerId, assisted, chainPayees, teamWeights,
+                    mentor, effectiveMentorActive, effectiveInternalOwnerId, butler.assisted(), chainPayees, teamWeights,
                     isSelfWarehouse(subCfg, selfWarehouseGuardEnabled));
-            Long tenant = ext != null && ext.getTenantId() != null ? ext.getTenantId() : 1L;
             var day = new LedgerDay(tenant, contractId, bizDate, bizMonth, whRawOrders, rules, null, new LinkedHashMap<>());
             inserted += splitWarehouse(day, rules, bWh, exWh);
         }
@@ -243,7 +281,8 @@ public class MktV3DailyAccrualService {
         int inserted = 0;
         if (isDirectOrScatterTopology(rules.topology())) {
             return accrueDirectOrScatterForWarehouse(
-                    day, whId, rules.p0Id(), topology, rules.systemLead(), bWh, exWh, chainPayees, teamWeights);
+                    day, whId, rules.p0Id(), topology, rules.systemLead(), rules.selfWarehouse(),
+                    bWh, exWh, chainPayees, teamWeights);
         }
         // 外部 8 种形态：分仓池一精确切分（与 V3DualPoolEngine 同构分位守恒）
         BigDecimal p0Pool1 = V3DualPoolEngine.round2(bWh.multiply(new BigDecimal("0.15")));
@@ -263,12 +302,24 @@ public class MktV3DailyAccrualService {
             day.trace().put("selfWarehouseZeroedPool1", zeroed);
         }
 
+        if (rules.p0Id() != null && rules.p0Id() < 0) {
+            plat1 = V3DualPoolEngine.round2(plat1.add(p0Pool1));
+            p0Pool1 = BigDecimal.ZERO;
+        }
         inserted += insertLedger(day, whId, "P0", rules.p0Id(), "BASE_POOL1", p0Pool1, teamWeights);
-        inserted += insertExternalTeamPool1Split(day, whId, extTeam1, teamWeights, chainPayees);
+        TeamSplitOutcome teamOutcome = insertExternalTeamPool1Split(day, whId, extTeam1, teamWeights, chainPayees);
+        inserted += teamOutcome.rows();
+        if (teamOutcome.platformRedirect().signum() > 0) {
+            plat1 = V3DualPoolEngine.round2(plat1.add(teamOutcome.platformRedirect()));
+        }
         if (mentor1.signum() > 0) {
             inserted += insertLedger(day, whId, "MENTOR_P4", rules.mentorId(), "BASE_POOL1", mentor1, teamWeights);
         }
-        inserted += insertButler(day, whId, rules, "BASE_POOL1", butler1, teamWeights);
+        ButlerInsertOutcome butler1Out = insertButler(day, whId, rules, "BASE_POOL1", butler1, teamWeights);
+        inserted += butler1Out.rows();
+        if (butler1Out.platformRedirect().signum() > 0) {
+            plat1 = V3DualPoolEngine.round2(plat1.add(butler1Out.platformRedirect()));
+        }
         inserted += insertLedger(day, whId, "PLATFORM_NET", 0L, "BASE_POOL1", plat1, teamWeights);
 
         if (exWh.signum() > 0) {
@@ -289,8 +340,22 @@ public class MktV3DailyAccrualService {
                 platBonus = V3DualPoolEngine.round2(exWh.subtract(whBonus).subtract(p0Bonus));
             }
 
+            if (rules.p0Id() != null && rules.p0Id() < 0) {
+                platBonus = V3DualPoolEngine.round2(platBonus.add(p0Bonus));
+                p0Bonus = BigDecimal.ZERO;
+            }
             Long directPayeeId = chainPayees.getOrDefault("PARTNER", 0L);
+            if (directPayeeId != null && directPayeeId < 0) {
+                platBonus = V3DualPoolEngine.round2(platBonus.add(directBonus));
+                directBonus = BigDecimal.ZERO;
+            }
             Long supervisorPayeeId = hasUpper ? chainPayees.getOrDefault(supervisorRole, 0L) : 0L;
+            // 园区直辖虚拟 P4 督导或违纪/退出督导：10%Δ 归总控平台净留 PLATFORM_NET
+            if (hasUpper && (("P4".equals(supervisorRole) && (supervisorPayeeId == null || supervisorPayeeId <= 0))
+                    || (supervisorPayeeId != null && supervisorPayeeId < 0))) {
+                platBonus = V3DualPoolEngine.round2(platBonus.add(upperBonus));
+                upperBonus = BigDecimal.ZERO;
+            }
 
             inserted += insertLedger(day, whId, "WAREHOUSE", whId, "BONUS_POOL2", whBonus, teamWeights);
             inserted += insertLedger(day, whId, "P0", rules.p0Id(), "BONUS_POOL2", p0Bonus, teamWeights);
@@ -298,7 +363,11 @@ public class MktV3DailyAccrualService {
             if (upperBonus.signum() > 0) {
                 inserted += insertLedger(day, whId, "EXT_SUPERVISOR", supervisorPayeeId, "BONUS_POOL2", upperBonus, teamWeights);
             }
-            inserted += insertButler(day, whId, rules, "BONUS_POOL2", butlerBonus, teamWeights);
+            ButlerInsertOutcome butler2Out = insertButler(day, whId, rules, "BONUS_POOL2", butlerBonus, teamWeights);
+            inserted += butler2Out.rows();
+            if (butler2Out.platformRedirect().signum() > 0) {
+                platBonus = V3DualPoolEngine.round2(platBonus.add(butler2Out.platformRedirect()));
+            }
             inserted += insertLedger(day, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", platBonus, teamWeights);
         }
 
@@ -453,19 +522,123 @@ public class MktV3DailyAccrualService {
                 && config.getEffectiveAt() != null && !config.getEffectiveAt().toLocalDate().isAfter(date);
     }
 
-    private boolean isMentorP4ActiveInMonth(Long contractId, LocalDate bizDate) {
+    /**
+     * 第三章图 3-1④⑤：核验原孵化 P4 直管侧翼（不含子级独立 P4 子树）当月活跃度：
+     * (a) 侧翼当月有效折算标单 >= 3,000 单（status IN (2,3)），或
+     * (b) 侧翼当月新签生效合同 >= 1 份（status IN (4,5,6,7)）。
+     */
+    boolean isMentorP4ActiveInMonth(Long contractId, LocalDate bizDate) {
         V3Entities.ContractV3Ext ext = contractExtMapper.selectById(contractId);
-        if (ext == null || ext.getMentorP4Id() == null || ext.getMentorP4Id() <= 0 || referralOrderMapper == null) {
+        if (ext == null || ext.getMentorP4Id() == null || ext.getMentorP4Id() <= 0) {
             return true;
         }
+        if (jdbc == null && referralOrderMapper == null) {
+            return true;
+        }
+        Long mentorP4Id = ext.getMentorP4Id();
+        Long tenantId = ext.getTenantId() != null ? ext.getTenantId() : 1L;
+        Set<Long> sideWingIds = resolveMentorSideWingPromoterIds(tenantId, mentorP4Id);
         YearMonth ym = YearMonth.from(bizDate);
-        Long cnt = referralOrderMapper.selectCount(new LambdaQueryWrapper<MktReferralOrder>()
-                .eq(MktReferralOrder::getPromoterId, ext.getMentorP4Id())
+        LocalDateTime monthStart = ym.atDay(1).atStartOfDay();
+        LocalDateTime monthEnd = ym.plusMonths(1).atDay(1).atStartOfDay();
+
+        if (jdbc != null) {
+            String placeholders = String.join(",", Collections.nCopies(sideWingIds.size(), "?"));
+            List<Object> orderArgs = new ArrayList<>();
+            orderArgs.add(tenantId);
+            orderArgs.addAll(sideWingIds);
+            orderArgs.add(monthStart);
+            orderArgs.add(monthEnd);
+            Long stdOrders = jdbc.queryForObject(
+                    "SELECT COALESCE(SUM(ROUND(COALESCE(o.commission_order_count, 1) * COALESCE(e.std_order_factor, 1.0))), 0) "
+                            + "FROM crm_referral_order o "
+                            + "LEFT JOIN crm_contract_v3_ext e ON e.contract_id = o.source_id AND e.tenant_id = o.tenant_id "
+                            + "WHERE o.tenant_id = ? AND o.promoter_id IN (" + placeholders + ") "
+                            + "AND o.source_type = 2 AND o.status IN (2, 3) AND o.deleted = 0 "
+                            + "AND o.event_time >= ? AND o.event_time < ?",
+                    Long.class, orderArgs.toArray());
+            if (stdOrders != null && stdOrders >= 3000L) {
+                return true;
+            }
+            List<Object> contractArgs = new ArrayList<>();
+            contractArgs.add(tenantId);
+            contractArgs.addAll(sideWingIds);
+            contractArgs.add(monthStart);
+            contractArgs.add(monthEnd);
+            Long effectiveContracts = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM crm_service_contract c "
+                            + "WHERE c.tenant_id = ? AND c.partner_id IN (" + placeholders + ") "
+                            + "AND c.deleted = 0 AND c.status IN (4, 5, 6, 7) "
+                            + "AND COALESCE(c.effective_at, c.signed_at) >= ? AND COALESCE(c.effective_at, c.signed_at) < ?",
+                    Long.class, contractArgs.toArray());
+            return effectiveContracts != null && effectiveContracts >= 1L;
+        }
+
+        List<MktReferralOrder> orders = referralOrderMapper.selectList(new LambdaQueryWrapper<MktReferralOrder>()
+                .in(MktReferralOrder::getPromoterId, sideWingIds)
                 .eq(MktReferralOrder::getSourceType, 2)
-                .in(MktReferralOrder::getStatus, 1, 2)
-                .ge(MktReferralOrder::getEventTime, ym.atDay(1).atStartOfDay())
-                .lt(MktReferralOrder::getEventTime, ym.plusMonths(1).atDay(1).atStartOfDay()));
-        return cnt != null && cnt > 0;
+                .in(MktReferralOrder::getStatus, 2, 3)
+                .ge(MktReferralOrder::getEventTime, monthStart)
+                .lt(MktReferralOrder::getEventTime, monthEnd));
+        long sum = 0L;
+        if (orders != null) {
+            for (MktReferralOrder o : orders) {
+                sum += (o.getCommissionOrderCount() != null && o.getCommissionOrderCount() > 0)
+                        ? o.getCommissionOrderCount() : 1L;
+            }
+        }
+        if (sum >= 3000L) return true;
+        if (serviceContractMapper != null) {
+            Long newContracts = serviceContractMapper.selectCount(new LambdaQueryWrapper<MktServiceContract>()
+                    .in(MktServiceContract::getPartnerId, sideWingIds)
+                    .in(MktServiceContract::getStatus, 4, 5, 6, 7)
+                    .ge(MktServiceContract::getEffectiveAt, monthStart)
+                    .lt(MktServiceContract::getEffectiveAt, monthEnd));
+            return newContracts != null && newContracts >= 1L;
+        }
+        return false;
+    }
+
+    /** 计算原孵化 P4 的直管侧翼成员集合：包含 P4 本人及其名下所有非 P4 下级，遇子级 P4 即止步。 */
+    private Set<Long> resolveMentorSideWingPromoterIds(Long tenantId, Long mentorP4Id) {
+        Set<Long> sideWing = new LinkedHashSet<>();
+        sideWing.add(mentorP4Id);
+        List<Long> frontier = List.of(mentorP4Id);
+        int depth = 0;
+        while (!frontier.isEmpty() && depth++ < 16) {
+            List<MktPromoter> children;
+            if (promoterMapper != null) {
+                children = promoterMapper.selectList(new LambdaQueryWrapper<MktPromoter>()
+                        .eq(tenantId != null, MktPromoter::getTenantId, tenantId)
+                        .in(MktPromoter::getParentId, frontier));
+            } else if (jdbc != null) {
+                String ph = String.join(",", Collections.nCopies(frontier.size(), "?"));
+                List<Object> args = new ArrayList<>();
+                args.add(tenantId);
+                args.addAll(frontier);
+                children = jdbc.query(
+                        "SELECT id, position_code FROM crm_promoter WHERE tenant_id = ? AND parent_id IN (" + ph + ") AND deleted = 0",
+                        (rs, i) -> {
+                            MktPromoter p = new MktPromoter();
+                            p.setId(rs.getLong("id"));
+                            p.setPositionCode(rs.getString("position_code"));
+                            return p;
+                        }, args.toArray());
+            } else {
+                break;
+            }
+            if (children == null || children.isEmpty()) break;
+            List<Long> nextFrontier = new ArrayList<>();
+            for (MktPromoter child : children) {
+                if (child == null || child.getId() == null) continue;
+                if ("P4".equalsIgnoreCase(child.getPositionCode())) continue;
+                if (sideWing.add(child.getId())) {
+                    nextFrontier.add(child.getId());
+                }
+            }
+            frontier = nextFrontier;
+        }
+        return sideWing;
     }
 
     private static boolean isDirectOrScatterTopology(String topology) {
@@ -481,60 +654,124 @@ public class MktV3DailyAccrualService {
     }
 
     private int accrueDirectOrScatterForWarehouse(
-            LedgerDay day, Long whId, Long p0Id, String topology, boolean systemLead,
+            LedgerDay day, Long whId, Long p0Id, String topology, boolean systemLead, boolean selfWarehouse,
             BigDecimal bWh, BigDecimal exWh, Map<String, Long> payees, Map<String, BigDecimal> weights) {
-        boolean managerSolo = "DIRECT_M_SOLO".equals(topology);
         var scenario = "SCATTER_P1".equals(topology) ? V3DualPoolEngine.DirectScenario.COACH_SCATTER_P1
                 : systemLead ? V3DualPoolEngine.DirectScenario.SYS_20 : V3DualPoolEngine.DirectScenario.GROUND_40;
         Long partner = payees.get("PARTNER");
         Long d = payees.get("DIRECT_D");
         Long m = payees.get("DIRECT_M");
-        if (managerSolo && !Objects.equals(m, partner)) throw new BizException("直营经理本人直拓的收款人与签约拓客人不一致");
+        boolean managerSolo = "DIRECT_M_SOLO".equals(topology) || (m != null && d == null);
+        if ("DIRECT_M_SOLO".equals(topology) && !Objects.equals(m, partner)) {
+            throw new BizException("直营经理本人直拓的收款人与签约拓客人不一致");
+        }
         var shares = V3DualPoolEngine.splitDirectPools(scenario, bWh, exWh, m != null, managerSolo);
-        int rows = insertLedger(day, whId, "P0", p0Id, "BASE_POOL1", shares.p0Base(), weights);
-        rows += insertLedger(day, whId, "DIRECT_D", d, "BASE_POOL1", shares.dBase(), weights);
-        rows += insertLedger(day, whId, "DIRECT_M", m, "BASE_POOL1", shares.mBase(), weights);
-        rows += insertLedger(day, whId, "SCATTER_P1", partner, "BASE_POOL1", shares.p1Base(), weights);
-        rows += insertLedger(day, whId, "PLATFORM_NET", 0L, "BASE_POOL1", shares.platformBase(), weights);
+        BigDecimal p0Base = shares.p0Base();
+        BigDecimal dBase = shares.dBase();
+        BigDecimal mBase = shares.mBase();
+        BigDecimal p1Base = shares.p1Base();
+        BigDecimal platformBase = shares.platformBase();
+        BigDecimal p0Bonus = shares.p0Bonus();
+        BigDecimal dBonus = shares.dBonus();
+        BigDecimal mBonus = shares.mBonus();
+        BigDecimal p1Bonus = shares.p1Bonus();
+        BigDecimal platformBonus = shares.platformBonus();
+
+        // 自拓自接硬拦截：散客 P1 形态同样将外部 P1 份额（49% 池一 + 35%Δ 池二）清零归平台净留
+        if (selfWarehouse && "SCATTER_P1".equals(topology)) {
+            day.trace().put("selfWarehouseZeroedPool1", p1Base);
+            day.trace().put("selfWarehouseZeroedPool2", p1Bonus);
+            platformBase = V3DualPoolEngine.round2(platformBase.add(p1Base));
+            platformBonus = V3DualPoolEngine.round2(platformBonus.add(p1Bonus));
+            p1Base = BigDecimal.ZERO;
+            p1Bonus = BigDecimal.ZERO;
+        }
+        // 违纪/已退出人员份额归平台净留
+        if (p0Id != null && p0Id < 0) {
+            platformBase = V3DualPoolEngine.round2(platformBase.add(p0Base));
+            platformBonus = V3DualPoolEngine.round2(platformBonus.add(p0Bonus));
+            p0Base = BigDecimal.ZERO;
+            p0Bonus = BigDecimal.ZERO;
+        }
+        if (d != null && d < 0) {
+            platformBase = V3DualPoolEngine.round2(platformBase.add(dBase));
+            platformBonus = V3DualPoolEngine.round2(platformBonus.add(dBonus));
+            dBase = BigDecimal.ZERO;
+            dBonus = BigDecimal.ZERO;
+        }
+        if (m != null && m < 0) {
+            platformBase = V3DualPoolEngine.round2(platformBase.add(mBase));
+            platformBonus = V3DualPoolEngine.round2(platformBonus.add(mBonus));
+            mBase = BigDecimal.ZERO;
+            mBonus = BigDecimal.ZERO;
+        }
+        if (partner != null && partner < 0) {
+            platformBase = V3DualPoolEngine.round2(platformBase.add(p1Base));
+            platformBonus = V3DualPoolEngine.round2(platformBonus.add(p1Bonus));
+            p1Base = BigDecimal.ZERO;
+            p1Bonus = BigDecimal.ZERO;
+        }
+
+        int rows = insertLedger(day, whId, "P0", p0Id, "BASE_POOL1", p0Base, weights);
+        rows += insertLedger(day, whId, "DIRECT_D", d, "BASE_POOL1", dBase, weights);
+        rows += insertLedger(day, whId, "DIRECT_M", m, "BASE_POOL1", mBase, weights);
+        rows += insertLedger(day, whId, "SCATTER_P1", partner, "BASE_POOL1", p1Base, weights);
+        rows += insertLedger(day, whId, "PLATFORM_NET", 0L, "BASE_POOL1", platformBase, weights);
         rows += insertLedger(day, whId, "WAREHOUSE", whId, "BONUS_POOL2", shares.warehouseBonus(), weights);
-        rows += insertLedger(day, whId, "P0", p0Id, "BONUS_POOL2", shares.p0Bonus(), weights);
-        rows += insertLedger(day, whId, "DIRECT_D", d, "BONUS_POOL2", shares.dBonus(), weights);
-        rows += insertLedger(day, whId, "DIRECT_M", m, "BONUS_POOL2", shares.mBonus(), weights);
-        rows += insertLedger(day, whId, "SCATTER_P1", partner, "BONUS_POOL2", shares.p1Bonus(), weights);
-        rows += insertLedger(day, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", shares.platformBonus(), weights);
+        rows += insertLedger(day, whId, "P0", p0Id, "BONUS_POOL2", p0Bonus, weights);
+        rows += insertLedger(day, whId, "DIRECT_D", d, "BONUS_POOL2", dBonus, weights);
+        rows += insertLedger(day, whId, "DIRECT_M", m, "BONUS_POOL2", mBonus, weights);
+        rows += insertLedger(day, whId, "SCATTER_P1", partner, "BONUS_POOL2", p1Bonus, weights);
+        rows += insertLedger(day, whId, "PLATFORM_NET", 0L, "BONUS_POOL2", platformBonus, weights);
         return rows;
     }
 
+    private record TeamSplitOutcome(int rows, BigDecimal platformRedirect) {}
+
     /**
-     * 生产态按 teamWeights 将外部团队池一精准拆账至真实 P1~P4 个人账户（尾差归最后一个角色，保证分位守恒）；
+     * 生产态按 teamWeights 将外部团队池一精准拆账至真实 P1~P4 个人账户（尾差归 P4 角色，保证分位守恒）；
+     * 虚拟 P4（P4 收款人缺失或 <=0）或违纪/退出成员份额自动归入 PLATFORM_NET；
      * 未注入合同/伙伴表（如存量隔离单测）时安全回退为 EXT_TEAM 汇总行。
      */
-    private int insertExternalTeamPool1Split(
+    private TeamSplitOutcome insertExternalTeamPool1Split(
             LedgerDay day, Long whId,
             BigDecimal extTeam1, Map<String, BigDecimal> teamWeights, Map<String, Long> chainPayees
     ) {
-        if (extTeam1 == null || extTeam1.signum() == 0) return 0;
+        if (extTeam1 == null || extTeam1.signum() == 0) return new TeamSplitOutcome(0, BigDecimal.ZERO);
         if (chainPayees.isEmpty() || teamWeights == null || teamWeights.isEmpty()) {
-            return insertLedger(day, whId, "EXT_TEAM", 0L, "BASE_POOL1", extTeam1, teamWeights);
+            return new TeamSplitOutcome(
+                    insertLedger(day, whId, "EXT_TEAM", 0L, "BASE_POOL1", extTeam1, teamWeights),
+                    BigDecimal.ZERO);
         }
         BigDecimal remaining = extTeam1;
+        BigDecimal platformRedirect = BigDecimal.ZERO;
         int rows = 0;
         for (var entry : new TreeMap<>(teamWeights).entrySet()) {
             String role = entry.getKey().toUpperCase(Locale.ROOT);
             if ("P4".equals(role)) continue;
             BigDecimal amount = V3DualPoolEngine.round2(extTeam1.multiply(entry.getValue()).movePointLeft(2)).min(remaining);
             remaining = remaining.subtract(amount);
-            rows += insertLedger(day, whId, "EXT_" + role, chainPayees.get(role), "BASE_POOL1", amount, teamWeights);
+            Long rolePayeeId = chainPayees.get(role);
+            if (rolePayeeId != null && rolePayeeId < 0) {
+                platformRedirect = platformRedirect.add(amount);
+            } else {
+                rows += insertLedger(day, whId, "EXT_" + role, rolePayeeId, "BASE_POOL1", amount, teamWeights);
+            }
         }
-        rows += insertLedger(day, whId, "EXT_P4", chainPayees.get("P4"), "BASE_POOL1", remaining, teamWeights);
-        return rows;
+        Long p4PayeeId = chainPayees.get("P4");
+        if (p4PayeeId == null || p4PayeeId <= 0) {
+            platformRedirect = platformRedirect.add(remaining);
+        } else {
+            rows += insertLedger(day, whId, "EXT_P4", p4PayeeId, "BASE_POOL1", remaining, teamWeights);
+        }
+        return new TeamSplitOutcome(rows, V3DualPoolEngine.round2(platformRedirect));
     }
 
     /** 从主合同成交伙伴向上遍历上级链，解析真实 P1~P4 / DIRECT_D / DIRECT_M 收款人 ID。 */
-    private Map<String, Long> resolveChainPayees(Long contractId, Long internalOwnerId) {
+    private Map<String, Long> resolveChainPayees(Long contractId, Long internalOwnerId, Long tenantId) {
         Map<String, Long> map = new LinkedHashMap<>();
         if (internalOwnerId != null && internalOwnerId > 0) {
-            map.put("DIRECT_D", internalOwnerId);
+            assignInternalTrackPayee(map, tenantId, internalOwnerId);
         }
         if (serviceContractMapper == null || promoterMapper == null || contractId == null) {
             return map;
@@ -543,6 +780,7 @@ public class MktV3DailyAccrualService {
         if (c == null || c.getPartnerId() == null) {
             return map;
         }
+        Long effectiveTenant = c.getTenantId() != null ? c.getTenantId() : tenantId;
         map.put("PARTNER", c.getPartnerId());
         var snapshot = MktContractCommissionSnapshotHelper.fromJson(c.getCommissionChainSnapshot());
         if (snapshot != null && snapshot.chain() != null) {
@@ -556,17 +794,17 @@ public class MktV3DailyAccrualService {
         int guard = 0;
         while (curId != null && guard++ < 16) {
             MktPromoter p = promoterMapper.selectById(curId);
-            if (p == null || !Objects.equals(c.getTenantId(), p.getTenantId())) break;
+            if (p == null || !Objects.equals(effectiveTenant, p.getTenantId())) break;
             if (snapshot == null && StringUtils.hasText(p.getPositionCode())) {
                 map.putIfAbsent(p.getPositionCode().trim().toUpperCase(Locale.ROOT), p.getId());
             }
             if (trackExtMapper != null) {
                 V3Entities.PromoterTrackExt tExt = trackExtMapper.selectById(p.getId());
-                if (tExt != null && Objects.equals(c.getTenantId(), tExt.getTenantId())) {
+                if (tExt != null && Objects.equals(effectiveTenant, tExt.getTenantId())) {
                     if ("INT_D".equals(tExt.getStaffTrack())) map.putIfAbsent("DIRECT_D", p.getId());
                     if ("INT_M".equals(tExt.getStaffTrack())) map.putIfAbsent("DIRECT_M", p.getId());
                     if (tExt.getInternalOwnerId() != null && tExt.getInternalOwnerId() > 0) {
-                        map.putIfAbsent("DIRECT_D", tExt.getInternalOwnerId());
+                        assignInternalTrackPayee(map, effectiveTenant, tExt.getInternalOwnerId());
                     }
                 }
             }
@@ -578,12 +816,136 @@ public class MktV3DailyAccrualService {
             MktPromoter dProm = promoterMapper.selectById(dId);
             if (dProm != null && dProm.getParentId() != null) {
                 var manager = trackExtMapper.selectById(dProm.getParentId());
-                if (manager != null && Objects.equals(c.getTenantId(), manager.getTenantId()) && "INT_M".equals(manager.getStaffTrack())) {
+                if (manager != null && Objects.equals(effectiveTenant, manager.getTenantId()) && "INT_M".equals(manager.getStaffTrack())) {
                     map.put("DIRECT_M", dProm.getParentId());
                 }
             }
         }
         return map;
+    }
+
+    private void assignInternalTrackPayee(Map<String, Long> map, Long tenantId, Long ownerId) {
+        if (ownerId == null || ownerId <= 0) return;
+        if (trackExtMapper != null) {
+            V3Entities.PromoterTrackExt ownerTrack = trackExtMapper.selectById(ownerId);
+            if (ownerTrack != null && (tenantId == null || Objects.equals(tenantId, ownerTrack.getTenantId()))) {
+                if ("INT_M".equals(ownerTrack.getStaffTrack())) {
+                    map.putIfAbsent("DIRECT_M", ownerId);
+                    return;
+                }
+                if ("INT_D".equals(ownerTrack.getStaffTrack())) {
+                    map.putIfAbsent("DIRECT_D", ownerId);
+                    return;
+                }
+            }
+        }
+        // 未注入 trackExtMapper 或尚无扩展档时兼容旧行为默认归 DIRECT_D
+        map.putIfAbsent("DIRECT_D", ownerId);
+    }
+
+    private V3Entities.ContractCommissionPlan findEffectiveCommissionPlan(Long contractId, String bizMonth) {
+        if (planMapper == null || contractId == null || !StringUtils.hasText(bizMonth)) return null;
+        List<V3Entities.ContractCommissionPlan> plans = planMapper.selectList(
+                new LambdaQueryWrapper<V3Entities.ContractCommissionPlan>()
+                        .eq(V3Entities.ContractCommissionPlan::getContractId, contractId)
+                        .le(V3Entities.ContractCommissionPlan::getEffectiveMonth, bizMonth)
+                        .in(V3Entities.ContractCommissionPlan::getPlanStatus, "ACTIVE", "ARCHIVED")
+                        .orderByDesc(V3Entities.ContractCommissionPlan::getEffectiveMonth)
+                        .orderByDesc(V3Entities.ContractCommissionPlan::getId)
+                        .last("LIMIT 1"));
+        return (plans == null || plans.isEmpty()) ? null : plans.get(0);
+    }
+
+    private void applyCommissionPlanBindings(
+            Map<String, Long> chainPayees, V3Entities.ContractCommissionPlan plan, String topology) {
+        if (plan == null) return;
+        if (plan.getOwnerP4Id() != null && plan.getOwnerP4Id() > 0) {
+            chainPayees.putIfAbsent("P4", plan.getOwnerP4Id());
+        }
+        if (!StringUtils.hasText(plan.getMemberBindingsJson())) return;
+        try {
+            var mapper = objectMapper != null ? objectMapper : FALLBACK_JSON;
+            var root = mapper.readTree(plan.getMemberBindingsJson());
+            if (root == null || !root.isObject()) return;
+            Map<String, Long> explicitBindings = new LinkedHashMap<>();
+            var fields = root.fields();
+            while (fields.hasNext()) {
+                var e = fields.next();
+                String role = e.getKey() == null ? "" : e.getKey().trim().toUpperCase(Locale.ROOT);
+                if (role.isEmpty()) continue;
+                Long boundId = extractPayeeId(e.getValue());
+                if (boundId != null && boundId > 0) {
+                    chainPayees.put(role, boundId);
+                    explicitBindings.put(role, boundId);
+                }
+            }
+            if (!explicitBindings.containsKey("PARTNER")) {
+                String leadRole = resolveLeadRoleOfTopology(topology);
+                if (leadRole != null && explicitBindings.containsKey(leadRole)) {
+                    chainPayees.put("PARTNER", explicitBindings.get(leadRole));
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("[mkt-v3-daily] 解析合同 {} 工分计划 memberBindingsJson 失败: {}", plan.getContractId(), ex.getMessage());
+        }
+    }
+
+    private static Long extractPayeeId(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        if (node.isIntegralNumber()) return node.asLong();
+        if (node.isTextual()) {
+            try { return Long.parseLong(node.asText().trim()); }
+            catch (NumberFormatException ignored) { return null; }
+        }
+        if (node.isObject()) {
+            for (String field : List.of("payeeId", "promoterId", "id")) {
+                if (node.has(field)) {
+                    Long v = extractPayeeId(node.get(field));
+                    if (v != null && v > 0) return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String resolveLeadRoleOfTopology(String topology) {
+        if (!StringUtils.hasText(topology)) return null;
+        return switch (topology.trim().toUpperCase(Locale.ROOT)) {
+            case "P4_SOLO" -> "P4";
+            case "P4_P1", "P4_P2_P1", "P4_P3_P1", "P4_P3_P2_P1" -> "P1";
+            case "P4_P2", "P4_P3_P2" -> "P2";
+            case "P4_P3" -> "P3";
+            default -> null;
+        };
+    }
+
+    private void sanitizeBannedPayees(Long tenantId, Map<String, Long> chainPayees) {
+        if (chainPayees == null || chainPayees.isEmpty()) return;
+        for (var entry : chainPayees.entrySet()) {
+            Long id = entry.getValue();
+            if (id != null && id > 0 && isBannedOrExited(tenantId, id)) {
+                entry.setValue(BANNED_PAYEE_SENTINEL);
+            }
+        }
+    }
+
+    private boolean isBannedOrExited(Long tenantId, Long payeeId) {
+        if (payeeId == null || payeeId <= 0) return false;
+        if (promoterMapper != null) {
+            MktPromoter p = promoterMapper.selectById(payeeId);
+            if (p != null && (tenantId == null || Objects.equals(tenantId, p.getTenantId()))
+                    && Integer.valueOf(4).equals(p.getStatus())) {
+                return true;
+            }
+        }
+        if (trackExtMapper != null) {
+            V3Entities.PromoterTrackExt t = trackExtMapper.selectById(payeeId);
+            if (t != null && (tenantId == null || Objects.equals(tenantId, t.getTenantId()))
+                    && "BANNED".equalsIgnoreCase(t.getEmploymentStatus())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 第七、八章：15 号 24:00 确认终端货主实收到账后，将该合同当月 HOLD_UNPAID 流水批量穿透解冻为 CUSTOMER_PAID。 */
@@ -680,9 +1042,10 @@ public class MktV3DailyAccrualService {
                         AND DATE(o.event_time) BETWEEN b.period_start AND b.period_end)
                     THEN COALESCE(o.commission_order_count, 1) ELSE 0 END AS received_tickets
                   FROM crm_referral_order o
-                  WHERE o.tenant_id=? AND o.source_id=? AND o.customer_id=? AND o.source_type=2 AND o.status=2 AND o.deleted=0
+                  WHERE o.tenant_id=? AND o.source_id=? AND o.customer_id=? AND o.source_type=2 AND o.status IN (2, 3) AND o.deleted=0
                     AND o.event_time>=? AND o.event_time<?
-                    AND (o.source_no LIKE 'YS-%' OR NULLIF(TRIM(o.logistics_no),'') IS NOT NULL)
+                    AND ((o.source_no LIKE 'YS-%' AND o.status=2)
+                         OR ((o.source_no IS NULL OR o.source_no NOT LIKE 'YS-%') AND NULLIF(TRIM(o.logistics_no),'') IS NOT NULL))
                 ) orders
                 GROUP BY warehouse_id, biz_date
                 """, result -> {
@@ -1022,15 +1385,29 @@ public class MktV3DailyAccrualService {
         if (orig == null || orig.getAmount() == null || orig.getAmount().signum() <= 0) {
             throw new BizException("原正向分账流水不存在或金额异常，无法冲红");
         }
+        if (!StringUtils.hasText(nextSettleMonth)) {
+            throw new BizException("跨月冲红目标月份不能为空");
+        }
+        YearMonth nextYm;
+        try {
+            nextYm = YearMonth.parse(nextSettleMonth.trim());
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw new BizException("跨月冲红目标月份格式须为 YYYY-MM");
+        }
+        if (StringUtils.hasText(orig.getSettleMonth())
+                && nextYm.toString().compareTo(orig.getSettleMonth().trim()) <= 0) {
+            throw new BizException("跨月冲红目标月份(" + nextYm + ")必须晚于原流水结算月(" + orig.getSettleMonth() + ")，严禁原地修改原月账单");
+        }
         long dup = ledgerMapper.selectCount(new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
                 .eq(V3Entities.CommissionV3Ledger::getReversalOfId, originalLedgerId));
         if (dup > 0) {
             throw new BizException("该历史流水已生成过负向冲红，请勿重复扣回");
         }
+        var shanghaiNow = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
         V3Entities.CommissionV3Ledger rev = new V3Entities.CommissionV3Ledger();
         rev.setTenantId(orig.getTenantId());
-        rev.setBizDate(LocalDate.now());
-        rev.setSettleMonth(nextSettleMonth);
+        rev.setBizDate(shanghaiNow.toLocalDate());
+        rev.setSettleMonth(nextYm.toString());
         rev.setContractId(orig.getContractId());
         rev.setWarehouseId(orig.getWarehouseId());
         rev.setPayeeRole(orig.getPayeeRole());
@@ -1040,30 +1417,110 @@ public class MktV3DailyAccrualService {
         rev.setHoldStatus("REVERSAL");
         rev.setReversalOfId(orig.getId());
         rev.setCalcTraceJson(MktV3PersistenceService.toJson(Map.of("reversalReason", String.valueOf(reason), "origId", orig.getId())));
-        rev.setCreatedAt(LocalDateTime.now());
+        rev.setCreatedAt(shanghaiNow);
         ledgerMapper.insert(rev);
         return rev;
     }
 
-    private boolean resolveAssistedButler(V3Entities.ContractV3Ext ext, Long owner, Long manager) {
-        if (serviceContractMapper == null) return false;
-        var staff = requireInternalTrack(ext.getTenantId(), owner);
-        if ("INT_M".equals(staff.getStaffTrack())) return false;
-        if (!StringUtils.hasText(staff.getDirectGrade())) throw new BizException("外部归口协管缺少直营职级");
-        V3DirectKpiAndHrEngine.assertQualifiedButlerAssistantD3Plus(staff.getDirectGrade());
-        var managerTrack = requireInternalTrack(ext.getTenantId(), manager);
-        if (!"INT_M".equals(managerTrack.getStaffTrack())) throw new BizException("外部归口协管缺少直属经理");
-        return true;
+    private record ButlerResolution(Long effectiveOwnerId, boolean assisted) {}
+    private record ButlerInsertOutcome(int rows, BigDecimal platformRedirect) {}
+
+    private ButlerResolution resolveAssistedButler(
+            V3Entities.ContractV3Ext ext, Long tenantId, Long owner, Map<String, Long> chainPayees) {
+        if (serviceContractMapper == null) return new ButlerResolution(owner, false);
+        Long knownManager = chainPayees.get("DIRECT_M");
+        if (owner == null || owner <= 0 || isBannedOrExited(tenantId, owner)) {
+            Long fallbackMgr = resolveDirectManagerId(tenantId, owner, knownManager);
+            if (fallbackMgr != null && fallbackMgr > 0 && !isBannedOrExited(tenantId, fallbackMgr)) {
+                return new ButlerResolution(fallbackMgr, false);
+            }
+            return new ButlerResolution(0L, false);
+        }
+        var staff = trackExtMapper == null ? null : trackExtMapper.selectById(owner);
+        if (staff == null || !Objects.equals(tenantId, staff.getTenantId())
+                || !Set.of("INT_D", "INT_M").contains(String.valueOf(staff.getStaffTrack()))) {
+            Long fallbackMgr = resolveDirectManagerId(tenantId, owner, knownManager);
+            if (fallbackMgr != null && fallbackMgr > 0 && !isBannedOrExited(tenantId, fallbackMgr)) {
+                return new ButlerResolution(fallbackMgr, false);
+            }
+            throw new BizException("收款人缺少同租户直营身份");
+        }
+        if ("INT_M".equals(staff.getStaffTrack())) {
+            return new ButlerResolution(owner, false);
+        }
+        // INT_D：需具备 D3+ 协管资格；若为 D1/D2（例如散客 P1 早期招募人转入虚拟 P4 池），优雅回退至其直属 INT_M 经理
+        boolean qualifiedD3Plus = false;
+        if (StringUtils.hasText(staff.getDirectGrade())) {
+            try {
+                V3DirectKpiAndHrEngine.assertQualifiedButlerAssistantD3Plus(staff.getDirectGrade());
+                qualifiedD3Plus = true;
+            } catch (BizException ignored) {
+                qualifiedD3Plus = false;
+            }
+        }
+        Long resolvedMgr = resolveDirectManagerId(tenantId, owner, knownManager);
+        if (!qualifiedD3Plus) {
+            if (resolvedMgr != null && resolvedMgr > 0 && !isBannedOrExited(tenantId, resolvedMgr)) {
+                log.info("[mkt-v3-daily] 合同 {} 原归口人 #{} 职级({})不足D3，归口管家回退至直属经理 #{}",
+                        ext == null ? null : ext.getContractId(), owner, staff.getDirectGrade(), resolvedMgr);
+                return new ButlerResolution(resolvedMgr, false);
+            }
+            log.warn("[mkt-v3-daily] 合同 {} 原归口人 #{} 职级({})不足D3且无直属INT_M经理，归口份额暂归平台净留",
+                    ext == null ? null : ext.getContractId(), owner, staff.getDirectGrade());
+            return new ButlerResolution(0L, false);
+        }
+        if (resolvedMgr == null || resolvedMgr <= 0) {
+            throw new BizException("外部归口协管缺少直属经理");
+        }
+        chainPayees.putIfAbsent("DIRECT_M", resolvedMgr);
+        return new ButlerResolution(owner, true);
     }
 
-    private int insertButler(LedgerDay day, Long warehouse, WarehouseReplay rules, String pool,
-                             BigDecimal amount, Map<String, BigDecimal> weights) {
+    private Long resolveDirectManagerId(Long tenantId, Long ownerId, Long candidateManagerId) {
+        if (isActiveInternalManager(tenantId, candidateManagerId)) {
+            return candidateManagerId;
+        }
+        if (ownerId != null && ownerId > 0 && promoterMapper != null) {
+            MktPromoter ownerProm = promoterMapper.selectById(ownerId);
+            if (ownerProm != null && ownerProm.getParentId() != null
+                    && isActiveInternalManager(tenantId, ownerProm.getParentId())) {
+                return ownerProm.getParentId();
+            }
+        }
+        return null;
+    }
+
+    private boolean isActiveInternalManager(Long tenantId, Long id) {
+        if (id == null || id <= 0 || trackExtMapper == null) return false;
+        var track = trackExtMapper.selectById(id);
+        return track != null && Objects.equals(tenantId, track.getTenantId())
+                && "INT_M".equals(track.getStaffTrack())
+                && !isBannedOrExited(tenantId, id);
+    }
+
+    private ButlerInsertOutcome insertButler(LedgerDay day, Long warehouse, WarehouseReplay rules, String pool,
+                                             BigDecimal amount, Map<String, BigDecimal> weights) {
+        if (amount == null || amount.signum() == 0) return new ButlerInsertOutcome(0, BigDecimal.ZERO);
         if (!rules.assistedButler()) {
-            return insertLedger(day, warehouse, "INTERNAL_BUTLER", rules.internalOwnerId(), pool, amount, weights);
+            Long ownerId = rules.internalOwnerId();
+            if (ownerId == null || ownerId <= 0) {
+                return new ButlerInsertOutcome(0, amount);
+            }
+            return new ButlerInsertOutcome(
+                    insertLedger(day, warehouse, "INTERNAL_BUTLER", ownerId, pool, amount, weights),
+                    BigDecimal.ZERO);
         }
         BigDecimal d = V3DualPoolEngine.round2(amount.multiply(new BigDecimal("0.75")));
-        return insertLedger(day, warehouse, "INTERNAL_BUTLER", rules.internalOwnerId(), pool, d, weights)
-                + insertLedger(day, warehouse, "INTERNAL_BUTLER", rules.payees().get("DIRECT_M"), pool, amount.subtract(d), weights);
+        BigDecimal m = amount.subtract(d);
+        BigDecimal redirect = BigDecimal.ZERO;
+        int rows = 0;
+        Long dOwner = rules.internalOwnerId();
+        if (dOwner == null || dOwner <= 0) redirect = redirect.add(d);
+        else rows += insertLedger(day, warehouse, "INTERNAL_BUTLER", dOwner, pool, d, weights);
+        Long mOwner = rules.payees().get("DIRECT_M");
+        if (mOwner == null || mOwner <= 0) redirect = redirect.add(m);
+        else rows += insertLedger(day, warehouse, "INTERNAL_BUTLER", mOwner, pool, m, weights);
+        return new ButlerInsertOutcome(rows, redirect);
     }
 
     private V3Entities.PromoterTrackExt requireInternalTrack(Long tenant, Long id) {

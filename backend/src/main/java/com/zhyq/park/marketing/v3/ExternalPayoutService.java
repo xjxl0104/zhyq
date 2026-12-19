@@ -57,6 +57,14 @@ public class ExternalPayoutService {
     static final Set<String> NON_EXTERNAL_ROLES = Set.of(
             "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER", "WAREHOUSE", "PLATFORM_NET");
 
+    /** 内部直营 D/M 的防私接直赔流水走 16 日并表发薪，不进入外部双轨发放。 */
+    private static final String EXCLUDE_INTERNAL_ANTI_POACH =
+            "NOT (crm_commission_v3_ledger.payee_role='ANTI_POACH_COMP' AND EXISTS ("
+                    + "SELECT 1 FROM crm_promoter_track_ext t "
+                    + "WHERE t.promoter_id=crm_commission_v3_ledger.payee_id "
+                    + "AND t.tenant_id=crm_commission_v3_ledger.tenant_id "
+                    + "AND t.staff_track IN ('INT_D','INT_M')))";
+
     static final String ACTION_ENTITY = "finance.payee_entity.register";
     static final String ACTION_INVOICE = "finance.external_invoice.register";
     static final String ACTION_INVOICE_VOID = "finance.external_invoice.void";
@@ -304,11 +312,24 @@ public class ExternalPayoutService {
                 pending.put(payee.promoterId(), block);
                 continue;
             }
+            var existingPaused = payoutMapper.selectOne(new LambdaQueryWrapper<V3Entities.ExternalPayout>()
+                    .eq(V3Entities.ExternalPayout::getPromoterId, payee.promoterId())
+                    .eq(V3Entities.ExternalPayout::getSettleMonth, settleMonth)
+                    .eq(V3Entities.ExternalPayout::getStatus, STATUS_PAUSED)
+                    .last("LIMIT 1"));
+            if (isPaused && existingPaused != null
+                    && totals.net().compareTo(nz(existingPaused.getCarryOver())) == 0
+                    && totals.gross().compareTo(nz(existingPaused.getGrossAmount())) == 0
+                    && totals.reversal().compareTo(nz(existingPaused.getReversalAmount())) == 0) {
+                skipped++;
+                continue;
+            }
             var entity = isPaused ? null : entityOf(payee.promoterId());
             BigDecimal tax = !isPaused && INDIVIDUAL.equals(entity.entityType())
                     ? LaborTaxWithholding.withholding(totals.net()) : new BigDecimal("0.00");
             List<Long> ids = sources.stream().map(V3Entities.CommissionV3Ledger::getId).toList();
-            var row = new V3Entities.ExternalPayout();
+            var before = existingPaused == null ? null : view(existingPaused);
+            var row = existingPaused == null ? new V3Entities.ExternalPayout() : existingPaused;
             row.setTenantId(payee.tenantId());
             row.setPromoterId(payee.promoterId());
             row.setSettleMonth(settleMonth);
@@ -324,7 +345,8 @@ public class ExternalPayoutService {
             row.setSourceIdsJson(isPaused ? null : toJson(ids));
             row.setPreparedBy(operatorName);
             row.setPreparedAt(LocalDateTime.now());
-            payoutMapper.insert(row);
+            if (existingPaused == null) payoutMapper.insert(row);
+            else payoutMapper.updateById(row);
             if (isPaused) {
                 paused++;
             } else {
@@ -332,7 +354,7 @@ public class ExternalPayoutService {
                 ready++;
             }
             audit.log(ACTION_PAYOUT_PREPARE, "external_payout", row.getId(),
-                    settleMonth + " " + (isPaused ? "净余额不大于 0，暂停打款并结转" : "生成待发放"), null, view(row));
+                    settleMonth + " " + (isPaused ? "净余额不大于 0，暂停打款并结转" : "生成待发放"), before, view(row));
         }
         return Map.of("calendarNode", "DAY_25_EXTERNAL_PAYOUT", "settleMonth", settleMonth,
                 "readyToTransfer", ready, "pausedNegativeCarryover", paused, "heldForManualReview", held,
@@ -417,8 +439,9 @@ public class ExternalPayoutService {
                   COALESCE(SUM(CASE WHEN hold_status<>'HOLD_UNPAID' AND payroll_claim_month IS NULL THEN amount ELSE 0 END),0) AS payable,
                   COALESCE(SUM(CASE WHEN hold_status<>'HOLD_UNPAID' THEN amount ELSE 0 END),0) AS ledger_released
                 FROM crm_commission_v3_ledger
-                WHERE payee_id=? AND payee_id>0 AND payee_role NOT IN (%s) AND %s
-                """.formatted(placeholders, LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)));
+                WHERE payee_id=? AND payee_id>0 AND payee_role NOT IN (%s) AND %s AND %s
+                """.formatted(placeholders, LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)),
+                EXCLUDE_INTERNAL_ANTI_POACH);
         var sums = jdbc.query(sql, (rs, i) -> new BigDecimal[]{
                 rs.getBigDecimal("unreleased"), rs.getBigDecimal("payable"), rs.getBigDecimal("ledger_released")}, args.toArray());
         BigDecimal unreleased = sums.isEmpty() ? BigDecimal.ZERO : nz(sums.get(0)[0]);
@@ -510,6 +533,7 @@ public class ExternalPayoutService {
         return new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
                 .gt(V3Entities.CommissionV3Ledger::getPayeeId, 0L)
                 .notIn(V3Entities.CommissionV3Ledger::getPayeeRole, NON_EXTERNAL_ROLES)
+                .apply(EXCLUDE_INTERNAL_ANTI_POACH)
                 .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
                 .eq(promoterId != null, V3Entities.CommissionV3Ledger::getPayeeId, promoterId)
                 .le(settleMonth != null, V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
@@ -536,7 +560,8 @@ public class ExternalPayoutService {
     private boolean prepared(Long promoterId, String settleMonth) {
         Long count = payoutMapper.selectCount(new LambdaQueryWrapper<V3Entities.ExternalPayout>()
                 .eq(V3Entities.ExternalPayout::getPromoterId, promoterId)
-                .eq(V3Entities.ExternalPayout::getSettleMonth, settleMonth));
+                .eq(V3Entities.ExternalPayout::getSettleMonth, settleMonth)
+                .in(V3Entities.ExternalPayout::getStatus, STATUS_READY, STATUS_PAID));
         return count != null && count > 0;
     }
 

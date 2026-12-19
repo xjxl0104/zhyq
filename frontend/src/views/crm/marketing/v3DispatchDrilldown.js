@@ -1,4 +1,4 @@
-// 全国云仓供应链调度与双轨招商绩效总控台（V3.0）—— 三层下钻（L1 结论 → L2 判据论证 → L3 五项物证）纯函数装配模块。
+// 全国云仓供应链调度与双轨招商绩效总控台（V3.1）—— 三层下钻（L1 结论 → L2 判据论证 → L3 五项物证）纯函数装配模块。
 // 铁律遵循：
 // 1. 卡面（L1）与侧滑抽屉（L2/L3）100% 共用后端 /crm/marketing/v3/overview 同源返回对象，前端零二次口径重算。
 // 2. 仅对「评分/占比/守恒裁决/定档系数」等分析结论挂下钻；纯档案流水与操作列表严禁乱挂下钻噪声。
@@ -55,7 +55,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
         : (w.freezeNewLeads ? 'B 级黄牌：暂停新商机派入' : '绿灯正常接单'),
       evidence: {
         raw: JSON.stringify(w.drilldown || w),
-        source: `数据表：crm_mkt_wh_service_score_monthly (warehouse_id=${w.warehouseId}) · ${stamp}`,
+        source: `云仓月度服务分台账（云仓 #${w.warehouseId}）· ${stamp}`,
         formula: `S_wh = 24h揽收(${w.drilldown?.timelyScore ?? 0}) + 万单货损(${w.drilldown?.claimScore ?? 0}) + ERP心跳(${w.drilldown?.erpScore ?? 0}) + P0响应客诉(${w.drilldown?.p0Score ?? 0}) = ${w.totalScore} 分`,
         linkLabel: '前往云仓管理档案核查',
         to: { path: '/crm/marketing/warehouse' },
@@ -85,7 +85,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
         verdict: '云仓侧企业全称/信用代码/实名手机受控保护',
         evidence: {
           raw: JSON.stringify({ activeShowingProtectionCount: activeProt, maskPolicy: 'MASKED_BEFORE_MASTER_SIGN' }),
-          source: `数据表：crm_mkt_wh_inquiry_showing_lock · ${stamp}`,
+          source: `180天带看排他锁台账 · ${stamp}`,
           formula: '保护截止时间 protect_until = P0 现场扫码核销时间 scanned_at + 180 自然日',
           linkLabel: '前往服务合同主签台账',
           to: { path: '/crm/marketing/contract' },
@@ -99,7 +99,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
         verdict: poachCnt > 0 ? '待执行 100% 保证金 50:50 罚没裁决' : '全网正常履约',
         evidence: {
           raw: JSON.stringify({ suspectedPoachCount: poachCnt, splitRule: '50%业务员直赔 + 50%平台风控池' }),
-          source: `数据表：crm_mkt_wh_inquiry_showing_lock + 云山 ERP 店铺指纹巡检 · ${stamp}`,
+          source: `180天带看排他锁台账 + 云山 ERP 店铺指纹巡检 · ${stamp}`,
           formula: '业务员获赔额 = 云仓履约保证金余额 × 50%；平台风控池留存 = 保证金余额 − 业务员获赔额',
           linkLabel: '前往云仓结算与保证金台账',
           to: { path: '/crm/marketing/settlement' },
@@ -124,13 +124,13 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
     logicNote: '平台将原 15% 留存拆分为「13% 平台纯净留存（新立 P4 含 8% 孵化期为 5% 净留+8% 孵化）+ 2% 内部归口管家津贴」，池二同样从平台 20%Δ 拆出 2%Δ 归口津贴，外部团队池 70%/65% 与池二 50%Δ 100% 原样保留。',
     rows: [
       {
-        key: 'butler- golden-sample',
-        label: 'P.09 黄金样本（8,000单 · P_std=2.50 · P_deal=2.90）日守恒验算',
+        key: 'butler-golden-sample',
+        label: '主合同多仓日汇总分位守恒验算',
         value: `¥${fmtMoney(split.contractGross)}`,
         verdict: '云仓履约 + 平台净留 + 归口津贴 + 孵化奖 + P0 + 外部团队 100% 守恒',
         evidence: {
           raw: JSON.stringify(split),
-          source: `引擎：V3DualPoolEngine.calcExternalDailySplit (${demo.contractNo || 'MC-202611-0089'}) · ${stamp}`,
+          source: `双池分位守恒精算（合同 ${demo.contractNo || '当前主合同'}）· ${stamp}`,
           formula: `客户日总应付 ¥${fmtMoney(split.contractGross)} = 云仓实得 ¥${fmtMoney(split.warehouseTotalPay)} + 平台纯净留 ¥${fmtMoney(split.platformNetTotal)} + 归口管家(2%+2%Δ) ¥${fmtMoney(toNum(split.butlerPool1) + toNum(split.butlerPool2))} + 孵化奖 ¥${fmtMoney(split.mentorPool1)} + 驻仓P0 ¥${fmtMoney(toNum(split.p0Pool1) + toNum(split.p0Pool2))} + 外部团队 ¥${fmtMoney(toNum(split.extTeamPool1) + toNum(split.extTeamPool2))}`,
           linkLabel: '前往计费订单明细核查',
           to: { path: '/crm/marketing/order' },
@@ -144,7 +144,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
         verdict: 'M 独立对接拿 100%；指派下属 D 协管按 D 拿 75% / M 拿 25% 切分',
         evidence: {
           raw: JSON.stringify({ internalButlerAllowance: butlerAllow, splitWhenAssistedByD: '75% D + 25% M' }),
-          source: `数据表：crm_mkt_master_contract_wh_alloc + 归口责任快照 · ${stamp}`,
+          source: `主合同多仓分摊台账 + 归口责任快照 · ${stamp}`,
           formula: '归口津贴 = Σ(分摊池一 × 2% + 分仓池二 × 2%)',
           linkLabel: '前往业务人员档案核查',
           to: { path: '/crm/marketing/promoter' },
@@ -166,7 +166,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
     footText: '无异议主合同按时流转不陪绑 · 15 号全模式认 CUSTOMER_PAID 实收解冻',
     question: '部分合同发生退件漏推单量争议或货主逾期欠款时，系统如何防止全盘卡死并严守园区零垫资底线？',
     engineBadge: '双节点结算状态机 V3DirectKpiAndHrEngine · 合同级隔离 + 实收穿透',
-    logicNote: '① 每月 8 号 24:00 自动按「主合同」颗粒度分流：无异议合同照常进 10 号开票，仅异议合同挂起；② 每月 15 号 24:00 穿透核验货主回款：仅 CUSTOMER_PAID 解冻发放拓展绩效；自聘基本岗薪与过程绩效按月照发不受客户欠款连坐。',
+    logicNote: '① 每月 8 号 24:00 自动按「主合同」颗粒度分流：无异议合同照常进 10 号开票，仅异议合同挂起；② 每月 15 号 24:00 穿透核验货主回款：仅 CUSTOMER_PAID 解冻发放拓展绩效；直营人员按 V3.1 零底薪 S1~S6 动作计件 + 劳动法最低工资托底核算，不受客户欠款连坐。',
     rows: [
       {
         key: 'gate-dispute-isolation',
@@ -175,7 +175,7 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
         verdict: '单仓争议绝不阻塞同批无异议合同结算',
         evidence: {
           raw: JSON.stringify({ normalLockedContracts: normalCnt, disputedHoldContracts: disputedCnt }),
-          source: `数据表：crm_warehouse_settlement (dispute_flag 分流快照) · ${stamp}`,
+          source: `云仓结算异议分流台账 · ${stamp}`,
           formula: '锁单放行率 = 正常锁单合同数 ÷ 应出账主合同总数 × 100%',
           linkLabel: '前往服务费账单台账',
           to: { path: '/crm/marketing/bill' },
@@ -184,16 +184,16 @@ export function buildV3SummaryDrilldownSpecs(overviewInput = {}) {
       },
       {
         key: 'gate-direct-payroll-penetration',
-        label: '15 号实收穿透下自聘工资单保障（以 D3 样本为例）',
+        label: '15 号实收穿透下直营算薪保障',
         value: `当期实发 ¥${fmtMoney(staffD.payroll?.totalPayableNow)}`,
-        verdict: `未回款挂起 ¥${fmtMoney(staffD.payroll?.unpaidHoldCommission)}（基本薪+过程薪照发）`,
+        verdict: `未回款挂起 ¥${fmtMoney(staffD.payroll?.unpaidHoldCommission)}（动作计件与最低工资托底照发）`,
         evidence: {
           raw: JSON.stringify(staffD.payroll || {}),
-          source: `数据表：crm_mkt_hr_sync_outbox + 实收穿透快照 · ${stamp}`,
-          formula: `当期应发工资 = 基本岗薪 ¥${fmtMoney(staffD.payroll?.basePay)} + 过程绩效 ¥${fmtMoney(staffD.payroll?.processKpiPay)} + 已回款池一 ¥${fmtMoney(staffD.payroll?.paidPool1Commission)} + 已回款池二 ¥${fmtMoney(staffD.payroll?.paidPool2Commission)} = ¥${fmtMoney(staffD.payroll?.totalPayableNow)}`,
-          linkLabel: '前往结算申领审核台账',
-          to: { path: '/crm/marketing/withdrawal' },
-          transparency: '符合劳动法工资保障与业务拓展实收穿透双重合规铁律'
+          source: `知人算薪同步箱与实收穿透台账 · ${stamp}`,
+          formula: `当期应发工资 = MAX(最低工资托底 ¥${fmtMoney(staffD.payroll?.basePay)}, S1~S6动作计件 ¥${fmtMoney(staffD.payroll?.processKpiPay)}) + 已回款池一 ¥${fmtMoney(staffD.payroll?.paidPool1Commission)} + 已回款池二 ¥${fmtMoney(staffD.payroll?.paidPool2Commission)} = ¥${fmtMoney(staffD.payroll?.totalPayableNow)}`,
+          linkLabel: '前往直营督导与算薪台账',
+          to: { path: '/crm/marketing/v3-direct-kpi' },
+          transparency: '符合劳动法最低工资托底保障与业务拓展实收穿透双重合规铁律'
         }
       }
     ]
@@ -221,7 +221,7 @@ export function buildWarehouseSingleDrilldown(wh = {}, evalMonth = '2026-11') {
         verdict: `实测揽收率 ${fmtPctFromRatio(d.timely24hRate)}（≥99.0% 满分，每降 0.5% 扣 5 分）`,
         evidence: {
           raw: JSON.stringify({ timely24hRate: d.timely24hRate, timelyScore: d.timelyScore }),
-          source: `数据表：crm_mkt_wh_service_score_monthly · 账期 ${evalMonth}`,
+          source: `云仓月度服务分台账 · 账期 ${evalMonth}`,
           formula: `实测 ${fmtPctFromRatio(d.timely24hRate)} → 核定得分 ${fmtMoney(d.timelyScore)} / 35.00`,
           linkLabel: '前往单量与 ERP 对接台账',
           to: { path: '/crm/marketing/erp' },
@@ -235,7 +235,7 @@ export function buildWarehouseSingleDrilldown(wh = {}, evalMonth = '2026-11') {
         verdict: `实测万单理赔 ${toNum(d.claimPer10k).toFixed(2)}‰（≤3.0‰ 满分，每超 1‰ 扣 4 分）`,
         evidence: {
           raw: JSON.stringify({ claimPer10k: d.claimPer10k, claimScore: d.claimScore }),
-          source: `数据表：crm_mkt_wh_service_score_monthly · 工单理赔核销聚合`,
+          source: `云仓月度服务分与理赔核销台账`,
           formula: `实测 ${toNum(d.claimPer10k).toFixed(2)}‰ → 核定得分 ${fmtMoney(d.claimScore)} / 30.00`,
           linkLabel: '前往云仓管理档案',
           to: { path: '/crm/marketing/warehouse' },
@@ -263,7 +263,7 @@ export function buildWarehouseSingleDrilldown(wh = {}, evalMonth = '2026-11') {
         verdict: `2h 响应率 ${fmtPctFromRatio(d.p0Reply2hRate)} · 有效客诉 ${fmtInt(d.validComplaintCount)} 起`,
         evidence: {
           raw: JSON.stringify({ p0Reply2hRate: d.p0Reply2hRate, validComplaintCount: d.validComplaintCount, p0Score: d.p0Score }),
-          source: `数据表：crm_mkt_wh_inquiry_showing_lock + 客诉台账 · 账期 ${evalMonth}`,
+          source: `带看询价响应与客诉台账 · 账期 ${evalMonth}`,
           formula: `2h核价响应分(满分10) + 零有效客诉分(${toNum(d.validComplaintCount) === 0 ? 5 : 0}/5) = ${fmtMoney(d.p0Score)} 分`,
           linkLabel: '前往报价体系台账',
           to: { path: '/crm/marketing/quote-rates' },
@@ -283,61 +283,61 @@ export function buildDirectKpiDrilldownSpec(roleSample = {}, roleType = 'D', eva
 
   return {
     key: `direct-kpi-${roleType}`,
-    title: `${roleSample.empName || (isM ? '招商经理' : '招商业务')}（${pay.gradeCode || roleType}）过程绩效与定档下钻`,
+    title: `${roleSample.empName || (isM ? '招商经理' : '招商业务')}（${pay.gradeCode || roleType}）V3.1 动作计件与双池下钻`,
     primaryText: `${fmtMoney(kpi.totalScore)} 分（${kpi.kpiGrade || 'A'} 档 · 系数 ${kpi.kpiCoeff ?? '1.0000'}）`,
-    badgeText: `过程实发 ¥${fmtMoney(pay.processKpiPay)}`,
+    badgeText: `动作计件与津贴 ¥${fmtMoney(pay.processKpiPay)}`,
     badgeType: 'success',
-    question: `${roleSample.empName || '该自聘员工'} 本月过程绩效系数 ${kpi.kpiCoeff ?? '1.0000'} 与下季定档结论是如何从日常打卡、首响 SLA 与陪访物证算出的？`,
-    engineBadge: '自聘双角色考核与知人网关引擎 V3DirectKpiAndHrEngine',
+    question: `${roleSample.empName || '该直营人员'} 本月 S1~S6 动作计件、48h 审核督导津贴与双池提成是如何从真实动作证据与实收回款核定的？`,
+    engineBadge: 'V3.1 零底薪 S1~S6 动作计件与知人算薪引擎',
     logicNote: isM
-      ? '经理 M 采用「基本岗薪 + 管理绩效补贴 × K_kpi」结构：考核团队拜访达标率&30min首响率(40分) + 经理联合陪访&48h日志批阅(35分) + 团队破零率(25分)；直管在岗 D < 2 人自动暂停管理补贴退回对应 D 档。'
-      : '业务 D 采用「80% 基本岗薪 + 20% 过程绩效基数 × K_kpi」结构：考核 LBS≤500m 有效拜访(40分) + 系统商机30min首响&新增意向(35分) + 定制报价/带看&拓新散客P1(25分)；纯直营单量达 1.5 倍免考核带人数直升。',
+      ? '经理 M 采用 V3.1「零底薪 + 个人 S1~S6 动作计件 + 10%~15% 团队合格动作督导津贴 + 劳动法最低工资托底 + 双池实收提成」结构：负责团队 48h 动作核验（取消独立陪访费）；若 15% 运营抽查发现造假，审批经理承担 2 倍连带倒扣。'
+      : '业务 D 采用 V3.1「零底薪 + S1~S6 动作计件（小单先行 3/7/12/8/70 元 + S6 首月发货自动定级补差）+ 劳动法最低工资托底 + 双池实收提成」结构；同客同阶段 90 天三要素去重，不限户数不设封顶。',
     rows: [
       {
         key: `${roleType}-m1`,
-        label: isM ? '维度一：团队拜访达标率与 30min 首响 SLA（满分 40）' : '维度一：LBS ≤ 500m 实地门头打卡拜访（满分 40）',
+        label: isM ? '维度一：团队动作合格率与 30min 首响 SLA' : '维度一：S3 现场拜访 LBS ≤ 500m 实时水印核验',
         value: `${fmtMoney(kpi.metric1Score)} 分`,
         verdict: isM
           ? `团队拜访达标 ${fmtPctFromRatio(ev.teamVisitComplianceRate)} · 团队首响 ${fmtPctFromRatio(ev.teamSla30mRate)}`
-          : `有效围栏拜访 ${fmtInt(ev.validLbsVisits)} 家次（满额基准 24 家次）`,
+          : `有效围栏拜访 ${fmtInt(ev.validLbsVisits)} 家次（仅相机实时水印照 + ≤500m 计件）`,
         evidence: {
           raw: JSON.stringify(ev),
-          source: `数据表：crm_mkt_staff_visit_log + crm_mkt_staff_monthly_kpi · 账期 ${evalMonth}`,
+          source: `直营 S1~S6 动作计件台账 · 账期 ${evalMonth}`,
           formula: isM
             ? `20×团队拜访率 + 20×团队首响率判定 = ${fmtMoney(kpi.metric1Score)} / 40.00`
-            : `min(40, ${fmtInt(ev.validLbsVisits)} ÷ 24 × 40) = ${fmtMoney(kpi.metric1Score)} / 40.00`,
-          linkLabel: '前往公海线索与跟进记录',
-          to: { path: '/crm/marketing/public-sea' },
+            : `有效围栏拜访核验得分 = ${fmtMoney(kpi.metric1Score)} / 40.00`,
+          linkLabel: '前往直营动作计件中心',
+          to: { path: '/crm/marketing/v3-direct-kpi' },
           transparency: 'LBS 500米电子围栏 + 实时门头水印照硬校验（超距自动剔除）'
         }
       },
       {
         key: `${roleType}-m2`,
-        label: isM ? '维度二：经理师徒联合陪访与 48h 日志批阅（满分 35）' : '维度二：外接系统商机 30min 首响率与新增有效商机（满分 35）',
+        label: isM ? '维度二：经理 48h 动作审核及时率与督导津贴（10%~15%）' : '维度二：系统商机 30min 首响率与 S1/S2 摸底画像建档',
         value: `${fmtMoney(kpi.metric2Score)} 分`,
         verdict: isM
-          ? `联合陪访 ${fmtInt(ev.managerCoVisits)} 次 · 48h批阅率 ${fmtPctFromRatio(ev.logReview48hRate)}`
+          ? `48h 审核及时率 ${fmtPctFromRatio(ev.logReview48hRate)}（合格团队动作享 10%~15% 督导津贴）`
           : `30min 首响率 ${fmtPctFromRatio(ev.firstResp30mRate)} · 新增有效商机 ${fmtInt(ev.newValidLeads)} 户`,
         evidence: {
           raw: JSON.stringify({ metric2Score: kpi.metric2Score }),
-          source: `数据表：crm_mkt_staff_visit_log (co_manager_id) + 商机分配流水 · 账期 ${evalMonth}`,
+          source: `直营动作 48h 审核台账 + 商机分配流水 · 账期 ${evalMonth}`,
           formula: `维度二核定得分 = ${fmtMoney(kpi.metric2Score)} / 35.00`,
           linkLabel: '前往客户管理跟进台账',
           to: { path: '/crm/marketing/customer' },
-          transparency: '系统派单时间戳与陪访双人同框定位自动核验'
+          transparency: '系统派单时间戳与 48h 审核留痕自动核验'
         }
       },
       {
         key: `${roleType}-m3`,
-        label: isM ? '维度三：直管团队月度破零率（满分 25）' : '维度三：定制报价/带看推进与新增活跃散客 P1（满分 25）',
+        label: isM ? '维度三：直管团队月度破零率与 S6 转化率风控' : '维度三：S4 报价 / S5 驻仓 P0 扫码看仓与 S6 首月定级补差',
         value: `${fmtMoney(kpi.metric3Score)} 分`,
         verdict: isM
-          ? `下属破零率 ${fmtPctFromRatio(ev.teamOrderBreakingRate)}（≥80% 满分）`
-          : `定制报价/带看 ${fmtInt(ev.quoteOrShowingCount)} 次 · 拓新活跃 P1 ${fmtInt(ev.newActiveP1Count)} 人`,
+          ? `下属破零率 ${fmtPctFromRatio(ev.teamOrderBreakingRate)}（15% 运营抽查防造假连带）`
+          : `定制报价/看仓 ${fmtInt(ev.quoteOrShowingCount)} 次 · 拓新活跃 P1 ${fmtInt(ev.newActiveP1Count)} 人`,
         evidence: {
           raw: JSON.stringify({ metric3Score: kpi.metric3Score, kpiCoeff: kpi.kpiCoeff }),
-          source: `数据表：crm_mkt_staff_monthly_kpi + 知人同步箱(${roleSample.zhirenEmpNo || 'ZR'}) · 账期 ${evalMonth}`,
-          formula: `总分 ${fmtMoney(kpi.totalScore)} → 对应系数 K_kpi = ${kpi.kpiCoeff}（A≥85为1.0，B按实际得分率，C为0.5，D<60或飞单归0）`,
+          source: `直营月度动作台账 + 知人同步箱(${roleSample.zhirenEmpNo || 'ZR'}) · 账期 ${evalMonth}`,
+          formula: `月度动作应发 = MAX(最低工资托底, 动作计件 + S6补差 + M督导津贴 − 造假倒扣)；5日锁单入队知人`,
           linkLabel: '前往报价体系台账',
           to: { path: '/crm/marketing/quote-rates' },
           transparency: '幂等同步集团知人 HR 系统（或本地闭环算薪单）'
@@ -345,16 +345,16 @@ export function buildDirectKpiDrilldownSpec(roleSample = {}, roleType = 'D', eva
       },
       ...(qEval ? [{
         key: `${roleType}-quarter`,
-        label: '季度自动定档演进模拟（支持纯直营 1.5x 免带人直升与缓冲降 1 档）',
+        label: '季度单量与双池归口演进',
         value: `${qEval.previousGrade} → ${qEval.nextGrade}`,
         verdict: `折算日均单量 ${fmtInt(qEval.weightedDailyOrders)} 单/天`,
         evidence: {
           raw: JSON.stringify(qEval),
-          source: '引擎：V3DirectKpiAndHrEngine.evaluateQuarterlyGrade（每季首月 1 日 02:00 定时任务）',
+          source: '直营季度单量聚合任务（每季首月 1 日 02:00 自动核算）',
           formula: '折算日均单量 = 自营单×100% + 直带散客P1×50% + 归口外部P4×20%',
           linkLabel: '前往规则与字典配置',
           to: { path: '/crm/marketing/setting' },
-          transparency: '确定性阶梯晋降级算法（新入职 90 天保护期免降档）'
+          transparency: '确定性折算口径（新入职保护期按规则执行）'
         }
       }] : [])
     ]

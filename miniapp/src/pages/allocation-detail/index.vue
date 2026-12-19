@@ -1,20 +1,20 @@
 <template>
   <view class="page-wrap pricing-page">
-    <view class="card introduction"><view class="title">客户分佣</view><view class="pricing-note">总绩效先计提 10% 平台服务费及 0.020 元/单业务员（P0）固定绩效，其余金额由 P4 分配。</view></view>
-    <view v-if="loading" class="card status-panel">正在加载分佣资料…</view>
+    <view class="card introduction"><view class="title">客户绩效分配</view><view class="pricing-note">V3.1 口径：驻仓 P0 绩效按池一 15% + 池二 5%Δ 核算；总绩效计提 10% 平台服务费后，其余金额由 P4 分配。</view></view>
+    <view v-if="loading" class="card status-panel">正在加载绩效分配资料…</view>
     <view v-else-if="loadError" class="card"><view class="error-text">{{ loadError }}</view><button class="btn secondary" @click="load">重新加载</button></view>
-    <view v-else-if="!canPrice" class="card"><view class="section-title">分绩效额由负责客户的 P4 设置</view><button class="btn secondary" @click="navigateTo('/pages/allocation/index')">查看本人客户分佣</button></view>
+    <view v-else-if="!canPrice" class="card"><view class="section-title">绩效分配由负责客户的 P4 设置</view><button class="btn secondary" @click="navigateTo('/pages/allocation/index')">查看本人客户绩效分配</button></view>
     <template v-else-if="detail">
       <view class="card"><view class="section-title">{{ detail.customerName }}</view><view v-if="detail.contractNo" class="pricing-note">合同：{{ detail.contractNo }}</view><view class="pricing-note">负责伙伴：{{ detail.ownerName || me.name }}</view></view>
       <view class="card">
-        <view class="row form-heading"><text class="section-title">每单金额</text><text class="tag" :class="detail.configured ? 'ok' : 'warn'">{{ detail.configured ? '已配置' : '待分佣' }}</text></view>
+        <view class="row form-heading"><text class="section-title">每单金额</text><text class="tag" :class="detail.configured ? 'ok' : 'warn'">{{ detail.configured ? '已配置' : '待分配' }}</text></view>
         <view class="pricing-note">个人单价最多 3 位小数（0.001 元）；没有分配金额时填写 0。</view>
-        <view v-if="detail.requiresReallocation" class="error-text feedback">原方案超过扣除 10% 服务费及 0.020 元/单业务员绩效后的可分配金额，请调整后保存。</view>
+        <view v-if="detail.requiresReallocation" class="error-text feedback">原方案超过扣除 10% 服务费及驻仓 P0 绩效后的可分配金额，请调整后保存。</view>
         <label class="field-label" for="total-price">总绩效单价<text v-if="detail.totalPerOrderLocked" class="locked-badge">已由云仓确认返点锁定</text></label>
         <view class="amount-field"><input id="total-price" class="input" v-model="form.totalPerOrder" type="digit" :disabled="!editable || !!detail.totalPerOrderLocked" placeholder="填写协商后的总额" @input="clearFeedback" /><text>元／单</text></view>
-        <view v-if="detail.totalPerOrderLocked" class="pricing-note">该总计佣单价由云仓商家确认承接时同步确定，不可手动调整。</view>
+        <view v-if="detail.totalPerOrderLocked" class="pricing-note">该总绩效单价由云仓商家确认承接时同步确定，不可手动调整。</view>
         <view class="fee-line row"><text>平台服务费（10%）</text><text class="money">{{ feeText }} 元／单</text></view>
-        <view class="fee-line row"><text>业务员绩效（P0 固定）</text><text class="money">{{ salespersonFeeText }} 元／单</text></view>
+        <view class="fee-line row"><text>驻仓 P0 绩效（池一 15% + 池二 5%Δ）</text><text class="money">{{ salespersonFeeText }} 元／单</text></view>
         <view v-if="detail.salespersonName" class="pricing-note">负责业务员：{{ detail.salespersonName }}</view>
         <label class="field-label" for="owner-price">本人单价 · {{ detail.ownerName || me.name || '本人' }}</label>
         <view class="amount-field"><input id="owner-price" class="input" v-model="form.ownerPerOrder" type="digit" :disabled="!editable" :placeholder="'最多可填 ' + maxForOwner + ' 元，可为 0'" @input="clearFeedback" /><text>元／单</text></view>
@@ -38,15 +38,15 @@
         <view class="section-title">每单金额核对</view>
         <view class="row"><text>总绩效</text><text class="money">{{ formatPerOrder(form.totalPerOrder) }} 元</text></view>
         <view class="row"><text>平台服务费（10%）</text><text class="money">{{ feeText }} 元</text></view>
-        <view class="row"><text>业务员绩效（P0 固定）</text><text class="money">{{ salespersonFeeText }} 元</text></view>
+        <view class="row"><text>驻仓 P0 绩效（池一 15% + 池二 5%Δ）</text><text class="money">{{ salespersonFeeText }} 元</text></view>
         <view class="row"><text>本人</text><text class="money">{{ formatPerOrder(form.ownerPerOrder) }} 元</text></view>
         <view class="row"><text>其他受益人合计</text><text class="money">{{ allocatedText }} 元</text></view>
         <view class="row"><text>剩余未分配</text><text class="money" :class="{ 'error-text': remainderUnits !== null && remainderUnits < 0 }">{{ remainderText }} 元</text></view>
-        <view class="pricing-note">剩余未分配 = 总绩效 − 平台服务费 − 业务员绩效 − 本人金额 − 其他受益人金额。服务费精确保留 4 位小数；不足 0.001 元的余额保留在未分配金额中。</view>
+        <view class="pricing-note">剩余未分配 = 总绩效 − 平台服务费 − 驻仓 P0 绩效 − 本人金额 − 其他受益人金额。服务费精确保留 4 位小数；不足 0.001 元的余额保留在未分配金额中。</view>
         <view v-if="detail.updatedAt" class="update-time">上次保存 {{ detail.updatedAt.replace('T', ' ').slice(0, 16) }}</view>
         <view v-if="formError" class="error-text feedback">{{ formError }}</view><view v-if="savedMessage" class="success-text feedback">{{ savedMessage }}</view>
-        <button class="btn" :disabled="!editable" :loading="saving" @click="save">{{ saving ? '正在保存' : '保存客户分佣' }}</button>
-        <view v-if="!detail.canEdit" class="pricing-note">当前分佣方案只可查看。</view>
+        <button class="btn" :disabled="!editable" :loading="saving" @click="save">{{ saving ? '正在保存' : '保存客户绩效分配' }}</button>
+        <view v-if="!detail.canEdit" class="pricing-note">当前绩效分配方案只可查看。</view>
       </view>
     </template>
   </view>
@@ -110,12 +110,12 @@ async function load() {
     if (sequence !== requestSequence) return
     me.value = current
     if (!canPrice.value) return
-    if (!/^[1-9]\d*$/.test(contractId || customerId)) throw new Error('请从客户分佣列表选择合同或客户')
+    if (!/^[1-9]\d*$/.test(contractId || customerId)) throw new Error('请从客户绩效分配列表选择合同或客户')
     const [value, members] = await Promise.all([contractId ? pricingApi.contract(contractId) : pricingApi.customer(customerId), pricingApi.beneficiaries()])
     if (sequence !== requestSequence) return
     candidates.value = members
     applyDetail(value)
-  } catch (error) { if (sequence === requestSequence) loadError.value = error.message || '分佣资料读取失败，请重试' }
+  } catch (error) { if (sequence === requestSequence) loadError.value = error.message || '绩效分配资料读取失败，请重试' }
   finally { if (sequence === requestSequence) loading.value = false }
 }
 function applyDetail(value) {
@@ -145,8 +145,8 @@ async function save() {
     const result = contractId ? await pricingApi.saveContract(contractId, payload) : await pricingApi.save(customerId, payload)
     if (sequence !== requestSequence) return
     applyDetail(result)
-    savedMessage.value = '客户分佣已保存。'
-    uni.showToast({ title: '分佣已保存', icon: 'success' })
+    savedMessage.value = '客户绩效分配已保存。'
+    uni.showToast({ title: '绩效分配已保存', icon: 'success' })
   } catch (error) { if (sequence === requestSequence) formError.value = error.message || '保存失败，已保留填写内容，请重试' }
   finally { saving.value = false }
 }

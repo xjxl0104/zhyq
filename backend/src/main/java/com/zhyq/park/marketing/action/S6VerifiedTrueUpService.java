@@ -95,6 +95,6 @@ public class S6VerifiedTrueUpService {
             throw new BizException(409, "客户实际出库尚未满 30 天");
         }
         return actions.triggerS6FirstMonthTrueUp(customerId, promoterId, customer.getName(), customer.getPhone(),
-                Math.toIntExact(volume.tickets() / 30), tenant);
+                Math.toIntExact(volume.tickets() / 30), tenant, customer.getCreditCode(), customer.getBrandName());
     }
 }

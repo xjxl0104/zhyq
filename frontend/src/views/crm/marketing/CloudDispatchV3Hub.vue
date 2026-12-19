@@ -3,7 +3,7 @@
     <header class="v3-hero">
       <div class="v3-hero-main">
         <div class="v3-badge-row">
-          <span class="v3-pill v3-pill--gold">平台总控 V3.0</span>
+          <span class="v3-pill v3-pill--gold">平台总控 V3.1</span>
           <span class="v3-pill">100% 平台主签 · 零重资产无限云仓</span>
           <span class="v3-pill">算薪网关：{{ overview.hrProvider === 'zhiren' ? '集团知人(Zhiren)直连' : '本地闭环算薪(可无缝切知人)' }}</span>
         </div>
@@ -12,11 +12,11 @@
       </div>
       <div class="v3-hero-actions">
         <el-tag size="small" :type="overview.dataSourceMode === 'LIVE_MYSQL_DB' ? 'success' : 'info'">
-          {{ overview.dataSourceMode === 'LIVE_MYSQL_DB' ? '真库实盘聚合' : 'V3标准精算基线' }}
+          {{ overview.dataSourceMode === 'LIVE_MYSQL_DB' ? '真库实盘聚合' : 'V3.1标准精算基线' }}
         </el-tag>
         <el-date-picker v-model="evalMonth" type="month" value-format="YYYY-MM" :clearable="false" size="small"
                         style="width: 132px" aria-label="核算月份" @change="loadOverview" />
-        <el-button size="small" type="warning" plain data-testid="btn-go-supervision" @click="$router.push('/crm/marketing/v3-direct-kpi')">
+        <el-button size="small" type="warning" plain data-testid="btn-go-supervision" @click="router.push('/crm/marketing/v3-direct-kpi')">
           直营过程督导专页 ›
         </el-button>
         <el-button size="small" type="primary" plain :loading="loading" @click="loadOverview">刷新同源数据</el-button>
@@ -144,7 +144,7 @@
                 <h3 class="v3-panel-title">1 份平台主合同 · 全国 N 家分仓合并 5,000 单累进与免重签扩仓</h3>
                 <p class="v3-panel-note">废除客户直签云仓风险：主合同统一由园区平台签署并共享 1 份履约保证金；追加外地分仓无需重签主合同，原招商团队自动延续计提</p>
               </div>
-              <el-button type="primary" size="small" data-testid="btn-open-subwh-modal" @click="subWhDialog.visible = true">
+              <el-button type="primary" size="small" data-testid="btn-open-subwh-modal" @click="openSubWhModal">
                 + 免重签追加全国分仓
               </el-button>
             </div>
@@ -168,7 +168,7 @@
 
               <div class="v3-conservation-strip">
                 <div>
-                  <b>P.09 黄金样本（合计 8,000 标单 · P_std=2.50 · P_deal=2.90）全链路分位守恒：</b>
+                  <b>当前主合同多仓日汇总全链路分位守恒：</b>
                   客户总付 <b>¥{{ fmtMoney(overview.masterContractDemo.dailySplit?.contractGross) }}</b> =
                   云仓实得 ¥{{ fmtMoney(overview.masterContractDemo.dailySplit?.warehouseTotalPay) }} +
                   池一 ¥{{ fmtMoney(overview.masterContractDemo.dailySplit?.pool1Total) }} +
@@ -206,37 +206,33 @@
           </div>
         </el-tab-pane>
 
-        <!-- Tab 4: 直营双角色五档定级、过程 KPI 与知人网关 -->
+        <!-- Tab 4: 直营零底薪 S1~S6 动作计件与知人算薪网关 -->
         <el-tab-pane label="④ 直营过程督导与知人算薪网关" name="directhr">
           <div class="v3-panel">
             <div class="v3-panel-head">
               <div>
                 <h3 class="v3-panel-title">直营 D/M 零底薪 S1~S6 动作计件 + 最低工资托底 + 双池提成与知人 HR 同步</h3>
-                <p class="v3-panel-note">季度首月 1 日按实收折算单量与带人数自动定档（纯直营 1.5x 免带人直升）；每月 1 日自动核定过程系数 K_kpi</p>
+                <p class="v3-panel-note">小单先行(3/7/12/8/70元)· S6首月真实发货定级补差 · M 48h审核享10%~15%督导津贴 · 2日15%抽查一票否决 · 5日锁单推送知人</p>
               </div>
-              <el-button size="small" type="warning" plain data-testid="btn-sim-zhiren" @click="triggerZhirenDemo">
-                模拟知人(Zhiren)离职归口移交事件
+              <el-button size="small" type="primary" plain data-testid="btn-go-zhiren-outbox" @click="router.push('/crm/marketing/v3-direct-kpi')">
+                前往直营督导与知人 Outbox ›
               </el-button>
-            </div>
-
-            <div v-if="zhirenSyncResult" class="v3-sync-banner" data-testid="zhiren-sync-result">
-              <b>知人网关回执（{{ zhirenSyncResult.zhirenEmpNo }}）：</b>{{ zhirenSyncResult.message }}
             </div>
 
             <div class="v3-role-compare">
               <div class="v3-role-box" v-if="overview.directStaffSample">
                 <div class="v3-role-head">
                   <div>
-                    <span class="v3-role-tag">自聘业务样本</span>
+                    <span class="v3-role-tag">自聘业务 D</span>
                     <b>{{ overview.directStaffSample.empName }}（{{ overview.directStaffSample.payroll?.gradeCode }} · 工号 {{ overview.directStaffSample.zhirenEmpNo }}）</b>
                   </div>
                   <button type="button" class="v3-drill-btn" data-testid="drill-direct-d" @click="openDirectDrilldown('D')">
-                    过程分与定档下钻 ›
+                    动作计件与双池下钻 ›
                   </button>
                 </div>
                 <p class="v3-role-line">
-                  80% 基本岗薪 <b>¥{{ fmtMoney(overview.directStaffSample.payroll?.basePay) }}</b> +
-                  20% 过程实发 <b>¥{{ fmtMoney(overview.directStaffSample.payroll?.processKpiPay) }}</b> +
+                  劳动法最低工资托底 <b>¥{{ fmtMoney(overview.directStaffSample.payroll?.basePay) }}</b> ·
+                  S1~S6 动作计件实发 <b>¥{{ fmtMoney(overview.directStaffSample.payroll?.processKpiPay) }}</b> +
                   已回款池一/池二绩效 <b>¥{{ fmtMoney(Number(overview.directStaffSample.payroll?.paidPool1Commission || 0) + Number(overview.directStaffSample.payroll?.paidPool2Commission || 0)) }}</b> =
                   当期实发 <b>¥{{ fmtMoney(overview.directStaffSample.payroll?.totalPayableNow) }}</b>
                   （未回款暂挂 ¥{{ fmtMoney(overview.directStaffSample.payroll?.unpaidHoldCommission) }}）
@@ -246,16 +242,16 @@
               <div class="v3-role-box" v-if="overview.directManagerSample">
                 <div class="v3-role-head">
                   <div>
-                    <span class="v3-role-tag v3-role-tag--mgr">自聘经理样本</span>
+                    <span class="v3-role-tag v3-role-tag--mgr">自聘经理 M</span>
                     <b>{{ overview.directManagerSample.empName }}（{{ overview.directManagerSample.payroll?.gradeCode }} · 工号 {{ overview.directManagerSample.zhirenEmpNo }}）</b>
                   </div>
                   <button type="button" class="v3-drill-btn" data-testid="drill-direct-m" @click="openDirectDrilldown('M')">
-                    管理过程分下钻 ›
+                    督导津贴与双池下钻 ›
                   </button>
                 </div>
                 <p class="v3-role-line">
-                  基本岗薪 <b>¥{{ fmtMoney(overview.directManagerSample.payroll?.basePay) }}</b> +
-                  管理绩效补贴实发 <b>¥{{ fmtMoney(overview.directManagerSample.payroll?.processKpiPay) }}</b> +
+                  劳动法最低工资托底 <b>¥{{ fmtMoney(overview.directManagerSample.payroll?.basePay) }}</b> ·
+                  个人计件与 10%~15% 督导津贴 <b>¥{{ fmtMoney(overview.directManagerSample.payroll?.processKpiPay) }}</b> +
                   团队与归口绩效 <b>¥{{ fmtMoney(Number(overview.directManagerSample.payroll?.paidPool1Commission || 0) + Number(overview.directManagerSample.payroll?.paidPool2Commission || 0)) }}</b> =
                   当期实发 <b>¥{{ fmtMoney(overview.directManagerSample.payroll?.totalPayableNow) }}</b>
                 </p>
@@ -282,20 +278,30 @@
     <!-- 弹窗 1：存量主合同免重签追加全国分仓 -->
     <el-dialog v-model="subWhDialog.visible" title="存量主合同免重签追加启用全国分仓" width="480px">
       <el-form label-position="top" size="small">
+        <el-form-item label="主合同 ID">
+          <el-input-number v-model="subWhDialog.contractId" :min="1" :controls="false" style="width: 100%" placeholder="请输入已生效平台主合同 ID" />
+        </el-form-item>
         <el-form-item label="目标承接云仓">
-          <el-select v-model="subWhDialog.warehouseId" style="width: 100%">
-            <el-option label="华东·嘉兴平湖大家电重货仓（A级）" :value="102" />
-            <el-option label="华中·武汉东西湖智配中心仓（S级）" :value="105" />
+          <el-select v-model="subWhDialog.warehouseId" style="width: 100%" placeholder="请选择当前园区已入驻云仓">
+            <el-option
+              v-for="wh in overview.warehouses"
+              :key="wh.warehouseId"
+              :label="`${wh.warehouseName}（${wh.tierGrade || '待评分'}级）`"
+              :value="wh.warehouseId"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="驻仓客户经理 ID">
           <el-input-number v-model="subWhDialog.p0PromoterId" :min="1" :controls="false" style="width: 100%" />
         </el-form-item>
         <el-form-item label="分仓核定标准价快照 P_std（元/标单）">
-          <el-input v-model="subWhDialog.stdPrice" />
+          <el-input v-model="subWhDialog.stdPrice" placeholder="如 2.50" />
         </el-form-item>
         <el-form-item label="对客执行成交单价 P_deal（元/标单，低于底价+业务池将触发负毛利硬拦截）">
-          <el-input v-model="subWhDialog.dealPrice" />
+          <el-input v-model="subWhDialog.dealPrice" placeholder="如 2.90" />
+        </el-form-item>
+        <el-form-item label="云仓备案底价（元/标单）">
+          <el-input v-model="subWhDialog.whCostFloor" placeholder="请输入云仓备案底价" />
         </el-form-item>
       </el-form>
       <div v-if="subWhDialog.resultMsg" class="v3-modal-feedback" data-testid="subwh-submit-feedback">
@@ -313,7 +319,7 @@
     <el-dialog v-model="poachDialog.visible" title="云仓 180 天保护期内私接违约重罚裁决" width="480px">
       <p class="v3-modal-desc">
         目标云仓：<b>{{ poachDialog.warehouseName }}</b> · 当前在押保证金：<b>¥{{ fmtMoney(poachDialog.depositBalance) }}</b>。
-        按《V3.0 手册》第 10.2 节铁律：查实绕平台私签，100% 罚没保证金，<b>50% 直接赔付原报备业务员</b>，<b>50% 划入平台风控池</b>，存量客户立即启动紧急无损换仓。
+        按平台 180 天防切单违约处置规则：查实绕平台私签，100% 罚没保证金，<b>50% 直接赔付原报备业务员</b>，<b>50% 划入平台风控池</b>，存量客户立即启动紧急无损换仓。
       </p>
       <el-form v-if="!poachDialog.result" label-position="top" size="small">
         <el-form-item label="查实私接的询价单号（须仍在 180 天保护期内，且尚未裁决）">
@@ -446,16 +452,14 @@ const subWarehouseRows = computed(() => {
   if (!demo || !demo.subWarehouseOrders) return []
   const ordersMap = demo.subWarehouseOrders || {}
   const allocMap = demo.subWarehousePool1Allocated || {}
-  const nameDict = {
-    101: '华南·广州白云智配1号仓（S级）',
-    102: '华东·嘉兴平湖重货仓（A级）',
-    105: '华中·武汉东西湖中心仓（S级）'
-  }
+  const whNameById = Object.fromEntries(
+    (overview.warehouses || []).map(w => [String(w.warehouseId), `${w.warehouseName}（${w.tierGrade || '待评分'}级）`])
+  )
   const total = Object.values(ordersMap).reduce((a, b) => a + Number(b || 0), 0) || 1
   return Object.keys(ordersMap).map(id => {
     const cnt = Number(ordersMap[id] || 0)
     return {
-      whLabel: nameDict[id] || `全国联网分仓 #${id}`,
+      whLabel: whNameById[String(id)] || `全国联网分仓 #${id}`,
       orders: `${cnt.toLocaleString('zh-CN')} 标单`,
       sharePct: `${((cnt / total) * 100).toFixed(2)}%`,
       allocatedPool1: `¥${fmtMoney(allocMap[id])}`,
@@ -468,19 +472,25 @@ const calendarRows = [
   {
     dayNode: '每月 1 日',
     bizLine: '拉取上月有效出库单生成对账初稿；重算全国云仓 S/A/B/C 服务分',
-    hrLine: '自动核定自聘业务 D / 经理 M 月度过程系数 K_kpi（每季首月 1 日同步定档）',
+    hrLine: '汇总上月直营 S1~S6 动作计件明细与 90 天三要素去重记录',
     guardRule: 'C 级仓自动冻结新商机并启动 15 天平滑换仓'
+  },
+  {
+    dayNode: '每月 2~5 日',
+    bizLine: '核对云仓出库与对账争议清单',
+    hrLine: '2 日抽取 15% 运营电话抽查池；5 日 24:00 锁单汇总最低工资托底并入队知人算薪',
+    guardRule: '抽查查实造假触发整月动作费归零 + 审批 M 2 倍倒扣'
   },
   {
     dayNode: '每月 8 日 24:00',
     bizLine: '合同级异议自动分流：无异议主合同锁单放行，异议单独立挂起复核',
-    hrLine: '锁死自聘过程绩效得分并推送知人 HR 系统（或本地闭环工资表）',
+    hrLine: '确认直营 S6 首月发货满 30 天客户定级补差清单',
     guardRule: '单户退件争议绝不连坐阻塞全批无异议合同'
   },
   {
     dayNode: '每月 15~16 日',
     bizLine: '15 日 24:00 穿透核验货主实收回款；16 日仅对 CUSTOMER_PAID 解冻拓展池',
-    hrLine: '生成自聘四项合算工资单（未回款部分记 HOLD_UNPAID 暂挂，基本薪与过程薪照发）',
+    hrLine: '生成直营动作计件与实收双池合算工资单（未回款部分记 HOLD_UNPAID 暂挂，法定最低工资托底保障）',
     guardRule: '平台 100% 零垫资；跨月退费一律走负向冲红抵扣下月池'
   },
   {
@@ -530,18 +540,42 @@ function tierTagType(tier) {
 
 const subWhDialog = reactive({
   visible: false,
-  contractId: 889,
-  warehouseId: 105,
+  contractId: null,
+  warehouseId: null,
   p0PromoterId: null,
-  stdPrice: '2.50',
-  dealPrice: '2.90',
+  stdPrice: '',
+  dealPrice: '',
+  whCostFloor: '',
   resultMsg: ''
 })
 
+function openSubWhModal() {
+  subWhDialog.resultMsg = ''
+  if (!subWhDialog.contractId && overview.masterContractDemo?.contractId) {
+    subWhDialog.contractId = overview.masterContractDemo.contractId
+  }
+  if (!subWhDialog.warehouseId && overview.warehouses?.length) {
+    subWhDialog.warehouseId = overview.warehouses[0].warehouseId
+  }
+  subWhDialog.visible = true
+}
+
 async function submitAddSubWarehouse() {
   subWhDialog.resultMsg = ''
+  if (!subWhDialog.contractId) {
+    subWhDialog.resultMsg = '请填写主合同 ID'
+    return
+  }
+  if (!subWhDialog.warehouseId) {
+    subWhDialog.resultMsg = '请选择目标承接云仓'
+    return
+  }
   if (!subWhDialog.p0PromoterId) {
     subWhDialog.resultMsg = '请填写驻仓客户经理 ID'
+    return
+  }
+  if (!subWhDialog.stdPrice || !subWhDialog.dealPrice || !subWhDialog.whCostFloor) {
+    subWhDialog.resultMsg = '请完整填写标准价、成交单价与云仓备案底价'
     return
   }
   try {
@@ -551,7 +585,7 @@ async function submitAddSubWarehouse() {
       p0PromoterId: subWhDialog.p0PromoterId,
       stdPrice: subWhDialog.stdPrice,
       dealPrice: subWhDialog.dealPrice,
-      whCostFloor: '1.95'
+      whCostFloor: subWhDialog.whCostFloor
     })
     const payload = res?.data || res || {}
     subWhDialog.resultMsg = `启用成功：分仓 #${payload.warehouseId} 已锁死标准价 ¥${payload.stdPriceSnapshotLocked}，免重签主合同且自动继承原招商团队！`
@@ -564,7 +598,7 @@ const poachDialog = reactive({
   visible: false,
   warehouseId: null,
   warehouseName: '',
-  depositBalance: 80000,
+  depositBalance: null,
   inquiryId: null,
   error: '',
   result: null
@@ -597,21 +631,6 @@ async function submitPoachPenalty() {
     poachDialog.result = res?.data || res
   } catch (err) {
     poachDialog.error = err?.message || '裁决未执行'
-  }
-}
-
-const zhirenSyncResult = ref(null)
-async function triggerZhirenDemo() {
-  try {
-    const res = await marketingV3Api.simulateZhirenSync({
-      zhirenEmpNo: 'ZR-10086',
-      eventType: 'RESIGNED',
-      departedPromoterId: 301,
-      replacementOwnerId: 302
-    })
-    zhirenSyncResult.value = res?.data || res
-  } catch (err) {
-    zhirenSyncResult.value = { zhirenEmpNo: 'ZR-10086', message: err?.message || '同步失败' }
   }
 }
 

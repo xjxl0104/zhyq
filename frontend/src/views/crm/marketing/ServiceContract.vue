@@ -173,6 +173,13 @@
         </el-form-item>
         <el-form-item label="标准价（元/票）"><el-input v-model.trim="expansion.stdPrice" /></el-form-item>
         <el-form-item label="成交价（元/票）"><el-input v-model.trim="expansion.dealPrice" /></el-form-item>
+        <el-form-item label="锁定溢价差额">
+          <div class="fixed-delta-box" data-testid="expansion-fixed-delta">
+            <b>{{ expansionFixedDelta != null ? `¥${expansionFixedDelta} / 票` : '输入标准价与成交价后自动锁定' }}</b>
+            <span class="hint" style="margin-left: 8px">fixed_delta = max(0, 成交价 - 标准价)</span>
+            <el-tag v-if="expansionDiscounted" size="small" type="warning" style="margin-left: 8px">折价分仓 · 需仓主审批</el-tag>
+          </div>
+        </el-form-item>
         <el-form-item label="备案底价（元/票）"><el-input v-model.trim="expansion.whCostFloor" /></el-form-item>
       </el-form>
       <template #footer><el-button type="primary" :disabled="expansion.selected === null" :loading="expansion.saving" @click="submitExpansion">提交分仓</el-button></template>
@@ -262,6 +269,17 @@ import { marketingV3Api } from '@/api/marketingV3'
 const expansionEnabled = ref(false)
 const expansion = reactive({ visible: false, loading: false, saving: false, contractId: null, selected: null,
   options: [], stdPrice: '', dealPrice: '', whCostFloor: '' })
+const expansionFixedDelta = computed(() => {
+  const std = Number(expansion.stdPrice)
+  const deal = Number(expansion.dealPrice)
+  if (!expansion.stdPrice || !expansion.dealPrice || !Number.isFinite(std) || !Number.isFinite(deal) || std <= 0 || deal <= 0) return null
+  return Math.max(0, deal - std).toFixed(4)
+})
+const expansionDiscounted = computed(() => {
+  const std = Number(expansion.stdPrice)
+  const deal = Number(expansion.dealPrice)
+  return Boolean(expansion.stdPrice && expansion.dealPrice && Number.isFinite(std) && Number.isFinite(deal) && deal > 0 && std > 0 && deal < std)
+})
 onMounted(async () => {
   try { expansionEnabled.value = (await marketingV3Api.expansionEnabled()) === true } catch { expansionEnabled.value = false }
 })

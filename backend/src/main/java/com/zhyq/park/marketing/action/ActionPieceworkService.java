@@ -63,6 +63,77 @@ public class ActionPieceworkService {
     private ActionEvidenceService actionEvidence;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.CommissionV3LedgerMapper commissionV3LedgerMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zhyq.park.marketing.service.MktAuditService auditService;
+
+    /** 解析当前租户 ID（优先实体租户 -> 当前认证主体租户 -> 兜底 1L）。 */
+    public long resolveTenantId(Long entityTenantId) {
+        if (entityTenantId != null && entityTenantId > 0) {
+            return entityTenantId;
+        }
+        if (jdbcTemplate != null) {
+            try {
+                var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+                if (auth != null && auth.isAuthenticated() && StringUtils.hasText(auth.getName())) {
+                    String name = auth.getName().trim();
+                    if (name.startsWith("mp:")) {
+                        long pid = Long.parseLong(name.substring(3));
+                        List<Long> ids = jdbcTemplate.queryForList(
+                                "SELECT tenant_id FROM crm_promoter WHERE id=? AND deleted=0 LIMIT 1", Long.class, pid);
+                        if (!ids.isEmpty() && ids.get(0) != null && ids.get(0) > 0) return ids.get(0);
+                    } else {
+                        List<Long> ids = jdbcTemplate.queryForList(
+                                "SELECT tenant_id FROM sys_user WHERE username=? AND status=1 AND deleted=0 LIMIT 1",
+                                Long.class, name);
+                        if (!ids.isEmpty() && ids.get(0) != null && ids.get(0) > 0) return ids.get(0);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return 1L;
+    }
+
+    /** 将当前登录账号（PC sys_user.username 或小程序 mp:<id>）解析为对应的直营 promoterId，用于防冒用校验。 */
+    public Long resolvePromoterIdForUsername(String username) {
+        if (!StringUtils.hasText(username)) return null;
+        String name = username.trim();
+        if (name.startsWith("mp:")) {
+            try {
+                return Long.parseLong(name.substring(3));
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        if (jdbcTemplate == null) return null;
+        try {
+            List<Map<String, Object>> users = jdbcTemplate.queryForList(
+                    "SELECT id, phone FROM sys_user WHERE username=? AND status=1 AND deleted=0 LIMIT 1", name);
+            if (users.isEmpty()) return null;
+            Object rawUserId = users.get(0).get("id");
+            if (rawUserId instanceof Number num) {
+                List<Long> bySysUser = jdbcTemplate.queryForList(
+                        "SELECT promoter_id FROM crm_promoter_track_ext WHERE sys_user_id=? LIMIT 1",
+                        Long.class, num.longValue());
+                if (!bySysUser.isEmpty() && bySysUser.get(0) != null) {
+                    return bySysUser.get(0);
+                }
+            }
+            Object rawPhone = users.get(0).get("phone");
+            if (rawPhone != null && StringUtils.hasText(String.valueOf(rawPhone))) {
+                List<Long> byPhone = jdbcTemplate.queryForList(
+                        "SELECT id FROM crm_promoter WHERE phone=? AND deleted=0 LIMIT 1",
+                        Long.class, String.valueOf(rawPhone).trim());
+                if (!byPhone.isEmpty() && byPhone.get(0) != null) {
+                    return byPhone.get(0);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
 
     /** 校验提交人必须为园区在职自聘直营人员（INT_D 或 INT_M），拦截外部 P1~P4 与 P0 越权提报动作计件。 */
     public void requireActiveDirectStaff(Long promoterId) {
@@ -80,16 +151,20 @@ public class ActionPieceworkService {
     }
 
     public List<ActionPieceworkEntities.ActionPieceRule> listRules() {
+        long tenantId = resolveTenantId(null);
         return ruleMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
+                .eq(ActionPieceworkEntities.ActionPieceRule::getTenantId, tenantId)
                 .orderByAsc(ActionPieceworkEntities.ActionPieceRule::getStageCode));
     }
 
     @Transactional
     public ActionPieceworkEntities.ActionPieceRule updateRule(String stageCode, BigDecimal smallPrice,
                                                               BigDecimal midPrice, BigDecimal largePrice) {
+        long tenantId = resolveTenantId(null);
         String code = stageCode == null ? "" : stageCode.trim().toUpperCase(Locale.ROOT);
         ActionPieceworkEntities.ActionPieceRule rule = ruleMapper.selectOne(
                 new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
+                        .eq(ActionPieceworkEntities.ActionPieceRule::getTenantId, tenantId)
                         .eq(ActionPieceworkEntities.ActionPieceRule::getStageCode, code).last("limit 1"));
         if (rule == null) throw new BizException(404, "未找到动作阶段规则: " + code);
         if (smallPrice == null || midPrice == null || largePrice == null
@@ -130,11 +205,19 @@ public class ActionPieceworkService {
         if (!Set.of("S1", "S2", "S3", "S4", "S5").contains(stage)) {
             throw new BizException(400, "日常过程动作仅支持 S1~S5，S6 由入仓满30天真实发货自动定级触发");
         }
+        MktPromoter submitter = promoterMapper.selectById(cmd.promoterId());
+        long tenantId = resolveTenantId(submitter == null ? null : submitter.getTenantId());
         ActionPieceworkEntities.ActionPieceRule rule = ruleMapper.selectOne(
                 new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
+                        .eq(ActionPieceworkEntities.ActionPieceRule::getTenantId, tenantId)
                         .eq(ActionPieceworkEntities.ActionPieceRule::getStageCode, stage).last("limit 1"));
         if (rule == null || !Integer.valueOf(1).equals(rule.getEnabled())) {
             throw new BizException(400, "该动作阶段未启用: " + stage);
+        }
+
+        // 表 13.1 S1 预估日均单量门槛校验（若填写必须 >= 200 单/天）
+        if ("S1".equals(stage)) {
+            ActionEvidenceGuard.validateS1DailyOrders(cmd.evidence());
         }
 
         // 防刷闸1：90天全平台三要素去重（统一信用代码 + 决策人手机 + 品牌/店铺名）
@@ -157,11 +240,11 @@ public class ActionPieceworkService {
             if (Integer.valueOf(1).equals(rule.getRequireLbs500m()) && cmd.gpsDistanceM() == null) {
                 throw new BizException(400, "该动作须上传实时定位，未定位不计件");
             }
-            ActionPieceworkEntities.ActionDedup90d hit = findDedupHit(stage, cmd.creditCode(), cmd.contactPhone(),
+            ActionPieceworkEntities.ActionDedup90d hit = findDedupHit(tenantId, stage, cmd.creditCode(), cmd.contactPhone(),
                     cmd.brandShopName(), now);
-            if (hit != null) return saveZeroDuplicate(cmd, stage, rule, hit, now);
+            if (hit != null) return saveZeroDuplicate(tenantId, cmd, stage, rule, hit, now);
         } else {
-            assertNotDedupBlocked(stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), now);
+            assertNotDedupBlocked(tenantId, stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), now);
         }
 
         // 防刷闸2a：S3 现场拜访强制 LBS <= 500m
@@ -170,7 +253,7 @@ public class ActionPieceworkService {
                 throw new BizException(400, "S3有效现场拜访硬拦截：现场GPS定位距客户地址超过 500 米，无法计件");
             }
         }
-        // 防刷闸2b：S5 实地看仓强制校验 SHOWING_CODE 与驻仓 P0 核销
+        // 防刷闸2b：S5 实地看仓强制校验 SHOWING_CODE、驻仓 P0 核销、归属人及客户一致性（严防盗用他人带看码）
         int p0Confirmed = 0;
         if (Integer.valueOf(1).equals(rule.getRequireP0Scan())) {
             if (!StringUtils.hasText(cmd.showingCode())) {
@@ -182,17 +265,23 @@ public class ActionPieceworkService {
             if (showing == null || !Integer.valueOf(1).equals(showing.getP0RealConfirmed())) {
                 throw new BizException(400, "S5实地看仓核验未通过：该 SHOWING_CODE 尚未由驻仓P0现场扫码确认真实客户");
             }
+            if (showing.getPromoterId() != null && !Objects.equals(showing.getPromoterId(), cmd.promoterId())) {
+                throw new BizException(403, "S5实地看仓核验拦截：该 SHOWING_CODE 归属其他业务员，严禁冒用他人带看码");
+            }
+            if (cmd.customerId() != null && showing.getCustomerId() != null
+                    && !Objects.equals(showing.getCustomerId(), cmd.customerId())) {
+                throw new BizException(400, "S5实地看仓核验拦截：该 SHOWING_CODE 对应的客户与本次提报客户不一致");
+            }
             p0Confirmed = 1;
         }
 
-        MktPromoter submitter = promoterMapper.selectById(cmd.promoterId());
         Long managerId = submitter == null ? null : submitter.getParentId();
         // 开启硬校验后，须经理审核的动作即使提交人没有直属经理也保持待审，由运营升级处理，不直接通过
         boolean needsMAudit = Integer.valueOf(1).equals(rule.getRequireMAudit())
                 && (actionGuardEnabled || managerId != null);
 
         ActionPieceworkEntities.ActionRecord rec = new ActionPieceworkEntities.ActionRecord();
-        rec.setTenantId(1L);
+        rec.setTenantId(tenantId);
         rec.setBizMonth(YearMonth.from(now).toString());
         rec.setPromoterId(cmd.promoterId());
         rec.setManagerId(managerId);
@@ -213,19 +302,19 @@ public class ActionPieceworkService {
         rec.setSubmittedAt(now);
         recordMapper.insert(rec);
 
-        registerDedup90d(stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), cmd.promoterId(), rec.getId(), now);
+        registerDedup90d(tenantId, stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), cmd.promoterId(), rec.getId(), now);
         return rec;
     }
 
     /**
      * 90 天内同一客户同一阶段的重复动作：保留一条零元跟进记录，不计件、不进入审核，也不顺延去重期限。
      */
-    private ActionPieceworkEntities.ActionRecord saveZeroDuplicate(SubmitActionCommand cmd, String stage,
+    private ActionPieceworkEntities.ActionRecord saveZeroDuplicate(long tenantId, SubmitActionCommand cmd, String stage,
                                                                    ActionPieceworkEntities.ActionPieceRule rule,
                                                                    ActionPieceworkEntities.ActionDedup90d hit,
                                                                    LocalDateTime now) {
         ActionPieceworkEntities.ActionRecord rec = new ActionPieceworkEntities.ActionRecord();
-        rec.setTenantId(1L);
+        rec.setTenantId(tenantId);
         rec.setBizMonth(YearMonth.from(now).toString());
         rec.setPromoterId(cmd.promoterId());
         rec.setCustomerId(cmd.customerId());
@@ -247,12 +336,13 @@ public class ActionPieceworkService {
         return rec;
     }
 
-    private ActionPieceworkEntities.ActionDedup90d findDedupHit(String stage, String creditCode, String phone,
+    private ActionPieceworkEntities.ActionDedup90d findDedupHit(long tenantId, String stage, String creditCode, String phone,
                                                                String brandShop, LocalDateTime now) {
         List<Map.Entry<String, String>> keys = dedupKeys(creditCode, phone, brandShop);
         for (Map.Entry<String, String> k : keys) {
             ActionPieceworkEntities.ActionDedup90d hit = dedupMapper.selectOne(
                     new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                            .eq(ActionPieceworkEntities.ActionDedup90d::getTenantId, tenantId)
                             .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyType, k.getKey())
                             .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyValue, k.getValue())
                             .eq(ActionPieceworkEntities.ActionDedup90d::getStageCode, stage)
@@ -291,24 +381,34 @@ public class ActionPieceworkService {
         if (!"PENDING_M_AUDIT".equals(rec.getAuditStatus())) {
             throw new BizException(409, "该动作记录当前状态为 " + rec.getAuditStatus() + "，不可重复审核");
         }
-        if (actionGuardEnabled) {
-            if (isAdminOrOps && managerId == null) {
-                // 园区运营 / 后台管理员终审：适用于直营经理 M 本人提交的动作、无直属经理的 D 动作、或超 48h 升级审核
-                String op = StringUtils.hasText(operatorName) ? operatorName : "管理员";
-                note = (StringUtils.hasText(note) ? note : (approve ? "运营/管理员核定通过" : "运营/管理员驳回"))
-                        + " [运营终审:" + op + "]";
-            } else {
-                if (managerId == null) throw new BizException(400, "请指定审核经理");
-                if (Objects.equals(managerId, rec.getPromoterId())) throw new BizException(403, "不能审核本人提交的动作");
-                if (rec.getManagerId() != null && !Objects.equals(rec.getManagerId(), managerId)) {
+        if (isAdminOrOps && managerId == null) {
+            // 园区运营 / 后台管理员终审：适用于直营经理 M 本人提交的动作、无直属经理的 D 动作、或超 48h 升级审核
+            String op = StringUtils.hasText(operatorName) ? operatorName : "管理员";
+            note = (StringUtils.hasText(note) ? note : (approve ? "运营/管理员核定通过" : "运营/管理员驳回"))
+                    + " [运营终审:" + op + "]";
+        } else {
+            if (managerId == null) throw new BizException(400, "请指定审核经理");
+            if (Objects.equals(managerId, rec.getPromoterId())) throw new BizException(403, "不能审核本人提交的动作");
+            if (rec.getManagerId() != null) {
+                if (!Objects.equals(rec.getManagerId(), managerId)) {
                     throw new BizException(403, "只能审核本团队的待审动作");
                 }
-                V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
-                        .eq(V3Entities.PromoterTrackExt::getPromoterId, managerId).last("limit 1"));
-                if (track == null || !"INT_M".equals(track.getStaffTrack())) throw new BizException(403, "审核人须为在职的直营经理");
-                if (rec.getSubmittedAt() != null && rec.getSubmittedAt().plusHours(48).isBefore(LocalDateTime.now())) {
-                    throw new BizException(409, "该动作提交已超过 48 小时，须由运营升级处理，经理不能再直接审核");
+            } else if (!isAdminOrOps) {
+                MktPromoter submitter = promoterMapper.selectById(rec.getPromoterId());
+                Long directMgrId = submitter == null ? null : submitter.getParentId();
+                if (directMgrId == null || !Objects.equals(directMgrId, managerId)) {
+                    throw new BizException(403, "该动作无归属直属经理，仅允许提交人直属经理或园区运营管理员审核");
                 }
+            }
+            V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                    .eq(V3Entities.PromoterTrackExt::getPromoterId, managerId).last("limit 1"));
+            if (track == null || !"INT_M".equals(track.getStaffTrack())
+                    || !"ACTIVE".equalsIgnoreCase(track.getEmploymentStatus())) {
+                throw new BizException(403, "审核人须为在职的直营经理");
+            }
+            if (actionGuardEnabled && rec.getSubmittedAt() != null
+                    && rec.getSubmittedAt().plusHours(48).isBefore(LocalDateTime.now())) {
+                throw new BizException(409, "该动作提交已超过 48 小时，须由运营升级处理，经理不能再直接审核");
             }
         }
         rec.setManagerId(managerId != null ? managerId : rec.getManagerId());
@@ -316,6 +416,10 @@ public class ActionPieceworkService {
         rec.setMAuditNote(note);
         rec.setMAuditedAt(LocalDateTime.now());
         recordMapper.updateById(rec);
+        if (!approve && rec.getId() != null) {
+            dedupMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                    .eq(ActionPieceworkEntities.ActionDedup90d::getActionRecordId, rec.getId()));
+        }
         return rec;
     }
 
@@ -329,12 +433,21 @@ public class ActionPieceworkService {
     @Transactional
     public Map<String, Object> triggerS6FirstMonthTrueUp(Long customerId, Long promoterId, String customerName,
                                                          String contactPhone, int firstMonthAvgDailyOrders) {
-        return triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, firstMonthAvgDailyOrders, 1L);
+        return triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, firstMonthAvgDailyOrders,
+                resolveTenantId(null), null, null);
     }
 
     @Transactional
     public Map<String, Object> triggerS6FirstMonthTrueUp(Long customerId, Long promoterId, String customerName,
                                                         String contactPhone, int firstMonthAvgDailyOrders, long tenantId) {
+        return triggerS6FirstMonthTrueUp(customerId, promoterId, customerName, contactPhone, firstMonthAvgDailyOrders,
+                tenantId, null, null);
+    }
+
+    @Transactional
+    public Map<String, Object> triggerS6FirstMonthTrueUp(Long customerId, Long promoterId, String customerName,
+                                                        String contactPhone, int firstMonthAvgDailyOrders, long tenantId,
+                                                        String creditCode, String brandShopName) {
         if (firstMonthAvgDailyOrders < 200) {
             return Map.of("qualified", false, "reason", "首月日均出库不足200单，未达S6破冰奖门槛", "tier", "BELOW_SMALL");
         }
@@ -346,20 +459,67 @@ public class ActionPieceworkService {
         String tier = firstMonthAvgDailyOrders >= 3000 ? "LARGE"
                 : (firstMonthAvgDailyOrders >= 1000 ? "MID" : "SMALL");
         Map<String, ActionPieceworkEntities.ActionPieceRule> rules = new HashMap<>();
-        for (ActionPieceworkEntities.ActionPieceRule r : listRules()) {
+        for (ActionPieceworkEntities.ActionPieceRule r : ruleMapper.selectList(
+                new LambdaQueryWrapper<ActionPieceworkEntities.ActionPieceRule>()
+                        .eq(ActionPieceworkEntities.ActionPieceRule::getTenantId, tenantId)
+                        .orderByAsc(ActionPieceworkEntities.ActionPieceRule::getStageCode))) {
             rules.put(r.getStageCode(), r);
         }
         ActionPieceworkEntities.ActionPieceRule s6Rule = rules.get("S6");
         BigDecimal s6Bonus = priceForTier(s6Rule, tier);
 
-        // 1. 回溯该客户名下已审核通过的 S1~S5 动作并计算差额补发
-        List<ActionPieceworkEntities.ActionRecord> priors = recordMapper.selectList(
+        // 若未传入信用代码/品牌名，尝试从客户主档补齐以回溯建档前 customer_id 为空的 S1~S5 动作
+        String resolvedCredit = creditCode;
+        String resolvedBrand = brandShopName;
+        if ((resolvedCredit == null || resolvedBrand == null) && jdbcTemplate != null && customerId != null) {
+            try {
+                List<Map<String, Object>> custRows = jdbcTemplate.queryForList(
+                        "SELECT credit_code, brand_name FROM crm_customer WHERE id=? AND deleted=0 LIMIT 1", customerId);
+                if (!custRows.isEmpty()) {
+                    if (resolvedCredit == null && custRows.get(0).get("credit_code") != null) {
+                        resolvedCredit = String.valueOf(custRows.get(0).get("credit_code"));
+                    }
+                    if (resolvedBrand == null && custRows.get(0).get("brand_name") != null) {
+                        resolvedBrand = String.valueOf(custRows.get(0).get("brand_name"));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        String normCredit = StringUtils.hasText(resolvedCredit) ? resolvedCredit.trim().toUpperCase(Locale.ROOT) : null;
+        String normPhone = StringUtils.hasText(contactPhone) ? contactPhone.trim() : null;
+        String normBrand = StringUtils.hasText(resolvedBrand) ? resolvedBrand.trim() : null;
+
+        // 1. 回溯该客户名下已审核通过的 S1~S5 动作（匹配 customerId，或 customerId 为空时按三要素匹配）并计算差额补发
+        LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord> priorQw =
                 new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
                         .eq(ActionPieceworkEntities.ActionRecord::getTenantId, tenantId)
-                        .eq(ActionPieceworkEntities.ActionRecord::getCustomerId, customerId)
                         .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, promoterId)
                         .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "APPROVED")
-                        .in(ActionPieceworkEntities.ActionRecord::getStageCode, "S1", "S2", "S3", "S4", "S5"));
+                        .in(ActionPieceworkEntities.ActionRecord::getStageCode, "S1", "S2", "S3", "S4", "S5")
+                        .and(q -> {
+                            q.eq(ActionPieceworkEntities.ActionRecord::getCustomerId, customerId);
+                            if (normCredit != null || normPhone != null || normBrand != null) {
+                                q.or(unlinked -> unlinked.isNull(ActionPieceworkEntities.ActionRecord::getCustomerId)
+                                        .and(m -> {
+                                            boolean first = true;
+                                            if (normCredit != null) {
+                                                m.eq(ActionPieceworkEntities.ActionRecord::getCreditCode, normCredit);
+                                                first = false;
+                                            }
+                                            if (normPhone != null) {
+                                                if (!first) m.or();
+                                                m.eq(ActionPieceworkEntities.ActionRecord::getContactPhone, normPhone);
+                                                first = false;
+                                            }
+                                            if (normBrand != null) {
+                                                if (!first) m.or();
+                                                m.eq(ActionPieceworkEntities.ActionRecord::getBrandShopName, normBrand);
+                                            }
+                                        }));
+                            }
+                        });
+        List<ActionPieceworkEntities.ActionRecord> priors = recordMapper.selectList(priorQw);
         BigDecimal totalDiff = BigDecimal.ZERO;
         int trueupCount = 0;
         if (priors != null) {
@@ -375,14 +535,31 @@ public class ActionPieceworkService {
             }
         }
 
+        // 解析提交人直属经理 M，计入 M 团队合格动作津贴统计
+        Long managerId = null;
+        if (promoterId != null) {
+            MktPromoter submitter = promoterMapper.selectById(promoterId);
+            if (submitter != null && submitter.getParentId() != null) {
+                managerId = submitter.getParentId();
+            } else {
+                V3Entities.PromoterTrackExt track = trackExtMapper.selectById(promoterId);
+                if (track != null && track.getInternalOwnerId() != null) {
+                    managerId = track.getInternalOwnerId();
+                }
+            }
+        }
+
         // 破冰奖及差额计入定档月，原动作所属月份与历史已锁账单保持原金额。
         ActionPieceworkEntities.ActionRecord s6 = new ActionPieceworkEntities.ActionRecord();
         s6.setTenantId(tenantId);
         var chinaTime = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
         s6.setBizMonth(YearMonth.from(chinaTime).toString());
         s6.setPromoterId(promoterId);
+        s6.setManagerId(managerId);
         s6.setCustomerId(customerId);
         s6.setCustomerName(StringUtils.hasText(customerName) ? customerName : ("客户#" + customerId));
+        s6.setBrandShopName(normBrand);
+        s6.setCreditCode(normCredit);
         s6.setContactPhone(StringUtils.hasText(contactPhone) ? contactPhone : "00000000000");
         s6.setStageCode("S6");
         s6.setBasePaidAmount(s6Bonus);
@@ -428,7 +605,7 @@ public class ActionPieceworkService {
                     .eq(ActionPieceworkEntities.ActionSpotCheck::getActionRecordId, r.getId()));
             if (dup != null && dup > 0) continue;
             ActionPieceworkEntities.ActionSpotCheck sc = new ActionPieceworkEntities.ActionSpotCheck();
-            sc.setTenantId(1L);
+            sc.setTenantId(resolveTenantId(r.getTenantId()));
             sc.setBizMonth(bizMonth);
             sc.setActionRecordId(r.getId());
             sc.setPromoterId(r.getPromoterId());
@@ -586,6 +763,7 @@ public class ActionPieceworkService {
 
         if (!verifiedReal) {
             ActionPieceworkEntities.ActionRecord fraud = recordMapper.selectById(sc.getActionRecordId());
+            Long fraudPromoterId = fraud != null ? fraud.getPromoterId() : sc.getPromoterId();
             Long earlier = fraud == null ? null : recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
                     .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, fraud.getPromoterId())
                     .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "FRAUD_VETOED")
@@ -593,6 +771,68 @@ public class ActionPieceworkService {
             recordMapper.update(null, new LambdaUpdateWrapper<ActionPieceworkEntities.ActionRecord>()
                     .eq(ActionPieceworkEntities.ActionRecord::getId, sc.getActionRecordId())
                     .set(ActionPieceworkEntities.ActionRecord::getAuditStatus, "FRAUD_VETOED"));
+            // 1) 释放被造假占用的 90 天三要素去重池，避免封锁合规人员的真实跟进
+            if (sc.getActionRecordId() != null) {
+                dedupMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                        .eq(ActionPieceworkEntities.ActionDedup90d::getActionRecordId, sc.getActionRecordId()));
+            }
+            // 2) 造假一票否决：封禁造假人直营资格（employment_status = BANNED, crm_promoter.status = 4）
+            if (fraudPromoterId != null) {
+                trackExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.PromoterTrackExt>()
+                        .eq(V3Entities.PromoterTrackExt::getPromoterId, fraudPromoterId)
+                        .set(V3Entities.PromoterTrackExt::getEmploymentStatus, "BANNED")
+                        .set(V3Entities.PromoterTrackExt::getUpdatedAt, LocalDateTime.now()));
+                MktPromoter perpetrator = promoterMapper.selectById(fraudPromoterId);
+                if (perpetrator != null) {
+                    promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>()
+                            .eq(MktPromoter::getId, fraudPromoterId)
+                            .set(MktPromoter::getStatus, 4));
+                }
+            }
+            // 3) 若当月动作账单已锁单/已推送且存在正应发额，向 crm_commission_v3_ledger 幂等写入负向冲红回扣
+            String fraudMonth = (fraud != null && StringUtils.hasText(fraud.getBizMonth()))
+                    ? fraud.getBizMonth() : sc.getBizMonth();
+            if (fraudPromoterId != null && StringUtils.hasText(fraudMonth)) {
+                ActionPieceworkEntities.ActionMonthlyLedger lockedLedger = ledgerMapper.selectOne(
+                        new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, fraudMonth)
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, fraudPromoterId)
+                                .last("limit 1"));
+                if (lockedLedger != null
+                        && isLedgerLockedOrPushed(lockedLedger)
+                        && lockedLedger.getFinalPayableAmount() != null
+                        && lockedLedger.getFinalPayableAmount().signum() > 0
+                        && commissionV3LedgerMapper != null) {
+                    Long existingReversal = commissionV3LedgerMapper.selectCount(
+                            new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
+                                    .eq(V3Entities.CommissionV3Ledger::getPayeeId, fraudPromoterId)
+                                    .eq(V3Entities.CommissionV3Ledger::getPoolType, "ACTION_FRAUD_CLAWBACK")
+                                    .eq(V3Entities.CommissionV3Ledger::getHoldStatus, "REVERSAL")
+                                    .eq(V3Entities.CommissionV3Ledger::getReversalOfId, lockedLedger.getId()));
+                    if (existingReversal == null || existingReversal == 0) {
+                        V3Entities.CommissionV3Ledger clawback = new V3Entities.CommissionV3Ledger();
+                        clawback.setTenantId(resolveTenantId(lockedLedger.getTenantId()));
+                        clawback.setBizDate(LocalDate.now());
+                        clawback.setSettleMonth(fraudMonth);
+                        clawback.setContractId(0L);
+                        clawback.setWarehouseId(0L);
+                        clawback.setPayeeRole("INT_M".equals(lockedLedger.getStaffTrack()) ? "DIRECT_M" : "DIRECT_D");
+                        clawback.setPayeeId(fraudPromoterId);
+                        clawback.setPoolType("ACTION_FRAUD_CLAWBACK");
+                        clawback.setAmount(lockedLedger.getFinalPayableAmount().negate());
+                        clawback.setHoldStatus("REVERSAL");
+                        clawback.setReversalOfId(lockedLedger.getId());
+                        clawback.setCalcTraceJson(MktV3PersistenceService.toJson(Map.of(
+                                "spotCheckId", sc.getId() == null ? 0L : sc.getId(),
+                                "actionRecordId", sc.getActionRecordId() == null ? 0L : sc.getActionRecordId(),
+                                "actionLedgerId", lockedLedger.getId() == null ? 0L : lockedLedger.getId(),
+                                "bizMonth", fraudMonth,
+                                "reason", note == null ? "" : note)));
+                        clawback.setCreatedAt(LocalDateTime.now());
+                        commissionV3LedgerMapper.insert(clawback);
+                    }
+                }
+            }
             // 再犯：此人此前已有查实造假的动作，标注后交人事按严重违纪处理
             if (earlier != null && earlier > 0) {
                 sc.setCheckNote((note == null ? "" : note + "｜") + "再犯：此前已有查实造假的动作，交人事按严重违纪处理");
@@ -622,12 +862,15 @@ public class ActionPieceworkService {
                         .eq(ActionPieceworkEntities.ActionRecord::getBizMonth, bizMonth));
         if (monthRecs == null) monthRecs = List.of();
 
-        // 统计每个人的合格动作费、补差、造假标记，以及每个 M 名下团队合格动作总额与造假 2 倍倒扣
+        // 两遍扫描：第一遍识别所有造假人、M 连带 2 倍倒扣、当月造假笔数与 M 48h 审核时效统计
         Map<Long, BigDecimal> selfActionMap = new HashMap<>();
         Map<Long, BigDecimal> trueupMap = new HashMap<>();
         Set<Long> fraudPromoters = new HashSet<>();
         Map<Long, BigDecimal> mgrTeamQualifiedMap = new HashMap<>();
         Map<Long, BigDecimal> mgrFraudPenaltyMap = new HashMap<>();
+        Map<Long, Integer> mgrFraudCountThisMonth = new HashMap<>();
+        Map<Long, Integer> mgrTeamSubmittedCount = new HashMap<>();
+        Map<Long, Integer> mgrTeamAudited48hCount = new HashMap<>();
 
         for (ActionPieceworkEntities.ActionRecord r : monthRecs) {
             if ("FRAUD_VETOED".equals(r.getAuditStatus())) {
@@ -635,11 +878,29 @@ public class ActionPieceworkService {
                 if (r.getManagerId() != null) {
                     BigDecimal twoX = r.getBasePaidAmount().multiply(new BigDecimal("2"));
                     mgrFraudPenaltyMap.merge(r.getManagerId(), twoX, BigDecimal::add);
+                    mgrFraudCountThisMonth.merge(r.getManagerId(), 1, Integer::sum);
                 }
-            } else if ("APPROVED".equals(r.getAuditStatus())) {
+            }
+            if (!"S6".equals(r.getStageCode())
+                    && !STATUS_ZERO_DUPLICATE.equals(r.getAuditStatus())
+                    && r.getManagerId() != null
+                    && !Objects.equals(r.getManagerId(), r.getPromoterId())) {
+                mgrTeamSubmittedCount.merge(r.getManagerId(), 1, Integer::sum);
+                if (r.getMAuditedAt() != null && r.getSubmittedAt() != null
+                        && !r.getMAuditedAt().isAfter(r.getSubmittedAt().plusHours(48))) {
+                    mgrTeamAudited48hCount.merge(r.getManagerId(), 1, Integer::sum);
+                }
+            }
+        }
+
+        // 第二遍汇总合格动作费与 M 团队合格动作总额（剔除已触发造假一票否决下属的作废动作）
+        for (ActionPieceworkEntities.ActionRecord r : monthRecs) {
+            if ("APPROVED".equals(r.getAuditStatus())) {
                 selfActionMap.merge(r.getPromoterId(), r.getBasePaidAmount(), BigDecimal::add);
                 trueupMap.merge(r.getPromoterId(), r.getTrueupDiffAmount() == null ? BigDecimal.ZERO : r.getTrueupDiffAmount(), BigDecimal::add);
-                if (r.getManagerId() != null && !Objects.equals(r.getManagerId(), r.getPromoterId())) {
+                if (r.getManagerId() != null
+                        && !Objects.equals(r.getManagerId(), r.getPromoterId())
+                        && !fraudPromoters.contains(r.getPromoterId())) {
                     mgrTeamQualifiedMap.merge(r.getManagerId(), r.getBasePaidAmount(), BigDecimal::add);
                 }
             }
@@ -648,29 +909,43 @@ public class ActionPieceworkService {
         int enqueued = 0;
         for (V3Entities.PromoterTrackExt staff : directStaff) {
             Long pid = staff.getPromoterId();
+            long tenantId = resolveTenantId(staff.getTenantId());
             boolean isM = "INT_M".equals(staff.getStaffTrack());
             boolean fraudVetoed = fraudPromoters.contains(pid);
 
             BigDecimal selfAmt = fraudVetoed ? BigDecimal.ZERO : selfActionMap.getOrDefault(pid, BigDecimal.ZERO);
             BigDecimal trueupAmt = fraudVetoed ? BigDecimal.ZERO : trueupMap.getOrDefault(pid, BigDecimal.ZERO);
             BigDecimal mPenalty = mgrFraudPenaltyMap.getOrDefault(pid, BigDecimal.ZERO);
-            BigDecimal mRate = isM ? (mPenalty.signum() > 0 ? new BigDecimal("0.0600") : DEFAULT_M_ALLOWANCE_RATE) : BigDecimal.ZERO;
-            if (isM && actionGuardEnabled && mPenalty.signum() > 0) {
-                // 首犯津贴折半，再犯归零：上月已有造假倒扣的经理，本月不再计津贴
-                String lastMonth = YearMonth.parse(bizMonth).minusMonths(1).toString();
-                ActionPieceworkEntities.ActionMonthlyLedger last = ledgerMapper.selectOne(
+            int mFraudThisMonth = mgrFraudCountThisMonth.getOrDefault(pid, 0);
+
+            BigDecimal mRate = isM ? DEFAULT_M_ALLOWANCE_RATE : BigDecimal.ZERO;
+            if (isM && (mFraudThisMonth > 0 || mPenalty.signum() > 0)) {
+                // 首犯津贴折半（0.0600），再犯归零（本月审核通过>=2笔造假或历史任意月份存在造假倒扣即累计>=2次）
+                Long priorFraudMonths = ledgerMapper.selectCount(
                         new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
-                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, lastMonth)
-                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid).last("limit 1"));
-                if (last != null && last.getFraudPenaltyAmount() != null && last.getFraudPenaltyAmount().signum() > 0) {
-                    mRate = BigDecimal.ZERO;
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getTenantId, tenantId)
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid)
+                                .lt(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, bizMonth)
+                                .gt(ActionPieceworkEntities.ActionMonthlyLedger::getFraudPenaltyAmount, BigDecimal.ZERO));
+                int totalFraudOffenses = Math.max(mFraudThisMonth, 1)
+                        + (priorFraudMonths == null ? 0 : priorFraudMonths.intValue());
+                mRate = totalFraudOffenses >= 2 ? BigDecimal.ZERO : new BigDecimal("0.0600");
+            }
+            if (isM && actionGuardEnabled && mRate.signum() > 0) {
+                // M 48h 审核时效达标线 >= 90%：未达标当月督导津贴归零
+                int teamSubmitted = mgrTeamSubmittedCount.getOrDefault(pid, 0);
+                if (teamSubmitted > 0) {
+                    int audited48h = mgrTeamAudited48hCount.getOrDefault(pid, 0);
+                    if ((long) audited48h * 100L < (long) teamSubmitted * 90L) {
+                        mRate = BigDecimal.ZERO;
+                    }
                 }
             }
-            BigDecimal mAllowance = isM
+            BigDecimal mAllowance = (isM && !fraudVetoed)
                     ? mgrTeamQualifiedMap.getOrDefault(pid, BigDecimal.ZERO).multiply(mRate).setScale(2, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
 
-            BigDecimal netBeforeFloor = selfAmt.add(trueupAmt).add(mAllowance).subtract(mPenalty).max(BigDecimal.ZERO);
+            BigDecimal prePenaltyGross = fraudVetoed ? BigDecimal.ZERO : selfAmt.add(trueupAmt).add(mAllowance);
 
             // 防刷闸4（V3.1 第十三章）：第3个月起转化率熔断 —— 连续2个月动作费>=3000且0笔S6签约自动冻结动作费（仅保留最低工资托底）
             boolean conversionFrozen = false;
@@ -678,12 +953,15 @@ public class ActionPieceworkService {
                 String prevMonthStr = YearMonth.parse(bizMonth).minusMonths(1).toString();
                 ActionPieceworkEntities.ActionMonthlyLedger prevLedger = ledgerMapper.selectOne(
                         new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getTenantId, tenantId)
                                 .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, prevMonthStr)
                                 .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid).last("limit 1"));
                 Long lockedMonths = ledgerMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                        .eq(ActionPieceworkEntities.ActionMonthlyLedger::getTenantId, tenantId)
                         .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid)
                         .lt(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, bizMonth));
                 Long approvedS6 = recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                        .eq(ActionPieceworkEntities.ActionRecord::getTenantId, tenantId)
                         .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, pid)
                         .eq(ActionPieceworkEntities.ActionRecord::getStageCode, "S6")
                         .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "APPROVED")
@@ -692,39 +970,43 @@ public class ActionPieceworkService {
                         lockedMonths == null ? 0 : lockedMonths.intValue(),
                         prevLedger == null ? BigDecimal.ZERO : prevLedger.getSelfActionAmount(),
                         selfAmt, approvedS6 == null ? 0 : approvedS6.intValue(), new BigDecimal("3000.00"));
-                if (conversionFrozen) netBeforeFloor = BigDecimal.ZERO;
+                if (conversionFrozen) prePenaltyGross = BigDecimal.ZERO;
             } else if (!fraudVetoed && selfAmt.compareTo(new BigDecimal("3000.00")) >= 0) {
                 String prevMonthStr = YearMonth.parse(bizMonth).minusMonths(1).toString();
                 ActionPieceworkEntities.ActionMonthlyLedger prevLedger = ledgerMapper.selectOne(
                         new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                                .eq(ActionPieceworkEntities.ActionMonthlyLedger::getTenantId, tenantId)
                                 .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, prevMonthStr)
                                 .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid).last("limit 1"));
                 if (prevLedger != null && prevLedger.getSelfActionAmount() != null
                         && prevLedger.getSelfActionAmount().compareTo(new BigDecimal("3000.00")) >= 0) {
                     Long s6Count = recordMapper.selectCount(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+                            .eq(ActionPieceworkEntities.ActionRecord::getTenantId, tenantId)
                             .eq(ActionPieceworkEntities.ActionRecord::getPromoterId, pid)
                             .eq(ActionPieceworkEntities.ActionRecord::getStageCode, "S6")
                             .in(ActionPieceworkEntities.ActionRecord::getBizMonth, prevMonthStr, bizMonth));
                     if (s6Count == null || s6Count == 0) {
                         conversionFrozen = true;
-                        netBeforeFloor = BigDecimal.ZERO;
+                        prePenaltyGross = BigDecimal.ZERO;
                     }
                 }
             }
 
-            // 劳动法最低工资托底冲抵：若当月净动作费 < 法定最低工资且未触发造假开除，补足至法定最低工资
-            BigDecimal floorTopup = (!fraudVetoed && netBeforeFloor.compareTo(floor) < 0)
-                    ? floor.subtract(netBeforeFloor).setScale(2, RoundingMode.HALF_UP)
+            // 劳动法最低工资托底冲抵：先基于扣罚前毛额计算托底差额，再扣除 M 造假 2 倍连带倒扣（防止托底把 2 倍罚没完全中和）
+            BigDecimal floorTopup = (!fraudVetoed && prePenaltyGross.compareTo(floor) < 0)
+                    ? floor.subtract(prePenaltyGross).setScale(2, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
-            BigDecimal finalPay = netBeforeFloor.add(floorTopup).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal finalPay = prePenaltyGross.add(floorTopup).subtract(mPenalty).max(BigDecimal.ZERO)
+                    .setScale(2, RoundingMode.HALF_UP);
 
             ActionPieceworkEntities.ActionMonthlyLedger existing = ledgerMapper.selectOne(
                     new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+                            .eq(ActionPieceworkEntities.ActionMonthlyLedger::getTenantId, tenantId)
                             .eq(ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, bizMonth)
                             .eq(ActionPieceworkEntities.ActionMonthlyLedger::getPromoterId, pid).last("limit 1"));
             ActionPieceworkEntities.ActionMonthlyLedger ledger = existing == null
                     ? new ActionPieceworkEntities.ActionMonthlyLedger() : existing;
-            ledger.setTenantId(1L);
+            ledger.setTenantId(tenantId);
             ledger.setBizMonth(bizMonth);
             ledger.setPromoterId(pid);
             ledger.setStaffTrack(staff.getStaffTrack());
@@ -747,6 +1029,7 @@ public class ActionPieceworkService {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("bizMonth", bizMonth);
             payload.put("promoterId", pid);
+            payload.put("zhirenEmpNo", staff.getZhirenEmpNo());
             payload.put("staffTrack", staff.getStaffTrack());
             payload.put("selfActionAmount", selfAmt);
             payload.put("s6TrueupAmount", trueupAmt);
@@ -759,6 +1042,62 @@ public class ActionPieceworkService {
             }
         }
         return Map.of("bizMonth", bizMonth, "staffCount", directStaff.size(), "enqueuedOutbox", enqueued);
+    }
+
+    /**
+     * 解冻防刷闸 4（第 3 月转化率熔断红灯）台账：清除 conversionFrozen 标记、重算托底与应发总额并记录审计日志。
+     */
+    @Transactional
+    public ActionPieceworkEntities.ActionMonthlyLedger unfreezeConversionRedLight(Long ledgerId, String operatorName, String reason) {
+        ActionPieceworkEntities.ActionMonthlyLedger ledger = ledgerMapper.selectById(ledgerId);
+        if (ledger == null) {
+            throw new BizException(404, "月度动作台账不存在: " + ledgerId);
+        }
+        if (Integer.valueOf(1).equals(ledger.getFraudVetoed())) {
+            throw new BizException(409, "该台账已触发造假一票否决，不可通过转化率解冻放行");
+        }
+        if (!Integer.valueOf(1).equals(ledger.getConversionFrozen())) {
+            throw new BizException(409, "该台账当前未处于转化率红灯冻结状态");
+        }
+        BigDecimal beforeFinal = ledger.getFinalPayableAmount();
+        BigDecimal selfAmt = ledger.getSelfActionAmount() == null ? BigDecimal.ZERO : ledger.getSelfActionAmount();
+        BigDecimal trueupAmt = ledger.getS6TrueupAmount() == null ? BigDecimal.ZERO : ledger.getS6TrueupAmount();
+        BigDecimal mAllowance = ledger.getMgrAllowanceAmount() == null ? BigDecimal.ZERO : ledger.getMgrAllowanceAmount();
+        BigDecimal mPenalty = ledger.getFraudPenaltyAmount() == null ? BigDecimal.ZERO : ledger.getFraudPenaltyAmount();
+        BigDecimal floor = ledger.getMinWageFloor() == null ? DEFAULT_MIN_WAGE_FLOOR : ledger.getMinWageFloor();
+
+        BigDecimal prePenaltyGross = selfAmt.add(trueupAmt).add(mAllowance);
+        BigDecimal floorTopup = prePenaltyGross.compareTo(floor) < 0
+                ? floor.subtract(prePenaltyGross).setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal finalPay = prePenaltyGross.add(floorTopup).subtract(mPenalty).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        ledger.setConversionFrozen(0);
+        ledger.setFloorTopupAmount(floorTopup);
+        ledger.setFinalPayableAmount(finalPay);
+        ledger.setUpdatedAt(LocalDateTime.now());
+        ledgerMapper.updateById(ledger);
+
+        String op = StringUtils.hasText(operatorName) ? operatorName.trim() : "管理员";
+        String auditNote = "转化率红灯解冻放行 [操作人:" + op + "]" + (StringUtils.hasText(reason) ? " 原因: " + reason.trim() : "");
+        log.info("Unfroze conversion red-light ledgerId={} promoterId={} month={} before={} after={} note={}",
+                ledgerId, ledger.getPromoterId(), ledger.getBizMonth(), beforeFinal, finalPay, auditNote);
+        if (auditService != null) {
+            auditService.log("action.ledger.unfreeze", "action_monthly_ledger", ledgerId, auditNote,
+                    Map.of("conversionFrozen", 1, "finalPayableAmount", beforeFinal == null ? BigDecimal.ZERO : beforeFinal),
+                    Map.of("conversionFrozen", 0, "floorTopupAmount", floorTopup, "finalPayableAmount", finalPay));
+        }
+        return ledger;
+    }
+
+    private static boolean isLedgerLockedOrPushed(ActionPieceworkEntities.ActionMonthlyLedger ledger) {
+        if (ledger == null) return false;
+        if (ledger.getLockedAt() != null) return true;
+        String status = ledger.getLedgerStatus();
+        if (!StringUtils.hasText(status)) return false;
+        String upper = status.trim().toUpperCase(Locale.ROOT);
+        return upper.startsWith("LOCKED") || upper.startsWith("PUSHED");
     }
 
     public List<ActionPieceworkEntities.ActionRecord> listRecords(String bizMonth, Long promoterId, String auditStatus) {
@@ -823,7 +1162,7 @@ public class ActionPieceworkService {
                 """);
     }
 
-    private void assertNotDedupBlocked(String stage, String creditCode, String phone, String brandShop, LocalDateTime now) {
+    private void assertNotDedupBlocked(long tenantId, String stage, String creditCode, String phone, String brandShop, LocalDateTime now) {
         List<Map.Entry<String, String>> keys = new ArrayList<>();
         if (StringUtils.hasText(creditCode)) keys.add(Map.entry("CREDIT_CODE", creditCode.trim().toUpperCase(Locale.ROOT)));
         if (StringUtils.hasText(phone)) keys.add(Map.entry("PHONE", phone.trim()));
@@ -832,6 +1171,7 @@ public class ActionPieceworkService {
         for (Map.Entry<String, String> k : keys) {
             ActionPieceworkEntities.ActionDedup90d hit = dedupMapper.selectOne(
                     new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                            .eq(ActionPieceworkEntities.ActionDedup90d::getTenantId, tenantId)
                             .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyType, k.getKey())
                             .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyValue, k.getValue())
                             .eq(ActionPieceworkEntities.ActionDedup90d::getStageCode, stage)
@@ -844,7 +1184,7 @@ public class ActionPieceworkService {
         }
     }
 
-    private void registerDedup90d(String stage, String creditCode, String phone, String brandShop,
+    private void registerDedup90d(long tenantId, String stage, String creditCode, String phone, String brandShop,
                                   Long promoterId, Long recordId, LocalDateTime now) {
         LocalDateTime until = now.plusDays(90);
         List<Map.Entry<String, String>> keys = new ArrayList<>();
@@ -853,11 +1193,12 @@ public class ActionPieceworkService {
         if (StringUtils.hasText(brandShop)) keys.add(Map.entry("BRAND_SHOP", brandShop.trim().toLowerCase(Locale.ROOT)));
         for (Map.Entry<String, String> k : keys) {
             dedupMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                    .eq(ActionPieceworkEntities.ActionDedup90d::getTenantId, tenantId)
                     .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyType, k.getKey())
                     .eq(ActionPieceworkEntities.ActionDedup90d::getDedupKeyValue, k.getValue())
                     .eq(ActionPieceworkEntities.ActionDedup90d::getStageCode, stage));
             ActionPieceworkEntities.ActionDedup90d d = new ActionPieceworkEntities.ActionDedup90d();
-            d.setTenantId(1L);
+            d.setTenantId(tenantId);
             d.setDedupKeyType(k.getKey());
             d.setDedupKeyValue(k.getValue());
             d.setStageCode(stage);

@@ -58,10 +58,10 @@ class WarehouseMonthlyScoreServiceTest {
     }
 
     @Test
-    @DisplayName("每万单理赔笔数按当月有效出库单量折算，无出库时为零")
+    @DisplayName("每万单理赔笔数按当月有效出库单量折算，合并主台账与未收敛理赔工单，无出库时为零")
     void claimRateIsDerivedFromMonthlyShipments() {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(9L), any(), any()))
-                .thenReturn(10_000, 3, 2_500, 1, 0, 5);
+                .thenReturn(10_000, 2, 1, 2_500, 1, 0, 0, 3, 2);
         var svc = service();
 
         var a = svc.claimFacts(9L, YearMonth.parse(MONTH));
@@ -248,5 +248,34 @@ class WarehouseMonthlyScoreServiceTest {
         assertThrows(BizException.class, () -> persistence.evaluateAndSaveWarehouseScore(
                 new V3WarehouseDispatchEngine.ServiceScoreInput(9L, MONTH, new BigDecimal("0.995"), BigDecimal.ZERO,
                         new BigDecimal("0.999"), 0, false, new BigDecimal("0.98"), 0), "FINAL"));
+    }
+
+    @Test
+    @DisplayName("录入瞒报漏推标记后，月度评定触发 ERP 维 -20 分归零惩罚")
+    void concealedOrdersFoundFlagPropagatesToScoreEvaluation() {
+        var svc = service();
+        when(jdbc.queryForList(anyString(), eq(9L))).thenReturn(List.of(
+                Map.of("tenant_id", 7L, "project_id", 3L, "erp_passed_4gates", 1)));
+        when(proofs.require("file:88", "mkt_wh_score", 9L)).thenReturn("file:88");
+        var savedCaptor = ArgumentCaptor.forClass(V3Entities.WarehouseScoreInput.class);
+        when(inputMapper.insert(savedCaptor.capture())).thenReturn(1);
+
+        svc.saveInput(new WarehouseMonthlyScoreService.ScoreInputRequest(
+                3L, 9L, MONTH, new BigDecimal("0.9950"), new BigDecimal("0.9990"), 0,
+                new BigDecimal("0.9800"), 0, "file:88", "核查发现漏推ERP单", true), "ops");
+        var saved = savedCaptor.getValue();
+        assertTrue(WarehouseMonthlyScoreService.isConcealedOrdersFound(saved));
+
+        doReturn(List.of(9L)).when(svc).warehousesWithSettlement(MONTH, null);
+        doReturn(saved).when(svc).findInput(9L, MONTH);
+        doReturn(new WarehouseMonthlyScoreService.ClaimFacts(10_000, 0)).when(svc).claimFacts(9L, YearMonth.parse(MONTH));
+
+        svc.runMonthlyEvaluation(MONTH, WarehouseMonthlyScoreService.STAGE_FINAL, null);
+        var evalCaptor = ArgumentCaptor.forClass(V3WarehouseDispatchEngine.ServiceScoreInput.class);
+        verify(persistenceService).evaluateAndSaveWarehouseScore(evalCaptor.capture(), eq("FINAL"));
+        assertTrue(evalCaptor.getValue().concealedOrdersFound());
+        var evaluated = V3WarehouseDispatchEngine.evaluateMonthlyScore(evalCaptor.getValue());
+        assertEquals(new BigDecimal("0.00"), evaluated.erpScore());
+        assertEquals(new BigDecimal("80.00"), evaluated.totalScore());
     }
 }

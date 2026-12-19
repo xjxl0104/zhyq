@@ -313,6 +313,16 @@
                   {{ CLAIM_LABELS[row.claimStatus] || row.claimStatus }}
                 </el-tag>
                 <div v-if="row.claimHolderName" class="sub-note">{{ row.claimHolderName }}</div>
+                <div v-if="sla30mInfo(row)" style="margin-top: 4px">
+                  <el-tag
+                    :type="sla30mInfo(row).overdue ? 'danger' : (sla30mInfo(row).leftMin <= 10 ? 'danger' : 'warning')"
+                    :effect="sla30mInfo(row).overdue ? 'dark' : 'light'"
+                    size="small"
+                    data-testid="sla-30m-tag"
+                  >
+                    {{ sla30mInfo(row).label }}
+                  </el-tag>
+                </div>
                 <div v-if="row.lastCheckinDistM != null" class="sub-note ok-text">
                   📸 距址 {{ row.lastCheckinDistM }}m 已实拍打卡
                 </div>
@@ -393,6 +403,9 @@
                 {{ row.urgencyLevel || 'B' }}级痛点 ›
               </button>
               <el-tag v-if="row.dishonestCount > 0" type="danger" size="small">🔴 失信预警</el-tag>
+              <el-tag v-if="sla30mInfo(row)" :type="sla30mInfo(row).overdue ? 'danger' : 'warning'" size="small" data-testid="sla-30m-tag">
+                {{ sla30mInfo(row).label }}
+              </el-tag>
               <el-tag v-if="row.visitDaysLeft" type="success" size="small">📍 延保剩{{ row.visitDaysLeft }}天</el-tag>
               <el-tag v-else :type="claimTagType(row)" size="small">{{ CLAIM_LABELS[row.claimStatus] || row.claimStatus }}</el-tag>
             </div>
@@ -1263,6 +1276,20 @@ function claimTagType(row) {
   return 'success'
 }
 
+const slaNowTs = ref(Date.now())
+let slaTickTimer = null
+function sla30mInfo(row) {
+  const raw = row?.slaDeadlineAt || row?.firstRespDeadline
+  if (!raw || row?.firstTouchedAt) return null
+  const ts = new Date(String(raw).replace(' ', 'T')).getTime()
+  if (!Number.isFinite(ts)) return null
+  const diffMin = Math.ceil((ts - slaNowTs.value) / 60000)
+  if (diffMin <= 0) {
+    return { overdue: true, leftMin: 0, label: `🚨 30分钟首响超时 ${Math.abs(diffMin)}分 (SYSTEM_LEAD)` }
+  }
+  return { overdue: false, leftMin: diffMin, label: `⏱ 30分钟首响剩 ${diffMin}分 (SYSTEM_LEAD)` }
+}
+
 // 地图锚点投影（优先使用 /map-points 独立加载的 300 点全区落图集合，未返回时回退当前页数据）
 const effectiveMapRows = computed(() => (mapList.value.length ? mapList.value : list.value))
 const mapPins = computed(() => {
@@ -1754,6 +1781,10 @@ async function pollWashBatch(batchNo) {
 onBeforeUnmount(() => {
   stopWashPoll()
   destroyAmapInstance()
+  if (slaTickTimer) {
+    clearInterval(slaTickTimer)
+    slaTickTimer = null
+  }
 })
 function onPickWashFile(ev) {
   washDialog.file = ev.target?.files?.[0] || null
@@ -2091,7 +2122,10 @@ async function submitRelease() {
 }
 
 watch(() => projectStore.currentProjectId, () => { query.pageNo = 1; reloadAll() })
-onMounted(reloadAll)
+onMounted(() => {
+  reloadAll()
+  slaTickTimer = setInterval(() => { slaNowTs.value = Date.now() }, 30000)
+})
 </script>
 
 <style scoped>

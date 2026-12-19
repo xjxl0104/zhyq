@@ -3,16 +3,26 @@ package com.zhyq.park.marketing.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.crm.entity.Customer;
+import com.zhyq.park.crm.mapper.CustomerMapper;
+import com.zhyq.park.marketing.entity.MktCustomerLock;
 import com.zhyq.park.marketing.entity.MktPromoter;
+import com.zhyq.park.marketing.mapper.MktCustomerLockMapper;
 import com.zhyq.park.marketing.mapper.MktPromoterMapper;
 import com.zhyq.park.marketing.v3.persistence.V3Entities;
 import com.zhyq.park.marketing.v3.persistence.V3Mappers;
+import com.zhyq.park.system.entity.SysUser;
+import com.zhyq.park.system.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
@@ -51,6 +61,17 @@ public class MktDirectStaffService {
     private final V3Mappers.PromoterTrackExtMapper trackExtMapper;
     private final V3Mappers.DirectGradeRuleMapper gradeRuleMapper;
     private final MktAuditService auditService;
+
+    @Autowired(required = false)
+    private V3Mappers.InternalDeviceMutexGuardMapper mutexGuardMapper;
+    @Autowired(required = false)
+    private V3Mappers.ContractV3ExtMapper contractV3ExtMapper;
+    @Autowired(required = false)
+    private CustomerMapper customerMapper;
+    @Autowired(required = false)
+    private MktCustomerLockMapper customerLockMapper;
+    @Autowired(required = false)
+    private SysUserMapper sysUserMapper;
 
     public record DirectStaffVO(
             Long promoterId,
@@ -284,6 +305,9 @@ public class MktDirectStaffService {
         if (existing == null) trackExtMapper.insert(ext);
         else trackExtMapper.updateById(ext);
 
+        // 防飞单铁闸二：写入/刷新内部员工实名互斥守卫表（phone_hash SHA-256 + sys_user_id）
+        upsertInternalMutexGuard(promoter, ext, true, null);
+
         auditService.log("direct.staff.create", "promoter", promoter.getId(),
                 "后台指定为" + trackLabel(track) + " " + grade, null, grade);
         return listDirectStaff(track, grade, null).stream()
@@ -324,23 +348,26 @@ public class MktDirectStaffService {
         auditService.log("direct.grade.change", "promoter", promoterId, reason.trim(), before, grade);
     }
 
-    /** 启用/停用直营人员；停用前若名下有绑定 P1–P4 伙伴，须指定接任直营管理人员。 */
+    /** 启用/停用/封禁直营人员；离职或封禁时移交 P1–P4 归口与合同归口、收回在途未签商机并写入 180 天离职互斥冷却期。 */
     @Transactional
     public int updateEmploymentStatus(Long promoterId, String employmentStatus, Long replacementOwnerId, String reason) {
         if (!StringUtils.hasText(reason)) throw new BizException("变更直营在职状态必须填写原因");
         String st = employmentStatus == null ? "" : employmentStatus.trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("ACTIVE", "RESIGNED").contains(st)) {
-            throw new BizException("在职状态仅支持 ACTIVE / RESIGNED");
+        if (!Set.of("ACTIVE", "RESIGNED", "BANNED").contains(st)) {
+            throw new BizException("在职状态仅支持 ACTIVE / RESIGNED / BANNED");
         }
         V3Entities.PromoterTrackExt ext = trackExtMapper.selectById(promoterId);
         if (ext == null || (!TRACK_MANAGER.equals(ext.getStaffTrack()) && !TRACK_SALES.equals(ext.getStaffTrack()))) {
             throw new BizException("该人员不是直营管理人员");
         }
+        MktPromoter departed = promoterMapper.selectById(promoterId);
         int transferred = 0;
-        if ("RESIGNED".equals(st)) {
+        LocalDateTime now = LocalDateTime.now();
+        if ("RESIGNED".equals(st) || "BANNED".equals(st)) {
             List<V3Entities.PromoterTrackExt> bound = trackExtMapper.selectList(
                     new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
                             .eq(V3Entities.PromoterTrackExt::getInternalOwnerId, promoterId));
+            Long effectiveOwnerId = null;
             if (!bound.isEmpty()) {
                 if (replacementOwnerId == null || replacementOwnerId.equals(promoterId)) {
                     throw new BizException("该直营人员名下仍有 " + bound.size() + " 名 P1–P4 伙伴，停用前必须指定新的接任直营管理人员");
@@ -349,19 +376,156 @@ public class MktDirectStaffService {
                 if (!canOwnP4(replacementExt.getDirectGrade()) && hasBoundP4(promoterId)) {
                     throw new BizException(400, "V3.1 归口红线：名下含成建制 P4 伙伴，接任直营管理人员必须为 M1–M5 或 D3–D5（当前所选为 " + replacementExt.getDirectGrade() + "）");
                 }
+                effectiveOwnerId = replacementOwnerId;
                 transferred = trackExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.PromoterTrackExt>()
                         .eq(V3Entities.PromoterTrackExt::getInternalOwnerId, promoterId)
                         .set(V3Entities.PromoterTrackExt::getInternalOwnerId, replacementOwnerId)
-                        .set(V3Entities.PromoterTrackExt::getUpdatedAt, LocalDateTime.now()));
+                        .set(V3Entities.PromoterTrackExt::getUpdatedAt, now));
+            } else if (replacementOwnerId != null && !replacementOwnerId.equals(promoterId)) {
+                requireActiveDirectStaff(replacementOwnerId);
+                effectiveOwnerId = replacementOwnerId;
+            } else if (departed != null && departed.getParentId() != null && !departed.getParentId().equals(promoterId)) {
+                effectiveOwnerId = departed.getParentId();
             }
+
+            // 同步移交合同归口（crm_contract_v3_ext.internal_owner_id）
+            if (effectiveOwnerId != null && contractV3ExtMapper != null) {
+                contractV3ExtMapper.update(null, new LambdaUpdateWrapper<V3Entities.ContractV3Ext>()
+                        .eq(V3Entities.ContractV3Ext::getInternalOwnerId, promoterId)
+                        .set(V3Entities.ContractV3Ext::getInternalOwnerId, effectiveOwnerId)
+                        .set(V3Entities.ContractV3Ext::getUpdatedAt, now));
+            }
+
+            // 收回名下在途未签约客户与有效锁客记录至接任人（或直属经理）；无接任人时释放回公海
+            if (effectiveOwnerId != null) {
+                if (customerMapper != null) {
+                    customerMapper.update(null, new LambdaUpdateWrapper<Customer>()
+                            .eq(Customer::getReferrerId, promoterId)
+                            .eq(Customer::getStatus, 1)
+                            .set(Customer::getReferrerId, effectiveOwnerId));
+                }
+                if (customerLockMapper != null) {
+                    customerLockMapper.update(null, new LambdaUpdateWrapper<MktCustomerLock>()
+                            .eq(MktCustomerLock::getPromoterId, promoterId)
+                            .in(MktCustomerLock::getStatus, 1, 2)
+                            .set(MktCustomerLock::getPromoterId, effectiveOwnerId));
+                }
+            } else if (customerLockMapper != null) {
+                customerLockMapper.update(null, new LambdaUpdateWrapper<MktCustomerLock>()
+                        .eq(MktCustomerLock::getPromoterId, promoterId)
+                        .in(MktCustomerLock::getStatus, 1, 2)
+                        .set(MktCustomerLock::getStatus, 4)
+                        .set(MktCustomerLock::getReleasedReason, "直营人员离职/封禁自动收回公海")
+                        .set(MktCustomerLock::getReleasedAt, now));
+            }
+
+            // 更新防飞单互斥冷却期：离职/封禁后 180 天内严禁注册外部合作序列
+            applyResignedCooldownOnMutexGuard(departed, ext, "BANNED".equals(st), now.plusDays(180));
+
+            if ("BANNED".equals(st) && departed != null) {
+                promoterMapper.update(null, new LambdaUpdateWrapper<MktPromoter>()
+                        .eq(MktPromoter::getId, promoterId)
+                        .set(MktPromoter::getStatus, MktPromoterService.ST_EXITED));
+            }
+        } else {
+            upsertInternalMutexGuard(departed, ext, true, null);
         }
         ext.setEmploymentStatus(st);
-        ext.setUpdatedAt(LocalDateTime.now());
+        ext.setUpdatedAt(now);
         trackExtMapper.updateById(ext);
         auditService.log("direct.status.change", "promoter", promoterId,
                 reason.trim() + (transferred > 0 ? "（同步移交 " + transferred + " 名伙伴给 #" + replacementOwnerId + "）" : ""),
                 null, st);
         return transferred;
+    }
+
+    private void upsertInternalMutexGuard(MktPromoter promoter, V3Entities.PromoterTrackExt ext,
+                                          boolean activeGuard, LocalDateTime cooldownUntil) {
+        if (mutexGuardMapper == null || promoter == null) return;
+        String rawPhone = promoter.jsonPhone();
+        if (!StringUtils.hasText(rawPhone)) return;
+        String normalizedPhone = rawPhone.trim();
+        String phoneHash = sha256Hex(normalizedPhone);
+        Long tenantId = promoter.getTenantId() == null ? 1L : promoter.getTenantId();
+        Long sysUserId = ext.getSysUserId();
+        if (sysUserId == null && sysUserMapper != null) {
+            SysUser su = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                    .eq(SysUser::getPhone, normalizedPhone)
+                    .last("limit 1"));
+            if (su != null) {
+                sysUserId = su.getId();
+                ext.setSysUserId(sysUserId);
+                trackExtMapper.updateById(ext);
+            }
+        }
+        long guardSysUserId = sysUserId != null ? sysUserId : promoter.getId();
+        V3Entities.InternalDeviceMutexGuard existing = mutexGuardMapper.selectOne(
+                new LambdaQueryWrapper<V3Entities.InternalDeviceMutexGuard>()
+                        .eq(V3Entities.InternalDeviceMutexGuard::getTenantId, tenantId)
+                        .in(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash, normalizedPhone)
+                        .last("limit 1"));
+        LocalDateTime now = LocalDateTime.now();
+        if (existing == null) {
+            V3Entities.InternalDeviceMutexGuard guard = new V3Entities.InternalDeviceMutexGuard();
+            guard.setTenantId(tenantId);
+            guard.setSysUserId(guardSysUserId);
+            guard.setPhoneHash(phoneHash);
+            guard.setActiveGuard(activeGuard ? 1 : 0);
+            guard.setResignedCooldownUntil(cooldownUntil);
+            guard.setUpdatedAt(now);
+            mutexGuardMapper.insert(guard);
+        } else {
+            existing.setSysUserId(guardSysUserId);
+            existing.setPhoneHash(phoneHash);
+            existing.setActiveGuard(activeGuard ? 1 : 0);
+            existing.setResignedCooldownUntil(cooldownUntil);
+            existing.setUpdatedAt(now);
+            mutexGuardMapper.updateById(existing);
+        }
+    }
+
+    private void applyResignedCooldownOnMutexGuard(MktPromoter promoter, V3Entities.PromoterTrackExt ext,
+                                                   boolean keepActiveForBan, LocalDateTime cooldownUntil) {
+        if (mutexGuardMapper == null) return;
+        Long tenantId = ext.getTenantId() == null ? 1L : ext.getTenantId();
+        String rawPhone = promoter == null ? null : promoter.jsonPhone();
+        String normalizedPhone = StringUtils.hasText(rawPhone) ? rawPhone.trim() : null;
+        String phoneHash = normalizedPhone == null ? null : sha256Hex(normalizedPhone);
+        int activeFlag = keepActiveForBan ? 1 : 0;
+        LocalDateTime now = LocalDateTime.now();
+        int updated = 0;
+        if (ext.getSysUserId() != null || phoneHash != null) {
+            LambdaUpdateWrapper<V3Entities.InternalDeviceMutexGuard> uw =
+                    new LambdaUpdateWrapper<V3Entities.InternalDeviceMutexGuard>()
+                            .eq(V3Entities.InternalDeviceMutexGuard::getTenantId, tenantId)
+                            .and(q -> {
+                                boolean first = true;
+                                if (ext.getSysUserId() != null) {
+                                    q.eq(V3Entities.InternalDeviceMutexGuard::getSysUserId, ext.getSysUserId());
+                                    first = false;
+                                }
+                                if (phoneHash != null) {
+                                    if (!first) q.or();
+                                    q.in(V3Entities.InternalDeviceMutexGuard::getPhoneHash, phoneHash, normalizedPhone);
+                                }
+                            })
+                            .set(V3Entities.InternalDeviceMutexGuard::getActiveGuard, activeFlag)
+                            .set(V3Entities.InternalDeviceMutexGuard::getResignedCooldownUntil, cooldownUntil)
+                            .set(V3Entities.InternalDeviceMutexGuard::getUpdatedAt, now);
+            updated = mutexGuardMapper.update(null, uw);
+        }
+        if (updated == 0 && promoter != null && normalizedPhone != null) {
+            upsertInternalMutexGuard(promoter, ext, keepActiveForBan, cooldownUntil);
+        }
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /** 校验某直营人员存在且为在职的直营经理(M1–M5)或直营业务(D1–D5)。 */
@@ -577,17 +741,18 @@ public class MktDirectStaffService {
 
     private static List<V3Entities.DirectGradeRule> defaultGradeRules() {
         List<V3Entities.DirectGradeRule> list = new ArrayList<>();
+        // V3.1 全面切换零底薪：M1~M5 / D1~D5 固定底薪与 20% 考核薪全部归零，由 S1~S6 动作计件 + 最低工资托底 + 双池提成核算
         String[][] seeds = {
-                {"D1", "STAFF_D", "1", "3600", "900", "4500"},
-                {"D2", "STAFF_D", "2", "4400", "1100", "5500"},
-                {"D3", "STAFF_D", "3", "5600", "1400", "7000"},
-                {"D4", "STAFF_D", "4", "6800", "1700", "8500"},
-                {"D5", "STAFF_D", "5", "8000", "2000", "10000"},
-                {"M1", "MANAGER_M", "1", "7500", "1500", "9000"},
-                {"M2", "MANAGER_M", "2", "9000", "2000", "11000"},
-                {"M3", "MANAGER_M", "3", "11000", "2500", "13500"},
-                {"M4", "MANAGER_M", "4", "13500", "3000", "16500"},
-                {"M5", "MANAGER_M", "5", "16500", "3500", "20000"}
+                {"D1", "STAFF_D", "1", "0.00", "0.00", "0.00"},
+                {"D2", "STAFF_D", "2", "0.00", "0.00", "0.00"},
+                {"D3", "STAFF_D", "3", "0.00", "0.00", "0.00"},
+                {"D4", "STAFF_D", "4", "0.00", "0.00", "0.00"},
+                {"D5", "STAFF_D", "5", "0.00", "0.00", "0.00"},
+                {"M1", "MANAGER_M", "1", "0.00", "0.00", "0.00"},
+                {"M2", "MANAGER_M", "2", "0.00", "0.00", "0.00"},
+                {"M3", "MANAGER_M", "3", "0.00", "0.00", "0.00"},
+                {"M4", "MANAGER_M", "4", "0.00", "0.00", "0.00"},
+                {"M5", "MANAGER_M", "5", "0.00", "0.00", "0.00"}
         };
         for (String[] s : seeds) {
             V3Entities.DirectGradeRule r = new V3Entities.DirectGradeRule();

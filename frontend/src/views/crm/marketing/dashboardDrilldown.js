@@ -84,7 +84,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
             netRetainedMargin,
             marginRatePct
           }),
-          source: `数据表：crm_referral_order + crm_warehouse_settlement + crm_promoter_commission · ${fetchedNote}`,
+          source: `来源：出库计费订单 + 云仓结算单 + 伙伴绩效台账 · ${fetchedNote}`,
           formula: `净留存毛利 = 服务费 ¥${fmtMoney(serviceFeeTotal)} − 云仓结算成本 ¥${fmtMoney(warehouseSettlementCost)} − 有效伙伴绩效 ¥${fmtMoney(validCommissionTotal)} = ¥${fmtMoney(netRetainedMargin)}`,
           linkLabel: '前往服务费账单台账核查',
           to: { path: '/crm/marketing/bill' }
@@ -94,7 +94,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         key: 'margin-rate',
         label: '毛利留存率 (marginRatePct)',
         value: fmtRate(marginRatePct),
-        verdict: marginRatePct >= 15 ? '留存水位健康（≥15%）' : '关注云仓结算与分佣占比',
+        verdict: marginRatePct >= 15 ? '留存水位健康（≥15%）' : '关注云仓结算与绩效分配占比',
         evidence: {
           raw: JSON.stringify({ marginRatePct, netRetainedMargin, serviceFeeTotal }),
           source: `接口：GET /crm/marketing/dashboard/summary (drilldown.marginRatePct) · ${fetchedNote}`,
@@ -110,7 +110,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         verdict: '排除已作废绩效（含负向扣回冲抵）',
         evidence: {
           raw: JSON.stringify({ validCommissionTotal }),
-          source: `数据表：crm_promoter_commission (deleted = 0 AND status <> 5) · ${fetchedNote}`,
+          source: `来源：伙伴有效绩效流水台账（排除已作废）· ${fetchedNote}`,
           formula: null,
           linkLabel: '前往伙伴绩效结算台账',
           to: { path: '/crm/marketing/commission' }
@@ -142,7 +142,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     badgeType: recHealthy ? 'success' : 'warning',
     footText: `云山启用映射 ${fmtInt(yunshanActiveMaps)} 项 (${fmtInt(yunshanTotalTickets)} 票) · 正式 ERP 仓 ${fmtInt(erpLiveWarehouses)} 家`,
     question: '「云山发货量同步」与「通用 ERP Webhook 接入」双轨单量是否对齐？是否存在超阈值差异快照或未映射积压？',
-    logicNote: '合并展示云山主动拉取启用映射（crm_yunshan_volume_map）与通用 ERP 正式联通仓、周期对账超差快照（crm_erp_reconcile_snapshot 差异 ≥ 2% 未确认）及未映射待处理事件（crm_erp_unmapped OPEN）。',
+    logicNote: '合并展示云山主动拉取启用映射与通用 ERP 正式联通仓、周期对账超差快照（差异 ≥ 2% 未确认）及未映射待处理事件。',
     rows: [
       {
         key: 'rec-yunshan',
@@ -151,7 +151,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         verdict: yunshanActiveMaps > 0 ? '每日拉取云山日汇总正常' : '当前无启用中的云山映射',
         evidence: {
           raw: JSON.stringify({ yunshanActiveMaps, yunshanTotalTickets }),
-          source: `数据表：crm_yunshan_volume_map (status=1) + crm_yunshan_daily_volume · ${fetchedNote}`,
+          source: `来源：云山发货量映射与日单量同步台账 · ${fetchedNote}`,
           formula: null,
           linkLabel: '前往云山发货量同步轨道',
           to: { path: '/crm/marketing/erp', query: { source: 'yunshan' } }
@@ -164,7 +164,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         verdict: recHealthy ? '全部强对账通过' : '存在未确认差异或未映射货主编码，需处置',
         evidence: {
           raw: JSON.stringify({ erpLiveWarehouses, erpDiffSnapshots, erpUnmappedPending }),
-          source: `数据表：crm_warehouse + crm_erp_reconcile_snapshot + crm_erp_unmapped · ${fetchedNote}`,
+          source: `来源：加盟云仓与通用 ERP 强对账台账 · ${fetchedNote}`,
           formula: `对账一致率 = (活跃核验单元 ${fmtInt(totalCheckUnits)} − 异常单元 ${fmtInt(issueUnits)}) ÷ ${fmtInt(totalCheckUnits || 1)} × 100% = ${fmtRate(consistencyRate)}`,
           linkLabel: '前往通用 ERP Webhook 对账轨道',
           to: { path: '/crm/marketing/erp', query: { source: 'webhook' } }
@@ -185,7 +185,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     badgeType: nonOutboundCount > 0 ? 'primary' : 'info',
     footText: `涵盖园区租赁 / 云仓直签实收平台费 / 入仓签约奖可结算流水`,
     question: '园区租赁、云仓直签平台费与入仓签约奖三类非出库绩效中，有多少已解冻待结算入池的金额与笔数？',
-    logicNote: '直接聚合 crm_promoter_commission JOIN crm_referral_order 中 source_type IN (1:园区租赁, 3:直签平台费, 4:入仓签约奖) 且 status = 2（已解冻可结算）、sign = 1、未关联结算支取单的正向待结流水。',
+    logicNote: '直接聚合园区租赁、云仓直签平台费与入仓签约奖三类非出库业务中已解冻可结算、未关联结算支取单的正向待结绩效流水。',
     rows: [
       {
         key: 'nonout-settleable',
@@ -197,7 +197,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
             nonOutboundSettleableAmount: nonOutboundAmount,
             nonOutboundSettleableCount: nonOutboundCount
           }),
-          source: `数据表：crm_promoter_commission c JOIN crm_referral_order o (source_type IN 1,3,4 AND c.status = 2) · ${fetchedNote}`,
+          source: `来源：伙伴绩效与非出库业务订单台账（已解冻可结算）· ${fetchedNote}`,
           formula: `非出库待结算池 = SUM(c.amount) WHERE source_type IN (1,3,4) AND status = 2 = ¥${fmtMoney(nonOutboundAmount)}（共 ${fmtInt(nonOutboundCount)} 笔）`,
           linkLabel: '前往伙伴绩效结算（非出库专页）',
           to: { path: '/crm/marketing/commission', query: { view: 'nonOutbound' } }
@@ -206,11 +206,11 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
       {
         key: 'nonout-contracts',
         label: '关联服务合同与直签平台费收款',
-        value: '按实收解冻计佣',
-        verdict: '直签合同仅按实收平台费计佣，不重复计出库绩效',
+        value: '按实收解冻核算绩效',
+        verdict: '直签合同仅按实收平台费核算绩效，不重复计出库绩效',
         evidence: {
           raw: JSON.stringify({ sourceTypes: [1, 3, 4], labels: ['园区租赁', '云仓直签平台费', '入仓签约奖'] }),
-          source: `数据表：crm_service_contract + crm_direct_sign_payment + biz_contract · ${fetchedNote}`,
+          source: `来源：服务合同与直签实收台账 · ${fetchedNote}`,
           formula: null,
           linkLabel: '前往服务合同台账核对',
           to: { path: '/crm/marketing/contract' }
@@ -240,7 +240,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
     badgeType: dealLocksCount > 0 ? 'success' : 'info',
     footText: `在锁 ${fmtInt(activeLocksCount)} 户 vs 已成交长期锁 ${fmtInt(dealLocksCount)} 户 vs 公海释放 ${fmtInt(releasedLocksCount)} 户`,
     question: '伙伴报备客户在 90 天保护期内有多少成功签约转为长期锁定，多少到期未签约释放回公海？',
-    logicNote: '直接读取 crm_customer_lock 各状态户数：status=2 为 90 天保护期在锁户数，status=3 为已签约成交长期有效锁户数，status=4 为到期或人工释放回公海户数。',
+    logicNote: '直接读取客户归属锁定台账各状态户数：90 天保护期在锁户数、已签约成交长期有效锁户数以及到期或人工释放回公海户数。',
     rows: [
       {
         key: 'lock-rate',
@@ -253,7 +253,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
             dealLocksCount,
             releasedLocksCount
           }),
-          source: `数据表：crm_customer_lock (deleted = 0, status IN 2,3,4) · ${fetchedNote}`,
+          source: `来源：客户归属锁定台账（在锁/成交/释放汇总）· ${fetchedNote}`,
           formula: `锁客转化率 = 已成交长期锁 ${fmtInt(dealLocksCount)} 户 ÷ (在锁 ${fmtInt(activeLocksCount)} + 已成交 ${fmtInt(dealLocksCount)} + 公海释放 ${fmtInt(releasedLocksCount)}) × 100% = ${fmtRate(lockConversionRate)}`,
           linkLabel: '前往客户管理查看锁定状态',
           to: { path: '/crm/marketing/customer' }
@@ -266,7 +266,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         verdict: releasedLocksCount > 0 ? '公海释放客户支持其他伙伴重新报备锁定' : '暂无到期释放客户',
         evidence: {
           raw: JSON.stringify({ activeLocksCount, releasedLocksCount }),
-          source: `数据表：crm_customer_lock (status = 2 vs status = 4) · ${fetchedNote}`,
+          source: `来源：客户归属锁定状态对比台账 · ${fetchedNote}`,
           formula: null,
           linkLabel: '前往客户管理查看「公海可重报」客户',
           to: { path: '/crm/marketing/customer' }
@@ -279,7 +279,7 @@ export function buildDashboardDrilldownCards(summaryInput = {}, rangeLabel = '�
         verdict: publicSeaSignedCount > 0 ? '内部直营公海已跑通 0 外部绩效成单闭环' : '公海池持续供给直营招商与严选云仓',
         evidence: {
           raw: JSON.stringify({ publicSeaActiveTotal, publicSeaClaimedCount, publicSeaSignedCount }),
-          source: `数据表：crm_public_sea_meta JOIN crm_customer (deleted=0, referrer_id IS NULL) · ${fetchedNote}`,
+          source: `来源：内部公海线索与直营客户台账 · ${fetchedNote}`,
           formula: `直营公海签约占比 = 已签约 ${fmtInt(publicSeaSignedCount)} ÷ 活跃公海池 ${fmtInt(publicSeaActiveTotal || 1)} × 100% = ${fmtRate(publicSeaActiveTotal > 0 ? (publicSeaSignedCount / publicSeaActiveTotal * 100) : 0)}`,
           linkLabel: '前往公海线索池作战台',
           to: { path: '/crm/marketing/public-sea' }

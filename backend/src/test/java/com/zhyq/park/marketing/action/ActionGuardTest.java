@@ -94,6 +94,13 @@ class ActionGuardTest {
         assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", 90, "callRecording", "a.mp3")));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S1", null,
+                Map.of("callDurationSec", 90, "callRecording", "a.mp3", "estDailyOrders", 199)));
+        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S1", null,
+                Map.of("callDurationSec", 90, "callRecording", "a.mp3", "estDailyOrders", 200)));
+        assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S4", null, Map.of()));
+        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S4", null,
+                Map.of("quoteSummary", "华南仓标准价 2.5 元/单对比方案")));
+        assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", 120)));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", "九十秒", "callRecording", "a.mp3")));
@@ -181,6 +188,7 @@ class ActionGuardTest {
         V3Entities.PromoterTrackExt manager = new V3Entities.PromoterTrackExt();
         manager.setPromoterId(5L);
         manager.setStaffTrack("INT_M");
+        manager.setEmploymentStatus("ACTIVE");
         when(trackExtMapper.selectOne(any())).thenReturn(manager);
 
         when(recordMapper.selectById(1L)).thenReturn(pending);
@@ -189,6 +197,9 @@ class ActionGuardTest {
         manager.setStaffTrack("INT_D");
         assertThrows(BizException.class, () -> service.auditByManager(1L, 5L, true, "审核人不是经理"));
         manager.setStaffTrack("INT_M");
+        manager.setEmploymentStatus("RESIGNED");
+        assertThrows(BizException.class, () -> service.auditByManager(1L, 5L, true, "离职经理不能审核"));
+        manager.setEmploymentStatus("ACTIVE");
 
         var otherTeam = service.submitAction(s3(s3Evidence(), 130));
         otherTeam.setManagerId(6L);

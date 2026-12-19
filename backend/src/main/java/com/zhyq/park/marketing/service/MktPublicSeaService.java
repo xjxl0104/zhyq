@@ -1272,7 +1272,7 @@ public class MktPublicSeaService {
                 FROM crm_promoter_track_ext t
                 JOIN crm_promoter p ON p.id=t.promoter_id AND p.tenant_id=t.tenant_id
                 JOIN sys_user u ON u.id=t.sys_user_id AND u.tenant_id=t.tenant_id
-                WHERE t.tenant_id=? AND p.project_id=? AND t.staff_track='INT_D'
+                WHERE t.tenant_id=? AND p.project_id=? AND t.staff_track IN ('INT_D', 'INT_M')
                   AND t.employment_status='ACTIVE' AND p.status=1 AND p.deleted=0
                   AND u.deleted=0 AND u.status=1 AND u.username<>?
                   AND EXISTS (

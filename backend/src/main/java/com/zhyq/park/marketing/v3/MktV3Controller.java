@@ -30,6 +30,9 @@ public class MktV3Controller {
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v31.finance-cutover-enabled:false}")
     private boolean financeCutoverEnabled;
 
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.zhiren.signing-secret:}")
+    private String zhirenSigningSecret;
+
     private final JdbcTemplate jdbc;
     private final HrSystemPort.HrGatewayRouter hrRouter;
     private final MktV3PersistenceService persistenceService;
@@ -166,24 +169,51 @@ public class MktV3Controller {
         masterContractDemo.put("dailySplit", goldenSplit);
         root.put("masterContractDemo", masterContractDemo);
 
-        // 自聘双角色样本：过程 KPI 与工资单由算薪公式演算，页面标注为样本
-        V3DirectKpiAndHrEngine.MonthlyKpiResult dKpi = V3DirectKpiAndHrEngine.calcStaffDMonthlyKpi(
-                27, new BigDecimal("0.968"), 13, 7, 2, false);
-        V3DirectKpiAndHrEngine.DirectPayrollSlip dPayroll = V3DirectKpiAndHrEngine.buildMonthlyPayroll(
-                "D3", dKpi.kpiCoeff(), new BigDecimal("8260.50"), new BigDecimal("3160.00"), new BigDecimal("1240.00"));
+        // V3.1 零底薪 S1~S6 动作计件 + 15 号实收双池绩效样本（废除 V3.0 基本岗薪/过程KPI补贴，页面标注为样本）
+        Map<String, Object> dPayrollV31 = new LinkedHashMap<>();
+        dPayrollV31.put("gradeCode", "D3");
+        dPayrollV31.put("payModel", "V31_ZERO_BASE_ACTION_PIECEWORK");
+        dPayrollV31.put("basePay", new BigDecimal("0.00"));
+        dPayrollV31.put("processKpiPay", new BigDecimal("0.00"));
+        dPayrollV31.put("actionPieceworkPay", new BigDecimal("1860.00"));
+        dPayrollV31.put("floorTopupPay", new BigDecimal("0.00"));
+        dPayrollV31.put("legalMinimumWageFloor", new BigDecimal("2420.00"));
+        dPayrollV31.put("paidPool1Commission", new BigDecimal("8260.50"));
+        dPayrollV31.put("paidPool2Commission", new BigDecimal("3160.00"));
+        dPayrollV31.put("unpaidHoldCommission", new BigDecimal("1240.00"));
+        dPayrollV31.put("totalPayableNow", new BigDecimal("13280.50"));
+        Map<String, Object> dActionMeta = new LinkedHashMap<>();
+        dActionMeta.put("payModel", "V31_ZERO_BASE_ACTION_PIECEWORK");
+        dActionMeta.put("stages", List.of("S1", "S2", "S3", "S4", "S5", "S6"));
+        dActionMeta.put("dedupDays", 90);
+        dActionMeta.put("lbsFenceMeters", 500);
+        dActionMeta.put("smallTierFirstWithS6TrueUp", true);
+        dActionMeta.put("fraudVetoRule", "D_ZERO_M_2X_DEDUCT");
         V3DirectKpiAndHrEngine.QuarterlyEvalResult dNextQ = V3DirectKpiAndHrEngine.evaluateQuarterlyGrade(
                 "D3", false, 10400, 4000, 0, 9, 0);
-        V3DirectKpiAndHrEngine.MonthlyKpiResult mKpi = V3DirectKpiAndHrEngine.calcManagerMMonthlyKpi(
-                new BigDecimal("1.00"), new BigDecimal("0.954"), 10, new BigDecimal("0.98"), new BigDecimal("0.875"), false);
-        V3DirectKpiAndHrEngine.DirectPayrollSlip mPayroll = V3DirectKpiAndHrEngine.buildMonthlyPayroll(
-                "M3", mKpi.kpiCoeff(), new BigDecimal("13450.00"), new BigDecimal("5200.00"), BigDecimal.ZERO);
+        Map<String, Object> mPayrollV31 = new LinkedHashMap<>();
+        mPayrollV31.put("gradeCode", "M3");
+        mPayrollV31.put("payModel", "V31_ZERO_BASE_ACTION_PIECEWORK");
+        mPayrollV31.put("basePay", new BigDecimal("0.00"));
+        mPayrollV31.put("processKpiPay", new BigDecimal("0.00"));
+        mPayrollV31.put("actionPieceworkPay", new BigDecimal("2140.00"));
+        mPayrollV31.put("floorTopupPay", new BigDecimal("0.00"));
+        mPayrollV31.put("legalMinimumWageFloor", new BigDecimal("2420.00"));
+        mPayrollV31.put("paidPool1Commission", new BigDecimal("13450.00"));
+        mPayrollV31.put("paidPool2Commission", new BigDecimal("5200.00"));
+        mPayrollV31.put("unpaidHoldCommission", BigDecimal.ZERO);
+        mPayrollV31.put("totalPayableNow", new BigDecimal("20790.00"));
+        Map<String, Object> mActionMeta = new LinkedHashMap<>();
+        mActionMeta.put("payModel", "V31_ZERO_BASE_ACTION_PIECEWORK");
+        mActionMeta.put("auditResponsibility", "S1_TO_S5_APPROVAL_AND_2X_FRAUD_CLAWBACK");
+        mActionMeta.put("stages", List.of("S1", "S2", "S3", "S4", "S5", "S6"));
         root.put("directStaffSample", Map.of(
-                "empName", "张明远", "zhirenEmpNo", "ZR-10086",
-                "kpi", dKpi, "payroll", dPayroll, "quarterlyEval", dNextQ
+                "empName", "张明远", "zhirenEmpNo", "ZR-10086", "isSample", true,
+                "actionPiecework", dActionMeta, "payroll", dPayrollV31, "quarterlyEval", dNextQ
         ));
         root.put("directManagerSample", Map.of(
-                "empName", "王海燕", "zhirenEmpNo", "ZR-10012",
-                "kpi", mKpi, "payroll", mPayroll
+                "empName", "王海燕", "zhirenEmpNo", "ZR-10012", "isSample", true,
+                "actionPiecework", mActionMeta, "payroll", mPayrollV31
         ));
         root.put("summaryCards", buildSummaryCards(period, tenantId, warehouses));
         return Result.ok(root);
@@ -199,15 +229,14 @@ public class MktV3Controller {
         int poachCnt = 1;
         BigDecimal platNet = new BigDecimal("84120.00");
         BigDecimal butlerAllow = new BigDecimal("8540.00");
-        int disputedCnt = 2;
         Integer dbProt = jdbc.queryForObject(
                 "SELECT COUNT(1) FROM crm_wh_inquiry_showing WHERE tenant_id=? AND protect_until > NOW()",
                 Integer.class, tenantId);
         if (dbProt != null && dbProt > 0) activeProt = dbProt;
         Integer dbDisp = jdbc.queryForObject(
-                "SELECT COUNT(1) FROM crm_settlement_dispute WHERE tenant_id=? AND settle_month=? AND dispute_status='HOLD_DISPUTE'",
+                "SELECT COUNT(1) FROM crm_settlement_dispute WHERE tenant_id=? AND settle_month=? AND dispute_status='SPLIT_HOLD_FOR_NEXT_MONTH'",
                 Integer.class, tenantId, month);
-        if (dbDisp != null && dbDisp > 0) disputedCnt = dbDisp;
+        int disputedCnt = dbDisp == null ? 0 : dbDisp;
         summaryCards.put("activeShowingProtectionCount", activeProt);
         summaryCards.put("suspectedPoachCount", poachCnt);
         summaryCards.put("platformNetRetained", platNet);
@@ -219,6 +248,7 @@ public class MktV3Controller {
 
     @Operation(summary = "核定云仓月度S/A/B/C服务分并真实落库快照及派单阀门")
     @PostMapping("/crm/marketing/v3/warehouse/evaluate-score")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:audit')")
     public Result<V3WarehouseDispatchEngine.ServiceScoreResult> evaluateWarehouseScore(
             @RequestBody V3WarehouseDispatchEngine.ServiceScoreInput input) {
         if (persistenceService != null) {
@@ -229,6 +259,7 @@ public class MktV3Controller {
 
     @Operation(summary = "执行异地云仓私接切单违约重罚（真实扣减保证金：50%直赔业务员 + 50%入风控池）")
     @PostMapping("/crm/marketing/v3/warehouse/poach-penalty")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('crm:marketing:warehouse:edit', 'crm:marketing:warehouse:audit')")
     public Result<V3WarehouseDispatchEngine.PoachPenaltyResult> executePoachPenalty(@RequestBody Map<String, Object> body) {
         Long warehouseId = body.get("warehouseId") == null ? null : Long.valueOf(String.valueOf(body.get("warehouseId")));
         Long inquiryId = body.get("inquiryId") == null ? null : Long.valueOf(String.valueOf(body.get("inquiryId")));
@@ -415,6 +446,7 @@ public class MktV3Controller {
 
     @Operation(summary = "负责P4配置或预约修改项目组分成方案（首次即时ACTIVE，中途次月生效且年改限2次）")
     @PostMapping("/crm/marketing/v3/contract/commission-plan")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
     public Result<V3Entities.ContractCommissionPlan> saveCommissionPlan(@RequestBody Map<String, Object> body) {
         if (persistenceService == null) {
             throw new BizException("持久化服务未就绪");
@@ -429,8 +461,15 @@ public class MktV3Controller {
         for (Map.Entry<String, Object> e : rawWeights.entrySet()) {
             weights.put(e.getKey().toUpperCase(), new BigDecimal(String.valueOf(e.getValue())));
         }
+        String memberBindingsJson = null;
+        if (body.get("memberBindingsJson") != null) {
+            memberBindingsJson = String.valueOf(body.get("memberBindingsJson"));
+        } else if (body.get("memberBindings") != null) {
+            memberBindingsJson = MktV3PersistenceService.toJson(body.get("memberBindings"));
+        }
+        boolean superAdminOverride = Boolean.TRUE.equals(body.get("superAdminOverride")) && isAuthenticatedAdmin();
         return Result.ok(persistenceService.saveOrScheduleCommissionPlan(
-                contractId, ownerP4Id, topology, weights, reason, YearMonth.now()));
+                contractId, ownerP4Id, topology, weights, memberBindingsJson, reason, YearMonth.now(), superAdminOverride));
     }
 
     @Operation(summary = "15号实收穿透核销：确认货主回款后批量解冻该合同当月 HOLD_UNPAID 双池流水")
@@ -480,12 +519,32 @@ public class MktV3Controller {
         return Result.ok(persistenceService.createMaskedInquiryInDb(body));
     }
 
+    @Operation(summary = "云仓端：查看本仓脱敏询价单列表（主签前严禁展示客户实名与信用代码）")
+    @GetMapping("/wh/v1/v3/inquiries")
+    public Result<List<Map<String, Object>>> listWarehouseMaskedInquiries() {
+        if (persistenceService == null) throw new BizException(503, "询价服务暂不可用");
+        return Result.ok(persistenceService.listWarehouseMaskedInquiries());
+    }
+
+    @Operation(summary = "云仓端/驻仓P0：提交脱敏询价2h核价报价响应（真实落库 quoted_price 与 p0_replied_at）")
+    @PostMapping("/wh/v1/v3/inquiries/{id}/quote")
+    public Result<Map<String, Object>> submitMaskedInquiryQuote(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        if (!showingEnabled) throw new BizException(403, "带看与询价功能暂未启用");
+        if (persistenceService == null) throw new BizException(503, "询价服务暂不可用");
+        return Result.ok(persistenceService.submitMaskedInquiryQuoteInDb(id, decimal(body, "quotedPrice")));
+    }
+
     @Operation(summary = "小程序端：驻仓P0现场扫码核销《电子带看核销码》（真实落库锁死180天禁私接保护期）")
     @PostMapping({"/wh/v1/v3/showing-code/scan", "/mp/v1/v3/showing-code/scan"})
-    public Result<V3WarehouseDispatchEngine.ShowingLockResult> scanShowingCode(@RequestBody Map<String, String> body) {
+    public Result<V3WarehouseDispatchEngine.ShowingLockResult> scanShowingCode(@RequestBody Map<String, Object> body) {
         if (!showingEnabled) throw new BizException(403, "带看功能暂未启用");
         if (persistenceService == null) throw new BizException(503, "带看核销服务暂不可用");
-        return Result.ok(persistenceService.scanShowingCodeInDb(body.get("showingCode")));
+        Object confirmed = body == null ? null : body.get("p0RealConfirmed");
+        if (Boolean.FALSE.equals(confirmed) || "false".equalsIgnoreCase(String.valueOf(confirmed))) {
+            throw new BizException("请核实到场客户真实有效后再核销带看码");
+        }
+        String showingCode = body == null || body.get("showingCode") == null ? null : String.valueOf(body.get("showingCode"));
+        return Result.ok(persistenceService.scanShowingCodeInDb(showingCode));
     }
 
     @GetMapping({"/mp/v1/v3/showing-enabled", "/wh/v1/v3/showing-enabled"})
@@ -525,6 +584,7 @@ public class MktV3Controller {
     @Operation(summary = "开放网关：接收集团统一「知人（Zhiren）」HR系统入转调离同步事件（真实事务批量移交归口）")
     @PostMapping({"/open/v1/erp/zhiren/staff-sync", "/open/mkt/zhiren/staff-sync", "/mkt/open/zhiren/staff-sync"})
     public Result<Map<String, Object>> zhirenStaffSync(@RequestBody Map<String, Object> body) {
+        requireAdminOrValidZhirenSignature(body);
         String empNo = String.valueOf(body.getOrDefault("zhirenEmpNo", ""));
         String eventType = String.valueOf(body.getOrDefault("eventType", "SYNC"));
         if (empNo.isBlank()) {
@@ -538,6 +598,53 @@ public class MktV3Controller {
             res.put("movedInternalOwnedPromotersCount", moved);
         }
         return Result.ok(res);
+    }
+
+    private boolean isAuthenticatedAdmin() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()) || "admin".equals(a.getAuthority()));
+    }
+
+    private void requireAdminOrValidZhirenSignature(Map<String, Object> body) {
+        if (isAuthenticatedAdmin()) return;
+        String providedSig = null;
+        String rawPayload = null;
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra) {
+            var req = sra.getRequest();
+            providedSig = req.getHeader("X-Zhiren-Signature");
+            if (providedSig == null || providedSig.isBlank()) {
+                providedSig = req.getHeader("X-Signature");
+            }
+            if (req instanceof org.springframework.web.util.ContentCachingRequestWrapper wrapper) {
+                byte[] buf = wrapper.getContentAsByteArray();
+                if (buf.length > 0) rawPayload = new String(buf, java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
+        if (providedSig == null || providedSig.isBlank()) {
+            throw new BizException(401, "知人HR同步接口未认证：须管理员登录或携带有效 X-Zhiren-Signature / X-Signature 签名");
+        }
+        if (zhirenSigningSecret == null || zhirenSigningSecret.isBlank()) {
+            throw new BizException(403, "知人HR同步签名密钥未配置，拒绝未认证外部调用");
+        }
+        String normalizedSig = providedSig.trim().toLowerCase(Locale.ROOT);
+        List<String> candidates = new ArrayList<>();
+        if (rawPayload != null) candidates.add(rawPayload);
+        if (body != null) {
+            candidates.add(MktV3PersistenceService.toJson(body));
+            candidates.add(MktV3PersistenceService.toJson(new TreeMap<>(body)));
+        }
+        for (String payload : candidates) {
+            String expected = MktV3OpsSlaAndZhirenGatewayService.hmacSha256Hex(zhirenSigningSecret, payload)
+                    .toLowerCase(Locale.ROOT);
+            if (java.security.MessageDigest.isEqual(
+                    expected.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    normalizedSig.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                return;
+            }
+        }
+        throw new BizException(403, "知人HR同步 HMAC-SHA256 签名校验失败");
     }
 
     @Operation(summary = "100%平台主签双通道合同绑定（废除两方直签，限定 SETTLE_PARK / SETTLE_TRUST_WH）")
@@ -570,11 +677,12 @@ public class MktV3Controller {
 
     @Operation(summary = "过渡期授权代收(SETTLE_TRUST_WH)一键收回切统收及72h预存强扣")
     @PostMapping("/crm/marketing/v3/contract/reclaim-to-park")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
     public Result<Map<String, Object>> reclaimTrustToPark(@RequestBody Map<String, Object> body) {
         if (lifecycleService == null) throw new BizException("生命周期服务尚未装配");
         return Result.ok(lifecycleService.reclaimTrustChannelToPark(
                 requiredId(body, "contractId"),
-                Long.valueOf(String.valueOf(body.getOrDefault("oldWarehouseId", 103L))),
+                requiredId(body, "oldWarehouseId"),
                 new BigDecimal(String.valueOf(body.getOrDefault("unreturnedPrepayAmount", "0.00"))),
                 Integer.parseInt(String.valueOf(body.getOrDefault("hoursElapsedSinceNotice", 0)))
         ));
@@ -582,6 +690,7 @@ public class MktV3Controller {
 
     @Operation(summary = "100%背靠背理赔穿透（100%扣责任云仓，零扣减平台与业务绩效）")
     @PostMapping("/crm/marketing/v3/warehouse/back-to-back-claim")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('crm:marketing:settlement:edit', 'crm:marketing:settlement:pay', 'crm:marketing:warehouse:audit')")
     public Result<V3Entities.WarehouseClaim> backToBackClaim(@RequestBody Map<String, Object> body) {
         if (lifecycleService == null) throw new BizException("生命周期服务尚未装配");
         return Result.ok(lifecycleService.executeBackToBackClaim(
@@ -595,6 +704,7 @@ public class MktV3Controller {
 
     @Operation(summary = "8号争议拆单锁单与16~24号6%专票三品目白名单校验")
     @PostMapping("/crm/marketing/v3/calendar/invoice-verify")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('crm:marketing:settlement:pay', 'crm:marketing:settlement:edit')")
     public Result<Map<String, Object>> verifyInvoiceWhitelist(@RequestBody Map<String, Object> body) {
         if (calendarOrchestrator == null) throw new BizException("日历编排器尚未装配");
         return Result.ok(calendarOrchestrator.validateTaxAndInvoiceCompliance(

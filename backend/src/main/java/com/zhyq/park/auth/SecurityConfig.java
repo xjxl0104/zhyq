@@ -71,6 +71,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/open/quote-intake/{token}").permitAll()
                 .requestMatchers(HttpMethod.POST, "/open/public-calc/estimate", "/open/public-calc/lead").permitAll()
                 .requestMatchers(HttpMethod.POST, "/open/v1/ad-leads/*").permitAll()
+                // 集团「知人」HR 系统入转调离同步回调：控制器内强校验 HMAC-SHA256 签名或管理员身份。
+                .requestMatchers(HttpMethod.POST, "/mkt/open/zhiren/staff-sync", "/open/mkt/zhiren/staff-sync").permitAll()
                 .requestMatchers(HttpMethod.GET, "/open/shop-verify/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/open/shop-verify/*/submit").permitAll()
                 .requestMatchers(HttpMethod.GET, "/open/invoice-upload/{token}").permitAll()

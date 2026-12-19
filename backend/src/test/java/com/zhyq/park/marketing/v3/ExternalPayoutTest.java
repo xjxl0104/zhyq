@@ -75,8 +75,13 @@ class ExternalPayoutTest {
                 CREATE TABLE crm_promoter (id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 1, name VARCHAR(64),
                   phone VARCHAR(32), position_code VARCHAR(32), status INT DEFAULT 1, deleted INT DEFAULT 0)
                 """);
+        jdbc.execute("""
+                CREATE TABLE crm_promoter_track_ext (promoter_id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 1,
+                  staff_track VARCHAR(16))
+                """);
         jdbc.update("INSERT INTO crm_promoter(id, tenant_id, name) VALUES (21,1,'个人甲'),(22,1,'企业乙'),"
                 + "(23,1,'未登记丙'),(24,1,'冲红丁'),(31,1,'自聘戊'),(101,1,'云仓己')");
+        jdbc.update("INSERT INTO crm_promoter_track_ext(promoter_id, tenant_id, staff_track) VALUES (31,1,'INT_D')");
 
         MybatisSqlSessionFactoryBean bean = new MybatisSqlSessionFactoryBean();
         bean.setDataSource(ds);
@@ -328,7 +333,7 @@ class ExternalPayoutTest {
         assertEquals(1, again.get("alreadyPrepared"));
         assertEquals(2, again.get("heldForManualReview"));
         assertFalse(bills(MONTH).containsKey(21L));
-        assertEquals("该结算月已生成发放记录", bills(MONTH).get(24L).blockReason());
+        assertEquals("净余额不大于 0，暂停打款并结转", bills(MONTH).get(24L).blockReason());
 
         // 企业专票价税合计与应付款不一致时不发放；补足等额专票后可以发放
         service.registerInvoice(invoice(22, "3000.00", "A1"), "finance");
@@ -422,6 +427,36 @@ class ExternalPayoutTest {
         assertEquals(new BigDecimal("-700.00"), service.balance(24L).carryOver(),
                 "两次暂停的结转记录原样保留，余额对账时累计结转；并入的净额与发放对得上");
         assertTrue(service.balance(24L).balanced());
+    }
+
+    @Test
+    @DisplayName("同月负余额补正转正后允许重跑更新 PAUSED_NEGATIVE_CARRYOVER，且内部直营防私接直赔不进入外部发放")
+    void pausedRowCanRePrepareSameMonthAndInternalAntiPoachIsExcluded() {
+        ledger(1, MONTH, "EXT_DIRECT", 24, "CUSTOMER_PAID", "1000.00");
+        ledger(2, MONTH, "EXT_DIRECT", 24, "REVERSAL", "-1500.00");
+        // 内部直营 31 的防私接直赔走 16 日并表发薪，外部 21 的防私接直赔走外部发放
+        ledger(3, MONTH, "ANTI_POACH_COMP", 31, "CUSTOMER_PAID", "25000.00");
+        ledger(4, MONTH, "ANTI_POACH_COMP", 21, "CUSTOMER_PAID", "10000.00");
+        service.registerEntity(21L, "INDIVIDUAL", "张三", null, "110101199001011234", "/upload/id.jpg", "finance");
+        service.registerEntity(24L, "INDIVIDUAL", "冲红丁", null, "110101199001011236", "/upload/id.jpg", "finance");
+
+        var preview = bills(MONTH);
+        assertFalse(preview.containsKey(31L), "内部直营 INT_D 的 ANTI_POACH_COMP 不得进入外部发放");
+        assertTrue(preview.containsKey(21L), "外部人员的 ANTI_POACH_COMP 正常进入外部发放");
+
+        var first = service.prepare(MONTH, "finance");
+        assertEquals(1, first.get("readyToTransfer"));
+        assertEquals(1, first.get("pausedNegativeCarryover"));
+        assertEquals(ExternalPayoutService.STATUS_PAUSED, payout(24L, MONTH).status());
+
+        // 同月补正正向流水使 24 净额转正 (+500.00)，重跑同月应将 PAUSED 原位更新为 READY_TO_TRANSFER
+        ledger(5, MONTH, "EXT_DIRECT", 24, "CUSTOMER_PAID", "1000.00");
+        var second = service.prepare(MONTH, "finance");
+        assertEquals(1, second.get("readyToTransfer"));
+        var updated = payout(24L, MONTH);
+        assertEquals(ExternalPayoutService.STATUS_READY, updated.status());
+        assertEquals(new BigDecimal("500.00"), updated.netTransfer());
+        assertEquals(new BigDecimal("0.00"), updated.carryOver());
     }
 
     private Map<Long, ExternalPayoutService.PayeeBill> bills(String month) {

@@ -44,6 +44,10 @@ public class MktV3OpsSlaAndZhirenGatewayService {
 
     @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.zhiren.gateway-enabled:false}")
     private boolean zhirenGatewayEnabled;
+    @org.springframework.beans.factory.annotation.Value("${mkt.hr.provider:local}")
+    private String hrProvider = "local";
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.zhiren.signing-secret:}")
+    private String zhirenSigningSecret = "";
     @org.springframework.beans.factory.annotation.Autowired
     private ZhirenPayrollClient payrollClient;
 
@@ -267,10 +271,11 @@ public class MktV3OpsSlaAndZhirenGatewayService {
 
     /**
      * V3.1 阶段4：持久化 {@code crm_zhiren_outbox} 定时异步投递与死信重试批处理。
+     * 支持通过 {@code zhyq.marketing.v3.zhiren.gateway-enabled=true} 或 {@code mkt.hr.provider=zhiren} 开启投递。
      * 正式回执必须对应消息号。远程未启用时队列留待配置验证。
      */
     public Map<String, Object> dispatchPendingZhirenOutboxBatch(int maxRetry) {
-        if (zhirenOutboxMapper == null || !zhirenGatewayEnabled || payrollClient == null || !payrollClient.configured()) {
+        if (zhirenOutboxMapper == null || !isZhirenDispatchEnabled() || payrollClient == null || !payrollClient.configured()) {
             return Map.of("scanned", 0, "delivered", 0, "retried", 0, "deadLetter", 0);
         }
         int limit = Math.max(1, maxRetry);
@@ -368,6 +373,30 @@ public class MktV3OpsSlaAndZhirenGatewayService {
                 "updatedTierGrade", score.tierGrade(),
                 "freezeNewLeads", score.freezeNewLeads()
         );
+    }
+
+    private boolean isZhirenDispatchEnabled() {
+        return zhirenGatewayEnabled || "zhiren".equalsIgnoreCase(hrProvider == null ? "" : hrProvider.trim());
+    }
+
+    /**
+     * 校验来自集团「知人(Zhiren)」HR 系统的入站回调 HMAC-SHA256 签名（恒定时间比对）。
+     * 未配置 {@code zhyq.marketing.v3.zhiren.signing-secret} 或请求体/签名缺失时返回 {@code false}。
+     */
+    public boolean verifyInboundZhirenSignature(String rawPayload, String signatureHeader) {
+        if (!StringUtils.hasText(zhirenSigningSecret)
+                || rawPayload == null
+                || !StringUtils.hasText(signatureHeader)) {
+            return false;
+        }
+        String provided = signatureHeader.trim();
+        if (provided.toLowerCase(Locale.ROOT).startsWith("sha256=")) {
+            provided = provided.substring(7).trim();
+        }
+        String expected = hmacSha256Hex(zhirenSigningSecret.trim(), rawPayload);
+        return java.security.MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
     }
 
     public static String hmacSha256Hex(String secret, String message) {

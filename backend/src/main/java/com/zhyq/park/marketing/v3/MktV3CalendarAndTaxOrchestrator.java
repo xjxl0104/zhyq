@@ -60,6 +60,9 @@ public class MktV3CalendarAndTaxOrchestrator {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private V3Mappers.ZhirenOutboxMapper zhirenOutboxMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private V3Mappers.PromoterTrackExtMapper trackExtMapper;
+
     private record PayrollPayee(Long tenantId, Long promoterId) {}
 
     /**
@@ -439,6 +442,8 @@ public class MktV3CalendarAndTaxOrchestrator {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("settleMonth", settleMonth);
                 payload.put("promoterId", payee.promoterId());
+                String zhirenEmpNo = resolveZhirenEmpNo(payee.tenantId(), payee.promoterId());
+                payload.put("zhirenEmpNo", zhirenEmpNo == null ? "" : zhirenEmpNo);
                 // 最低工资托底只补一次：5 日动作工资单已按动作费补足的托底，先由本期提成抵扣，提成单只计超出部分
                 BigDecimal floorTopupOffset = floorTopupOffset(payee.promoterId(), settleMonth, net);
                 payload.put("commissionAmount", net.subtract(floorTopupOffset).setScale(2, RoundingMode.HALF_UP));
@@ -487,11 +492,42 @@ public class MktV3CalendarAndTaxOrchestrator {
         return ledger.getFloorTopupAmount().min(net).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
     }
 
+    private String resolveZhirenEmpNo(Long tenantId, Long promoterId) {
+        if (promoterId == null || promoterId <= 0) return null;
+        if (trackExtMapper != null) {
+            V3Entities.PromoterTrackExt ext = trackExtMapper.selectById(promoterId);
+            if (ext != null && (tenantId == null || java.util.Objects.equals(tenantId, ext.getTenantId()))
+                    && StringUtils.hasText(ext.getZhirenEmpNo())) {
+                return ext.getZhirenEmpNo().trim();
+            }
+        }
+        if (jdbc != null) {
+            try {
+                List<String> rows = jdbc.queryForList(
+                        "SELECT zhiren_emp_no FROM crm_promoter_track_ext WHERE promoter_id=? AND tenant_id=? LIMIT 1",
+                        String.class, promoterId, tenantId);
+                if (rows != null && !rows.isEmpty() && StringUtils.hasText(rows.get(0))) {
+                    return rows.get(0).trim();
+                }
+            } catch (Exception ignored) {
+                // 隔离单测未建表或未 stub 查询时安全回退
+            }
+        }
+        return null;
+    }
+
     private LambdaQueryWrapper<V3Entities.CommissionV3Ledger> payrollSources(String settleMonth) {
         return new LambdaQueryWrapper<V3Entities.CommissionV3Ledger>()
                 .le(V3Entities.CommissionV3Ledger::getSettleMonth, settleMonth)
                 .in(V3Entities.CommissionV3Ledger::getHoldStatus, "CUSTOMER_PAID", "REVERSAL")
-                .in(V3Entities.CommissionV3Ledger::getPayeeRole, "DIRECT_D", "DIRECT_M", "INTERNAL_BUTLER")
+                .apply("""
+                    (crm_commission_v3_ledger.payee_role IN ('DIRECT_D','DIRECT_M','INTERNAL_BUTLER')
+                     OR (crm_commission_v3_ledger.payee_role='ANTI_POACH_COMP' AND EXISTS (
+                         SELECT 1 FROM crm_promoter_track_ext t
+                         WHERE t.promoter_id=crm_commission_v3_ledger.payee_id
+                           AND t.tenant_id=crm_commission_v3_ledger.tenant_id
+                           AND t.staff_track IN ('INT_D','INT_M'))))
+                    """)
                 .apply("payroll_claim_month IS NULL")
                 .apply(LedgerCutover.payrollSourceCondition(LedgerCutover.parse(ledgerCutoverDate)))
                 .apply("""

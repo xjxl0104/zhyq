@@ -133,6 +133,34 @@ export function uploadMpFile(filePath, url, formData = {}) {
   })
 }
 
+export async function downloadMpEvidenceFile(fileRef) {
+  const raw = String(fileRef || '').trim()
+  const match = raw.match(/^(?:file:)?([1-9]\d*)$/)
+  if (!match) throw new Error('证据文件引用无效')
+  const fileId = match[1]
+  const sentToken = token.get()
+  const url = BASE + '/actions/evidence/file/' + fileId
+  // #ifdef H5
+  const res = await fetch(url, { headers: { Authorization: 'Bearer ' + sentToken } }).catch(e => { throw createNetworkError(e) })
+  const authError = sessionError(token, sentToken, '/pages/login/index', res.status)
+  if (authError) throw authError
+  if (!res.ok || res.headers.get('content-type')?.includes('application/json')) throw new Error('证据文件读取失败或无权访问')
+  return URL.createObjectURL(await res.blob())
+  // #endif
+  // #ifdef MP-WEIXIN
+  return new Promise((resolve, reject) => uni.downloadFile({
+    url,
+    header: { Authorization: 'Bearer ' + sentToken },
+    success: r => {
+      const authError = sessionError(token, sentToken, '/pages/login/index', r.statusCode)
+      if (authError) return reject(authError)
+      r.statusCode === 200 ? resolve(r.tempFilePath) : reject(new Error('证据文件读取失败或无权访问'))
+    },
+    fail: e => reject(createNetworkError(e))
+  }))
+  // #endif
+}
+
 export function uploadWarehouseFile(filePath, name) {
   const sentToken = warehouseToken.get()
   return new Promise((resolve, reject) => {

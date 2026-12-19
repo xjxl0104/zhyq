@@ -5,7 +5,7 @@
       show-icon
       :closable="false"
       class="mb"
-      title="计佣双轨口径：园区签合同按出库单 / 云山每日发货票数计佣并纳入园区服务费账单；云仓直签合同仅按实收平台费计佣，出库票数仅作运营统计，不重复生成出库绩效。"
+      title="绩效核算双轨口径：园区主签合同按出库单 / 云山每日发货票数核算绩效并纳入园区服务费账单；历史云仓直签合同仅按实收平台费核算，不重复生成出库绩效。"
     />
 
     <!-- ===================== 按合同汇总 ===================== -->
@@ -47,7 +47,7 @@
         <el-table-column prop="customerName" label="客户" min-width="130" />
         <el-table-column prop="partnerName" label="成交伙伴" width="110"><template #default="{ row }">{{ row.partnerName || '—' }}</template></el-table-column>
         <el-table-column prop="warehouseName" label="主仓" min-width="130"><template #default="{ row }">{{ row.warehouseName || '—' }}</template></el-table-column>
-        <el-table-column label="计佣订单数" width="100" align="right"><template #default="{ row }">{{ row.orderCount ?? 0 }}</template></el-table-column>
+        <el-table-column label="计费订单数" width="100" align="right"><template #default="{ row }">{{ row.orderCount ?? 0 }}</template></el-table-column>
         <el-table-column label="已确认票数" width="100" align="right"><template #default="{ row }">{{ row.confirmedCount ?? 0 }}</template></el-table-column>
         <el-table-column label="已确认服务费(元)" width="130" align="right"><template #default="{ row }">{{ money(row.serviceFeeSum) }}</template></el-table-column>
         <el-table-column label="已确认绩效池(元)" width="130" align="right"><template #default="{ row }">{{ money(row.poolSum) }}</template></el-table-column>
@@ -63,13 +63,13 @@
       <el-pagination class="pager" background layout="total, prev, pager, next, sizes"
                      :total="summaryTotal" v-model:current-page="squery.pageNo"
                      v-model:page-size="squery.pageSize" :page-sizes="[10,20,50]" @change="loadSummary" />
-      <p class="hint pager-hint">计佣订单数 = 该合同客户在合同有效期内、主仓的云仓(ERP)发货票数；已确认票数 = 已生成绩效的票数（云山每个发货日生成一条 YS- 汇总订单代表当天多票，通用 ERP 按单笔事件入账）；点击「订单明细 ›」可逐笔核查分佣拆分并对异常未支取订单执行作废冲正。</p>
+      <p class="hint pager-hint">计费订单数 = 该合同客户在合同有效期内、主仓的云仓(ERP)发货票数；已确认票数 = 已生成绩效的票数（云山每个发货日生成一条 YS- 汇总订单代表当天多票，通用 ERP 按单笔事件入账）；点击「订单明细 ›」可逐笔核查绩效拆分并对异常未支取订单执行作废冲正。</p>
     </div>
 
-    <!-- ===================== 逐笔计佣订单明细与冲正侧滑抽屉 ===================== -->
+    <!-- ===================== 逐笔绩效订单明细与冲正侧滑抽屉 ===================== -->
     <el-drawer
       v-model="orderDrawer.visible"
-      :title="`计佣订单明细 · ${orderDrawer.contract?.contractNo || ''}`"
+      :title="`绩效核算订单明细 · ${orderDrawer.contract?.contractNo || ''}`"
       size="min(940px, 96vw)"
     >
       <template v-if="orderDrawer.contract">
@@ -89,7 +89,7 @@
         </div>
 
         <el-table :data="orderDrawer.list" v-loading="orderDrawer.loading" border stripe size="small" row-key="id">
-          <el-table-column prop="sourceNo" label="计佣单号" min-width="175">
+          <el-table-column prop="sourceNo" label="计费单号" min-width="175">
             <template #default="{ row }">
               <div>
                 <code>{{ row.sourceNo || `#${row.id}` }}</code>
@@ -105,7 +105,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="计佣票数" width="90" align="right">
+          <el-table-column label="计费票数" width="90" align="right">
             <template #default="{ row }">{{ row.commissionOrderCount ?? 1 }}</template>
           </el-table-column>
           <el-table-column label="服务费 / 基数(元)" width="130" align="right">
@@ -125,7 +125,7 @@
           <el-table-column label="操作" width="165" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" @click="toggleSplits(row)">
-                {{ expandedOrderId === row.id ? '收起分佣' : '分佣明细' }}
+                {{ expandedOrderId === row.id ? '收起拆分' : '绩效拆分' }}
               </el-button>
               <el-button
                 v-if="row.status === 2 && !hasWithdrawnSplit(row.id)"
@@ -139,10 +139,10 @@
           </el-table-column>
         </el-table>
 
-        <!-- 当前展开订单的分佣拆分明细面板 -->
+        <!-- 当前展开订单的绩效拆分明细面板 -->
         <div v-if="expandedOrderId != null" class="splits-box mt12" v-loading="splitsLoading">
           <div class="splits-head">
-            <span>订单 <code>{{ currentExpandedOrder?.sourceNo || `#${expandedOrderId}` }}</code> 的分佣拆分明细</span>
+            <span>订单 <code>{{ currentExpandedOrder?.sourceNo || `#${expandedOrderId}` }}</code> 的绩效拆分明细</span>
             <el-button link size="small" @click="expandedOrderId = null">收起</el-button>
           </div>
           <el-table :data="splitsCache[expandedOrderId] || []" size="small" border>
@@ -153,7 +153,7 @@
             <el-table-column label="方向" width="95" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.sign === -1 ? 'danger' : 'success'">
-                  {{ row.sign === -1 ? '冲正扣回' : '正向计佣' }}
+                  {{ row.sign === -1 ? '冲正扣回' : '正向绩效' }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -189,7 +189,7 @@
     </el-drawer>
 
     <!-- 作废冲正必填原因弹窗 -->
-    <el-dialog v-model="voidDialog.visible" title="计佣订单作废冲正" width="min(460px, 92vw)">
+    <el-dialog v-model="voidDialog.visible" title="绩效订单作废冲正" width="min(460px, 92vw)">
       <el-alert
         type="warning"
         show-icon
@@ -226,9 +226,9 @@
             <span v-else>{{ alloc.view.totalPerOrder != null ? Number(alloc.view.totalPerOrder).toFixed(3) : '未配置' }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="平台服务费">{{ PLATFORM_PCT }}%（{{ allocServiceFee }} 元/单）</el-descriptions-item>
-          <el-descriptions-item label="业务员绩效（P0）">
-            <span>{{ fixed3(allocSalespersonFee) }} 元/单（固定）</span>
-            <span class="sub ml4">{{ alloc.view.salespersonName ? `· ${alloc.view.salespersonName}` : '· 待云仓分配业务员' }}</span>
+          <el-descriptions-item label="驻仓 P0 绩效（池一 15% + 池二 5%Δ）">
+            <span>{{ alloc.view.salespersonCommissionPerOrder != null ? `${fixed3(allocSalespersonFee)} 元/单（历史合同核算值）` : '池一 15% + 池二 5%Δ' }}</span>
+            <span class="sub ml4">{{ alloc.view.salespersonName ? `· ${alloc.view.salespersonName}` : '· 待云仓指定驻仓 P0' }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="成员可分配上限">{{ allocMaxMember }} 元/单</el-descriptions-item>
         </el-descriptions>
@@ -252,16 +252,16 @@
           </el-table-column>
         </el-table>
         <div v-if="alloc.view.canEdit" class="add-member">
-          <el-select v-model="alloc.addId" filterable clearable placeholder="添加本人团队里的其他成员参与分佣（最多 8 人）" style="width: 320px" :disabled="!addableMembers.length || alloc.form.members.length >= MAX_SPLIT_MEMBERS">
+          <el-select v-model="alloc.addId" filterable clearable placeholder="添加本人团队里的其他成员参与绩效分配（最多 8 人）" style="width: 320px" :disabled="!addableMembers.length || alloc.form.members.length >= MAX_SPLIT_MEMBERS">
             <el-option v-for="m in addableMembers" :key="m.id" :label="`${m.name || '未命名伙伴'} · ${m.positionCode}${m.phoneTail ? ' · 尾号' + m.phoneTail : ''}（#${m.id}）`" :value="m.id" />
           </el-select>
           <el-button type="primary" plain :disabled="!alloc.addId || alloc.form.members.length >= MAX_SPLIT_MEMBERS" @click="addMember">添加成员</el-button>
-          <span v-if="alloc.form.members.length >= MAX_SPLIT_MEMBERS" class="hint">已达单合同最多 {{ MAX_SPLIT_MEMBERS }} 人分佣上限。</span>
+          <span v-if="alloc.form.members.length >= MAX_SPLIT_MEMBERS" class="hint">已达单合同最多 {{ MAX_SPLIT_MEMBERS }} 人绩效分配上限。</span>
           <span v-else-if="!addableMembers.length" class="hint">本人团队里暂无可添加的其他正常成员。</span>
         </div>
         <p class="hint alloc-sum">
-          成员分配合计 <span :class="{ neg: allocOver }">{{ allocSum }} 元/单</span>（上限 {{ allocMaxMember }} 元/单，最多 {{ MAX_SPLIT_MEMBERS }} 人参与分佣），
-          每单总绩效 {{ allocTotal }} 元，平台服务费 {{ allocServiceFee }} 元（{{ PLATFORM_PCT }}%），业务员绩效（P0）{{ fixed3(allocSalespersonFee) }} 元，剩余未分配 <span :class="{ neg: allocOver }">{{ allocUnallocated }}</span> 元
+          成员分配合计 <span :class="{ neg: allocOver }">{{ allocSum }} 元/单</span>（上限 {{ allocMaxMember }} 元/单，最多 {{ MAX_SPLIT_MEMBERS }} 人参与绩效分配），
+          每单总绩效 {{ allocTotal }} 元，平台服务费 {{ allocServiceFee }} 元（{{ PLATFORM_PCT }}%），驻仓 P0 绩效按 V3.1 池一 15% + 池二 5%Δ 核算（当前合同计提 {{ fixed3(allocSalespersonFee) }} 元），剩余未分配 <span :class="{ neg: allocOver }">{{ allocUnallocated }}</span> 元
           <template v-if="allocOver">（成员分配金额超过可分配上限，无法保存）</template>。
           与小程序口径一致，均按每单具体金额（精确到 0.001 元）配置。配置保存后只对之后产生的出库单生效，历史订单不重算；成员被调整层级前签的合同会保留其原有分成。
         </p>
@@ -468,7 +468,7 @@ const addableMembers = computed(() => {
 })
 function addMember() {
   if (alloc.form.members.length >= MAX_SPLIT_MEMBERS) {
-    return ElMessage.warning(`单个合同最多支持 ${MAX_SPLIT_MEMBERS} 人参与分佣`)
+    return ElMessage.warning(`单个合同最多支持 ${MAX_SPLIT_MEMBERS} 人参与绩效分配`)
   }
   const m = (alloc.view?.teamMembers || []).find(x => String(x.id) === String(alloc.addId))
   if (!m) return
@@ -526,8 +526,8 @@ async function openAlloc(row) {
 async function saveAlloc() {
   if (!alloc.view?.canEdit || alloc.saving) return
   if (!(Number(alloc.form.totalPerOrder) > 0)) return ElMessage.warning('请先填写每单总绩效')
-  if (allocMaxMemberUnits.value < 0) return ElMessage.warning('每单总绩效不足以覆盖 10% 平台服务费和 0.020 元/单业务员绩效')
-  if (allocOver.value) return ElMessage.warning(`成员分配金额合计不能超过 ${allocMaxMember.value} 元/单（已扣除 ${PLATFORM_PCT}% 平台服务费及 ${fixed3(allocSalespersonFee.value)} 元/单业务员绩效）`)
+  if (allocMaxMemberUnits.value < 0) return ElMessage.warning('每单总绩效不足以覆盖平台服务费及驻仓 P0 绩效核算项')
+  if (allocOver.value) return ElMessage.warning(`成员分配金额合计不能超过 ${allocMaxMember.value} 元/单（已扣除 ${PLATFORM_PCT}% 平台服务费及驻仓 P0 核算项）`)
   const owner = alloc.form.members.find(m => m.isOwner)
   const beneficiaries = alloc.form.members
     .filter(m => !m.isOwner && round3(m.amountPerOrder) > 0)
@@ -541,7 +541,7 @@ async function saveAlloc() {
       beneficiaries
     })
     alloc.view = view
-    ElMessage.success('绩效分配已保存，之后的出库单按新分配计佣')
+    ElMessage.success('绩效分配已保存，之后的出库单按新分配核算绩效')
   } finally { alloc.saving = false }
 }
 

@@ -53,14 +53,19 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
                 || !PILOT.contains(endpoint.getMethod().getDeclaringClass())) return true;
         if ("OPTIONS".equals(request.getMethod())) return true;
         if (financeCutoverEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
-                && "reviewV3Refund".equals(endpoint.getMethod().getName())) return true;
+                && Set.of("reviewV3Refund", "backToBackClaim", "releaseCustomerPaid",
+                        "saveCommissionPlan", "bindMasterContract", "reclaimTrustToPark")
+                .contains(endpoint.getMethod().getName())) return true;
         if (showingEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
-                && Set.of("createMaskedInquiry", "scanShowingCode").contains(endpoint.getMethod().getName())) return true;
+                && Set.of("createMaskedInquiry", "scanShowingCode", "submitMaskedInquiryQuote")
+                .contains(endpoint.getMethod().getName())) return true;
         if (expansionEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
-                && Set.of("addSubWarehouse", "decideWarehouseExpansion", "initializePrimaryAccrualSnapshot")
+                && Set.of("addSubWarehouse", "decideWarehouseExpansion", "initializePrimaryAccrualSnapshot",
+                        "saveCommissionPlan", "bindMasterContract", "reclaimTrustToPark")
                 .contains(endpoint.getMethod().getName())) return true;
         if (warehouseScoreEvalEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
-                && Set.of("saveWarehouseScoreInput", "evaluateWarehouseScores").contains(endpoint.getMethod().getName())) return true;
+                && Set.of("saveWarehouseScoreInput", "evaluateWarehouseScores", "evaluateWarehouseScore")
+                .contains(endpoint.getMethod().getName())) return true;
         if (selfWarehouseGuardEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && "markSelfWarehouse".equals(endpoint.getMethod().getName())) return true;
         if (externalPayoutEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class

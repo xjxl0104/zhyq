@@ -38,6 +38,7 @@ public class WarehouseMonthlyScoreService {
 
     public static final String STAGE_INITIAL = "INITIAL";
     public static final String STAGE_FINAL = "FINAL";
+    static final String CONCEALED_ORDERS_MARKER = "[CONCEALED_ORDERS_FOUND]";
     private static final BigDecimal FULL_SCORE_PER_10K = new BigDecimal("30.000");
 
     private final JdbcTemplate jdbc;
@@ -46,12 +47,21 @@ public class WarehouseMonthlyScoreService {
     private final MktPaymentProofService proofs;
     private final MktAuditService audit;
 
-    /** 待核定的录入请求。 */
+    /** 待核定的录入请求（支持可选 concealedOrdersFound 标记以触发 ERP 瞒报漏推 -20 分归零惩罚）。 */
     public record ScoreInputRequest(
             Long projectId, Long warehouseId, String evalMonth,
             BigDecimal timely24hRate, BigDecimal erpOnlineRate, Integer outageOver6hCnt,
             BigDecimal p0Reply2hRate, Integer validComplaintCnt,
-            String evidenceUrl, String note) {}
+            String evidenceUrl, String note, Boolean concealedOrdersFound) {
+        public ScoreInputRequest(
+                Long projectId, Long warehouseId, String evalMonth,
+                BigDecimal timely24hRate, BigDecimal erpOnlineRate, Integer outageOver6hCnt,
+                BigDecimal p0Reply2hRate, Integer validComplaintCnt,
+                String evidenceUrl, String note) {
+            this(projectId, warehouseId, evalMonth, timely24hRate, erpOnlineRate, outageOver6hCnt,
+                    p0Reply2hRate, validComplaintCnt, evidenceUrl, note, null);
+        }
+    }
 
     public record ClaimFacts(int orders, int claims) {
         BigDecimal perTenThousand() {
@@ -76,22 +86,32 @@ public class WarehouseMonthlyScoreService {
                 """, Long.class, evalMonth, projectId, projectId);
     }
 
-    /** 当月有效出库单量与已扣货损、丢件、错漏发理赔笔数。 */
+    /** 当月有效出库单量（按计佣单量求和）与已扣货损、丢件、错漏发理赔笔数（含未收敛至主台账的上游理赔工单）。 */
     ClaimFacts claimFacts(long warehouseId, YearMonth month) {
+        var start = month.atDay(1).atStartOfDay();
+        var end = month.plusMonths(1).atDay(1).atStartOfDay();
         Integer orders = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM crm_referral_order
+                SELECT COALESCE(SUM(COALESCE(commission_order_count, 1)), 0) FROM crm_referral_order
                 WHERE warehouse_id=? AND deleted=0 AND status IN (2,3)
                   AND event_time>=? AND event_time<?
-                """, Integer.class, warehouseId, month.atDay(1).atStartOfDay(),
-                month.plusMonths(1).atDay(1).atStartOfDay());
+                """, Integer.class, warehouseId, start, end);
         Integer claims = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM crm_warehouse_claim
                 WHERE warehouse_id=? AND claim_status IN ('DEDUCTED','PENETRATED_DEDUCTED')
                   AND claim_type IN ('DAMAGE','LOST','WRONG_SHIP')
                   AND created_at>=? AND created_at<?
-                """, Integer.class, warehouseId, month.atDay(1).atStartOfDay(),
-                month.plusMonths(1).atDay(1).atStartOfDay());
-        return new ClaimFacts(orders == null ? 0 : orders, claims == null ? 0 : claims);
+                """, Integer.class, warehouseId, start, end);
+        Integer unlinkedOrderClaims = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM crm_warehouse_claim_order o
+                WHERE o.warehouse_id=?
+                  AND o.deduct_status IN ('PENDING_DEDUCT','DEDUCTED_IN_SETTLEMENT','MARGIN_DEDUCT_REQUIRED')
+                  AND o.evidence_status<>'PROVED_EXEMPT'
+                  AND o.claim_type IN ('CLM-LOST-WH','CLM-LOST-EXP','CLM-DMG-STD','CLM-DMG-FRG','CLM-WRONG','DAMAGE','LOST','WRONG_SHIP')
+                  AND o.created_at>=? AND o.created_at<?
+                  AND NOT EXISTS (SELECT 1 FROM crm_warehouse_claim c WHERE c.source_claim_order_id=o.id)
+                """, Integer.class, warehouseId, start, end);
+        int totalClaims = (claims == null ? 0 : claims) + (unlinkedOrderClaims == null ? 0 : unlinkedOrderClaims);
+        return new ClaimFacts(orders == null ? 0 : orders, totalClaims);
     }
 
     V3Entities.WarehouseScoreInput findInput(long warehouseId, String evalMonth) {
@@ -146,7 +166,7 @@ public class WarehouseMonthlyScoreService {
                 persistenceService.evaluateAndSaveWarehouseScore(new V3WarehouseDispatchEngine.ServiceScoreInput(
                         warehouseId, month.toString(), input.getTimely24hRate(), facts.perTenThousand(),
                         input.getErpOnlineRate(), input.getOutageOver6hCnt() == null ? 0 : input.getOutageOver6hCnt(),
-                        false, input.getP0Reply2hRate(),
+                        isConcealedOrdersFound(input), input.getP0Reply2hRate(),
                         input.getValidComplaintCnt() == null ? 0 : input.getValidComplaintCnt()), stage);
                 evaluated++;
             } catch (BizException ex) {
@@ -173,7 +193,8 @@ public class WarehouseMonthlyScoreService {
         if (!StringUtils.hasText(request.evidenceUrl()) || request.evidenceUrl().length() > 500) {
             throw new BizException("请上传评定依据凭证，地址不超过 500 字");
         }
-        if (request.note() != null && request.note().length() > 255) {
+        String resolvedNote = encodeConcealedFlagIntoNote(request.note(), request.concealedOrdersFound());
+        if (resolvedNote != null && resolvedNote.length() > 255) {
             throw new BizException("备注不能超过 255 字");
         }
         List<Map<String, Object>> warehouses = jdbc.queryForList("""
@@ -208,7 +229,7 @@ public class WarehouseMonthlyScoreService {
         row.setP0Reply2hRate(request.p0Reply2hRate());
         row.setValidComplaintCnt(request.validComplaintCnt() == null ? 0 : request.validComplaintCnt());
         row.setEvidenceUrl(request.evidenceUrl());
-        row.setNote(request.note());
+        row.setNote(resolvedNote);
         row.setEnteredBy(StringUtils.hasText(operator) ? operator : "system");
         row.setEnteredAt(java.time.LocalDateTime.now());
         try {
@@ -235,6 +256,7 @@ public class WarehouseMonthlyScoreService {
             V3Entities.WarehouseScoreInput input = findInput(warehouseId, month.toString());
             ClaimFacts facts = claimFacts(warehouseId, month);
             item.put("inputEntered", input != null);
+            item.put("concealedOrdersFound", isConcealedOrdersFound(input));
             item.put("monthlyOrders", facts.orders());
             item.put("confirmedClaims", facts.claims());
             item.put("claimPer10k", facts.perTenThousand());
@@ -245,6 +267,25 @@ public class WarehouseMonthlyScoreService {
             board.add(item);
         }
         return board;
+    }
+
+    static boolean isConcealedOrdersFound(V3Entities.WarehouseScoreInput input) {
+        return input != null && StringUtils.hasText(input.getNote())
+                && input.getNote().contains(CONCEALED_ORDERS_MARKER);
+    }
+
+    private static String encodeConcealedFlagIntoNote(String note, Boolean concealedOrdersFound) {
+        String trimmed = note == null ? null : note.trim();
+        if (Boolean.TRUE.equals(concealedOrdersFound)) {
+            if (!StringUtils.hasText(trimmed)) return CONCEALED_ORDERS_MARKER;
+            return trimmed.contains(CONCEALED_ORDERS_MARKER) ? trimmed : CONCEALED_ORDERS_MARKER + " " + trimmed;
+        }
+        if (Boolean.FALSE.equals(concealedOrdersFound) && StringUtils.hasText(trimmed)
+                && trimmed.contains(CONCEALED_ORDERS_MARKER)) {
+            String stripped = trimmed.replace(CONCEALED_ORDERS_MARKER, "").trim();
+            return stripped.isEmpty() ? null : stripped;
+        }
+        return note;
     }
 
     private static void requireRate(BigDecimal value, String label) {

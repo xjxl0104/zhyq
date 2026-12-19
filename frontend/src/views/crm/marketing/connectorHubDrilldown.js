@@ -28,7 +28,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
     badgeType: active > 0 ? 'success' : 'info',
     footText: `免费/官方通道 ${fmtInt(freeCnt)} 个 · 商业按次/SaaS通道 ${fmtInt(paidCnt)} 个（未配Key零扣费）`,
     question: `全部 ${total} 条外部接口如何做到「代码一次性全量就位、未买套餐零月租待机、随填随亮」？`,
-    logicNote: '直接读取 crm_ext_connector_config 同源配置：enabled=0 的通道不发起任何外部 HTTP 请求，保持 ¥0 待机。',
+    logicNote: '直接读取外部数据连接器同源配置：未启用的通道不发起任何外部 HTTP 请求，保持 ¥0 待机。',
     rows: [
       {
         key: 'hub-free',
@@ -37,7 +37,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: '含高德、4 个广告回调、企微机器人、抖店/拼多多开放平台（官方读单开发中）',
         evidence: {
           rawTable: `freeConnectors=${freeCnt}, activeConnectors=${active}, totalConnectors=${total}`,
-          sourceNote: `crm_ext_connector_config (fee_tier='FREE') · ${fetchedAt}`,
+          sourceNote: `外部连接器免费通道配置台账 · ${fetchedAt}`,
           formula: `点亮覆盖率 = ${active} ÷ ${total} × 100% = ${total > 0 ? ((active / total) * 100).toFixed(1) : '0.0'}%`,
           filterCat: 'AD',
           actionLabel: '筛选查看「四大免费投流 Webhook」',
@@ -51,7 +51,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: '含企查查、天眼查、百元工商包、探迹、蝉妈妈、店透巢、淘宝验店、快递100、隐私小号、6%专票验真',
         evidence: {
           rawTable: `paidConnectors=${paidCnt}, standby=${Math.max(0, total - active)}`,
-          sourceNote: `MktConnectorHubService.DEFAULT_SEEDS · ${fetchedAt}`,
+          sourceNote: `外部连接器商业资源包配置台账 · ${fetchedAt}`,
           formula: null,
           openBatchSheet: true,
           actionLabel: '一键导出「同事分批申领任务单」',
@@ -83,7 +83,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: `外省主体自动拦截 ${fmtInt(outGd)} 次 + 30天缓存直接命中 ${fmtInt(cacheHits)} 次`,
         evidence: {
           rawTable: `blockedOutGdTotal=${outGd}, cacheHitTotal=${cacheHits}, estimatedSavedYuan=${savedYuan}`,
-          sourceNote: `crm_ext_connector_config + crm_public_sea_wash_batch · ${fetchedAt}`,
+          sourceNote: `连接器配置与洗数批次省钱审计台账 · ${fetchedAt}`,
           formula: `折算节约费用 = (${outGd} + ${cacheHits}) × ¥0.20/次 = ¥${savedYuan}`,
           filterCat: 'CORP',
           actionLabel: '查看「工商与手机穿透」省钱锁配置',
@@ -97,7 +97,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: '任一付费连接器当月达到 monthly_quota_limit 时自动暂停外发 HTTP 请求，零超支可能',
         evidence: {
           rawTable: `monthUsedTotal=${monthUsed}, fusedConnectors=${fusedCnt}`,
-          sourceNote: `MktConnectorHubService.acquireActiveCredentials · ${fetchedAt}`,
+          sourceNote: `连接器月度额度熔断守卫台账 · ${fetchedAt}`,
           formula: `当 month_used_count >= monthly_quota_limit 时自动置为 QUOTA_FUSED`,
           actionLabel: null,
           aiNote: '规则直算 · 零模型调用'
@@ -120,7 +120,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
     badgeType: wbFake > 0 ? 'danger' : 'success',
     footText: `广告推流 ${fmtInt(adInbox)} · 扫码验店 ${fmtInt(shopVer)} · 运单抽检 ${fmtInt(wbChecked)} · 专票验真 ${fmtInt(invVer)}`,
     question: '从全域广告获客、大客真实单量核验，到月度运单防刷与 P4 企业结算支取验票，各环节累计沉淀了多少真实核验记录？',
-    logicNote: '同源汇总 crm_ext_ad_lead_inbox、crm_shop_oauth_session、crm_waybill_spot_check 与 crm_invoice_verify_log 四张审计表。',
+    logicNote: '同源汇总广告进线收件箱、扫码验店会话、运单抽检记录与 6% 专票验真四项业务审计台账。',
     rows: [
       {
         key: 'guard-front',
@@ -129,7 +129,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: '广告回调验签后幂等入池；验店目前由货主自报近30天单量（标注未核验），官方读单开发中',
         evidence: {
           rawTable: `adInboxTotal=${adInbox}, shopVerifiedCount=${shopVer}`,
-          sourceNote: `crm_ext_ad_lead_inbox + crm_shop_oauth_session · ${fetchedAt}`,
+          sourceNote: `广告进线与扫码验店留痕台账 · ${fetchedAt}`,
           formula: null,
           filterCat: 'ECOM',
           actionLabel: '筛选查看「电商榜单与官方验店」通道',
@@ -143,7 +143,7 @@ export function buildConnectorHubDrilldownCards(rawSummary = {}) {
         verdict: wbFake > 0 ? `已拦截 ${wbFake} 笔无真实揽收轨迹的可疑运单！` : '严守出库真实履约与企业公户合规专票结算底线',
         evidence: {
           rawTable: `waybillCheckedCount=${wbChecked}, waybillFakeCount=${wbFake}, invoiceVerifiedCount=${invVer}`,
-          sourceNote: `crm_waybill_spot_check + crm_invoice_verify_log · ${fetchedAt}`,
+          sourceNote: `运单轨迹防刷抽检与专票验真台账 · ${fetchedAt}`,
           formula: null,
           filterCat: 'LOGI',
           actionLabel: '筛选查看「快递100防刷抽检」通道',

@@ -42,6 +42,11 @@ public class MktCustomerCreateController {
     @Autowired(required = false)
     private MktPublicSeaMetaMapper seaMetas;
 
+    /** V3.0 物理隔离守卫：开启后拒绝在云仓招商入口混报自有物业厂房租赁(serviceType=4)。 */
+    @org.springframework.beans.factory.annotation.Value("${zhyq.marketing.v3.strict-cloud-isolation:false}")
+    @lombok.Setter
+    private boolean strictCloudIsolation;
+
     void setSeaMetas(MktPublicSeaMetaMapper seaMetas) {
         this.seaMetas = seaMetas;
     }
@@ -100,6 +105,9 @@ public class MktCustomerCreateController {
         customer.setFulfillmentRequirements(MktReferralRequirements.normalize(body.get("requirements")));
         Long service = id(body.getOrDefault("serviceType", 2), "需求类型不正确");
         if (service == null || service < 1 || service > 4) throw new BizException("需求类型不正确");
+        if (strictCloudIsolation && service == 4L) {
+            throw new BizException("云仓物理隔离拦截：自有物业厂房租赁(serviceType=4)严禁进入全国云仓招商入口");
+        }
         customer.setServiceType(service.intValue()); customer.setBizLine(service == 4 ? 1 : 2);
         Long warehouse = id(body.get("warehouseId"), "意向云仓不正确");
         if (warehouse != null) {

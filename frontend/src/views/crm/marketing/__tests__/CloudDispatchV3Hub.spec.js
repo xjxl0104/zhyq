@@ -235,20 +235,26 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
     expect(mockPoach).toHaveBeenCalledWith({ warehouseId: 104, inquiryId: 9, reason: expect.stringContaining('私接') })
     expect(wrapper.get('[data-testid="poach-penalty-result"]').text()).toContain('40,000.00')
 
-    // 触发免重签扩仓与知人离职同步
+    // 触发免重签扩仓（须明确填写主合同 ID、云仓、P0 与底价，绝无硬编码）
     await wrapper.get('[data-testid="btn-open-subwh-modal"]').trigger('click')
     await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
     await flushPromises()
     expect(mockAddSubWh).not.toHaveBeenCalled()
+    wrapper.vm.subWhDialog.contractId = 990
+    wrapper.vm.subWhDialog.warehouseId = 101
     wrapper.vm.subWhDialog.p0PromoterId = 701
+    wrapper.vm.subWhDialog.stdPrice = '2.50'
+    wrapper.vm.subWhDialog.dealPrice = '2.90'
+    wrapper.vm.subWhDialog.whCostFloor = '2.05'
     await wrapper.get('[data-testid="btn-confirm-subwh"]').trigger('click')
     await flushPromises()
-    expect(mockAddSubWh).toHaveBeenCalledWith(expect.objectContaining({ contractId: 889, p0PromoterId: 701, whCostFloor: '1.95' }))
+    expect(mockAddSubWh).toHaveBeenCalledWith(expect.objectContaining({ contractId: 990, warehouseId: 101, p0PromoterId: 701, whCostFloor: '2.05' }))
     expect(wrapper.get('[data-testid="subwh-submit-feedback"]').text()).toContain('免重签主合同')
 
-    await wrapper.get('[data-testid="btn-sim-zhiren"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="zhiren-sync-result"]').text()).toContain('平滑移交')
+    // 无模拟知人离职按钮，点击跳转至直营督导与真实知人 Outbox
+    expect(wrapper.find('[data-testid="btn-sim-zhiren"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="btn-go-zhiren-outbox"]').trigger('click')
+    expect(pushMock).toHaveBeenCalledWith('/crm/marketing/v3-direct-kpi')
 
     // 反向铁律守卫：纯事实列表区域严禁乱挂下钻按钮
     const pureTables = wrapper.findAll('.v3-pure-table')
@@ -278,13 +284,17 @@ describe('CloudDispatchV3Hub.vue 全国云仓供应链调度总控台与三层�
     wrapper.unmount()
   })
 
-  it('3. 合规词库红线守卫：新增前端源码零涉传敏感词（含规避子串误触发）', () => {
+  it('3. 合规词库红线与 V3.1 零裸表名/零V3.0文案守卫', () => {
     const bannedWords = ['分销', '合伙人', '我的下级', '下线', '推客', '佣金', '提现', '邀请赚钱', '裂变', '拉人头', '躺赚', '世袭']
     const vueSrc = readFileSync(resolve(__dirname, '../CloudDispatchV3Hub.vue'), 'utf8')
     const jsSrc = readFileSync(resolve(__dirname, '../v3DispatchDrilldown.js'), 'utf8')
     for (const bad of bannedWords) {
       expect(vueSrc, `CloudDispatchV3Hub.vue 不得包含涉传敏感词: ${bad}`).not.toContain(bad)
       expect(jsSrc, `v3DispatchDrilldown.js 不得包含涉传敏感词: ${bad}`).not.toContain(bad)
+    }
+    for (const stale of ['80% 基本岗薪', '管理绩效补贴', '联合陪访', 'V3.0 手册', 'P.09 黄金样本', 'ZR-10086', 'crm_mkt_']) {
+      expect(vueSrc, `CloudDispatchV3Hub.vue 不得残留旧文案/裸表名: ${stale}`).not.toContain(stale)
+      expect(jsSrc, `v3DispatchDrilldown.js 不得残留旧文案/裸表名: ${stale}`).not.toContain(stale)
     }
   })
 })

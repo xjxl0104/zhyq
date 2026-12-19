@@ -117,6 +117,13 @@ class MktV3FullSystemTest {
         assertEquals(new BigDecimal("140.00"), res.directPromoterPool2());
         assertEquals(new BigDecimal("0.00"), res.upperSupervisorPool2());
         assertEquals(new BigDecimal("132.00"), res.platformNetPool2());
+
+        // 即使调用方误传 hasUpperSupervisor=true，P4_SOLO 仍不得发放 10%Δ 督导奖
+        var soloGuard = V3DualPoolEngine.calcExternalDailySplit(new V3DualPoolEngine.ExternalSplitInput(
+                2000, new BigDecimal("2.50"), new BigDecimal("2.70"),
+                false, false, false, false, true, false, "P4_SOLO", null
+        ));
+        assertEquals(new BigDecimal("0.00"), soloGuard.upperSupervisorPool2());
     }
 
     @Test
@@ -218,6 +225,8 @@ class MktV3FullSystemTest {
                 new BigDecimal("9.00"), new BigDecimal("2.20"), new BigDecimal("2.00"), null));
         assertThrows(BizException.class, () -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
                 new BigDecimal("9.00"), new BigDecimal("2.20"), new BigDecimal("2.00"), new BigDecimal("6.00")));
+        assertThrows(BizException.class, () -> V3WarehouseDispatchEngine.assertPositiveDispatchMargin(
+                new BigDecimal("9.00"), new BigDecimal("2.20"), new BigDecimal("2.00"), new BigDecimal("0.50")));
     }
 
     @Test

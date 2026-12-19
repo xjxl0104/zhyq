@@ -170,3 +170,53 @@ test('动作提交页使用真实上传与定位，未加水印的原片不作�
   assert.match(watermark, /canvasToTempFilePath/)
   assert.match(watermark, /水印照片生成失败/)
 })
+
+test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱台、仓端真实客户勾选、30分首响与 2.2.4 版本号', () => {
+  const read = path => readFileSync(join(root, 'src', path), 'utf8')
+
+  // Gate 20: S3 水印照强制仅相机，支持 S1 预估日均单量与 S4 反馈截图
+  const workbench = read('pages/v3-workbench/index.vue')
+  assert.match(workbench, /function choosePhotos\(count\)[\s\S]*sourceType:\s*\['camera'\]/)
+  assert.match(workbench, /estDailyOrders/)
+  assert.match(workbench, /feedbackScreenshot/)
+
+  // Gate 23: M 48h 移动端审核（录音播放、大图预览、自定义审核/驳回意见）
+  assert.match(workbench, /uni\.createInnerAudioContext\(\)/)
+  assert.match(workbench, /uni\.previewImage\(/)
+  assert.match(workbench, /editable:\s*true/)
+
+  // Gate 22: 首页直营「今日动作赚钱台」（明确不限户数不设封顶）
+  const home = read('pages/home/index.vue')
+  assert.match(home, /今日动作赚钱台/)
+  assert.match(home, /不限户数 · 不设封顶/)
+  assert.match(home, /myActionProgress/)
+
+  // Gate 18: 仓端扫码须勾选真实决策人 p0RealConfirmed 才允许提交，支持脱敏询价报价
+  const whDash = read('pages/warehouse-dashboard/index.vue')
+  const whApi = read('api/warehouse.js')
+  assert.match(whDash, /我已现场核实到场客户为真实决策人（非凑数）/)
+  assert.match(whDash, /warehouseApi\.confirmShowing\(pendingShowingCode\.value,\s*true\)/)
+  assert.match(whApi, /p0RealConfirmed/)
+  assert.match(whApi, /\/v3\/inquiries/)
+
+  // Gate 24: 客户页 30 分钟首响倒计时预警
+  const customers = read('pages/customers/index.vue')
+  assert.match(customers, /slaDeadlineAt/)
+  assert.match(customers, /firstRespDeadline/)
+  assert.match(customers, /30分钟首响/)
+
+  // V3.1 P0 双池口径与 2.2.4/234 版本号 + 零园区伙伴词
+  const alloc = read('pages/allocation/index.vue')
+  const allocDetail = read('pages/allocation-detail/index.vue')
+  assert.doesNotMatch(alloc, /0\.020/)
+  assert.doesNotMatch(allocDetail, /0\.020/)
+  assert.match(alloc, /池一 15% \+ 池二 5%Δ/)
+  assert.match(allocDetail, /池一 15% \+ 池二 5%Δ/)
+
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const manifest = JSON.parse(read('manifest.json'))
+  assert.equal(pkg.version, '2.2.4')
+  assert.doesNotMatch(pkg.description, /园区伙伴/)
+  assert.equal(manifest.versionName, '2.2.4')
+  assert.equal(manifest.versionCode, '234')
+})
