@@ -12,16 +12,17 @@ const props = defineProps({
   palettes: {
     type: Array,
     default: () => [
-      // React Bits 官方 demo 色调:深青 / 深蓝紫 / 亮紫(用户指定,2026-09-03)
-      ['#00788c', '#170074', '#a140fc'],
+      // 智慧园区 · 量子青 / 深空曜石蓝 / 极光钴蓝双相位流光
+      ['#00a8c6', '#04122e', '#1d4ed8'],
+      ['#06b6d4', '#071b3c', '#2563eb'],
     ],
   },
-  cycleSeconds: { type: Number, default: 14 },
-  fadeSeconds: { type: Number, default: 3 },
-  timeSpeed: { type: Number, default: 0.2 },
-  grainAmount: { type: Number, default: 0.06 },
-  contrast: { type: Number, default: 1.15 },
-  zoom: { type: Number, default: 0.9 },
+  cycleSeconds: { type: Number, default: 18 },
+  fadeSeconds: { type: Number, default: 4 },
+  timeSpeed: { type: Number, default: 0.16 },
+  grainAmount: { type: Number, default: 0.045 },
+  contrast: { type: Number, default: 1.12 },
+  zoom: { type: Number, default: 0.92 },
 })
 
 

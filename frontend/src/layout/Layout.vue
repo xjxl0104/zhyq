@@ -274,21 +274,32 @@ function onClick(c) {
   overflow: hidden;
   background: var(--bg-body);
 }
-/* chrome:原顶栏的蓝紫渐变铺满整个画框,白色内容纸包裹嵌入 */
+/* chrome:深空曜石蓝 × 量子极光铺满整个画框,光学玻璃内容纸悬浮嵌入 */
 .body-row {
   position: relative;
   height: 100%;
-  background: linear-gradient(160deg, #1e1b4b 0%, #312e81 42%, #4c42d9 100%);
+  background: linear-gradient(155deg, #030917 0%, #071733 45%, #0c2b59 100%);
   /* 画框几何:内容纸留缝 / 圆角,纸与玻璃层共用同一组数;侧栏宽 --aside-w 由模板按收起状态写在本元素上 */
   --paper-gap: 12px;
   --paper-radius: 22px;
-  /* 毛玻璃配方:选中舌头与内容纸同一材质,拼接处才看不出缝 */
-  --glass-bg: rgba(255, 255, 255, .84);
-  --glass-filter: blur(22px) saturate(1.35);
+  /* 光学毛玻璃配方:高通透冰瓷白,选中舌头与内容纸同一材质,拼接无缝 */
+  --glass-bg: rgba(247, 250, 255, .91);
+  --glass-filter: blur(26px) saturate(1.45);
 }
-/* 内容纸的玻璃层:独立于 .el-main 铺在其正下方。
-   不直接把 backdrop-filter 放在 .el-main 上:它是滚动容器,滤镜会让
-   position:fixed 的后代(弹窗遮罩 / 反馈悬浮钮)被锁进纸内随内容滚动 */
+/* 智慧园区建筑坐标微网格:铺在极光之上、侧栏与玻璃纸之下,克制呈现前沿空间科技感 */
+.body-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(125, 211, 252, .048) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 211, 252, .048) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(ellipse 80% 80% at 12% 35%, rgba(0, 0, 0, .9), transparent 85%);
+}
+/* 内容纸的光学玻璃层:独立于 .el-main 铺在其正下方,附带高光镜面边缘与建筑级悬浮投影 */
 .body-row::after {
   content: '';
   position: absolute;
@@ -302,13 +313,17 @@ function onClick(c) {
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .95),
+    0 0 0 1px rgba(125, 211, 252, .22),
+    0 24px 64px rgba(2, 6, 23, .45);
   pointer-events: none;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .body-row { --glass-bg: rgba(255, 255, 255, .96); }
+  .body-row { --glass-bg: rgba(248, 251, 255, .97); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .body-row { --glass-bg: rgba(255, 255, 255, .97); }
+  .body-row { --glass-bg: rgba(248, 251, 255, .98); }
 }
 /* 极光只铺 chrome:垫在最底层,白色内容纸不透明,自然只透出侧栏与外框区域 */
 .chrome-aurora {
@@ -316,14 +331,14 @@ function onClick(c) {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  opacity: .75;
+  opacity: .82;
 }
-/* 暗色纱罩:钳制装饰层有效亮度,保证浅色文字在任何配色相位下可读 */
+/* 深空暗色纱罩:钳制装饰层有效亮度,保证侧栏文字高对比度与沉静质感 */
 .chrome-aurora::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(16, 14, 48, .38), rgba(16, 14, 48, .18) 45%, rgba(16, 14, 48, .42));
+  background: linear-gradient(180deg, rgba(3, 9, 23, .48), rgba(4, 15, 36, .24) 48%, rgba(3, 9, 23, .56));
 }
 
 /* —— 侧栏:唯一 chrome,自上而下 品牌/项目切换/菜单/用户 —— */
@@ -332,9 +347,9 @@ function onClick(c) {
   overflow: hidden;
   transition: width .2s ease;
   z-index: 1;
-  --line-text: #c5c7ea;
-  --menu-hover: #ffffff;   /* 悬停提亮为白 */
-  --menu-active: #c4b5fd;  /* 选中亮紫 */
+  --line-text: #a9c2df;
+  --menu-hover: #f8fbff;   /* 悬停纯白高光 */
+  --menu-active: #38bdf8;  /* 量子青高光 */
   background: transparent;
   display: flex;
   flex-direction: column;
@@ -383,30 +398,37 @@ function onClick(c) {
   display: flex;
   flex-direction: column;
   padding: 10px 12px 4px;
-  border-top: 1px solid rgba(255, 255, 255, .09);
+  border-top: 1px solid rgba(148, 210, 255, .14);
 }
 .user {
   display: flex; align-items: center; gap: 10px;
   width: 100%; min-width: 0; box-sizing: border-box;
   cursor: pointer;
   padding: 8px 10px;
-  border-radius: 10px;
-  transition: background .18s ease;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(148, 210, 255, .09);
+  transition: background .18s ease, border-color .18s ease;
 }
-.user:hover { background: rgba(255, 255, 255, .07); }
+.user:hover { background: rgba(56, 189, 248, .10); border-color: rgba(56, 189, 248, .28); }
 .user-avatar {
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  background: linear-gradient(135deg, #06b6d4 0%, #2563eb 100%);
+  box-shadow: 0 0 12px rgba(6, 182, 212, .35);
   font-size: 14px; font-weight: 600;
   flex-shrink: 0;
 }
 .user-zone :deep(.el-dropdown) { width: 100%; min-width: 0; }
-.uname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; color: #e0e2ff; }
+.uname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 550; color: #e6f2ff; }
 .build-version {
   display: block;
   flex-shrink: 0;
-  color: var(--line-text);
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, .12);
+  border: 1px solid rgba(56, 189, 248, .22);
+  padding: 1px 6px;
+  border-radius: 999px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -496,6 +518,7 @@ function onClick(c) {
   z-index: -1;
   border-radius: inherit;
   background: var(--glass-bg);
+  box-shadow: inset 3px 0 0 #0284c7, inset 0 1px 0 rgba(255, 255, 255, .92);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   pointer-events: none;
@@ -565,19 +588,22 @@ function onClick(c) {
   border: 0;
 }
 
-/* 项目切换器玻璃化(不改组件,el-select 外壳覆盖) */
+/* 项目切换器玻璃化(深空光学质感) */
 .switcher-zone :deep(.project-switcher .el-select__wrapper) {
-  background: rgba(255, 255, 255, .08);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .22) inset;
+  background: rgba(6, 182, 212, .08);
+  border-radius: 10px !important;
+  box-shadow: 0 0 0 1px rgba(125, 211, 252, .24) inset !important;
+  transition: box-shadow .18s ease, background .18s ease;
 }
 .switcher-zone :deep(.project-switcher .el-select__wrapper.is-hovering:not(.is-focused)) {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .38) inset;
+  background: rgba(6, 182, 212, .14);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, .48) inset !important;
 }
 .switcher-zone :deep(.project-switcher .el-select__selected-item),
-.switcher-zone :deep(.project-switcher .el-select__placeholder) { color: #e8e8ee; }
+.switcher-zone :deep(.project-switcher .el-select__placeholder) { color: #eef7ff; font-weight: 500; }
 .switcher-zone :deep(.project-switcher .el-select__caret),
-.switcher-zone :deep(.project-switcher .el-select__prefix) { color: #c3c8f5; }
-.switcher-zone :deep(.project-empty) { color: #c3c8f5; }
+.switcher-zone :deep(.project-switcher .el-select__prefix) { color: #7dd3fc; }
+.switcher-zone :deep(.project-empty) { color: #7dd3fc; }
 .switcher-zone :deep(.project-empty .el-icon) { font-size: 16px; }
 
 /* 内容"纸":毛玻璃(玻璃本体在 .body-row::after),上下右留缝,四角圆角,被 chrome 包裹;
@@ -610,9 +636,9 @@ function onClick(c) {
   display: flex; align-items: center; gap: 10px; flex-shrink: 0;
   padding: calc(10px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
   color: #fff;
-  background: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #4338ca 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, .14);
-  box-shadow: 0 4px 16px rgba(30, 27, 75, .18);
+  background: linear-gradient(135deg, #040d21 0%, #0a224d 55%, #0284c7 100%);
+  border-bottom: 1px solid rgba(125, 211, 252, .22);
+  box-shadow: 0 6px 20px rgba(4, 13, 33, .28);
 }
 .mobile-menu-toggle {
   display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; padding: 0;
@@ -685,18 +711,18 @@ function onClick(c) {
 .mobile-tabbar__item .el-icon { font-size: 19px; }
 .mobile-tabbar__item:active { transform: scale(.94); background: #f1f5f9; }
 .mobile-tabbar__item.active {
-  color: #4f46e5;
+  color: #0284c7;
   font-weight: 650;
-  background: #eef2ff;
+  background: linear-gradient(180deg, rgba(14, 165, 233, .12), rgba(37, 99, 235, .08));
 }
 .mobile-drawer-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.mobile-drawer-logo { height: 20px; width: auto; filter: brightness(0) saturate(100%) invert(24%) sepia(79%) saturate(2675%) hue-rotate(234deg) brightness(93%) contrast(94%); flex-shrink: 0; }
+.mobile-drawer-logo { height: 20px; width: auto; filter: brightness(0) saturate(100%) invert(32%) sepia(93%) saturate(1900%) hue-rotate(196deg) brightness(92%) contrast(98%); flex-shrink: 0; }
 .mobile-drawer-title { display: flex; flex-direction: column; min-width: 0; }
 .mobile-drawer-title strong { font-size: 14.5px; font-weight: 700; color: var(--text-title); line-height: 1.25; }
 .mobile-drawer-title span { font-size: 11px; color: var(--text-secondary); }
 .mobile-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .mobile-account__identity { min-width: 0; display: flex; align-items: center; gap: 9px; text-align: left; }
-.mobile-account__avatar { background: linear-gradient(135deg, #6366f1, #4f46e5); color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
+.mobile-account__avatar { background: linear-gradient(135deg, #06b6d4, #2563eb); color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
 .mobile-account__meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .mobile-account__meta > span { font-size: 13.5px; font-weight: 600; color: var(--text-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-account > .el-button { flex-shrink: 0; }
