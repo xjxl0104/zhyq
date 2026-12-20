@@ -3,7 +3,7 @@
     <RecordDetail
       :loading="loading"
       :title="contract?.code || '合同详情'"
-      :subtitle="contract ? `${tenantName(contract.tenantRefId)} · ${projectName(contract.projectId)}` : ''"
+      :subtitle="contract ? `${contract.contractCategory === 'PROPERTY' ? '物业合同' : '租赁合同'} · ${tenantName(contract.tenantRefId)} · ${projectName(contract.projectId)}` : ''"
       :status-text="statusText(contract?.status)"
       :status-type="statusTagType(contract?.status)"
       :stats="stats"

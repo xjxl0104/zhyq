@@ -45,7 +45,14 @@
     <!-- 表格区 -->
     <div class="table-card">
       <div class="toolbar">
-        <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>新增合同</el-button>
+        <el-radio-group v-model="query.contractCategory" size="default" @change="onCategoryChange" style="margin-right: auto">
+          <el-radio-button value="">全部合同</el-radio-button>
+          <el-radio-button value="LEASE">租赁合同</el-radio-button>
+          <el-radio-button value="PROPERTY">物业合同</el-radio-button>
+        </el-radio-group>
+        <el-button type="primary" @click="openDialog(null, query.contractCategory || 'LEASE')">
+          <el-icon><Plus /></el-icon>{{ query.contractCategory === 'PROPERTY' ? '新增物业合同' : (query.contractCategory === 'LEASE' ? '新增租赁合同' : '新增合同') }}
+        </el-button>
         <el-button @click="importDialog.visible = true"><el-icon><Upload /></el-icon>导入合同</el-button>
         <el-button type="success" plain @click="triggerPhoto"><el-icon><Camera /></el-icon>拍照录入</el-button>
         <el-button @click="exportContracts"><el-icon><Download /></el-icon>导出合同台账</el-button>
@@ -54,6 +61,9 @@
       <MobileRecordList v-if="isMobile" :items="list" :loading="loading" empty-text="暂无合同">
         <template #title="{ row }">
           <span>{{ row.code }}</span>
+          <el-tag size="small" :type="contractCategoryTagType(row.contractCategory)" effect="plain" style="margin-left: 6px">
+            {{ contractCategoryText(row.contractCategory) }}
+          </el-tag>
           <el-tag :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
         </template>
         <template #default="{ row, index }">
@@ -67,10 +77,12 @@
             <dl class="mobile-record-fields">
               <div class="mobile-record-field"><dt>序号</dt><dd>{{ index + 1 }}</dd></div>
               <div class="mobile-record-field mobile-record-field--wide"><dt>合同编号</dt><dd>{{ row.code || '-' }}</dd></div>
+              <div class="mobile-record-field"><dt>合同类型</dt><dd>{{ contractCategoryText(row.contractCategory) }}</dd></div>
               <div class="mobile-record-field"><dt>租客</dt><dd>{{ tenantName(row.tenantRefId) }}</dd></div>
               <div class="mobile-record-field"><dt>区域</dt><dd>{{ row.leaseScope || projectName(row.projectId) }}</dd></div>
               <div class="mobile-record-field mobile-record-field--wide"><dt>起止日期</dt><dd>{{ row.startDate || '-' }} ~ {{ row.endDate || '-' }}</dd></div>
-              <div class="mobile-record-field"><dt>租赁单价</dt><dd>{{ row.rentPrice }} 元/㎡</dd></div>
+              <div v-if="row.contractCategory !== 'PROPERTY'" class="mobile-record-field"><dt>租赁单价</dt><dd>{{ row.rentPrice }} 元/㎡</dd></div>
+              <div v-if="row.contractCategory === 'PROPERTY' || Number(row.propertyPrice) > 0" class="mobile-record-field"><dt>物业单价</dt><dd>{{ row.propertyPrice ?? 0 }} 元/㎡</dd></div>
               <div class="mobile-record-field"><dt>面积</dt><dd>{{ row.rentArea }} ㎡</dd></div>
               <div class="mobile-record-field"><dt>保证金</dt><dd>{{ money(row.deposit) }} 元</dd></div>
               <div class="mobile-record-field"><dt>状态</dt><dd>{{ statusText(row.status) }}</dd></div>
@@ -101,20 +113,27 @@
                 show-summary :summary-method="pageSummary">
         <el-table-column type="index" label="序号" width="70" />
         <el-table-column prop="code" label="合同编号" min-width="150" />
+        <el-table-column label="合同类型" width="102" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="contractCategoryTagType(row.contractCategory)" effect="plain">
+              {{ contractCategoryText(row.contractCategory) }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="租客" min-width="150">
           <template #default="{ row }">{{ tenantName(row.tenantRefId) }}</template>
         </el-table-column>
         <el-table-column label="区域" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.leaseScope || '-' }}</template>
         </el-table-column>
-        <el-table-column label="合同类型" width="100">
-          <template #default="{ row }">{{ contractTypeText(row.contractType) }}</template>
-        </el-table-column>
-        <el-table-column label="起止日期" min-width="200">
+        <el-table-column label="起止日期" min-width="195">
           <template #default="{ row }">{{ row.startDate }} ~ {{ row.endDate }}</template>
         </el-table-column>
-        <el-table-column label="租赁单价" width="110">
+        <el-table-column v-if="query.contractCategory !== 'PROPERTY'" label="租赁单价" width="110">
           <template #default="{ row }">{{ row.rentPrice }} 元/㎡</template>
+        </el-table-column>
+        <el-table-column v-if="query.contractCategory !== 'LEASE'" label="物业单价" width="110">
+          <template #default="{ row }">{{ row.propertyPrice ?? 0 }} 元/㎡</template>
         </el-table-column>
         <el-table-column prop="rentArea" label="面积" width="100">
           <template #default="{ row }">{{ row.rentArea }} ㎡</template>
@@ -174,13 +193,21 @@
     <el-dialog v-model="dialog.visible" :close-on-click-modal="!savingContract" :close-on-press-escape="!savingContract" :show-close="!savingContract" :title="dialog.title" width="680px">
       <el-form :model="form" :disabled="savingContract || loadingAttachments" label-width="100px" ref="formRef" :rules="rules">
         <el-row :gutter="16">
+          <el-col :span="24">
+            <el-form-item label="合同分类" required>
+              <el-radio-group v-model="form.contractCategory" @change="onFormCategoryChange">
+                <el-radio-button value="LEASE">租赁合同</el-radio-button>
+                <el-radio-button value="PROPERTY">物业合同</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="合同编号" prop="code">
               <el-input v-model="form.code" :disabled="!!form.id" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="合同类型">
+            <el-form-item label="合同性质">
               <el-select v-model="form.contractType" style="width: 100%">
                 <el-option label="正式" :value="1" />
                 <el-option label="意向" :value="2" />
@@ -480,6 +507,8 @@ const statusMap = statusOptions.reduce((m, s) => (m[s.value] = s.label, m), {})
 function statusText(v) { return statusMap[v] || '-' }
 const contractTypeMap = { 1: '正式', 2: '意向', 3: '草稿', 4: '电子', 5: '优惠', 6: '成本', 7: '合作' }
 function contractTypeText(v) { return contractTypeMap[v] || '-' }
+function contractCategoryText(v) { return v === 'PROPERTY' ? '物业合同' : '租赁合同' }
+function contractCategoryTagType(v) { return v === 'PROPERTY' ? 'success' : 'primary' }
 function statusTagType(v) {
   // 待处理=warning / 执行中=primary / 成功=success / 终止异常=danger / 归档=info
   if ([2, 3, 4, 7].includes(v)) return 'warning'
@@ -494,7 +523,11 @@ const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const expiryAlerts = ref([])
-const query = reactive({ pageNo: 1, pageSize: 10, code: '', tenantRefId: null, status: null })
+const query = reactive({ pageNo: 1, pageSize: 10, code: '', tenantRefId: null, status: null, contractCategory: '' })
+function onCategoryChange() {
+  query.pageNo = 1
+  load()
+}
 
 /**
  * 本页合计 —— 列表是分页的,只能合计当前页已加载的行,故标「本页合计」而非「合计」,
@@ -566,11 +599,16 @@ async function downloadAttachment(file) {
   }
 }
 async function exportContracts() {
-  const response = await contractApi.export({ code: query.code, tenantRefId: query.tenantRefId, status: query.status })
+  const response = await contractApi.export({
+    code: query.code,
+    tenantRefId: query.tenantRefId,
+    status: query.status,
+    contractCategory: query.contractCategory || undefined
+  })
   const url = URL.createObjectURL(response.data)
   const link = document.createElement('a')
   link.href = url
-  link.download = '正式合同台账.xlsx'
+  link.download = query.contractCategory === 'PROPERTY' ? '物业合同台账.xlsx' : (query.contractCategory === 'LEASE' ? '租赁合同台账.xlsx' : '正式合同台账.xlsx')
   link.click()
   URL.revokeObjectURL(url)
 }
@@ -671,12 +709,23 @@ async function doPdfImport() {
 }
 const dialog = reactive({ visible: false, title: '' })
 const emptyForm = () => ({
-  id: null, code: '', contractType: 1, tenantRefId: null, projectId: null,
+  id: null, code: '', contractType: 1, contractCategory: 'LEASE', tenantRefId: null, projectId: null,
   templateId: null, lessorName: DEFAULT_LESSOR, propertyCertNo: '/', usagePurpose: DEFAULT_USAGE,
   leaseScope: '', startDate: '', endDate: '', rentPrice: 0, propertyPrice: 0, rentArea: 0,
   deposit: 0, chargeMode: 1, payCycle: 3, freeMonths: 0, remark: '', renderedContent: ''
 })
 const form = reactive(emptyForm())
+
+function onFormCategoryChange(cat) {
+  if (form.id) return
+  const matchedTpl = bodyTemplates.value.find((t) =>
+    cat === 'PROPERTY' ? String(t.category || t.name || '').includes('物业') : String(t.category || t.name || '').includes('租赁')
+  )
+  if (matchedTpl) {
+    form.templateId = matchedTpl.id
+    if (matchedTpl.defaultLessor) form.lessorName = matchedTpl.defaultLessor
+  }
+}
 
 function onFormalTemplateChange(tplId) {
   const tpl = findFormalTemplate(tplId)
@@ -696,7 +745,8 @@ const docPreviewSource = computed(() => docPreviewTpl.value?.content || STANDARD
 const docPreviewFilename = computed(() => {
   const rec = docPreviewDlg.record || {}
   const tName = rec.tenantName || (rec.tenantRefId ? tenantName(rec.tenantRefId) : '')
-  const parts = ['租赁合同', rec.code, tName && tName !== '-' ? tName : ''].filter(Boolean)
+  const catLabel = rec.contractCategory === 'PROPERTY' ? '物业合同' : '租赁合同'
+  const parts = [catLabel, rec.code, tName && tName !== '-' ? tName : ''].filter(Boolean)
   return parts.join('_')
 })
 async function openDocPreview(row) {
@@ -735,7 +785,7 @@ const rules = {
 // 合同设置里的默认值,openDialog 时取一次;取不到就用表单自带的空值,不挡住新增
 const settingDefaults = reactive({ termYears: null, depositMonths: null })
 
-async function openDialog(row) {
+async function openDialog(row, defaultCategory = 'LEASE') {
   if (row && row.status !== 1) return ElMessage.warning('仅草稿合同可编辑，已提交合同请使用对应业务流程')
   const revision = ++editorVersion.value
   try { await loadTenants() } catch (e) { /* 请求拦截器已提示 */ }
@@ -743,12 +793,12 @@ async function openDialog(row) {
   filesBusy.value = false
   loadingAttachments.value = Boolean(row)
   dialog.visible = true
-  dialog.title = row ? '编辑合同' : '新增合同'
+  dialog.title = row ? '编辑合同' : (defaultCategory === 'PROPERTY' ? '新增物业合同' : '新增租赁合同')
   attachFiles.value = []
   initialFiles.value = []
   savedDraft = null
   if (row) {
-    Object.assign(form, row)
+    Object.assign(form, emptyForm(), row, { contractCategory: row.contractCategory || 'LEASE' })
     // 编辑:载入已关联附件
     try {
       const stored = await fileApi.list('contract', row.id)
@@ -763,7 +813,9 @@ async function openDialog(row) {
     }
     return
   }
-  Object.assign(form, emptyForm())
+  const cat = defaultCategory === 'PROPERTY' ? 'PROPERTY' : 'LEASE'
+  Object.assign(form, emptyForm(), { contractCategory: cat })
+  onFormCategoryChange(cat)
   // 新增:编号与租期/保证金规则都来自「合同设置」,用户不必对着空框猜格式
   try {
     const d = await contractApi.defaults()

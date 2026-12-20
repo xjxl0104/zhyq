@@ -1,11 +1,14 @@
 package com.zhyq.park.tenant.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.zhyq.park.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -37,4 +40,8 @@ public class BizTenant extends BaseEntity {
     private LocalDate bizEndDate;
     private Integer status;
     private String remark;
+
+    /** 关联的正式合同摘要列表（查询时动态聚合，不落库） */
+    @TableField(exist = false)
+    private List<Map<String, Object>> contracts;
 }

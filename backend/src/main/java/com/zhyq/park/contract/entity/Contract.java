@@ -35,6 +35,8 @@ public class Contract extends BaseEntity {
     private String usagePurpose;
     /** 合同类型 */
     private Integer contractType;
+    /** 正式合同分类: LEASE=租赁合同 / PROPERTY=物业合同 */
+    private String contractCategory;
     /** 合同状态 */
     private Integer status;
     private LocalDate startDate;

@@ -11,10 +11,13 @@ import com.zhyq.park.building.mapper.RoomMapper;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.PageResult;
 import com.zhyq.park.common.result.Result;
+import com.zhyq.park.contract.entity.Contract;
+import com.zhyq.park.contract.mapper.ContractMapper;
 import com.zhyq.park.file.entity.SysFile;
 import com.zhyq.park.file.mapper.SysFileMapper;
 import com.zhyq.park.tenant.entity.BizTenant;
 import com.zhyq.park.tenant.mapper.BizTenantMapper;
+import com.zhyq.park.tenant.service.TenantContractSyncService;
 import com.zhyq.park.tenant.service.TenantLicenseOcrService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -39,9 +42,13 @@ public class BizTenantController {
     @Autowired(required = false)
     private RoomMapper roomMapper;
     @Autowired(required = false)
+    private ContractMapper contractMapper;
+    @Autowired(required = false)
     private SysFileMapper sysFileMapper;
     @Autowired(required = false)
     private TenantLicenseOcrService licenseOcrService;
+    @Autowired(required = false)
+    private TenantContractSyncService contractSyncService;
 
     @Operation(summary = "分页查询租客（支持按项目/关键词/类型/状态检索）")
     @GetMapping("/page")
@@ -73,6 +80,7 @@ public class BizTenantController {
         }
         qw.orderByDesc(BizTenant::getId);
         IPage<BizTenant> p = tenantMapper.selectPage(new Page<>(pageNo, pageSize), qw);
+        attachContracts(p.getRecords());
         return Result.ok(PageResult.of(p.getTotal(), p.getRecords()));
     }
 
@@ -98,7 +106,9 @@ public class BizTenantController {
     @Operation(summary = "租客详情")
     @GetMapping("/{id}")
     public Result<BizTenant> get(@PathVariable Long id) {
-        return Result.ok(tenantMapper.selectById(id));
+        BizTenant t = tenantMapper.selectById(id);
+        if (t != null) attachContracts(List.of(t));
+        return Result.ok(t);
     }
 
     @Operation(summary = "新增租客")
@@ -160,6 +170,41 @@ public class BizTenantController {
             throw new BizException("营业执照识别服务暂未启用");
         }
         return Result.ok(licenseOcrService.uploadAndRecognize(file, tenantId));
+    }
+
+    @Operation(summary = "一键结合入驻企业表与正式合同同步租客档案及房源关联")
+    @PostMapping("/sync-contracts")
+    public Result<Map<String, Object>> syncContracts(@RequestParam(required = false) Long projectId) {
+        if (contractSyncService == null) {
+            throw new BizException("合同同步服务暂未启用");
+        }
+        return Result.ok(contractSyncService.syncTenantsWithContracts(projectId));
+    }
+
+    private void attachContracts(List<BizTenant> tenants) {
+        if (contractMapper == null || tenants == null || tenants.isEmpty()) return;
+        List<Long> ids = tenants.stream().map(BizTenant::getId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        List<Contract> contracts = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
+                .in(Contract::getTenantRefId, ids)
+                .orderByDesc(Contract::getId));
+        Map<Long, List<Map<String, Object>>> byTenant = new LinkedHashMap<>();
+        for (Contract c : contracts) {
+            if (c == null || c.getTenantRefId() == null) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", c.getId());
+            item.put("code", c.getCode());
+            item.put("contractCategory", StringUtils.hasText(c.getContractCategory()) ? c.getContractCategory() : "LEASE");
+            item.put("status", c.getStatus());
+            item.put("leaseScope", c.getLeaseScope());
+            item.put("startDate", c.getStartDate());
+            item.put("endDate", c.getEndDate());
+            item.put("rentArea", c.getRentArea());
+            byTenant.computeIfAbsent(c.getTenantRefId(), k -> new ArrayList<>()).add(item);
+        }
+        for (BizTenant t : tenants) {
+            t.setContracts(byTenant.getOrDefault(t.getId(), List.of()));
+        }
     }
 
     private void normalizeTenant(BizTenant tenant, boolean isNew) {

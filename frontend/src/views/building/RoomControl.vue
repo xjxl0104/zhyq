@@ -75,6 +75,9 @@
               <el-option label="个人租客" value="personal" />
               <el-option label="已归档" value="archived" />
             </el-select>
+            <el-button size="small" type="success" plain :loading="syncingContracts" @click="syncWithContracts">
+              同步正式合同
+            </el-button>
             <el-button type="primary" @click="openTenantDialog()"><el-icon><Plus /></el-icon>新增租客</el-button>
           </div>
         </div>
@@ -104,7 +107,14 @@
           </MobileRecordList>
 
           <el-table v-else :data="rooms" v-loading="loading" border stripe>
-            <el-table-column prop="roomNo" label="房号" width="130" />
+            <el-table-column label="房号 / 分区" width="150">
+              <template #default="{ row }">
+                <strong>{{ row.roomNo || row.code }}</strong>
+                <el-tag v-if="zoneAliasForRoom(row.roomNo)" size="small" type="info" effect="plain" style="margin-left: 6px">
+                  {{ zoneAliasForRoom(row.roomNo) }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="120" align="center">
               <template #default="{ row }">
                 <el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
@@ -194,14 +204,32 @@
                 <div v-if="row.legalPerson" class="sub-line">法人：{{ row.legalPerson }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="关联房源" min-width="150">
+            <el-table-column label="关联房源" min-width="155">
               <template #default="{ row }">
                 <div v-if="roomTagsForTenant(row).length" class="room-tenants-cell">
                   <el-tag v-for="rn in roomTagsForTenant(row)" :key="rn" size="small" type="success" effect="plain">
-                    {{ rn }}
+                    {{ rn }}{{ zoneAliasForRoom(rn) ? `(${zoneAliasForRoom(rn)})` : '' }}
                   </el-tag>
                 </div>
                 <span v-else class="muted-txt">未关联</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="关联正式合同" min-width="175">
+              <template #default="{ row }">
+                <div v-if="row.contracts && row.contracts.length" class="room-tenants-cell">
+                    <el-tag
+                    v-for="c in row.contracts"
+                    :key="c.id"
+                    size="small"
+                    :type="c.contractCategory === 'PROPERTY' ? 'success' : 'primary'"
+                    effect="plain"
+                    class="clickable-tag"
+                    @click="router.push(`/contract/detail/${c.id}`)"
+                  >
+                    {{ c.contractCategory === 'PROPERTY' ? '物业' : '租赁' }} · {{ c.code }}
+                  </el-tag>
+                </div>
+                <span v-else class="muted-txt">未关联合同</span>
               </template>
             </el-table-column>
             <el-table-column prop="moveInDate" label="入驻时间" width="108" align="center">
@@ -504,6 +532,13 @@ const displayRentArea = (r) => {
   const v = Number(r?.rentArea || 0) > 0 ? Number(r.rentArea) : Number(r?.buildArea || 0)
   return v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 }
+function zoneAliasForRoom(roomNo) {
+  const s = String(roomNo || '').trim()
+  if (/^\d+01$/.test(s)) return 'A区'
+  if (/^\d+02$/.test(s)) return 'B区'
+  if (/^\d+03$/.test(s)) return 'C区'
+  return ''
+}
 
 // ---- 左侧项目/楼宇树 ----
 const treeLoading = ref(false)
@@ -642,11 +677,26 @@ function roomTagsForTenant(row) {
 
 // ---- 租客列表 ----
 const tenantsLoading = ref(false)
+const syncingContracts = ref(false)
 const tenants = ref([])
 const tenantTotal = ref(0)
 const tenantFilterTab = ref('all')
 const tenantQuery = reactive({ pageNo: 1, pageSize: 10, keyword: '', tenantType: null, status: 1 })
 const tenantCountDisplay = computed(() => tenantTotal.value || allActiveTenants.value.length || 0)
+
+async function syncWithContracts() {
+  syncingContracts.value = true
+  try {
+    const pid = currentProject.value ?? projectStore.currentProjectId
+    const res = await tenantApi.syncContracts(pid)
+    ElMessage.success(
+      `同步完成：新建租客 ${res?.createdTenants || 0} 家，更新 ${res?.updatedTenants || 0} 条，关联房源 ${res?.linkedContractRooms || 0} 处`
+    )
+    await Promise.all([loadStats(), loadRooms(), loadTenants(), loadAllActiveTenants()])
+  } finally {
+    syncingContracts.value = false
+  }
+}
 
 function onTenantFilterChange(val) {
   tenantQuery.pageNo = 1

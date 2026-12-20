@@ -13,6 +13,9 @@ export const tenantApi = {
   ocrLicense: (formData) => request.post('/tenant/info/ocr-license', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 60000
+  }),
+  syncContracts: (projectId) => request.post('/tenant/info/sync-contracts', null, {
+    params: projectId != null ? { projectId } : {}
   })
 }
 

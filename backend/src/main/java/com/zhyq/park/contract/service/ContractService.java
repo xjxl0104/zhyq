@@ -77,6 +77,7 @@ public class ContractService {
                 .set(request.getPropertyCertNo() != null, Contract::getPropertyCertNo, request.getPropertyCertNo())
                 .set(request.getUsagePurpose() != null, Contract::getUsagePurpose, request.getUsagePurpose())
                 .set(request.getContractType() != null, Contract::getContractType, request.getContractType())
+                .set(request.getContractCategory() != null, Contract::getContractCategory, request.getContractCategory())
                 .set(request.getStartDate() != null, Contract::getStartDate, request.getStartDate())
                 .set(request.getEndDate() != null, Contract::getEndDate, request.getEndDate())
                 .set(request.getSignDate() != null, Contract::getSignDate, request.getSignDate())

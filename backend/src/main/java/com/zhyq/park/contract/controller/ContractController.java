@@ -83,13 +83,15 @@ public class ContractController {
                                              @RequestParam(required = false) Long tenantRefId,
                                              @RequestParam(required = false) Long projectId,
                                              @RequestParam(required = false) Integer status,
-                                             @RequestParam(required = false) Integer contractType) {
+                                             @RequestParam(required = false) Integer contractType,
+                                             @RequestParam(required = false) String contractCategory) {
         LambdaQueryWrapper<Contract> qw = new LambdaQueryWrapper<>();
         qw.like(StringUtils.hasText(code), Contract::getCode, code)
           .eq(tenantRefId != null, Contract::getTenantRefId, tenantRefId)
           .eq(projectId != null, Contract::getProjectId, projectId)
           .eq(status != null, Contract::getStatus, status)
           .eq(contractType != null, Contract::getContractType, contractType)
+          .eq(StringUtils.hasText(contractCategory), Contract::getContractCategory, contractCategory)
           .orderByDesc(Contract::getId);
         IPage<Contract> p = contractMapper.selectPage(new Page<>(pageNo, pageSize), qw);
         fillTenantNames(p.getRecords());
@@ -105,13 +107,15 @@ public class ContractController {
                                          @RequestParam(required = false) Long tenantRefId,
                                          @RequestParam(required = false) Long projectId,
                                          @RequestParam(required = false) Integer status,
-                                         @RequestParam(required = false) Integer contractType) {
+                                         @RequestParam(required = false) Integer contractType,
+                                         @RequestParam(required = false) String contractCategory) {
         List<Contract> contracts = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
                 .like(StringUtils.hasText(code), Contract::getCode, code)
                 .eq(tenantRefId != null, Contract::getTenantRefId, tenantRefId)
                 .eq(projectId != null, Contract::getProjectId, projectId)
                 .eq(status != null, Contract::getStatus, status)
                 .eq(contractType != null, Contract::getContractType, contractType)
+                .eq(StringUtils.hasText(contractCategory), Contract::getContractCategory, contractCategory)
                 .orderByDesc(Contract::getId));
         fillTenantNames(contracts);
         HttpHeaders headers = new HttpHeaders();
@@ -246,6 +250,12 @@ public class ContractController {
         contract.setId(null);
         contract.setStatus(1);
         contract.setTerminateDate(null);
+        if (!StringUtils.hasText(contract.getContractCategory())) {
+            contract.setContractCategory("LEASE");
+        } else {
+            String cat = contract.getContractCategory().trim().toUpperCase();
+            contract.setContractCategory("PROPERTY".equals(cat) ? "PROPERTY" : "LEASE");
+        }
         // 编号留空时按合同设置的前缀自动生成,不让用户对着空框猜格式
         if (!org.springframework.util.StringUtils.hasText(contract.getCode())) {
             contract.setCode(nextContractCode());

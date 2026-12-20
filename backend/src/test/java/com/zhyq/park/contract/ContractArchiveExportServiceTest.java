@@ -31,10 +31,12 @@ class ContractArchiveExportServiceTest {
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
             var sheet = workbook.getSheet("合同档案");
             assertThat(sheet.getRow(0).getCell(1).getStringCellValue()).isEqualTo("合同编号");
+            assertThat(sheet.getRow(0).getCell(2).getStringCellValue()).isEqualTo("合同分类");
             assertThat(sheet.getRow(1).getCell(1).getStringCellValue()).isEqualTo("HT2026-TEST-001");
-            assertThat(sheet.getRow(1).getCell(2).getStringCellValue()).isEqualTo("测试租客");
-            assertThat(sheet.getRow(1).getCell(4).getStringCellValue()).isEqualTo("已归档");
-            assertThat(sheet.getRow(1).getCell(8).getNumericCellValue()).isEqualTo(12.5d);
+            assertThat(sheet.getRow(1).getCell(2).getStringCellValue()).isEqualTo("租赁合同");
+            assertThat(sheet.getRow(1).getCell(3).getStringCellValue()).isEqualTo("测试租客");
+            assertThat(sheet.getRow(1).getCell(5).getStringCellValue()).isEqualTo("已归档");
+            assertThat(sheet.getRow(1).getCell(9).getNumericCellValue()).isEqualTo(12.5d);
         }
     }
 }

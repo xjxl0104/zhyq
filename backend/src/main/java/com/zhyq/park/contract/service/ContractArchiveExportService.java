@@ -24,7 +24,7 @@ import java.util.List;
 public class ContractArchiveExportService {
 
     private static final List<String> HEADERS = List.of(
-            "序号", "合同编号", "租客", "合同类型", "状态", "起租日", "到期日", "退租时间",
+            "序号", "合同编号", "合同分类", "租客", "合同类型", "状态", "起租日", "到期日", "退租时间",
             "租金单价(元/㎡/月)", "物业单价(元/㎡/月)", "租赁面积(㎡)", "保证金(元)",
             "付款周期(月)", "来源", "备注"
     );
@@ -65,19 +65,20 @@ public class ContractArchiveExportService {
     private void writeRow(Row row, int index, Contract contract, CellStyle decimalStyle) {
         text(row, 0, index);
         text(row, 1, contract.getCode());
-        text(row, 2, contract.getTenantName());
-        text(row, 3, typeText(contract.getContractType()));
-        text(row, 4, statusText(contract.getStatus()));
-        text(row, 5, contract.getStartDate());
-        text(row, 6, contract.getEndDate());
-        text(row, 7, contract.getTerminateDate());
-        decimal(row, 8, contract.getRentPrice(), decimalStyle);
-        decimal(row, 9, contract.getPropertyPrice(), decimalStyle);
-        decimal(row, 10, contract.getRentArea(), decimalStyle);
-        decimal(row, 11, contract.getDeposit(), decimalStyle);
-        text(row, 12, contract.getPayCycle());
-        text(row, 13, contract.getSource());
-        text(row, 14, contract.getRemark());
+        text(row, 2, "PROPERTY".equalsIgnoreCase(contract.getContractCategory()) ? "物业合同" : "租赁合同");
+        text(row, 3, contract.getTenantName());
+        text(row, 4, typeText(contract.getContractType()));
+        text(row, 5, statusText(contract.getStatus()));
+        text(row, 6, contract.getStartDate());
+        text(row, 7, contract.getEndDate());
+        text(row, 8, contract.getTerminateDate());
+        decimal(row, 9, contract.getRentPrice(), decimalStyle);
+        decimal(row, 10, contract.getPropertyPrice(), decimalStyle);
+        decimal(row, 11, contract.getRentArea(), decimalStyle);
+        decimal(row, 12, contract.getDeposit(), decimalStyle);
+        text(row, 13, contract.getPayCycle());
+        text(row, 14, contract.getSource());
+        text(row, 15, contract.getRemark());
     }
 
     private static void text(Row row, int column, Object value) {
