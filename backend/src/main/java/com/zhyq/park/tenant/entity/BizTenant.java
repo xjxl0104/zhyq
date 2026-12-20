@@ -13,14 +13,24 @@ import java.time.LocalDate;
 public class BizTenant extends BaseEntity {
     private String code;
     private String name;
+    /** 入驻时间（如 2026.5 / 2026-05-01） */
+    private String moveInDate;
     private Integer tenantType;
     private String inviteCode;
     private String contact;
     private String phone;
+    /** 多联系人JSON: [{"name":"张三","phone":"138...","role":"负责人"}] */
+    private String contactsJson;
     private Long projectId;
+    /** 关联房源ID数组JSON: [101,102] */
+    private String roomIdsJson;
+    /** 关联房源房号展示汇总: 101、102 */
+    private String roomNames;
     private String industry;
     private String tags;
     private String creditCode;
+    /** 营业执照附件文件ID */
+    private Long licenseFileId;
     private String legalPerson;
     private String regAddress;
     private LocalDate establishDate;

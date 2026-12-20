@@ -2,14 +2,7 @@ export const menuTree = [
   {
     title: '工作台', icon: 'HomeFilled', children: [
       { title: '首页', path: '/dashboard' },
-      { title: '经营看板', path: '/overview' },
-      {
-        title: '数据中心', icon: 'DataLine', children: [
-          { title: '数据看板', path: '/data/center' },
-          { title: '剖面图', path: '/data/section' },
-          { title: '报表统计', path: '/data/report' }
-        ]
-      }
+      { title: '经营看板', path: '/overview' }
     ]
   },
   {
@@ -67,13 +60,6 @@ export const menuTree = [
           { title: '简易合同', path: '/contract/simple' },
           { title: '合同模板', path: '/contract/template' },
           { title: '合同设置', path: '/contract/setting' }
-        ]
-      },
-      {
-        title: '租客', icon: 'User', children: [
-          { title: '租客列表', path: '/tenant/list' },
-          { title: '租客员工', path: '/tenant/staff' },
-          { title: '站内信管理', path: '/tenant/message' }
         ]
       }
     ]

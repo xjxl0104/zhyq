@@ -13,14 +13,11 @@
     >
       <template #tab-info>
         <el-descriptions :column="isMobile ? 1 : 2" border v-if="room">
-          <el-descriptions-item label="计租面积">{{ room.rentArea }} ㎡</el-descriptions-item>
-          <el-descriptions-item label="建筑面积">{{ room.buildArea }} ㎡</el-descriptions-item>
-          <el-descriptions-item label="朝向">{{ room.orientation || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="装修">{{ room.decoration || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="房号">{{ room.roomNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="计租面积">{{ room.rentArea ?? room.buildArea ?? 0 }} ㎡</el-descriptions-item>
           <el-descriptions-item label="用途">{{ room.usageType || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="租金底价">¥{{ room.basePrice }}/㎡</el-descriptions-item>
-          <el-descriptions-item label="物业费">¥{{ room.propertyFee }}/㎡</el-descriptions-item>
-          <el-descriptions-item label="备注">{{ room.remark || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ statusText(room.status) }}</el-descriptions-item>
+          <el-descriptions-item label="备注" :span="isMobile ? 1 : 2">{{ room.remark || '-' }}</el-descriptions-item>
         </el-descriptions>
       </template>
     </RecordDetail>
@@ -75,10 +72,9 @@ const activeStep = computed(() => {
 const stats = computed(() => {
   if (!room.value) return []
   return [
-    { label: '计租面积', value: `${room.value.rentArea} ㎡` },
-    { label: '建筑面积', value: `${room.value.buildArea} ㎡` },
-    { label: '租金底价', value: `¥${room.value.basePrice}/㎡` },
-    { label: '物业费', value: `¥${room.value.propertyFee}/㎡` }
+    { label: '计租面积', value: `${room.value.rentArea ?? room.value.buildArea ?? 0} ㎡` },
+    { label: '当前状态', value: statusText(room.value.status) },
+    { label: '用途', value: room.value.usageType || '-' }
   ]
 })
 

@@ -11,10 +11,13 @@ const ALIASES = {
   '/energy/property': '/energy/rent',
   '/energy/water': '/energy/electric',
   '/energy/garbage': '/energy/electric',
-  '/property/workorder-summary': '/property/workorder'
+  '/property/workorder-summary': '/property/workorder',
+  '/tenant/list': '/building/room'
 }
 const RETIRED_PATHS = new Set([
   '/system/dept', '/system/post',
+  '/data/center', '/data/section', '/data/report', '/screen',
+  '/tenant/staff', '/tenant/message',
   '/property/meeting', '/property/check-quality', '/property/complaint', '/property/feedback',
   '/property/survey', '/property/activity', '/rsv/resource', '/rsv/booking',
   '/service/mall', '/service/pass', '/service/site',
@@ -33,7 +36,7 @@ export function isRetiredPermission(menu) {
 // These API permissions are shared by several pages or have an older resource name.
 // Keep each database grant in exactly one place; never invent new grant IDs.
 const RESOURCE_PATHS = {
-  contract: '/contract/list', tenant: '/tenant/list', receivable: '/finance/receivable-register',
+  contract: '/contract/list', tenant: '/building/room', receivable: '/finance/receivable-register',
   'finance:receivable': '/finance/receivable-register', 'finance:payment': '/finance/cashier',
   'building:floorPlan': '/building/building',
   'property:unit': '/property/responsible-unit', 'pur:supplier': '/property/responsible-unit',

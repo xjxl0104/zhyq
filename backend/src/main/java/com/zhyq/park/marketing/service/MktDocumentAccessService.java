@@ -109,6 +109,11 @@ public class MktDocumentAccessService {
                             "property:patrol:query", "property:patrol:add", "property:patrol:edit",
                             "property:check:query", "property:check:add", "property:check:edit",
                             "property:workorder:query", "property:workorder:edit");
+        } else if ("tenant".equals(type)) {
+            // 租客附件与营业执照：原租客权限及租控管理权限均允许上传和查看
+            permissions = write
+                    ? List.of("MENU:/building/room", "MENU:/tenant/list", "tenant:add", "tenant:edit", "building:room:add", "building:room:edit")
+                    : List.of("MENU:/building/room", "MENU:/tenant/list", "tenant:query", "tenant:add", "tenant:edit", "building:room:query", "building:room:add", "building:room:edit");
         } else if ("oa_staff_idcard".equals(type)) {
             permissions = write
                     ? List.of("MENU:/oa/staff", "oa:staff:add", "oa:staff:edit")

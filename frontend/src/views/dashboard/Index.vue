@@ -15,8 +15,8 @@
           <strong class="tp-clock">{{ liveClock }}</strong>
         </div>
         <span class="hero-chip"><el-icon><Calendar /></el-icon>近 30 天</span>
-        <el-button class="commerce-action" type="primary" @click="$router.push('/data/center')">
-          <el-icon><Monitor /></el-icon><span>打开数据看板</span>
+        <el-button class="commerce-action" type="primary" @click="$router.push('/building/room')">
+          <el-icon><OfficeBuilding /></el-icon><span>进入租控管理</span>
         </el-button>
       </div>
     </header>
@@ -170,7 +170,7 @@ const quicks = [
   { name: '账单管理', path: '/finance/bill', icon: 'Money' },
   { name: '物业报修', path: '/property/workorder', icon: 'Tools' },
   { name: '绿化养护', path: '/property/check-green', icon: 'Sunny' },
-  { name: '数据看板', path: '/data/center', icon: 'Monitor' }
+  { name: '缴费汇总', path: '/energy/summary', icon: 'Wallet' }
 ]
 
 // 实时运行脉冲时钟

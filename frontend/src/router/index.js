@@ -75,11 +75,11 @@ const routes = [
       { path: 'crm/marketing/v3-self-warehouse', meta: { title: '自拓自接登记' }, component: () => import('@/views/crm/marketing/SelfWarehouse.vue') },
       { path: 'crm/marketing/erp', meta: { title: '单量与ERP对接' }, component: () => import('@/views/crm/marketing/Erp.vue') },
 
-      // 租客
-      { path: 'tenant/list', meta: { title: '租客列表' }, component: () => import('@/views/tenant/TenantList.vue') },
+      // 租客模块已整合进「租控管理」页内（保留旧路由平滑重定向与详情页防死链）
+      { path: 'tenant/list', redirect: () => ({ path: '/building/room', query: { tab: 'tenants' } }) },
       { path: 'tenant/detail/:id', meta: { title: '租客详情' }, component: () => import('@/views/tenant/TenantDetail.vue') },
-      { path: 'tenant/staff', meta: { title: '租客员工' }, component: () => import('@/views/tenant/Staff.vue') },
-      { path: 'tenant/message', meta: { title: '站内信管理' }, component: () => import('@/views/tenant/Message.vue') },
+      { path: 'tenant/staff', redirect: () => ({ path: '/building/room', query: { tab: 'tenants' } }) },
+      { path: 'tenant/message', redirect: () => ({ path: '/building/room', query: { tab: 'tenants' } }) },
 
       // 合同
       { path: 'contract/list', meta: { title: '正式合同' }, component: () => import('@/views/contract/ContractList.vue') },
@@ -166,11 +166,11 @@ const routes = [
       { path: 'iot/parking', meta: { title: '智慧停车场', category: '停车' }, component: () => import('@/views/iot/DeviceCategory.vue') },
       { path: 'iot/fire', meta: { title: '智慧安消', category: '消防' }, component: () => import('@/views/iot/DeviceCategory.vue') },
 
-      // 数据中心
-      { path: 'data/center', meta: { title: '数据看板' }, component: () => import('@/views/data/DataCenter.vue') },
-      { path: 'data/section', meta: { title: '剖面图' }, component: () => import('@/views/data/SectionView.vue') },
-      { path: 'data/report', meta: { title: '报表统计' }, component: () => import('@/views/data/ReportIndex.vue') },
-      { path: 'screen', name: 'Screen', redirect: to => ({ path: '/data/center', query: to.query, hash: to.hash }) },
+      // 数据中心已下线（保留旧路由平滑重定向至经营看板防死链）
+      { path: 'data/center', redirect: '/overview' },
+      { path: 'data/section', redirect: '/overview' },
+      { path: 'data/report', redirect: '/overview' },
+      { path: 'screen', name: 'Screen', redirect: '/overview' },
 
       // 建议与反馈
       { path: 'suggestion/mine', meta: { title: '我的建议' }, component: () => import('@/views/suggestion/MySuggestions.vue') },

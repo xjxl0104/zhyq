@@ -3,13 +3,17 @@ import request from '@/utils/request'
 // 租客
 export const tenantApi = {
   page: (params) => request.get('/tenant/info/page', { params }),
-  stats: () => request.get('/tenant/info/stats'),
-  list: () => request.get('/tenant/info/list'),
+  stats: (params) => request.get('/tenant/info/stats', { params }),
+  list: (params) => request.get('/tenant/info/list', { params }),
   get: (id) => request.get(`/tenant/info/${id}`),
   add: (data) => request.post('/tenant/info', data),
   update: (data) => request.put('/tenant/info', data),
   remove: (id) => request.delete(`/tenant/info/${id}`),
-  archive: (id) => request.post(`/tenant/info/${id}/archive`)
+  archive: (id) => request.post(`/tenant/info/${id}/archive`),
+  ocrLicense: (formData) => request.post('/tenant/info/ocr-license', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000
+  })
 }
 
 // 租客站内信

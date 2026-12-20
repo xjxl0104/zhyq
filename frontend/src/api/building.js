@@ -36,8 +36,25 @@ export const floorApi = {
 // 房源
 export const roomApi = {
   page: (params) => request.get('/building/room/page', { params }),
-  list: (floorId) => request.get('/building/room/list', { params: { floorId } }),
-  stats: (projectId) => request.get('/building/room/stats', { params: { projectId } }),
+  list: (params) => {
+    if (params && typeof params === 'object') {
+      const clean = {}
+      if (params.floorId != null) clean.floorId = params.floorId
+      if (params.buildingId != null) clean.buildingId = params.buildingId
+      if (params.projectId != null) clean.projectId = params.projectId
+      return request.get('/building/room/list', { params: clean })
+    }
+    return request.get('/building/room/list', { params: params != null ? { floorId: params } : {} })
+  },
+  stats: (params) => {
+    if (params && typeof params === 'object') {
+      const clean = {}
+      if (params.projectId != null) clean.projectId = params.projectId
+      if (params.buildingId != null) clean.buildingId = params.buildingId
+      return request.get('/building/room/stats', { params: clean })
+    }
+    return request.get('/building/room/stats', { params: params != null ? { projectId: params } : {} })
+  },
   get: (id) => request.get(`/building/room/${id}`),
   add: (data) => request.post('/building/room', data),
   update: (data) => request.put('/building/room', data),

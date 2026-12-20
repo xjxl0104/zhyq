@@ -14,7 +14,7 @@ const SHARED_PATHS = {
   'property:check': ['/property/check-clean', '/property/check-green'],
   'iot:device': ['/iot/camera', '/iot/parking', '/iot/fire'],
   contract: ['/contract/list'],
-  tenant: ['/tenant/list'],
+  tenant: ['/building/room'],
   receivable: ['/finance/receivable-register'],
   'finance:payment': ['/finance/cashier'],
   'finance:report': ['/finance/overview', '/finance/report'],
@@ -111,11 +111,11 @@ export function visibleNavigation(paths, admin = false) {
 
 const DETAIL_PARENTS = [
   [/^\/building\/room\/detail\//, '/building/room'],
-  [/^\/tenant\/detail\//, '/tenant/list'],
+  [/^\/tenant\/detail\//, '/building/room'],
   [/^\/contract\/detail\//, '/contract/list'],
   [/^\/budget\/supplier-contract(?:\/|$)/, '/property/responsible-unit'],
   [/^\/app\/vending(?:\/|$)/, '/app/center'],
-  [/^\/screen$/, '/data/center'],
+  [/^\/screen$/, '/overview'],
   [/^\/energy\/property(?:\/|$)/, '/energy/rent'],
   [/^\/energy\/water(?:\/|$)/, '/energy/electric'],
   [/^\/energy\/garbage(?:\/|$)/, '/energy/electric'],
