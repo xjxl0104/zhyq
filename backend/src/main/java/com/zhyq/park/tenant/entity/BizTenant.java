@@ -44,4 +44,8 @@ public class BizTenant extends BaseEntity {
     /** 关联的正式合同摘要列表（查询时动态聚合，不落库） */
     @TableField(exist = false)
     private List<Map<String, Object>> contracts;
+
+    /** 新增/编辑租客时选定关联的正式合同ID列表（租赁+物业均可多选；为null时不改动既有合同关联） */
+    @TableField(exist = false)
+    private List<Long> linkedContractIds;
 }

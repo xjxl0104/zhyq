@@ -23,11 +23,19 @@ class TenantContractSyncTest {
         assertEquals(Set.of("601"), TenantContractSyncService.parseRoomNosFromScope("六楼防火分区1"));
         assertEquals(Set.of("701", "702", "703"), TenantContractSyncService.parseRoomNosFromScope("7楼整层"));
         assertEquals(Set.of("101", "601"), TenantContractSyncService.parseRoomNosFromScope("自编号101房、自编号601房"));
+        assertEquals(Set.of("101"), TenantContractSyncService.parseRoomNosFromScope("DI PARK数智云仓产业园首层A区"));
+        assertEquals(Set.of("102"), TenantContractSyncService.parseRoomNosFromScope("DI PARK数智云仓产业园首层B区"));
+        assertEquals(Set.of("601"), TenantContractSyncService.parseRoomNosFromScope("DIPARK第六层的储存区一"));
+        assertEquals(Set.of("502", "503"), TenantContractSyncService.parseRoomNosFromScope("DIPARK第五层储存区二及储存区三"));
+        assertEquals(Set.of("602", "603"), TenantContractSyncService.parseRoomNosFromScope("DI PARK数智云仓产业园第六层储存区二及储存区三"));
     }
 
     @Test
-    void containsAllSevenSampleParkEnterprises() {
+    void containsAllSevenSampleParkEnterprisesAndElevenPropertyContracts() {
         assertEquals(7, TenantContractSyncService.PARK_ENTERPRISES.size());
+        assertEquals(11, TenantContractSyncService.PARK_PROPERTY_CONTRACTS.size());
+        assertTrue(TenantContractSyncService.PARK_PROPERTY_CONTRACTS.stream()
+                .allMatch(c -> c.code().startsWith("WYFW-") && c.propertyPrice().compareTo(new java.math.BigDecimal("2.00")) == 0));
         assertTrue(TenantContractSyncService.PARK_ENTERPRISES.stream()
                 .anyMatch(c -> "广东云山供应链科技有限公司".equals(c.fullName())
                         && "91440101MA59CKWN6A".equals(c.creditCode())));

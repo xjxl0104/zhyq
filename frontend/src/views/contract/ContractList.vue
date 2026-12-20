@@ -248,18 +248,18 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="出租人(甲方)">
-              <el-input v-model="form.lessorName" placeholder="如：广州市昌记供应链有限公司" />
+            <el-form-item :label="form.contractCategory === 'PROPERTY' ? '物业服务方(甲方)' : '出租人(甲方)'">
+              <el-input v-model="form.lessorName" :placeholder="form.contractCategory === 'PROPERTY' ? '如：广州数智云仓产业园运营有限公司' : '如：广州市昌记供应链有限公司'" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="租赁用途">
-              <el-input v-model="form.usagePurpose" placeholder="如：仓配" />
+            <el-form-item :label="form.contractCategory === 'PROPERTY' ? '服务用途' : '租赁用途'">
+              <el-input v-model="form.usagePurpose" :placeholder="form.contractCategory === 'PROPERTY' ? '如：物业管理服务' : '如：仓配'" />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="租赁区域">
-              <el-input v-model="form.leaseScope" placeholder="如：广州市花都区炭步镇茶塘路5号一楼自编号112房（留空自动按关联房源显示）" />
+            <el-form-item :label="form.contractCategory === 'PROPERTY' ? '服务区域' : '租赁区域'">
+              <el-input v-model="form.leaseScope" placeholder="如：DI PARK数智云仓产业园首层A区（留空自动按关联房源显示）" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -274,18 +274,18 @@
               <el-date-picker v-model="form.endDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col v-if="form.contractCategory !== 'PROPERTY'" :span="12">
             <el-form-item label="租赁单价">
               <el-input v-model.number="form.rentPrice" placeholder="元/㎡/月" @change="onRentBasisChange" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="物业单价">
-              <el-input v-model.number="form.propertyPrice" placeholder="元/㎡/月" />
+              <el-input v-model.number="form.propertyPrice" placeholder="元/㎡/月" @change="onRentBasisChange" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="租赁面积">
+            <el-form-item :label="form.contractCategory === 'PROPERTY' ? '计费面积' : '租赁面积'">
               <el-input v-model.number="form.rentArea" placeholder="㎡" @change="onRentBasisChange" />
             </el-form-item>
           </el-col>
@@ -716,8 +716,17 @@ const emptyForm = () => ({
 })
 const form = reactive(emptyForm())
 
-function onFormCategoryChange(cat) {
+async function onFormCategoryChange(cat) {
   if (form.id) return
+  if (cat === 'PROPERTY') {
+    form.lessorName = '广州数智云仓产业园运营有限公司'
+    form.usagePurpose = '物业管理服务'
+    form.rentPrice = 0
+    if (!Number(form.propertyPrice)) form.propertyPrice = 2
+  } else {
+    form.lessorName = DEFAULT_LESSOR
+    form.usagePurpose = DEFAULT_USAGE
+  }
   const matchedTpl = bodyTemplates.value.find((t) =>
     cat === 'PROPERTY' ? String(t.category || t.name || '').includes('物业') : String(t.category || t.name || '').includes('租赁')
   )
@@ -725,6 +734,10 @@ function onFormCategoryChange(cat) {
     form.templateId = matchedTpl.id
     if (matchedTpl.defaultLessor) form.lessorName = matchedTpl.defaultLessor
   }
+  try {
+    const d = await contractApi.defaults(form.startDate || undefined, cat)
+    if (d?.code && !form.id) form.code = d.code
+  } catch { /* ignore */ }
 }
 
 function onFormalTemplateChange(tplId) {
@@ -818,7 +831,7 @@ async function openDialog(row, defaultCategory = 'LEASE') {
   onFormCategoryChange(cat)
   // 新增:编号与租期/保证金规则都来自「合同设置」,用户不必对着空框猜格式
   try {
-    const d = await contractApi.defaults()
+    const d = await contractApi.defaults(undefined, cat)
     if (revision !== editorVersion.value || !dialog.visible) return
     if (d?.code) form.code = d.code
     settingDefaults.termYears = d?.termYears ?? null
@@ -835,10 +848,11 @@ function onStartDateChange(value) {
   form.endDate = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`
 }
 
-// 月租金 = 单价 × 面积;保证金 = 月租金 × 设置里的月数。用户手改过保证金就不再覆盖
+// 月费 = 单价 × 面积;保证金 = 月费 × 设置里的月数。用户手改过保证金就不再覆盖
 function onRentBasisChange() {
   if (form.id || !settingDefaults.depositMonths) return
-  const monthly = Number(form.rentPrice || 0) * Number(form.rentArea || 0)
+  const unit = form.contractCategory === 'PROPERTY' ? Number(form.propertyPrice || 0) : Number(form.rentPrice || 0)
+  const monthly = unit * Number(form.rentArea || 0)
   if (monthly > 0 && !form.deposit) {
     form.deposit = Math.round(monthly * settingDefaults.depositMonths * 100) / 100
   }

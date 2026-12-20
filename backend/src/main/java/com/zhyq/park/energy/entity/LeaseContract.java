@@ -18,6 +18,8 @@ public class LeaseContract extends BaseEntity {
     private Integer seqNo;
     /** 关联招商租赁正式合同ID(biz_contract.id) */
     private Long bizContractId;
+    /** 关联正式物业合同ID(biz_contract.id) */
+    private Long propertyBizContractId;
     private Long projectId;
     private Long tenantRefId;
     private String tenantName;

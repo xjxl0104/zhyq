@@ -88,6 +88,93 @@ public class TenantContractSyncService {
                     "供应链物流", List.of("昌泰供应链", "昌泰"))
     );
 
+    public record SeedPropertyContract(
+            String code,
+            String tenantFullName,
+            String leaseScope,
+            BigDecimal rentArea,
+            LocalDate startDate,
+            LocalDate endDate,
+            BigDecimal propertyPrice,
+            BigDecimal deposit,
+            BigDecimal increaseRate,
+            List<String> roomNos,
+            String remark
+    ) {}
+
+    public static final String PROPERTY_LESSOR = "广州数智云仓产业园运营有限公司";
+    public static final String PROPERTY_SEED_SOURCE = "物业合同台账初始化";
+
+    /** 来自《物流产业园租金及管理费支付台账(正式版）.xlsx》的 11 份正式物业管理服务合同清单（原件待后续上传） */
+    public static final List<SeedPropertyContract> PARK_PROPERTY_CONTRACTS = List.of(
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260501-001", "广东分享智联供应链管理有限公司",
+                    "DIPARK第六层的储存区一", new BigDecimal("4700.00"),
+                    LocalDate.of(2026, 5, 1), LocalDate.of(2032, 4, 30),
+                    new BigDecimal("2.00"), BigDecimal.ZERO, new BigDecimal("10.00"),
+                    List.of("601"), "按合同台账新建物业合同（每3年递增10%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260601-001", "广州昌泰供应链科技有限公司",
+                    "DIPARK第五层", new BigDecimal("4700.00"),
+                    LocalDate.of(2026, 6, 1), LocalDate.of(2032, 5, 31),
+                    new BigDecimal("2.00"), BigDecimal.ZERO, new BigDecimal("10.00"),
+                    List.of("501"), "按合同台账新建物业合同（每3年递增10%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260701-001", "广州微新供应链管理有限公司",
+                    "DIPARK第四层", new BigDecimal("13500.00"),
+                    LocalDate.of(2026, 7, 1), LocalDate.of(2032, 6, 30),
+                    new BigDecimal("2.00"), new BigDecimal("54000.00"), new BigDecimal("10.00"),
+                    List.of("401", "402", "403"), "按合同台账新建物业合同（每3年递增10%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260601-002", "中印国际供应链(广州)有限公司",
+                    "DIPARK第一层防火分区三", new BigDecimal("3500.00"),
+                    LocalDate.of(2026, 6, 1), LocalDate.of(2032, 5, 31),
+                    new BigDecimal("2.00"), new BigDecimal("14000.00"), new BigDecimal("10.00"),
+                    List.of("103"), "按合同台账新建物业合同（每3年递增10%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260519-001-补01", "广东云山供应链科技有限公司",
+                    "DI PARK数智云仓产业园第二层", new BigDecimal("13500.00"),
+                    LocalDate.of(2026, 6, 1), LocalDate.of(2041, 5, 31),
+                    new BigDecimal("2.00"), new BigDecimal("54000.00"), new BigDecimal("8.00"),
+                    List.of("201", "202", "203"), "按合同台账新建物业合同（每3年递增8%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260519-002-补01", "广东云山供应链科技有限公司",
+                    "DI PARK数智云仓产业园第三层", new BigDecimal("13500.00"),
+                    LocalDate.of(2026, 6, 1), LocalDate.of(2041, 5, 31),
+                    new BigDecimal("2.00"), new BigDecimal("54000.00"), new BigDecimal("8.00"),
+                    List.of("301", "302", "303"), "按合同台账新建物业合同（每3年递增8%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260519-003-补01", "广东云山供应链科技有限公司",
+                    "DI PARK数智云仓产业园第六层储存区二及储存区三", new BigDecimal("8800.00"),
+                    LocalDate.of(2026, 7, 1), LocalDate.of(2041, 6, 30),
+                    new BigDecimal("2.00"), new BigDecimal("35200.00"), new BigDecimal("8.00"),
+                    List.of("602", "603"), "按合同台账新建物业合同（每3年递增8%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260519-004-补01", "广东云山供应链科技有限公司",
+                    "DI PARK数智云仓产业园第七层", new BigDecimal("13500.00"),
+                    LocalDate.of(2026, 7, 1), LocalDate.of(2041, 6, 30),
+                    new BigDecimal("2.00"), new BigDecimal("54000.00"), new BigDecimal("8.00"),
+                    List.of("701", "702", "703"), "按合同台账新建物业合同（每3年递增8%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260701-004", "广东云山供应链科技有限公司",
+                    "DI PARK数智云仓产业园首层B区", new BigDecimal("3600.00"),
+                    LocalDate.of(2026, 8, 8), LocalDate.of(2041, 8, 7),
+                    new BigDecimal("2.00"), new BigDecimal("14400.00"), new BigDecimal("8.00"),
+                    List.of("102"), "按合同台账新建物业合同（每3年递增8%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260713-002", "广州鑫晨供应链有限公司",
+                    "DIPARK第五层储存区二及储存区三", new BigDecimal("9000.00"),
+                    LocalDate.of(2026, 8, 1), LocalDate.of(2041, 6, 30),
+                    new BigDecimal("2.00"), new BigDecimal("36000.00"), new BigDecimal("10.00"),
+                    List.of("502", "503"), "按合同台账新建物业合同（每3年递增10%，原件待上传）"),
+            new SeedPropertyContract(
+                    "WYFW-(DI PARK)-20260701-003", "广州云帕供应链管理有限公司",
+                    "DI PARK数智云仓产业园首层A区", new BigDecimal("3300.00"),
+                    LocalDate.of(2026, 7, 1), LocalDate.of(2032, 6, 30),
+                    new BigDecimal("2.00"), new BigDecimal("13200.00"), new BigDecimal("10.00"),
+                    List.of("101"), "按合同台账新建物业合同（每3年递增10%，原件待上传）")
+    );
+
     private static final Pattern ROOM_3DIGIT = Pattern.compile("(?<!\\d)([1-9]\\d{0,1}0[1-3])(?!\\d)");
     private static final Pattern PHONE_PATTERN = Pattern.compile("(?<!\\d)(1[3-9]\\d{9})(?!\\d)");
     private static final Pattern CONTACT_LABEL = Pattern.compile("(?:联系人|乙方联系人|授权代表|法定代表人)[：:\\s]*([\\u4e00-\\u9fa5]{2,5})");
@@ -154,8 +241,40 @@ public class TenantContractSyncService {
 
         int createdTenants = 0;
         int updatedTenants = 0;
+        int fixedLeaseCategory = 0;
+        int createdPropertyContracts = 0;
         int linkedContracts = 0;
         int linkedContractRooms = 0;
+
+        // 1.5 纠偏历史正式合同分类：原有合同均为租赁合同（非独立 WYFW- 物业合同不得标成 PROPERTY），并清理被拼接进租赁编号的「 / WYFW-...」后缀
+        Set<String> existingCodes = contracts.stream()
+                .map(Contract::getCode).filter(StringUtils::hasText)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        for (Contract c : contracts) {
+            String rawCode = c.getCode() == null ? "" : c.getCode().trim();
+            boolean isStandaloneProperty = rawCode.toUpperCase(Locale.ROOT).startsWith("WYFW")
+                    || PROPERTY_SEED_SOURCE.equals(c.getSource());
+            boolean dirty = false;
+            if (!isStandaloneProperty && "PROPERTY".equalsIgnoreCase(c.getContractCategory())) {
+                c.setContractCategory("LEASE");
+                dirty = true;
+            }
+            if (!isStandaloneProperty && rawCode.contains("/")) {
+                String leasePart = rawCode.split("/")[0].trim();
+                if (StringUtils.hasText(leasePart) && !leasePart.equals(rawCode)
+                        && !existingCodes.contains(leasePart.toUpperCase(Locale.ROOT))) {
+                    existingCodes.remove(rawCode.toUpperCase(Locale.ROOT));
+                    c.setCode(leasePart);
+                    existingCodes.add(leasePart.toUpperCase(Locale.ROOT));
+                    dirty = true;
+                }
+            }
+            if (dirty) {
+                contractMapper.updateById(c);
+                fixedLeaseCategory++;
+            }
+        }
 
         // 2. 按《园区入驻企业情况表》补全已有租客或新建缺失租客
         for (SeedCompany seed : PARK_ENTERPRISES) {
@@ -216,6 +335,66 @@ public class TenantContractSyncService {
         Map<Long, BizTenant> tenantById = tenants.stream()
                 .filter(t -> t.getId() != null)
                 .collect(Collectors.toMap(BizTenant::getId, t -> t, (a, b) -> a, LinkedHashMap::new));
+
+        // 2.5 按台账为 7 家租户补建缺失的 11 份正式物业管理服务合同（幂等按编号去重，绝不改动缴费模块数据）
+        List<Contract> mutableContracts = new ArrayList<>(contracts);
+        for (SeedPropertyContract spec : PARK_PROPERTY_CONTRACTS) {
+            String codeKey = spec.code().trim().toUpperCase(Locale.ROOT);
+            if (existingCodes.contains(codeKey)) continue;
+            // 再做一次全库精确查重，避免不同项目或历史状态下重号
+            Long dup = contractMapper.selectCount(new LambdaQueryWrapper<Contract>().eq(Contract::getCode, spec.code()));
+            if (dup != null && dup > 0) {
+                existingCodes.add(codeKey);
+                continue;
+            }
+            BizTenant tenant = tenants.stream()
+                    .filter(t -> namesOverlap(t.getName(), spec.tenantFullName()))
+                    .findFirst().orElse(null);
+            if (tenant == null) continue;
+
+            Contract pc = new Contract();
+            pc.setCode(spec.code());
+            pc.setTenantRefId(tenant.getId());
+            pc.setProjectId(tenant.getProjectId() != null ? tenant.getProjectId() : (targetProjectId != null ? targetProjectId : 1L));
+            pc.setLessorName(PROPERTY_LESSOR);
+            pc.setLeaseScope(spec.leaseScope());
+            pc.setUsagePurpose("物业管理服务");
+            pc.setContractType(1);
+            pc.setContractCategory("PROPERTY");
+            pc.setStatus(5);
+            pc.setStartDate(spec.startDate());
+            pc.setEndDate(spec.endDate());
+            pc.setSignDate(spec.startDate());
+            pc.setRentPrice(BigDecimal.ZERO);
+            pc.setPropertyPrice(spec.propertyPrice());
+            pc.setRentArea(spec.rentArea());
+            pc.setDeposit(spec.deposit());
+            pc.setChargeMode(1);
+            pc.setPayCycle(1);
+            pc.setFreeMonths(0);
+            pc.setIncreaseRate(spec.increaseRate());
+            pc.setSource(PROPERTY_SEED_SOURCE);
+            pc.setRemark(spec.remark());
+            contractMapper.insert(pc);
+            existingCodes.add(codeKey);
+            mutableContracts.add(pc);
+            createdPropertyContracts++;
+
+            // 直接关联明确房号到 biz_contract_room
+            for (String rno : spec.roomNos()) {
+                Room rm = roomByNo.get(rno.toUpperCase(Locale.ROOT));
+                if (rm != null) {
+                    ContractRoom cr = new ContractRoom();
+                    cr.setContractId(pc.getId());
+                    cr.setRoomId(rm.getId());
+                    cr.setRentArea(rm.getRentArea() != null ? rm.getRentArea() : BigDecimal.ZERO);
+                    cr.setRentPrice(spec.propertyPrice());
+                    contractRoomMapper.insert(cr);
+                    linkedContractRooms++;
+                }
+            }
+        }
+        contracts = mutableContracts;
 
         // 加载辅助台账中的区域文本（fin_receivable_register / eng_lease_contract）
         Map<Long, List<String>> recvUnitsByContractId = loadReceivableUnitsByContract();
@@ -366,6 +545,8 @@ public class TenantContractSyncService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("createdTenants", createdTenants);
         result.put("updatedTenants", updatedTenants);
+        result.put("fixedLeaseCategory", fixedLeaseCategory);
+        result.put("createdPropertyContracts", createdPropertyContracts);
         result.put("linkedContracts", linkedContracts);
         result.put("linkedContractRooms", linkedContractRooms);
         result.put("totalTenants", tenants.size());
@@ -394,7 +575,10 @@ public class TenantContractSyncService {
         String text = rawScope
                 .replace("～", "~").replace("—", "-").replace("–", "-").replace("至", "~").replace("到", "~")
                 .replace("（", "(").replace("）", ")")
-                .replaceAll("防火分区", "分区");
+                .replace("首层", "1层").replace("首楼", "1楼")
+                .replace("及", "、")
+                .replaceAll("防火分区", "分区")
+                .replaceAll("储存区", "分区");
 
         // 按顿号、逗号、分号、换行、加号拆分为子片段
         String[] segments = text.split("[、,，;；+\\n\\r]+");
@@ -630,10 +814,10 @@ public class TenantContractSyncService {
         if (jdbcTemplate == null) return map;
         try {
             for (Map<String, Object> row : jdbcTemplate.queryForList(
-                    "SELECT contract_id, unit_name FROM fin_receivable_register WHERE deleted = 0 AND contract_id IS NOT NULL")) {
-                if (row.get("contract_id") == null || row.get("unit_name") == null) continue;
+                    "SELECT contract_id, space_name_raw FROM fin_receivable_register WHERE deleted = 0 AND contract_id IS NOT NULL")) {
+                if (row.get("contract_id") == null || row.get("space_name_raw") == null) continue;
                 Long cid = ((Number) row.get("contract_id")).longValue();
-                String unit = row.get("unit_name").toString().trim();
+                String unit = row.get("space_name_raw").toString().trim();
                 if (!unit.isEmpty()) {
                     map.computeIfAbsent(cid, k -> new ArrayList<>()).add(unit);
                 }

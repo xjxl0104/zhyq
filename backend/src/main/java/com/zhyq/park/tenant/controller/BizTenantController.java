@@ -120,6 +120,7 @@ public class BizTenantController {
         normalizeTenant(tenant, true);
         tenantMapper.insert(tenant);
         bindLicenseFile(tenant);
+        syncLinkedContracts(tenant);
         return Result.ok(tenant.getId());
     }
 
@@ -132,6 +133,7 @@ public class BizTenantController {
         normalizeTenant(tenant, false);
         tenantMapper.updateById(tenant);
         bindLicenseFile(tenant);
+        syncLinkedContracts(tenant);
         return Result.ok();
     }
 
@@ -170,6 +172,71 @@ public class BizTenantController {
             throw new BizException("营业执照识别服务暂未启用");
         }
         return Result.ok(licenseOcrService.uploadAndRecognize(file, tenantId));
+    }
+
+    @Operation(summary = "查询可供租客关联的正式合同清单（租赁+物业）")
+    @GetMapping("/formal-contracts")
+    public Result<List<Map<String, Object>>> formalContracts(@RequestParam(required = false) Long projectId) {
+        if (contractMapper == null) return Result.ok(List.of());
+        List<Contract> list = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
+                .eq(projectId != null, Contract::getProjectId, projectId)
+                .notIn(Contract::getStatus, List.of(9, 10))
+                .orderByDesc(Contract::getId));
+        if (list.isEmpty() && projectId != null) {
+            list = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
+                    .notIn(Contract::getStatus, List.of(9, 10))
+                    .orderByDesc(Contract::getId));
+        }
+        Map<Long, String> tenantNames = new HashMap<>();
+        List<Long> tids = list.stream().map(Contract::getTenantRefId).filter(Objects::nonNull).distinct().toList();
+        if (!tids.isEmpty()) {
+            tenantMapper.selectBatchIds(tids).forEach(t -> tenantNames.put(t.getId(), t.getName()));
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Contract c : list) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", c.getId());
+            m.put("code", c.getCode());
+            m.put("contractCategory", StringUtils.hasText(c.getContractCategory()) ? c.getContractCategory() : "LEASE");
+            m.put("tenantRefId", c.getTenantRefId());
+            m.put("tenantName", tenantNames.getOrDefault(c.getTenantRefId(), ""));
+            m.put("leaseScope", c.getLeaseScope());
+            m.put("rentArea", c.getRentArea());
+            m.put("rentPrice", c.getRentPrice());
+            m.put("propertyPrice", c.getPropertyPrice());
+            m.put("startDate", c.getStartDate());
+            m.put("endDate", c.getEndDate());
+            m.put("status", c.getStatus());
+            out.add(m);
+        }
+        return Result.ok(out);
+    }
+
+    private void syncLinkedContracts(BizTenant tenant) {
+        if (contractMapper == null || tenant == null || tenant.getId() == null || tenant.getLinkedContractIds() == null) {
+            return;
+        }
+        Set<Long> targetIds = tenant.getLinkedContractIds().stream()
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        // 先找出当前已挂在该租客名下的合同，解除已被取消勾选的关联
+        List<Contract> current = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
+                .eq(Contract::getTenantRefId, tenant.getId()));
+        List<Long> toUnbind = current.stream()
+                .map(Contract::getId)
+                .filter(id -> id != null && !targetIds.contains(id))
+                .toList();
+        if (!toUnbind.isEmpty()) {
+            contractMapper.update(null, new LambdaUpdateWrapper<Contract>()
+                    .in(Contract::getId, toUnbind)
+                    .eq(Contract::getTenantRefId, tenant.getId())
+                    .set(Contract::getTenantRefId, null));
+        }
+        if (!targetIds.isEmpty()) {
+            contractMapper.update(null, new LambdaUpdateWrapper<Contract>()
+                    .in(Contract::getId, targetIds)
+                    .set(Contract::getTenantRefId, tenant.getId()));
+        }
     }
 
     @Operation(summary = "一键结合入驻企业表与正式合同同步租客档案及房源关联")

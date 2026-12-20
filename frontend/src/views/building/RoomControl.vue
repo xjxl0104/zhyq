@@ -1,21 +1,44 @@
 <template>
   <div class="page-container room-control">
-    <!-- 左侧 项目-楼宇树 -->
-    <details ref="treeDisclosure" class="tree-panel" :open="!isMobile">
-      <summary class="tree-title">项目 / 楼宇<span v-if="isMobile"> · {{ currentLabel }}（点击选择）</span></summary>
-      <el-tree
-        :data="treeData"
-        :props="{ label: 'label', children: 'children' }"
-        node-key="key"
-        highlight-current
-        :expand-on-click-node="false"
-        default-expand-all
-        @node-click="onNodeClick"
-        v-loading="treeLoading"
-      />
-    </details>
+    <!-- 顶部紧凑 项目/楼宇 切换栏（释放左侧全部宽度给数据表） -->
+    <div class="scope-bar" v-loading="treeLoading">
+      <div class="scope-bar__group">
+        <span class="scope-bar__label">项目</span>
+        <el-select
+          v-model="currentProject"
+          size="small"
+          style="width: 220px"
+          placeholder="选择项目"
+          @change="onProjectSelectChange"
+        >
+          <el-option v-for="p in treeData" :key="p.projectId" :label="p.label" :value="p.projectId" />
+        </el-select>
+      </div>
+      <div class="scope-bar__divider" />
+      <div class="scope-bar__group scope-bar__buildings">
+        <span class="scope-bar__label">楼宇</span>
+        <button
+          type="button"
+          class="scope-pill"
+          :class="{ active: currentBuilding === null }"
+          @click="selectBuilding(null)"
+        >
+          全部楼宇
+        </button>
+        <button
+          v-for="b in currentProjectBuildings"
+          :key="b.buildingId"
+          type="button"
+          class="scope-pill"
+          :class="{ active: currentBuilding === b.buildingId }"
+          @click="selectBuilding(b.buildingId)"
+        >
+          {{ b.label }}
+        </button>
+      </div>
+    </div>
 
-    <!-- 右侧主区 -->
+    <!-- 全宽主区 -->
     <div class="main-panel">
       <!-- 顶部精准统计卡（严格按当前项目/楼宇及计租面积口径实时计算） -->
       <div class="stat-cards">
@@ -193,10 +216,10 @@
 
           <el-table v-else :data="tenants" v-loading="tenantsLoading" border stripe>
             <el-table-column type="index" label="序号" width="60" align="center" />
-            <el-table-column label="企业全称 / 租客名称" min-width="220" show-overflow-tooltip>
+            <el-table-column label="企业全称 / 租客名称" min-width="255" show-overflow-tooltip>
               <template #default="{ row }">
                 <div class="tenant-name-cell">
-                  <strong>{{ row.name }}</strong>
+                  <strong class="tenant-name-text">{{ row.name }}</strong>
                   <el-tag size="small" :type="row.tenantType === 1 ? 'primary' : 'success'" effect="plain">
                     {{ row.tenantType === 1 ? '企业' : '个人' }}
                   </el-tag>
@@ -204,7 +227,7 @@
                 <div v-if="row.legalPerson" class="sub-line">法人：{{ row.legalPerson }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="关联房源" min-width="155">
+            <el-table-column label="关联房源" min-width="170">
               <template #default="{ row }">
                 <div v-if="roomTagsForTenant(row).length" class="room-tenants-cell">
                   <el-tag v-for="rn in roomTagsForTenant(row)" :key="rn" size="small" type="success" effect="plain">
@@ -214,16 +237,17 @@
                 <span v-else class="muted-txt">未关联</span>
               </template>
             </el-table-column>
-            <el-table-column label="关联正式合同" min-width="175">
+            <el-table-column label="关联正式合同" min-width="255">
               <template #default="{ row }">
-                <div v-if="row.contracts && row.contracts.length" class="room-tenants-cell">
-                    <el-tag
+                <div v-if="row.contracts && row.contracts.length" class="room-tenants-cell contract-tags-cell">
+                  <el-tag
                     v-for="c in row.contracts"
                     :key="c.id"
                     size="small"
                     :type="c.contractCategory === 'PROPERTY' ? 'success' : 'primary'"
                     effect="plain"
-                    class="clickable-tag"
+                    class="clickable-tag contract-code-tag"
+                    :title="`${c.contractCategory === 'PROPERTY' ? '物业合同' : '租赁合同'} · ${c.code}${c.leaseScope ? ' · ' + c.leaseScope : ''}`"
                     @click="router.push(`/contract/detail/${c.id}`)"
                   >
                     {{ c.contractCategory === 'PROPERTY' ? '物业' : '租赁' }} · {{ c.code }}
@@ -419,6 +443,46 @@
               </el-select>
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联租赁合同">
+              <el-select
+                v-model="tenantLeaseContractIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="选择正式租赁合同（可多选）"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="c in formalLeaseContractOptions"
+                  :key="c.id"
+                  :label="formatFormalContractLabel(c)"
+                  :value="c.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="关联物业合同">
+              <el-select
+                v-model="tenantPropertyContractIds"
+                multiple
+                filterable
+                collapse-tags
+                collapse-tags-tooltip
+                placeholder="选择正式物业合同（可多选）"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="c in formalPropertyContractOptions"
+                  :key="c.id"
+                  :label="formatFormalContractLabel(c)"
+                  :value="c.id"
+                />
+              </el-select>
+            </el-form-item>
+          </el-col>
 
           <!-- 多联系人动态编辑区 -->
           <el-col :span="24">
@@ -503,7 +567,6 @@ const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
 const { isMobile } = useResponsive()
-const treeDisclosure = ref(null)
 
 const activeView = ref(route.query.tab === 'tenants' ? 'tenants' : 'rooms')
 watch(() => route.query.tab, (tab) => {
@@ -540,12 +603,16 @@ function zoneAliasForRoom(roomNo) {
   return ''
 }
 
-// ---- 左侧项目/楼宇树 ----
+// ---- 顶部项目/楼宇切换 ----
 const treeLoading = ref(false)
 const treeData = ref([])
 const currentProject = ref(projectStore.currentProjectId ?? null)
 const currentBuilding = ref(null)
 const currentLabel = ref('当前园区')
+const currentProjectBuildings = computed(() => {
+  const proj = treeData.value.find(n => n.projectId === currentProject.value)
+  return proj?.children || []
+})
 
 async function loadTree() {
   treeLoading.value = true
@@ -565,18 +632,14 @@ async function loadTree() {
     if (matched) {
       currentProject.value = matched.projectId
       currentLabel.value = matched.label
-    } else if (nodes.length === 1) {
+    } else if (nodes.length >= 1) {
       currentProject.value = nodes[0].projectId
       currentLabel.value = nodes[0].label
     }
   } finally { treeLoading.value = false }
 }
 
-function onNodeClick(node) {
-  if (isMobile.value && treeDisclosure.value) treeDisclosure.value.open = false
-  currentProject.value = node.projectId ?? null
-  currentBuilding.value = node.buildingId ?? null
-  currentLabel.value = node.label
+function reloadScopeData() {
   query.pageNo = 1
   tenantQuery.pageNo = 1
   loadStats()
@@ -584,6 +647,22 @@ function onNodeClick(node) {
   loadAllActiveTenants()
   if (activeView.value === 'rooms') loadRooms()
   else loadTenants()
+}
+
+function onProjectSelectChange(pid) {
+  currentProject.value = pid ?? null
+  currentBuilding.value = null
+  const proj = treeData.value.find(n => n.projectId === pid)
+  currentLabel.value = proj?.label || '当前园区'
+  reloadScopeData()
+}
+
+function selectBuilding(buildingId) {
+  currentBuilding.value = buildingId ?? null
+  const proj = treeData.value.find(n => n.projectId === currentProject.value)
+  const bld = currentProjectBuildings.value.find(b => b.buildingId === buildingId)
+  currentLabel.value = bld ? `${proj?.label || ''} · ${bld.label}` : (proj?.label || '当前园区')
+  reloadScopeData()
 }
 
 function onViewChange(view) {
@@ -689,10 +768,15 @@ async function syncWithContracts() {
   try {
     const pid = currentProject.value ?? projectStore.currentProjectId
     const res = await tenantApi.syncContracts(pid)
-    ElMessage.success(
-      `同步完成：新建租客 ${res?.createdTenants || 0} 家，更新 ${res?.updatedTenants || 0} 条，关联房源 ${res?.linkedContractRooms || 0} 处`
-    )
-    await Promise.all([loadStats(), loadRooms(), loadTenants(), loadAllActiveTenants()])
+    const parts = [
+      `新建租客 ${res?.createdTenants || 0} 家`,
+      `更新 ${res?.updatedTenants || 0} 条`,
+      `补建物业合同 ${res?.createdPropertyContracts || 0} 份`,
+      `关联房源 ${res?.linkedContractRooms || 0} 处`
+    ]
+    if (res?.fixedLeaseCategory) parts.push(`纠偏租赁分类 ${res.fixedLeaseCategory} 份`)
+    ElMessage.success(`同步完成：${parts.join('，')}`)
+    await Promise.all([loadStats(), loadRooms(), loadTenants(), loadAllActiveTenants(), loadFormalContracts()])
   } finally {
     syncingContracts.value = false
   }
@@ -813,6 +897,33 @@ const defaultTenantForm = () => ({
 const tenantForm = reactive(defaultTenantForm())
 const tenantContacts = ref([{ name: '', phone: '', role: '' }])
 const tenantRoomIds = ref([])
+const allFormalContracts = ref([])
+const tenantLeaseContractIds = ref([])
+const tenantPropertyContractIds = ref([])
+
+const formalLeaseContractOptions = computed(() =>
+  allFormalContracts.value.filter(c => (c.contractCategory || 'LEASE') !== 'PROPERTY')
+)
+const formalPropertyContractOptions = computed(() =>
+  allFormalContracts.value.filter(c => c.contractCategory === 'PROPERTY')
+)
+
+function formatFormalContractLabel(c) {
+  const parts = [c.code]
+  if (c.leaseScope) parts.push(c.leaseScope)
+  else if (c.rentArea) parts.push(`${c.rentArea}㎡`)
+  if (c.tenantName && Number(c.tenantRefId) !== Number(tenantForm.id)) {
+    parts.push(`当前:${c.tenantName}`)
+  }
+  return parts.join(' · ')
+}
+
+async function loadFormalContracts() {
+  try {
+    const pid = currentProject.value ?? projectStore.currentProjectId
+    allFormalContracts.value = (await tenantApi.formalContracts(pid)) || []
+  } catch { /* ignore */ }
+}
 const tenantRules = {
   name: [{ required: true, message: '请输入企业全称或租客名称', trigger: 'blur' }],
   tenantType: [{ required: true, message: '请选择类型', trigger: 'change' }]
@@ -855,14 +966,26 @@ async function openTenantDialog(row) {
     const cs = parseContacts(row)
     tenantContacts.value = cs.length ? cs : [{ name: '', phone: '', role: '' }]
     tenantRoomIds.value = parseRoomIds(row)
+    const existingContracts = Array.isArray(row.contracts) ? row.contracts : []
+    tenantLeaseContractIds.value = existingContracts
+      .filter(c => (c.contractCategory || 'LEASE') !== 'PROPERTY')
+      .map(c => c.id)
+    tenantPropertyContractIds.value = existingContracts
+      .filter(c => c.contractCategory === 'PROPERTY')
+      .map(c => c.id)
     if (row.licenseFileId) {
       licensePreviewUrl.value = await fetchLicenseBlobUrl(row.licenseFileId)
     }
   } else {
     tenantContacts.value = [{ name: '', phone: '', role: '' }]
     tenantRoomIds.value = []
+    tenantLeaseContractIds.value = []
+    tenantPropertyContractIds.value = []
   }
-  if (!allProjectRooms.value.length) await loadAllProjectRooms()
+  await Promise.all([
+    allProjectRooms.value.length ? Promise.resolve() : loadAllProjectRooms(),
+    loadFormalContracts()
+  ])
   tenantDlg.visible = true
   tenantFormRef.value?.clearValidate()
 }
@@ -944,7 +1067,8 @@ async function submitTenant() {
     phone: cleanContacts[0]?.phone || '',
     contactsJson: JSON.stringify(cleanContacts),
     roomIdsJson: JSON.stringify(tenantRoomIds.value),
-    roomNames
+    roomNames,
+    linkedContractIds: [...new Set([...tenantLeaseContractIds.value, ...tenantPropertyContractIds.value])]
   }
   tenantDlg.saving = true
   try {
@@ -981,14 +1105,26 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.room-control { display: flex; gap: 16px; }
-.tree-panel {
-  width: 230px; background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 16px; flex-shrink: 0; align-self: flex-start;
-  box-shadow: var(--shadow-card);
+.room-control { display: flex; flex-direction: column; gap: 14px; }
+.scope-bar {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 16px; background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow-card);
 }
-.tree-title { font-weight: 650; margin-bottom: 12px; cursor: pointer; color: var(--text-title); }
-.main-panel { flex: 1; min-width: 0; }
+.scope-bar__group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scope-bar__label { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.scope-bar__divider { width: 1px; height: 18px; background: var(--border); }
+.scope-pill {
+  border: 1px solid var(--border); background: #f8fafc; color: var(--text-body);
+  border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 500;
+  cursor: pointer; transition: all .15s ease; line-height: 1.4;
+}
+.scope-pill:hover { border-color: #93c5fd; color: #1d4ed8; background: #eff6ff; }
+.scope-pill.active {
+  border-color: #1d4ed8; background: #1d4ed8; color: #ffffff; font-weight: 600;
+  box-shadow: 0 2px 6px rgba(29, 78, 216, .22);
+}
+.main-panel { width: 100%; min-width: 0; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .scope-chip {
@@ -1002,10 +1138,13 @@ onBeforeUnmount(() => {
 .dot-warning { background: #f59e0b; } .dot-danger { background: #e11d48; }
 .pager { margin-top: 16px; justify-content: flex-end; }
 
-.room-tenants-cell { display: flex; gap: 6px; flex-wrap: wrap; }
+.room-tenants-cell { display: flex; gap: 5px; flex-wrap: wrap; }
+.contract-tags-cell { gap: 4px; }
+.contract-code-tag { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .clickable-tag { cursor: pointer; }
 .muted-txt { color: var(--text-muted); font-size: 12px; }
-.tenant-name-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tenant-name-cell { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.tenant-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-line { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
 .contact-line { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.65; flex-wrap: wrap; }
 .c-name { font-weight: 600; color: var(--text-title); }
@@ -1043,16 +1182,8 @@ onBeforeUnmount(() => {
 .contacts-editor { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .contact-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px) {
-  .tree-title { list-style: none; pointer-events: none; }
-  .tree-title::-webkit-details-marker { display: none; }
-}
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) {
-  .room-control { flex-direction: column; gap: 12px; }
-  .tree-panel { width: 100%; padding: 14px; }
-  .tree-title { min-height: 24px; line-height: 24px; margin: 0; font-size: 14px; }
-  .tree-panel[open] .tree-title { margin-bottom: 12px; }
-  .tree-panel :deep(.el-tree-node__content) { min-height: 44px; height: auto; }
-  .tree-panel :deep(.el-tree-node__label) { white-space: normal; overflow-wrap: anywhere; }
+  .scope-bar { padding: 10px 12px; gap: 10px; }
+  .scope-bar__divider { display: none; }
 }
 </style>
