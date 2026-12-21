@@ -83,9 +83,9 @@ public class MktV3TestAccountsSeeder implements ApplicationRunner {
         MktPromoter testScatterP1 = ensurePromoter("test_scatter_p1", "测试散客P1", "TESTSP01", "P1", testD, "p:test_sp1_001", bcryptHash);
         ensureTrack(testScatterP1.getId(), "EXT_SCATTER_P1", null, testD.getId(), null);
 
-        // 8. 测试 P0（驻仓客户经理）
+        // 8. 测试 P0（驻仓客户经理，归属云仓模块 P0_STAFF 轨道，不在外部伙伴模块体现）
         MktPromoter testP0 = ensurePromoter("test_p0", "测试P0驻仓经理", "TESTP001", "P0", null, "p:test_p0_001", bcryptHash);
-        ensureTrack(testP0.getId(), "EXT_P", null, testM.getId(), null);
+        ensureTrack(testP0.getId(), "P0_STAFF", null, null, null);
 
         // 9. 测试 S 级加盟云仓 + 云仓端密码登录主账号
         MktWarehouse testWh = ensureWarehouse("WH-TEST-01", "测试示范云仓(S级)", bcryptHash);

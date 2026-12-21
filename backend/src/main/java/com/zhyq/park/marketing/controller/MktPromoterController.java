@@ -64,11 +64,13 @@ public class MktPromoterController {
                                                 @RequestParam(required = false) Integer status,
                                                 @RequestParam(required = false) Long projectId,
                                                 @RequestParam(required = false) Long internalOwnerId,
-                                                @RequestParam(required = false) Boolean unboundOnly) {
+                                                @RequestParam(required = false) Boolean unboundOnly,
+                                                @RequestParam(required = false) Boolean includeP0) {
         LambdaQueryWrapper<MktPromoter> qw = new LambdaQueryWrapper<MktPromoter>()
                 .and(StringUtils.hasText(keyword), w -> w.like(MktPromoter::getName, keyword)
                         .or().like(MktPromoter::getPhone, keyword).or().eq(MktPromoter::getInviteCode, keyword))
                 .eq(StringUtils.hasText(positionCode), MktPromoter::getPositionCode, positionCode)
+                .ne(!Boolean.TRUE.equals(includeP0) && !"P0".equalsIgnoreCase(positionCode), MktPromoter::getPositionCode, "P0")
                 .eq(status != null, MktPromoter::getStatus, status)
                 .orderByDesc(MktPromoter::getId);
         if (directStaffService != null) {
@@ -131,7 +133,7 @@ public class MktPromoterController {
     @GetMapping("/{id}/team")
     public Result<List<PromoterVO>> team(@PathVariable Long id) {
         return Result.ok(toVos(promoterMapper.selectList(new LambdaQueryWrapper<MktPromoter>()
-                .eq(MktPromoter::getParentId, id).orderByDesc(MktPromoter::getId))));
+                .eq(MktPromoter::getParentId, id).ne(MktPromoter::getPositionCode, "P0").orderByDesc(MktPromoter::getId))));
     }
 
     /** 伙伴对外视图:剔除 openid/unionid/registerIp/deviceId 等登录与设备身份(最低角色可批量拉,不能外泄 PII)。 */
@@ -247,6 +249,9 @@ public class MktPromoterController {
     public Result<MktPromoter> manual(@RequestBody ManualReq req) {
         String effectiveCode = StringUtils.hasText(req.getPositionCode())
                 ? req.getPositionCode().trim().toUpperCase() : "P1";
+        if ("P0".equals(effectiveCode)) {
+            throw new BizException("驻仓客户经理 P0 归属云仓模块管理，请前往「云仓管理 → 驻仓P0」新增与维护");
+        }
         if (directStaffService != null
                 && com.zhyq.park.marketing.service.MktDirectStaffService.isExternalPCode(effectiveCode)) {
             if (req.getInternalOwnerId() == null) {
