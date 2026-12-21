@@ -4,8 +4,8 @@
       <el-form-item label="客户公司 / 店铺名称" required><el-input v-model="form.name" maxlength="100" /></el-form-item>
       <el-form-item label="品牌名称"><el-input v-model="form.brandName" maxlength="100" placeholder="选填，请填写准确名称" /></el-form-item>
       <el-form-item label="联系人"><el-input v-model="form.contact" maxlength="100" /></el-form-item>
-      <el-form-item label="联系手机"><el-input v-model="form.phone" maxlength="11" placeholder="选填" /></el-form-item>
-      <el-form-item v-if="Number(form.serviceType) !== 4" label="统一社会信用代码"><el-input v-model.trim="form.creditCode" maxlength="18" /></el-form-item>
+      <el-form-item label="联系手机" :required="Number(form.serviceType) !== 4"><el-input v-model="form.phone" maxlength="11" :placeholder="Number(form.serviceType) !== 4 ? '必填，11 位手机号' : '选填'" /></el-form-item>
+      <el-form-item v-if="Number(form.serviceType) !== 4" label="统一社会信用代码"><el-input v-model.trim="form.creditCode" maxlength="18" placeholder="选填，发起询价或签约前补填" /></el-form-item>
       <el-form-item label="推荐伙伴"><el-select v-model="form.referrerId" clearable filterable remote :remote-method="loadPartners" :loading="partnersLoading" placeholder="选填，可搜索伙伴姓名或邀请码" style="width:100%"><el-option v-for="p in partners" :key="p.id" :value="p.id" :label="`${p.name || '未命名伙伴'}（${p.inviteCode}）`" /></el-select><div class="field-hint">选择伙伴后锁定 90 天，签约成交后长期有效；留空则作为园区直接客户建档。</div></el-form-item>
       <el-form-item label="需求类型"><el-select v-model="form.serviceType" @change="form.warehouseId = null"><el-option v-for="[value, label] in services" :key="value" :value="value" :label="label" /></el-select></el-form-item>
       <el-form-item v-if="form.serviceType !== 4" label="意向云仓"><el-select v-model="form.warehouseId" clearable filterable placeholder="不限" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
@@ -53,7 +53,11 @@ watch(() => props.modelValue, async visible => {
 async function submit() {
   if (busy.value || !ready.value) return
   const name = form.value.name.trim(), phone = form.value.phone.trim()
-  error.value = !name ? '请填写客户公司 / 店铺名称' : phone && !/^1\d{10}$/.test(phone) ? '请填写正确的 11 位手机号，或留空' : validateRequirements(form.value.requirements)
+  const needPhone = Number(form.value.serviceType) !== 4
+  error.value = !name ? '请填写客户公司 / 店铺名称'
+    : (needPhone && !phone) ? '云仓客户建档须填写 11 位联系手机'
+    : phone && !/^1\d{10}$/.test(phone) ? '请填写正确的 11 位手机号'
+    : validateRequirements(form.value.requirements)
   if (error.value) return
   busy.value = true
   try {

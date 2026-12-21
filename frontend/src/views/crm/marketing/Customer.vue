@@ -88,7 +88,7 @@
             <el-button link type="primary" @click="openProgress(row)">更新进度</el-button>
             <el-dropdown trigger="click" @command="handleMore($event, row)">
               <el-button link type="primary" class="more-action">更多</el-button>
-              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="location">登记坐标</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
+              <template #dropdown><el-dropdown-menu><el-dropdown-item command="assign">分派云仓</el-dropdown-item><el-dropdown-item command="lock">锁定归属</el-dropdown-item><el-dropdown-item command="grade" divided>客户评级</el-dropdown-item><el-dropdown-item command="creditCode">补填信用代码</el-dropdown-item><el-dropdown-item command="location">登记坐标</el-dropdown-item><el-dropdown-item command="referrer">设置推荐人</el-dropdown-item><el-dropdown-item command="sign">签约方式</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 1" command="lose" divided>标记流失</el-dropdown-item><el-dropdown-item v-if="canEdit && row.status === 3" command="restore" divided>恢复跟进</el-dropdown-item></el-dropdown-menu></template>
             </el-dropdown>
             <el-button v-if="canDelete" link type="danger" :disabled="removal.busy" @click="openDelete(row)">删除</el-button>
           </template>
@@ -112,6 +112,12 @@
             <el-descriptions-item label="品牌名称">{{ detail.row.brandName || '未填写' }}</el-descriptions-item>
             <el-descriptions-item label="联系人">{{ detail.row.contact || '未填写' }}</el-descriptions-item>
             <el-descriptions-item label="联系手机">{{ detail.row.phone || '未填写' }}</el-descriptions-item>
+            <el-descriptions-item label="统一社会信用代码">
+              <span>{{ detail.row.creditCode || '未填写（发起询价 / 签约前补填）' }}</span>
+              <el-button v-if="canEdit" link type="primary" style="margin-left: 10px" @click="openCreditCode(detail.row)">
+                {{ detail.row.creditCode ? '更正' : '立即补填' }}
+              </el-button>
+            </el-descriptions-item>
             <el-descriptions-item label="推荐伙伴">{{ detail.row.referrerName || '园区直接客户' }}</el-descriptions-item>
             <el-descriptions-item label="需求类型">{{ SERVICE[detail.row.serviceType] || '未填写' }}</el-descriptions-item>
             <el-descriptions-item label="意向云仓">{{ detail.row.intendedWarehouseName || '不限' }}</el-descriptions-item>
@@ -494,6 +500,7 @@ function handleMore(action, row) {
   if (action === 'assign') return openAssignment(row)
   if (action === 'lock') return openLock(row)
   if (action === 'grade') return openGrade(row)
+  if (action === 'creditCode') return openCreditCode(row)
   if (action === 'location') return openLocation(row)
   if (action === 'referrer') return openReferrer(row)
   if (action === 'sign') return openSignMode(row)
@@ -507,6 +514,27 @@ async function changeCustomerStatus(row, action) {
     ElMessage.success(action === 'lose' ? '已标记流失' : '已恢复跟进，请按需重新分派云仓')
     await load()
   } catch (error) { if (error !== 'cancel' && error !== 'close') throw error }
+}
+
+async function openCreditCode(row) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '请输入该企业 18 位统一社会信用代码（发起脱敏询价与正式签约前须补齐，全租户唯一防撞）',
+      row.creditCode ? '更正统一社会信用代码' : '补填统一社会信用代码',
+      {
+        inputValue: row.creditCode || '',
+        inputPlaceholder: '18 位统一社会信用代码（如 91440101...）',
+        inputPattern: /^[0-9A-Za-z]{18}$/,
+        inputErrorMessage: '请填写 18 位字母和数字组成的统一社会信用代码'
+      }
+    )
+    const res = await mktCustomerApi.creditCode(row.id, { creditCode: value.trim().toUpperCase() })
+    ElMessage.success('统一社会信用代码已更新')
+    if (detail.visible && detail.row?.id === row.id) detail.row.creditCode = res?.creditCode || value.trim().toUpperCase()
+    await load()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || '更新失败')
+  }
 }
 
 // 评级

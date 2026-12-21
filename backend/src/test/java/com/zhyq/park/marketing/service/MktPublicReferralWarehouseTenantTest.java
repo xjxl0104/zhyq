@@ -135,9 +135,14 @@ class MktPublicReferralWarehouseTenantTest {
         body.put("creditCode", "91440101MA5ABCDEF2");
         assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("有效的 18 位");
         body.remove("creditCode");
+        body.remove("phone");
         referrals.setRequireReferralCreditCode(true);
         assertThatThrownBy(() -> links.submit(token, body)).hasMessageContaining("须填写");
         verify(customers, never()).insert(any(Customer.class));
+        // 方案 B：报备填齐公司名称 + 联系手机即可通过，统一社会信用代码允许在询价/签约前补填
+        body.put("phone", "13800000042");
+        assertThat(links.submit(token, body).get("customerId")).isEqualTo(42L);
+        verify(customers).insert(argThat((Customer c) -> "13800000042".equals(c.getPhone()) && c.getCreditCode() == null));
     }
 
     @Test void existingHigherLimitDoesNotBypassDailyCeiling() {

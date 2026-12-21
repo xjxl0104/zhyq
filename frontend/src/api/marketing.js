@@ -90,6 +90,7 @@ export const mktCustomerApi = {
   suggestGrade: (id) => request.get(`${BASE}/customer/${id}/suggest-grade`),
   grade: (id, data) => request.post(`${BASE}/customer/${id}/grade`, data),
   signMode: (id, data) => request.post(`${BASE}/customer/${id}/sign-mode`, data),
+  creditCode: (id, data) => request.post(`${BASE}/customer/${id}/credit-code`, data),
   referrer: (id, data) => request.post(`${BASE}/customer/${id}/referrer`, data),
   lose: (id, data) => request.post(`${BASE}/customer/${id}/lose`, data),
   restore: (id, data) => request.post(`${BASE}/customer/${id}/restore`, data),

@@ -6,8 +6,8 @@
       <input class="input" v-model="form.name" maxlength="100" placeholder="公司名称 *" />
       <input class="input" v-model="form.brandName" maxlength="100" placeholder="品牌名称（选填）" />
       <input class="input" v-model="form.contact" maxlength="50" placeholder="对接人（选填）" />
-      <input class="input" v-model="form.phone" type="number" maxlength="11" placeholder="联系手机（选填）" />
-      <input v-if="Number(form.serviceType) !== 4" class="input" v-model.trim="form.creditCode" maxlength="18" placeholder="统一社会信用代码" />
+      <input class="input" v-model="form.phone" type="number" maxlength="11" :placeholder="Number(form.serviceType) === 4 ? '联系手机（选填）' : '联系手机 *'" />
+      <input v-if="Number(form.serviceType) !== 4" class="input" v-model.trim="form.creditCode" maxlength="18" placeholder="统一社会信用代码（选填，询价/签约前补填）" />
     </view>
 
     <!-- 2 现有仓配现状 -->
