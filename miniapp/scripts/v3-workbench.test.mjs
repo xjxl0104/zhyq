@@ -107,7 +107,7 @@ test('核对期无模拟写入、无个人支取入口，保留历史结算查�
 test('动作证据：S1 通话不少于 90 秒并挂录音，S2 十项画像加两张截图，S3 实时定位加水印照加辅证，缺任一项都不能提交', () => {
   const file = reference => reference
   const base = { customerId: 17, customerName: '甲公司', contactPhone: '13800000000', brandShopName: '甲店' }
-  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, `填${field.label}`]))
+  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, field.key === 'creditCode' ? '91440101MA5ABCDEF1' : `填${field.label}`]))
   const location = normalizeLocation({ latitude: 23.12911, longitude: 113.264385, accuracy: 12 }, new Date(2026, 11, 13, 10, 30, 5))
   assert.deepEqual(location, { latitude: 23.12911, longitude: 113.264385, accuracy: 12, recordedAt: '2026-12-13 10:30:05' })
 
@@ -117,9 +117,15 @@ test('动作证据：S1 通话不少于 90 秒并挂录音，S2 十项画像加�
   assert.equal(validateActionDraft('S1', { ...base, callDurationSec: 90, callRecording: file('file:1') }).ok, true)
 
   assert.equal(validateActionDraft('S2', { ...base, profile, wechatScreenshot: file('file:2'), shopScreenshot: file('file:3') }).error, '')
+  const s2NoCredit = { ...profile, creditCode: '' }
+  assert.equal(validateActionDraft('S2', { ...base, profile: s2NoCredit, wechatScreenshot: file('file:2'), shopScreenshot: file('file:3') }).error, '')
   const missingOne = { ...profile, painPoints: '  ' }
   assert.match(validateActionDraft('S2', { ...base, profile: missingOne, wechatScreenshot: file('file:2'), shopScreenshot: file('file:3') }).error, /第 7 项：核心痛点/)
   assert.equal(validateActionDraft('S2', { ...base, profile, wechatScreenshot: file('file:2'), shopScreenshot: '' }).ok, false)
+
+  assert.equal(validateActionDraft('S4', { ...base, quoteSummary: '报价2.5元' }).ok, false)
+  assert.equal(validateActionDraft('S4', { ...base, creditCode: '123', quoteSummary: '报价2.5元' }).ok, false)
+  assert.equal(validateActionDraft('S4', { ...base, creditCode: '91440101MA5ABCDEF1', quoteSummary: '报价2.5元' }).ok, true)
 
   assert.equal(validateActionDraft('S3', { ...base, watermarkPhotos: [file('file:4'), file('file:5')], auxEvidenceFile: file('file:6') }).ok, false)
   assert.equal(validateActionDraft('S3', { ...base, deviceLocation: location, watermarkPhotos: [file('file:4')], auxEvidenceFile: file('file:6') }).ok, false)
@@ -131,10 +137,10 @@ test('动作证据：S1 通话不少于 90 秒并挂录音，S2 十项画像加�
 })
 
 test('动作证据：提交内容只含文件引用，不含本机临时路径；水印文字含时间与经纬度', () => {
-  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, ` ${field.label} `]))
+  const profile = Object.fromEntries(S2_PROFILE_FIELDS.map(field => [field.key, field.key === 'creditCode' ? ' 91440101ma5abcdef1 ' : ` ${field.label} `]))
   const s2 = buildActionPayload('S2', { customerId: 17, customerName: '甲公司', contactPhone: ' 13800000000 ', brandShopName: '甲店',
     profile, wechatScreenshot: 'file:2', shopScreenshot: 'file:3' })
-  assert.equal(s2.creditCode, '统一社会信用代码')
+  assert.equal(s2.creditCode, '91440101MA5ABCDEF1')
   assert.equal(s2.evidence.profile.decisionMakerWechat, '决策人微信')
   assert.equal(s2.evidence.wechatScreenshot, 'file:2')
   assert.equal(s2.evidence.shopScreenshot, 'file:3')
@@ -174,11 +180,14 @@ test('动作提交页使用真实上传与定位，未加水印的原片不作�
 test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱台、仓端真实客户勾选、30分首响与 2.2.4 版本号', () => {
   const read = path => readFileSync(join(root, 'src', path), 'utf8')
 
-  // Gate 20: S3 水印照强制仅相机，支持 S1 预估日均单量与 S4 反馈截图
+  // Gate 20: S3 水印照强制仅相机、支持累加拍照/缩略图预览/删除与地图查看实时定位
   const workbench = read('pages/v3-workbench/index.vue')
   assert.match(workbench, /function choosePhotos\(count\)[\s\S]*sourceType:\s*\['camera'\]/)
+  assert.match(workbench, /\[\.\.\.form\.watermarkPhotos,\s*\.\.\.references\]/)
+  assert.match(workbench, /uni\.openLocation\(/)
   assert.match(workbench, /estDailyOrders/)
   assert.match(workbench, /feedbackScreenshot/)
+  assert.match(read('pages/customer-detail/index.vue'), /待园区分派云仓后可生成电子带看码/)
 
   // Gate 23: M 48h 移动端审核（录音播放、大图预览、自定义审核/驳回意见）
   assert.match(workbench, /uni\.createInnerAudioContext\(\)/)
@@ -215,8 +224,8 @@ test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const manifest = JSON.parse(read('manifest.json'))
-  assert.equal(pkg.version, '2.2.4')
+  assert.equal(pkg.version, '2.2.5')
   assert.doesNotMatch(pkg.description, /园区伙伴/)
-  assert.equal(manifest.versionName, '2.2.4')
-  assert.equal(manifest.versionCode, '234')
+  assert.equal(manifest.versionName, '2.2.5')
+  assert.equal(manifest.versionCode, '235')
 })

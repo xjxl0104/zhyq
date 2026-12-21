@@ -98,14 +98,22 @@ class ActionGuardTest {
         assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", 90, "callRecording", "a.mp3", "estDailyOrders", 200)));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S4", null, Map.of()));
-        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S4", null,
+        assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S4", null,
                 Map.of("quoteSummary", "华南仓标准价 2.5 元/单对比方案")));
+        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S4", null,
+                Map.of("creditCode", "91440101MA5ABCDEF1", "quoteSummary", "华南仓标准价 2.5 元/单对比方案")));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", 120)));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S1", null,
                 Map.of("callDurationSec", "九十秒", "callRecording", "a.mp3")));
 
         assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S2", null, s2Evidence()));
+        // S2 阶段统一社会信用代码改为选填，留空应放行
+        Map<String, Object> s2WithoutCreditCode = s2Evidence();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> s2Prof = (Map<String, Object>) s2WithoutCreditCode.get("profile");
+        s2Prof.put("creditCode", " ");
+        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S2", null, s2WithoutCreditCode));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S2", null, Map.of()));
         Map<String, Object> missingShop = s2Evidence();
         missingShop.remove("shopScreenshot");

@@ -8,9 +8,9 @@ export const ACTION_STAGES = [
   { code: 'S5', name: '实地看仓核销' }
 ]
 
-/** S2 十项核心云仓画像，与服务端 ActionEvidenceGuard.S2_PROFILE_FIELDS 一致。 */
+/** S2 核心云仓画像，与服务端 ActionEvidenceGuard.S2_PROFILE_FIELDS 一致（其中 creditCode 在 S2 选填、S4 必填）。 */
 export const S2_PROFILE_FIELDS = [
-  { key: 'creditCode', label: '统一社会信用代码' },
+  { key: 'creditCode', label: '统一社会信用代码（选填，S4必填）', optional: true },
   { key: 'mainPlatformShop', label: '主营平台店铺' },
   { key: 'dailyOrderVolume', label: '日均单量' },
   { key: 'skuCountAvgWeight', label: 'SKU 数与平均重量' },
@@ -21,6 +21,8 @@ export const S2_PROFILE_FIELDS = [
   { key: 'expectedSwitchTime', label: '预计切换时间' },
   { key: 'decisionMakerWechat', label: '决策人微信' }
 ]
+
+const CREDIT_CODE_RE = /^[0-9ABCDEFGHJKLMNPQRTUWXY]{18}$/
 
 export const S1_MIN_CALL_SECONDS = 90
 export const S3_MIN_WATERMARK_PHOTOS = 2
@@ -41,8 +43,10 @@ export function validateActionDraft(stage, draft) {
     if (!FILE_REFERENCE.test(draft.callRecording || '')) return { ok: false, error: '请上传通话录音' }
   }
   if (stage === 'S2') {
-    const missing = S2_PROFILE_FIELDS.find(field => !notBlank(draft.profile?.[field.key]))
+    const missing = S2_PROFILE_FIELDS.find(field => !field.optional && !notBlank(draft.profile?.[field.key]))
     if (missing) return { ok: false, error: `请填写画像第 ${S2_PROFILE_FIELDS.indexOf(missing) + 1} 项：${missing.label}` }
+    const cc = String(draft.profile?.creditCode ?? '').trim().toUpperCase()
+    if (cc && !CREDIT_CODE_RE.test(cc)) return { ok: false, error: '请填写有效的 18 位统一社会信用代码' }
     if (!FILE_REFERENCE.test(draft.wechatScreenshot || '')) return { ok: false, error: '请上传决策人微信沟通需求截图' }
     if (!FILE_REFERENCE.test(draft.shopScreenshot || '')) return { ok: false, error: '请上传店铺主页或发货后台单量截图' }
   }
@@ -54,6 +58,9 @@ export function validateActionDraft(stage, draft) {
     if (!FILE_REFERENCE.test(draft.auxEvidenceFile || '')) return { ok: false, error: '请附名片、执照或面单照之一' }
   }
   if (stage === 'S4') {
+    const cc = String(draft.creditCode ?? '').trim().toUpperCase()
+    if (!cc) return { ok: false, error: 'S4 定制报价阶段须填写 18 位统一社会信用代码' }
+    if (!CREDIT_CODE_RE.test(cc)) return { ok: false, error: '请填写有效的 18 位统一社会信用代码' }
     if (!notBlank(draft.quoteSummary)) return { ok: false, error: '请填写定制报价或比价方案说明' }
   }
   if (stage === 'S5') {
@@ -82,14 +89,17 @@ export function buildActionPayload(stage, draft) {
   if (stage === 'S2') {
     const profile = {}
     for (const field of S2_PROFILE_FIELDS) profile[field.key] = String(draft.profile[field.key] ?? '').trim()
-    return { ...base, creditCode: profile.creditCode || base.creditCode, evidence: { profile, wechatScreenshot: draft.wechatScreenshot, shopScreenshot: draft.shopScreenshot } }
+    const cc = (profile.creditCode || base.creditCode || '').trim().toUpperCase() || null
+    if (cc) profile.creditCode = cc
+    return { ...base, creditCode: cc, evidence: { profile, wechatScreenshot: draft.wechatScreenshot, shopScreenshot: draft.shopScreenshot } }
   }
   if (stage === 'S4') {
-    const evidence = { source: 'mp_action_workbench', quoteSummary: String(draft.quoteSummary || '').trim() }
+    const cc = String(draft.creditCode || '').trim().toUpperCase() || null
+    const evidence = { source: 'mp_action_workbench', ...(cc ? { creditCode: cc } : {}), quoteSummary: String(draft.quoteSummary || '').trim() }
     if (FILE_REFERENCE.test(draft.feedbackScreenshot || '')) {
       evidence.feedbackScreenshot = draft.feedbackScreenshot
     }
-    return { ...base, evidence }
+    return { ...base, creditCode: cc, evidence }
   }
   if (stage === 'S5') {
     return { ...base, showingCode: String(draft.showingCode || '').trim(), evidence: { source: 'mp_action_workbench' } }

@@ -20,10 +20,13 @@ import java.util.Map;
  */
 public final class ActionEvidenceGuard {
 
-    /** S2 十项核心云仓画像的字段名（手册第十二章 S2 行①至⑩）。 */
+    /** S2 十项核心云仓画像的字段名（其中 creditCode 改为 S4 阶段必填，S2 阶段选填）。 */
     public static final List<String> S2_PROFILE_FIELDS = List.of(
             "creditCode", "mainPlatformShop", "dailyOrderVolume", "skuCountAvgWeight", "currentWarehouseArea",
             "currentCostPerOrder", "painPoints", "specialRequirements", "expectedSwitchTime", "decisionMakerWechat");
+
+    /** S2 阶段改为选填、后置至 S4 必填的画像字段。 */
+    public static final java.util.Set<String> S2_OPTIONAL_PROFILE_FIELDS = java.util.Set.of("creditCode");
 
     public static final int S1_MIN_CALL_SECONDS = 90;
     public static final int S1_MIN_EST_DAILY_ORDERS = 200;
@@ -47,8 +50,9 @@ public final class ActionEvidenceGuard {
             }
             case "S2" -> {
                 Object profile = ev.get("profile");
-                if (!(profile instanceof Map<?, ?> map)) throw new BizException(400, "S2 校验未通过：须填写十项核心云仓画像");
+                if (!(profile instanceof Map<?, ?> map)) throw new BizException(400, "S2 校验未通过：须填写核心云仓画像");
                 for (String field : S2_PROFILE_FIELDS) {
+                    if (S2_OPTIONAL_PROFILE_FIELDS.contains(field)) continue;
                     if (isBlank(map.get(field))) throw new BizException(400, "S2 校验未通过：画像第 "
                             + (S2_PROFILE_FIELDS.indexOf(field) + 1) + " 项未填写");
                 }
@@ -69,6 +73,10 @@ public final class ActionEvidenceGuard {
                 }
             }
             case "S4" -> {
+                if (isBlank(ev.get("creditCode"))) {
+                    throw new BizException(400, "S4 校验未通过：定制报价与比价阶段须填写 18 位统一社会信用代码");
+                }
+                com.zhyq.park.marketing.service.MktCustomerCreditCode.normalize(ev.get("creditCode"));
                 boolean hasQuoteEvidence = !isBlank(ev.get("quoteSummary"))
                         || !isBlank(ev.get("inquiryNo"))
                         || !isBlank(ev.get("quoteId"))

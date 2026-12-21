@@ -30,6 +30,7 @@
             <text class="caption">分派云仓</text>
             <text class="matrix-val">{{ c.assignedWarehouseName || '待园区分派' }}</text>
             <button v-if="showingEnabled && c.assignedWarehouseId && c.status !== 2" class="inline-btn" :disabled="issuing" @click="issueShowingCode">生成带看码</button>
+            <text v-else-if="showingEnabled && !c.assignedWarehouseId && c.status !== 2" class="caption">待园区分派云仓后可生成电子带看码</text>
             <view v-if="showingQr" class="showing-code">
               <image :src="showingQr" mode="aspectFit" class="showing-qr" />
               <text class="caption">24 小时内可核销一次</text>

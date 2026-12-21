@@ -403,8 +403,8 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="统一信用代码">
-              <el-input v-model="submitDlg.form.creditCode" placeholder="选填，用于90天去重" />
+            <el-form-item label="统一信用代码" :required="submitDlg.form.stageCode === 'S4'">
+              <el-input v-model.trim="submitDlg.form.creditCode" maxlength="18" :placeholder="submitDlg.form.stageCode === 'S4' ? '必填，18位统一信用代码（提交自动补齐客户档案）' : '选填，S4 定制报价阶段必填'" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -428,10 +428,10 @@
 
         <!-- S2 专属证据（拖拽上传） -->
         <template v-if="submitDlg.form.stageCode === 'S2'">
-          <el-divider content-position="left">S2 十项核心云仓画像与双截图（必传）</el-divider>
+          <el-divider content-position="left">S2 核心云仓画像与双截图（信用代码选填，其余必传）</el-divider>
           <el-row :gutter="8">
             <el-col :span="12" v-for="f in S2_PROFILE_META" :key="f.key">
-              <el-form-item :label="f.shortLabel" required>
+              <el-form-item :label="f.shortLabel" :required="f.key !== 'creditCode'">
                 <el-input v-model="submitDlg.evidence.profile[f.key]" :placeholder="f.placeholder" />
               </el-form-item>
             </el-col>
@@ -572,7 +572,7 @@ const props = defineProps({
 })
 
 const S2_PROFILE_META = [
-  { key: 'creditCode', label: '① 企业统一信用代码', shortLabel: '① 信用代码', placeholder: '18位统一信用代码' },
+  { key: 'creditCode', label: '① 企业统一信用代码（选填，S4必填）', shortLabel: '① 信用代码', placeholder: '选填，S4 定制报价阶段必填' },
   { key: 'mainPlatformShop', label: '② 主营平台与店铺名', shortLabel: '② 平台店铺', placeholder: '如：抖音-某某旗舰店' },
   { key: 'dailyOrderVolume', label: '③ 日均单量', shortLabel: '③ 日均单量', placeholder: '如：1200单/日' },
   { key: 'skuCountAvgWeight', label: '④ SKU数与均重', shortLabel: '④ SKU与均重', placeholder: '如：80 SKU / 0.8kg' },
@@ -868,7 +868,7 @@ function buildStageEvidence(stage) {
     }
   }
   if (stage === 'S4') {
-    return { source: 'pc_action_center', quoteSummary: ev.quoteSummary }
+    return { source: 'pc_action_center', creditCode: submitDlg.form.creditCode?.trim().toUpperCase() || '', quoteSummary: ev.quoteSummary }
   }
   return { source: 'pc_action_center' }
 }
@@ -876,6 +876,9 @@ async function confirmSubmit() {
   if (!submitDlg.form.promoterId) return ElMessage.warning('请选择提交人')
   if (!submitDlg.form.customerName?.trim() || !submitDlg.form.contactPhone?.trim()) {
     return ElMessage.warning('请填写客户名称与决策人电话')
+  }
+  if (submitDlg.form.stageCode === 'S4' && !submitDlg.form.creditCode?.trim()) {
+    return ElMessage.warning('S4 定制报价与比价阶段须填写 18 位统一社会信用代码')
   }
   submitDlg.busy = true
   try {

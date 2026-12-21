@@ -221,6 +221,37 @@ public class ActionPieceworkService {
             ActionEvidenceGuard.validateS1DailyOrders(cmd.evidence());
         }
 
+        // 统一社会信用代码解析：优先取提交参数，其次取证据内字段，再回退客户档案已有信用代码；S4 阶段强制校验 18 位格式
+        String resolvedCreditCode = StringUtils.hasText(cmd.creditCode()) ? cmd.creditCode().trim().toUpperCase(Locale.ROOT) : null;
+        if (resolvedCreditCode == null && cmd.evidence() != null && cmd.evidence().get("creditCode") != null) {
+            String evCc = String.valueOf(cmd.evidence().get("creditCode")).trim();
+            if (!evCc.isEmpty()) resolvedCreditCode = evCc.toUpperCase(Locale.ROOT);
+        }
+        if (resolvedCreditCode == null && cmd.customerId() != null && jdbcTemplate != null) {
+            try {
+                List<Map<String, Object>> ccRows = jdbcTemplate.queryForList(
+                        "SELECT credit_code FROM crm_customer WHERE id=? AND deleted=0 LIMIT 1", cmd.customerId());
+                if (!ccRows.isEmpty() && ccRows.get(0).get("credit_code") != null) {
+                    String dbCc = String.valueOf(ccRows.get(0).get("credit_code")).trim();
+                    if (!dbCc.isEmpty()) resolvedCreditCode = dbCc.toUpperCase(Locale.ROOT);
+                }
+            } catch (Exception ignored) {
+                // 极简测试表缺少 crm_customer 时跳过回查
+            }
+        }
+        if ("S4".equals(stage)) {
+            if (!StringUtils.hasText(resolvedCreditCode)) {
+                throw new BizException(400, "S4 校验未通过：定制报价与比价阶段须填写 18 位统一社会信用代码");
+            }
+            resolvedCreditCode = com.zhyq.park.marketing.service.MktCustomerCreditCode.normalize(resolvedCreditCode);
+        }
+        Map<String, Object> baseEvidence = cmd.evidence() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(cmd.evidence());
+        if (resolvedCreditCode != null && !StringUtils.hasText(baseEvidence.get("creditCode") == null ? null : String.valueOf(baseEvidence.get("creditCode")))) {
+            baseEvidence.put("creditCode", resolvedCreditCode);
+        }
+        cmd = new SubmitActionCommand(cmd.promoterId(), cmd.customerId(), cmd.customerName(), cmd.brandShopName(),
+                resolvedCreditCode, cmd.contactPhone(), cmd.stageCode(), cmd.gpsDistanceM(), cmd.showingCode(), baseEvidence);
+
         // 防刷闸1：90天全平台三要素去重（统一信用代码 + 决策人手机 + 品牌/店铺名）
         LocalDateTime now = LocalDateTime.now();
         if (actionGuardEnabled) {
@@ -302,6 +333,22 @@ public class ActionPieceworkService {
         rec.setAuditStatus(needsMAudit ? "PENDING_M_AUDIT" : "APPROVED");
         rec.setSubmittedAt(now);
         recordMapper.insert(rec);
+
+        // 若动作阶段（如 S4）补齐了有效 18 位统一社会信用代码且客户档案当前为空，则自动回写客户档案（不覆盖其他客户已有代码）
+        String validForBackfill = com.zhyq.park.marketing.service.MktCustomerCreditCode.validOrNull(cmd.creditCode());
+        if (cmd.customerId() != null && validForBackfill != null && jdbcTemplate != null) {
+            try {
+                Integer conflict = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(1) FROM crm_customer WHERE tenant_id=? AND credit_code=? AND id<>? AND deleted=0",
+                        Integer.class, tenantId, validForBackfill, cmd.customerId());
+                if (conflict == null || conflict == 0) {
+                    jdbcTemplate.update("UPDATE crm_customer SET credit_code=? WHERE id=? AND (credit_code IS NULL OR credit_code='') AND deleted=0",
+                            validForBackfill, cmd.customerId());
+                }
+            } catch (Exception ignored) {
+                // 极简测试表或无 credit_code 列时不阻断动作提交
+            }
+        }
 
         registerDedup90d(tenantId, stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), cmd.promoterId(), rec.getId(), now);
         return rec;
