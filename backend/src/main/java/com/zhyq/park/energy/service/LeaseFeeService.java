@@ -109,6 +109,98 @@ public class LeaseFeeService {
     }
 
     /**
+     * 只读查询：供「缴费管理 → 合同基础台账」新增/编辑合同时下拉选择与输入联想使用。
+     * 按正式合同模块的租户分组返回其名下全部「租赁合同 (LEASE)」与「物业合同 (PROPERTY)」以及企业基础开票信息，
+     * 绝不改动缴费模块任何已有数据。
+     */
+    public List<Map<String, Object>> listFormalContractOptions() {
+        List<Map<String, Object>> tenants = jdbc.queryForList("""
+                SELECT id, name, credit_code, reg_address, contact, phone, status
+                FROM biz_tenant
+                WHERE deleted = 0 AND status = 1
+                ORDER BY id ASC
+                """);
+        List<Map<String, Object>> contracts = jdbc.queryForList("""
+                SELECT bc.id, bc.code, IFNULL(NULLIF(TRIM(bc.contract_category), ''), 'LEASE') AS contract_category,
+                       bc.tenant_ref_id, bt.name AS tenant_name,
+                       bc.project_id, bc.lessor_name, bc.lease_scope, bc.status,
+                       bc.start_date, bc.end_date, bc.rent_price, bc.property_price,
+                       bc.rent_area, bc.deposit, bc.charge_mode, bc.free_months, bc.increase_rate, bc.remark
+                FROM biz_contract bc
+                LEFT JOIN biz_tenant bt ON bt.id = bc.tenant_ref_id AND bt.deleted = 0
+                WHERE bc.deleted = 0 AND bc.status NOT IN (9, 10)
+                ORDER BY bc.id ASC
+                """);
+
+        Map<Long, Map<String, Object>> byTenant = new LinkedHashMap<>();
+        for (Map<String, Object> t : tenants) {
+            Long tid = t.get("id") == null ? null : ((Number) t.get("id")).longValue();
+            if (tid == null) continue;
+            Map<String, Object> group = new LinkedHashMap<>();
+            group.put("tenantId", tid);
+            group.put("tenantName", Objects.toString(t.get("name"), "").trim());
+            group.put("creditCode", Objects.toString(t.get("credit_code"), "").trim());
+            group.put("regAddress", Objects.toString(t.get("reg_address"), "").trim());
+            group.put("contact", Objects.toString(t.get("contact"), "").trim());
+            group.put("phone", Objects.toString(t.get("phone"), "").trim());
+            group.put("leaseContracts", new ArrayList<Map<String, Object>>());
+            group.put("propertyContracts", new ArrayList<Map<String, Object>>());
+            byTenant.put(tid, group);
+        }
+
+        for (Map<String, Object> c : contracts) {
+            Long tid = c.get("tenant_ref_id") == null ? null : ((Number) c.get("tenant_ref_id")).longValue();
+            if (tid == null) continue;
+            Map<String, Object> group = byTenant.computeIfAbsent(tid, k -> {
+                Map<String, Object> g = new LinkedHashMap<>();
+                g.put("tenantId", tid);
+                g.put("tenantName", Objects.toString(c.get("tenant_name"), "").trim());
+                g.put("creditCode", "");
+                g.put("regAddress", "");
+                g.put("contact", "");
+                g.put("phone", "");
+                g.put("leaseContracts", new ArrayList<Map<String, Object>>());
+                g.put("propertyContracts", new ArrayList<Map<String, Object>>());
+                return g;
+            });
+            Map<String, Object> item = new LinkedHashMap<>();
+            String cat = Objects.toString(c.get("contract_category"), "LEASE").trim().toUpperCase();
+            item.put("id", ((Number) c.get("id")).longValue());
+            item.put("code", Objects.toString(c.get("code"), "").trim());
+            item.put("contractCategory", "PROPERTY".equals(cat) ? "PROPERTY" : "LEASE");
+            item.put("projectId", c.get("project_id") == null ? null : ((Number) c.get("project_id")).longValue());
+            item.put("lessorName", Objects.toString(c.get("lessor_name"), "").trim());
+            item.put("leaseScope", Objects.toString(c.get("lease_scope"), "").trim());
+            item.put("status", c.get("status"));
+            item.put("startDate", toLocalDate(c.get("start_date")));
+            item.put("endDate", toLocalDate(c.get("end_date")));
+            item.put("rentPrice", c.get("rent_price"));
+            item.put("propertyPrice", c.get("property_price"));
+            item.put("rentArea", c.get("rent_area"));
+            item.put("deposit", c.get("deposit"));
+            item.put("chargeMode", c.get("charge_mode"));
+            item.put("freeMonths", c.get("free_months"));
+            item.put("increaseRate", c.get("increase_rate"));
+            item.put("remark", Objects.toString(c.get("remark"), "").trim());
+
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> bucket = (List<Map<String, Object>>) group.get(
+                    "PROPERTY".equals(cat) ? "propertyContracts" : "leaseContracts");
+            bucket.add(item);
+        }
+
+        // 有正式合同的租户优先排在前面，方便下拉直接选中
+        List<Map<String, Object>> result = new ArrayList<>(byTenant.values());
+        result.sort((a, b) -> {
+            int ca = ((List<?>) a.get("leaseContracts")).size() + ((List<?>) a.get("propertyContracts")).size();
+            int cb = ((List<?>) b.get("leaseContracts")).size() + ((List<?>) b.get("propertyContracts")).size();
+            if ((ca > 0) != (cb > 0)) return cb > 0 ? 1 : -1;
+            return Long.compare(((Number) a.get("tenantId")).longValue(), ((Number) b.get("tenantId")).longValue());
+        });
+        return result;
+    }
+
+    /**
      * 单向同步：以「合同基础台账」(eng_lease_contract)为准，完善招商租赁「正式合同」(biz_contract)，
      * 绝不向合同基础台账插入或改动任何数据：
      * 1) 已存在的正式合同按(租户名+起止日+面积+单价)自动关联，并按基础台账的协议编号/区域/面积/单价/保证金更新正式合同；
@@ -124,6 +216,7 @@ public class LeaseFeeService {
                 FROM biz_contract bc
                 JOIN biz_tenant bt ON bt.id = bc.tenant_ref_id AND bt.deleted = 0
                 WHERE bc.deleted = 0 AND bc.contract_type = 1
+                  AND IFNULL(NULLIF(TRIM(bc.contract_category), ''), 'LEASE') = 'LEASE'
                 ORDER BY bc.id ASC
                 """);
         List<LeaseContract> existing = listContracts(false);
@@ -241,6 +334,7 @@ public class LeaseFeeService {
                         rent_price = ?, property_price = ?, deposit = ?, increase_rate = ?,
                         update_time = NOW()
                     WHERE id = ? AND deleted = 0
+                      AND IFNULL(NULLIF(TRIM(contract_category), ''), 'LEASE') = 'LEASE'
                     """,
                     lc.getUnitName(), lc.getStartDate(), lc.getEndDate(), nz(lc.getLeaseArea()),
                     rentPrice, propPrice, deposit, increasePct, lc.getBizContractId());
@@ -355,7 +449,11 @@ public class LeaseFeeService {
     private boolean syncCodeToFormalContract(Long bizContractId, String agreementNo) {
         if (bizContractId == null || !StringUtils.hasText(agreementNo)) return false;
         String clean = agreementNo.trim();
-        if ("待补充".equals(clean) || clean.length() > 160) return false;
+        // 协议编号常为 "租赁编号 / 物业编号"，回写租赁正式合同时仅取租赁编号段，绝不拼接 WYFW 污染租赁编号
+        if (clean.contains("/")) {
+            clean = clean.split("/")[0].trim();
+        }
+        if (clean.isEmpty() || "待补充".equals(clean) || clean.length() > 160) return false;
         try {
             List<String> cur = jdbc.queryForList(
                     "SELECT code FROM biz_contract WHERE id = ? AND deleted = 0 LIMIT 1", String.class, bizContractId);
@@ -775,6 +873,7 @@ public class LeaseFeeService {
             if (input.getPropertyDepositPaidDate() == null) input.setPropertyDepositPaidDate(existed.getPropertyDepositPaidDate());
             if (input.getDepositRemark() == null) input.setDepositRemark(existed.getDepositRemark());
             if (input.getBizContractId() == null) input.setBizContractId(existed.getBizContractId());
+            if (input.getPropertyBizContractId() == null) input.setPropertyBizContractId(existed.getPropertyBizContractId());
             if (input.getInvoiceTitle() == null) input.setInvoiceTitle(existed.getInvoiceTitle());
             if (input.getInvoiceTaxNo() == null) input.setInvoiceTaxNo(existed.getInvoiceTaxNo());
             if (input.getInvoiceType() == null) input.setInvoiceType(existed.getInvoiceType());

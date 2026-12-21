@@ -47,6 +47,9 @@ public class MktV3Controller {
     @Autowired(required = false)
     private WarehouseMonthlyScoreService warehouseScoreService;
 
+    @Autowired(required = false)
+    private MktV3OpsSlaAndZhirenGatewayService opsSlaService;
+
     public MktV3Controller(JdbcTemplate jdbc, HrSystemPort.HrGatewayRouter hrRouter) {
         this(jdbc, hrRouter, null, null);
     }
@@ -103,10 +106,10 @@ public class MktV3Controller {
                        s.p0_reply_2h_rate AS p0_reply_2h_rate, s.valid_complaint_cnt AS valid_complaint_cnt
                   FROM crm_warehouse w
                   LEFT JOIN crm_warehouse_dispatch_ext e ON e.warehouse_id=w.id
-                       AND e.tenant_id=w.tenant_id AND e.project_id=w.project_id
+                       AND e.tenant_id=w.tenant_id
                   LEFT JOIN crm_warehouse_monthly_score s ON s.warehouse_id=w.id
                        AND s.tenant_id=w.tenant_id AND s.eval_month=?
-                 WHERE w.tenant_id=? AND w.project_id=? AND w.deleted=0
+                 WHERE w.tenant_id=? AND (w.project_id=? OR w.project_id IS NULL) AND w.deleted=0
                  ORDER BY dispatchWeight DESC, totalScore DESC, w.id
                  LIMIT 20
                 """, period, tenantId, projectId);
@@ -244,6 +247,24 @@ public class MktV3Controller {
         summaryCards.put("normalLockedContracts", 81);
         summaryCards.put("disputedHoldContracts", disputedCnt);
         return summaryCards;
+    }
+
+    @Operation(summary = "登记云仓准入四关通过与履约保证金，开通全国调度池与月度服务分评定")
+    @PostMapping("/crm/marketing/v3/warehouse/activate-four-gates")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('crm:marketing:warehouse:audit') or hasRole('admin')")
+    public Result<V3Entities.WarehouseDispatchExt> activateWarehouseFourGates(@RequestBody Map<String, Object> body) {
+        if (opsSlaService == null) throw new BizException(503, "云仓准入四关服务暂不可用");
+        Long warehouseId = requiredId(body, "warehouseId");
+        boolean qualAndStdRateFiled = Boolean.TRUE.equals(body.get("qualAndStdRateFiled"));
+        boolean erpSignatureVerified = Boolean.TRUE.equals(body.get("erpSignatureVerified"));
+        int sandboxTestOrderCount = body.get("sandboxTestOrderCount") == null ? 0
+                : Integer.parseInt(String.valueOf(body.get("sandboxTestOrderCount")));
+        boolean heartbeat24hStable = Boolean.TRUE.equals(body.get("heartbeat24hStable"));
+        boolean sandboxDualSigned = Boolean.TRUE.equals(body.get("sandboxDualSigned"));
+        BigDecimal paidDepositAmount = decimal(body, "paidDepositAmount");
+        return Result.ok(opsSlaService.activateWarehouseAfterFourGates(
+                warehouseId, qualAndStdRateFiled, erpSignatureVerified, sandboxTestOrderCount,
+                heartbeat24hStable, sandboxDualSigned, paidDepositAmount));
     }
 
     @Operation(summary = "核定云仓月度S/A/B/C服务分并真实落库快照及派单阀门")

@@ -188,8 +188,8 @@ public class MktReferralService {
         try { type = rawType == null ? 2 : Integer.parseInt(rawType.toString()); }
         catch (NumberFormatException e) { throw new BizException(400, "需求类型不正确"); }
         if (type < 1 || type > 4) throw new BizException(400, "需求类型不正确");
-        if (type != 4 && requireReferralCreditCode && (creditCode == null || phone == null)) {
-            throw new BizException(400, "云仓客户报备须填写联系手机和统一社会信用代码");
+        if (type != 4 && requireReferralCreditCode && phone == null) {
+            throw new BizException(400, "云仓客户报备须填写联系手机");
         }
         if (strictCloudIsolation && type == 4) {
             throw new BizException(400, "业务物理隔离拦截：全国云仓供应链系统与自有厂房物业租赁100%物理隔离，请走物业招商通道");

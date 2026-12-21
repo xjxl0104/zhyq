@@ -45,11 +45,90 @@
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="editVisible" :title="form.id ? '编辑计费合同' : '新增计费合同'" width="820px" append-to-body destroy-on-close>
+    <el-dialog v-model="editVisible" :title="form.id ? '编辑计费合同' : '新增计费合同'" width="860px" append-to-body destroy-on-close>
       <el-form :model="form" label-width="145px" size="small">
         <el-row :gutter="14">
-          <el-col :span="12"><el-form-item label="租户名称" required><el-input v-model="form.tenantName" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="租户名称" required>
+              <el-select
+                v-model="form.tenantName"
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                :filter-method="onFormalTenantFilter"
+                placeholder="下拉选择正式合同租户，或输入联想/手动录入"
+                style="width: 100%"
+                @change="onSelectFormalTenant"
+                @visible-change="onTenantSelectVisible"
+              >
+                <el-option
+                  v-for="opt in filteredFormalTenants"
+                  :key="opt.tenantId"
+                  :label="opt.tenantName"
+                  :value="opt.tenantName"
+                >
+                  <div class="formal-tenant-opt">
+                    <span class="ft-name">{{ opt.tenantName }}</span>
+                    <span class="ft-meta">
+                      <el-tag v-if="opt.leaseContracts?.length" size="small" type="primary" effect="plain">租赁 {{ opt.leaseContracts.length }}</el-tag>
+                      <el-tag v-if="opt.propertyContracts?.length" size="small" type="success" effect="plain">物业 {{ opt.propertyContracts.length }}</el-tag>
+                    </span>
+                  </div>
+                </el-option>
+              </el-select>
+            </el-form-item>
+          </el-col>
           <el-col :span="12"><el-form-item label="楼层/区域" required><el-input v-model="form.unitName" /></el-form-item></el-col>
+
+          <el-col v-if="selectedFormalTenant" :span="24">
+            <div class="formal-link-box">
+              <div class="formal-link-box__head">
+                <strong>已匹配正式合同租户 · 自动关联租金与物业合同</strong>
+                <span>选择对应租赁/物业合同将自动填入面积、起止日期、单价、递增、保证金及协议编号，未包含字段可手动补充</span>
+              </div>
+              <el-row :gutter="12">
+                <el-col :span="12">
+                  <el-form-item label="关联租赁合同" label-width="100px" style="margin-bottom: 0">
+                    <el-select
+                      v-model="form.bizContractId"
+                      clearable
+                      filterable
+                      placeholder="选择该租户的正式租赁合同"
+                      style="width: 100%"
+                      @change="onLeaseContractPicked"
+                    >
+                      <el-option
+                        v-for="c in selectedFormalTenant.leaseContracts"
+                        :key="c.id"
+                        :label="formatFormalOptionLabel(c, false)"
+                        :value="c.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="关联物业合同" label-width="100px" style="margin-bottom: 0">
+                    <el-select
+                      v-model="form.propertyBizContractId"
+                      clearable
+                      filterable
+                      placeholder="选择该租户的正式物业合同"
+                      style="width: 100%"
+                      @change="onPropertyContractPicked"
+                    >
+                      <el-option
+                        v-for="c in selectedFormalTenant.propertyContracts"
+                        :key="c.id"
+                        :label="formatFormalOptionLabel(c, true)"
+                        :value="c.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+              </el-row>
+            </div>
+          </el-col>
           <el-col :span="12"><el-form-item label="合同序号"><el-input-number v-model="form.seqNo" :min="1" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="计租面积(㎡)" required><el-input-number v-model="form.leaseArea" :min="0" :precision="2" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="起租日" required><el-date-picker v-model="form.startDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
@@ -116,6 +195,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { leaseFeeApi } from '@/api/energy'
 import { money, num } from '../feePeriod'
+import {
+  buildAutoFillPatch,
+  filterFormalTenantOptions,
+  formatFormalOptionLabel,
+  matchBestPropertyContract
+} from '../formalContractLink'
 
 const props = defineProps({ modelValue: Boolean })
 const emit = defineEmits(['update:modelValue', 'changed'])
@@ -125,6 +210,73 @@ const saving = ref(false)
 const contracts = ref([])
 const editVisible = ref(false)
 const form = reactive({})
+const formalTenantOptions = ref([])
+const formalTenantFilterKw = ref('')
+
+const filteredFormalTenants = computed(() =>
+  filterFormalTenantOptions(formalTenantOptions.value, formalTenantFilterKw.value)
+)
+const selectedFormalTenant = computed(() => {
+  const name = String(form.tenantName || '').trim()
+  if (!name) return null
+  return formalTenantOptions.value.find((t) => String(t.tenantName || '').trim() === name) || null
+})
+
+async function loadFormalOptions() {
+  try {
+    formalTenantOptions.value = (await leaseFeeApi.formalContractOptions()) || []
+  } catch { /* ignore */ }
+}
+function onFormalTenantFilter(kw) {
+  formalTenantFilterKw.value = kw || ''
+}
+function onTenantSelectVisible(visible) {
+  if (visible) {
+    formalTenantFilterKw.value = ''
+    if (!formalTenantOptions.value.length) loadFormalOptions()
+  }
+}
+function applyFormalSelection(leaseContract, propertyContract) {
+  const patch = buildAutoFillPatch(selectedFormalTenant.value, leaseContract, propertyContract, form)
+  Object.assign(form, patch)
+}
+function onSelectFormalTenant(val) {
+  const name = String(val || '').trim()
+  const matched = formalTenantOptions.value.find((t) => String(t.tenantName || '').trim() === name)
+  if (!matched) {
+    form.tenantRefId = null
+    form.bizContractId = null
+    form.propertyBizContractId = null
+    return
+  }
+  const leases = matched.leaseContracts || []
+  const props = matched.propertyContracts || []
+  const pickedLease = leases.find((c) => Number(c.id) === Number(form.bizContractId)) || leases[0] || null
+  const pickedProp = props.find((c) => Number(c.id) === Number(form.propertyBizContractId))
+    || matchBestPropertyContract(pickedLease, props)
+  applyFormalSelection(pickedLease, pickedProp)
+  const linkedLabels = [pickedLease ? '租赁合同' : '', pickedProp ? '物业合同' : ''].filter(Boolean)
+  if (linkedLabels.length) {
+    ElMessage.success(`已自动关联${linkedLabels.join('与')}并回填合同数据，其余缺失项可手动补充`)
+  }
+}
+function onLeaseContractPicked(leaseId) {
+  const group = selectedFormalTenant.value
+  if (!group) return
+  const lease = (group.leaseContracts || []).find((c) => Number(c.id) === Number(leaseId)) || null
+  let prop = (group.propertyContracts || []).find((c) => Number(c.id) === Number(form.propertyBizContractId)) || null
+  if (lease && (group.propertyContracts || []).length) {
+    prop = matchBestPropertyContract(lease, group.propertyContracts)
+  }
+  applyFormalSelection(lease, prop)
+}
+function onPropertyContractPicked(propId) {
+  const group = selectedFormalTenant.value
+  if (!group) return
+  const lease = (group.leaseContracts || []).find((c) => Number(c.id) === Number(form.bizContractId)) || null
+  const prop = (group.propertyContracts || []).find((c) => Number(c.id) === Number(propId)) || null
+  applyFormalSelection(lease, prop)
+}
 
 const hasFixedRent = computed(() => Number(form.fixedMonthlyRent) > 0)
 const impliedUnitText = computed(() => {
@@ -145,13 +297,18 @@ async function load() {
 watch(() => props.modelValue, (v) => { if (v) load() })
 
 function openEdit(row) {
+  formalTenantFilterKw.value = ''
+  loadFormalOptions()
   Object.assign(form, row ? {
     ...row,
+    bizContractId: row.bizContractId ?? null,
+    propertyBizContractId: row.propertyBizContractId ?? null,
     fixedMonthlyRent: row.fixedMonthlyRent == null ? null : Number(row.fixedMonthlyRent),
     rentDeposit: row.rentDeposit == null ? null : Number(row.rentDeposit),
     propertyDeposit: row.propertyDeposit == null ? null : Number(row.propertyDeposit)
   } : {
-    id: null, seqNo: contracts.value.length + 1, tenantName: '', unitName: '', agreementNo: '',
+    id: null, bizContractId: null, propertyBizContractId: null, tenantRefId: null,
+    seqNo: contracts.value.length + 1, tenantName: '', unitName: '', agreementNo: '',
     leaseArea: 0, startDate: '', endDate: '', rentUnitPrice: 0, fixedMonthlyRent: null, propertyUnitPrice: 2,
     escalationRate: 0.1, escalationMonths: 36, rentDeposit: null, propertyDeposit: null, depositTerms: '',
     collectionTiming: '', rulesJson: '', status: 1
@@ -198,4 +355,14 @@ async function remove(row) {
 .fixed-rent-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .unit-label { font-size: 12px; color: var(--el-text-color-secondary); }
 .field-hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.5; margin-top: 4px; }
+.formal-tenant-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.ft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft-meta { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.formal-link-box {
+  margin: 0 0 14px; padding: 10px 14px 12px; border-radius: 10px;
+  background: #f0f7ff; border: 1px solid rgba(29, 78, 216, .18);
+}
+.formal-link-box__head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.formal-link-box__head strong { font-size: 12.5px; color: #1d4ed8; }
+.formal-link-box__head span { font-size: 11.5px; color: #475569; }
 </style>

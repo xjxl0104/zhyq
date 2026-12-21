@@ -111,11 +111,15 @@ const activeStep = computed(() => {
 
 const stats = computed(() => {
   if (!contract.value) return []
+  const isProp = contract.value.contractCategory === 'PROPERTY'
   return [
-    { label: '起止日期', value: `${contract.value.startDate} ~ ${contract.value.endDate}` },
-    { label: '租赁单价', value: `${contract.value.rentPrice} 元/㎡` },
-    { label: '租赁面积', value: `${contract.value.rentArea} ㎡` },
-    { label: '保证金', value: `${contract.value.deposit} 元` }
+    { label: '起止日期', value: `${contract.value.startDate || '-'} ~ ${contract.value.endDate || '-'}` },
+    {
+      label: isProp ? '物业单价' : '租赁单价',
+      value: `${isProp ? (contract.value.propertyPrice ?? 0) : (contract.value.rentPrice ?? 0)} 元/㎡`
+    },
+    { label: isProp ? '计费面积' : '租赁面积', value: `${contract.value.rentArea ?? 0} ㎡` },
+    { label: '保证金', value: `${contract.value.deposit ?? 0} 元` }
   ]
 })
 

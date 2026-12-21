@@ -16,6 +16,9 @@ export const tenantApi = {
   }),
   syncContracts: (projectId) => request.post('/tenant/info/sync-contracts', null, {
     params: projectId != null ? { projectId } : {}
+  }),
+  formalContracts: (projectId) => request.get('/tenant/info/formal-contracts', {
+    params: projectId != null ? { projectId } : {}
   })
 }
 

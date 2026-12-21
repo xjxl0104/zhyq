@@ -136,7 +136,7 @@
         <view v-if="form.stage === 'S3' && form.customerId" class="muted block">{{ locationHint }}</view>
         <input v-model="form.contactPhone" class="input" type="number" maxlength="11" placeholder="决策人电话" />
         <input v-if="form.stage !== 'S2'" v-model="form.brandShopName" class="input" placeholder="品牌 / 店铺名" />
-        <input v-if="form.stage !== 'S2'" v-model="form.creditCode" class="input" maxlength="18" placeholder="统一社会信用代码（选填）" />
+        <input v-if="form.stage !== 'S2'" v-model.trim="form.creditCode" class="input" maxlength="18" :placeholder="form.stage === 'S4' ? '统一社会信用代码 *（必填，18位，提交自动补齐客户档案）' : '统一社会信用代码（选填，S4 报价阶段必填）'" />
         <template v-if="form.stage === 'S1'">
           <input v-model="form.callDurationSec" class="input" type="number" placeholder="通话时长（秒，不少于 90）" />
           <input v-model="form.estDailyOrders" class="input" type="number" placeholder="预估日均单量（选填，门槛 ≥ 200 单/天）" />
@@ -149,32 +149,75 @@
           <input v-for="field in profileFields" :key="field.key" v-model="form.profile[field.key]" class="input" :placeholder="field.label" />
           <view class="field">
             <text>微信沟通截图</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('wechatScreenshot')">{{ form.wechatScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('wechatScreenshot')">{{ form.wechatScreenshot ? '重新选择' : '选择图片' }}</button>
+          </view>
+          <view v-if="form.wechatScreenshot" class="thumb-row">
+            <view class="thumb-item">
+              <image v-if="previews.wechatScreenshot" :src="previews.wechatScreenshot" mode="aspectFill" class="thumb-img" @click="previewLocalPhotos([previews.wechatScreenshot], 0)" />
+              <button v-else class="btn ghost" size="mini" @click="previewEvidenceImages([form.wechatScreenshot])">预览图片</button>
+              <text class="thumb-del" @click="removeSingleImage('wechatScreenshot')">×</text>
+            </view>
           </view>
           <view class="field">
             <text>店铺或单量截图</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('shopScreenshot')">{{ form.shopScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('shopScreenshot')">{{ form.shopScreenshot ? '重新选择' : '选择图片' }}</button>
+          </view>
+          <view v-if="form.shopScreenshot" class="thumb-row">
+            <view class="thumb-item">
+              <image v-if="previews.shopScreenshot" :src="previews.shopScreenshot" mode="aspectFill" class="thumb-img" @click="previewLocalPhotos([previews.shopScreenshot], 0)" />
+              <button v-else class="btn ghost" size="mini" @click="previewEvidenceImages([form.shopScreenshot])">预览图片</button>
+              <text class="thumb-del" @click="removeSingleImage('shopScreenshot')">×</text>
+            </view>
           </view>
         </template>
         <template v-if="form.stage === 'S3'">
           <view class="field">
             <text>实时定位</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="locate">{{ form.deviceLocation ? '已定位，重新定位' : '获取实时定位' }}</button>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="locate">{{ form.deviceLocation ? '重新定位' : '获取实时定位' }}</button>
+          </view>
+          <view v-if="form.deviceLocation" class="loc-card">
+            <view class="loc-line">东经 {{ Number(form.deviceLocation.longitude).toFixed(6) }} · 北纬 {{ Number(form.deviceLocation.latitude).toFixed(6) }}</view>
+            <view class="loc-line muted">定位时间：{{ form.deviceLocation.recordedAt }}</view>
+            <view class="loc-actions">
+              <button class="btn ghost" size="mini" @click="openCurrentLocationMap">地图查看当前位置</button>
+              <button v-if="customerLocation?.registered" class="btn ghost" size="mini" @click="openCustomerLocationMap">查看客户登记位置</button>
+            </view>
           </view>
           <view class="field">
-            <text>水印照（不少于 2 张）</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="pickWatermarkPhotos">已选 {{ form.watermarkPhotos.length }} 张</button>
+            <text>水印照（不少于 2 张，已拍 {{ form.watermarkPhotos.length }}/6）</text>
+            <button class="btn ghost" size="mini" :disabled="busy || form.watermarkPhotos.length >= 6" @click="pickWatermarkPhotos">{{ form.watermarkPhotos.length ? '继续拍照' : '现场拍照' }}</button>
+          </view>
+          <view v-if="form.watermarkPhotos.length" class="thumb-row">
+            <view v-for="(refItem, idx) in form.watermarkPhotos" :key="refItem + '_' + idx" class="thumb-item">
+              <image v-if="previews.watermarkPhotos[idx]" :src="previews.watermarkPhotos[idx]" mode="aspectFill" class="thumb-img" @click="previewWatermark(idx)" />
+              <button v-else class="btn ghost" size="mini" @click="previewWatermark(idx)">预览 #{{ idx + 1 }}</button>
+              <text class="thumb-del" @click="removeWatermarkPhoto(idx)">×</text>
+            </view>
           </view>
           <view class="field">
             <text>名片 / 执照 / 面单</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('auxEvidenceFile')">{{ form.auxEvidenceFile ? '已上传，重新选择' : '选择图片' }}</button>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('auxEvidenceFile')">{{ form.auxEvidenceFile ? '重新选择' : '选择图片' }}</button>
+          </view>
+          <view v-if="form.auxEvidenceFile" class="thumb-row">
+            <view class="thumb-item">
+              <image v-if="previews.auxEvidenceFile" :src="previews.auxEvidenceFile" mode="aspectFill" class="thumb-img" @click="previewLocalPhotos([previews.auxEvidenceFile], 0)" />
+              <button v-else class="btn ghost" size="mini" @click="previewEvidenceImages([form.auxEvidenceFile])">预览图片</button>
+              <text class="thumb-del" @click="removeSingleImage('auxEvidenceFile')">×</text>
+            </view>
           </view>
         </template>
         <template v-if="form.stage === 'S4'">
           <input v-model="form.quoteSummary" class="input" placeholder="定制报价区间、对标竞品仓与比价方案说明（必填）" />
           <view class="field">
             <text>客户反馈截图（选填）</text>
-            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('feedbackScreenshot')">{{ form.feedbackScreenshot ? '已上传，重新选择' : '选择图片' }}</button>
+            <button class="btn ghost" size="mini" :disabled="busy" @click="pickImage('feedbackScreenshot')">{{ form.feedbackScreenshot ? '重新选择' : '选择图片' }}</button>
+          </view>
+          <view v-if="form.feedbackScreenshot" class="thumb-row">
+            <view class="thumb-item">
+              <image v-if="previews.feedbackScreenshot" :src="previews.feedbackScreenshot" mode="aspectFill" class="thumb-img" @click="previewLocalPhotos([previews.feedbackScreenshot], 0)" />
+              <button v-else class="btn ghost" size="mini" @click="previewEvidenceImages([form.feedbackScreenshot])">预览图片</button>
+              <text class="thumb-del" @click="removeSingleImage('feedbackScreenshot')">×</text>
+            </view>
           </view>
         </template>
         <template v-if="form.stage === 'S5'">
@@ -294,6 +337,13 @@ const form = reactive({
   feedbackScreenshot: '',
   showingCode: ''
 })
+const previews = reactive({
+  wechatScreenshot: '',
+  shopScreenshot: '',
+  watermarkPhotos: [],
+  auxEvidenceFile: '',
+  feedbackScreenshot: ''
+})
 const customerNames = computed(() => customers.value.map(item => item.name || `客户 #${item.id}`))
 const stageName = computed(() => stageNames[ACTION_STAGES.findIndex(item => item.code === form.stage)])
 const customerName = computed(() => customerNames.value[customers.value.findIndex(item => item.id === form.customerId)] || '请选择客户')
@@ -334,6 +384,7 @@ watch([() => form.customerId, () => form.stage], async ([customerId, stage]) => 
   customerLocation.value = null
   form.deviceLocation = null
   form.watermarkPhotos = []
+  previews.watermarkPhotos = []
   if (!customerId || stage !== 'S3') return
   try {
     const location = await v3WorkbenchApi.customerLocation(customerId)
@@ -347,7 +398,14 @@ function onCustomerChange(event) {
   const item = customers.value[Number(event.detail.value)]
   form.customerId = item ? item.id : null
   form.customerName = item ? item.name : ''
-  if (item && !form.brandShopName) form.brandShopName = item.brandName || ''
+  if (item) {
+    if (!form.contactPhone && item.phone) form.contactPhone = item.phone
+    if (!form.brandShopName && item.brandName) form.brandShopName = item.brandName
+    if (item.creditCode) {
+      form.creditCode = item.creditCode
+      if (!form.profile.creditCode) form.profile.creditCode = item.creditCode
+    }
+  }
 }
 function chooseFile(options) {
   return new Promise((resolve, reject) => uni.chooseMessageFile({ count: 1, type: 'file', ...options, success: resolve, fail: reject }))
@@ -374,23 +432,68 @@ function pickRecording() {
 function pickImage(field) {
   return run(async () => {
     const picked = await chooseImage()
-    const uploaded = await v3WorkbenchApi.uploadActionEvidence(picked.tempFilePaths[0], 'image')
+    const localPath = picked.tempFilePaths[0]
+    const uploaded = await v3WorkbenchApi.uploadActionEvidence(localPath, 'image')
     form[field] = uploaded.reference
+    previews[field] = localPath
   })
+}
+function removeSingleImage(field) {
+  form[field] = ''
+  previews[field] = ''
+}
+function previewLocalPhotos(urls, index = 0) {
+  const list = (urls || []).filter(Boolean)
+  if (!list.length) return
+  uni.previewImage({ current: list[index] || list[0], urls: list })
+}
+function previewWatermark(index = 0) {
+  if (previews.watermarkPhotos.length === form.watermarkPhotos.length && previews.watermarkPhotos.every(Boolean)) {
+    return previewLocalPhotos(previews.watermarkPhotos, index)
+  }
+  return previewEvidenceImages(form.watermarkPhotos)
+}
+function removeWatermarkPhoto(index) {
+  form.watermarkPhotos.splice(index, 1)
+  previews.watermarkPhotos.splice(index, 1)
 }
 function pickWatermarkPhotos() {
   return run(async () => {
-    const picked = await choosePhotos(3)
     if (!form.deviceLocation) throw new Error('请先获取实时定位，再拍摄水印照')
+    const remain = Math.max(0, 6 - form.watermarkPhotos.length)
+    if (remain <= 0) throw new Error('最多上传 6 张现场水印照')
+    const picked = await choosePhotos(Math.min(3, remain))
     const text = watermarkText({ time: form.deviceLocation.recordedAt, latitude: form.deviceLocation.latitude,
       longitude: form.deviceLocation.longitude, operator: operatorName.value || '招商业务员', customerName: form.customerName })
     const references = []
+    const markedPaths = []
     for (const path of picked.tempFilePaths) {
       const marked = await watermarkPhoto(path, text)
       const uploaded = await v3WorkbenchApi.uploadActionEvidence(marked, 'image')
       references.push(uploaded.reference)
+      markedPaths.push(marked)
     }
-    form.watermarkPhotos = references
+    form.watermarkPhotos = [...form.watermarkPhotos, ...references]
+    previews.watermarkPhotos = [...previews.watermarkPhotos, ...markedPaths]
+  })
+}
+function openCurrentLocationMap() {
+  if (!form.deviceLocation) return
+  uni.openLocation({
+    latitude: Number(form.deviceLocation.latitude),
+    longitude: Number(form.deviceLocation.longitude),
+    name: form.customerName ? `${form.customerName}（现场定位）` : '当前实时定位',
+    address: `定位时间 ${form.deviceLocation.recordedAt}`,
+    scale: 17
+  })
+}
+function openCustomerLocationMap() {
+  if (!customerLocation.value?.registered) return
+  uni.openLocation({
+    latitude: Number(customerLocation.value.latitude),
+    longitude: Number(customerLocation.value.longitude),
+    name: form.customerName || '客户登记地址',
+    scale: 17
   })
 }
 function locate() {
@@ -404,6 +507,7 @@ function locate() {
     if (!location) throw new Error('未能获取实时定位，未定位不计件')
     form.deviceLocation = location
     form.watermarkPhotos = []
+    previews.watermarkPhotos = []
   })
 }
 function togglePlayAudio(actionId, fileRef) {
@@ -494,6 +598,11 @@ function submit() {
     form.quoteSummary = ''
     form.feedbackScreenshot = ''
     form.showingCode = ''
+    previews.wechatScreenshot = ''
+    previews.shopScreenshot = ''
+    previews.watermarkPhotos = []
+    previews.auxEvidenceFile = ''
+    previews.feedbackScreenshot = ''
     await load()
   })
 }
@@ -523,4 +632,11 @@ function submit() {
 .ev-profile { margin-bottom:10rpx }
 .ev-actions { display:flex; flex-wrap:wrap; gap:10rpx; margin-top:10rpx }
 .audit-note-input { margin:12rpx 0 0; font-size:25rpx }
+.loc-card { margin:6rpx 0 14rpx; padding:16rpx 18rpx; border-radius:14rpx; background:#f0fdf4; border:1rpx solid #bbf7d0 }
+.loc-line { font-size:24rpx; color:#166534; line-height:1.6 }
+.loc-actions { display:flex; flex-wrap:wrap; gap:12rpx; margin-top:10rpx }
+.thumb-row { display:flex; flex-wrap:wrap; gap:16rpx; padding:8rpx 0 14rpx }
+.thumb-item { position:relative; width:148rpx; height:148rpx; border-radius:12rpx; overflow:hidden; border:1rpx solid #dbeafe; background:#f8fafc }
+.thumb-img { width:100%; height:100% }
+.thumb-del { position:absolute; top:4rpx; right:4rpx; width:36rpx; height:36rpx; line-height:34rpx; text-align:center; border-radius:50%; background:rgba(15,23,42,0.72); color:#fff; font-size:26rpx; font-weight:700 }
 </style>

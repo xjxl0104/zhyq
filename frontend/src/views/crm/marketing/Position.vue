@@ -111,33 +111,35 @@
       <div class="toolbar">
         <span class="title">双池绩效分配标准总览（池一基础业务费 · 池二溢价议价激励）</span>
       </div>
-      <el-row :gutter="16">
-        <el-col :xs="24" :md="14">
-          <el-card shadow="never">
-            <template #header>
-              <strong>池一 · 基础业务费池（按折算标单超额累进：≤5,000单/日 0.15元/单，&gt;5,000单/日 0.10元/单）</strong>
-            </template>
-            <el-table :data="pool1Matrix" border size="small">
-              <el-table-column prop="scene" label="组织形态 / 分配组合" min-width="175" />
-              <el-table-column prop="platform" label="平台大盘(含2%归口)" width="140" align="center" />
-              <el-table-column prop="p0" label="驻仓 P0" width="85" align="center" />
-              <el-table-column prop="team" label="外部团队池默认比例（P4可微调）" min-width="210" />
-            </el-table>
-          </el-card>
-        </el-col>
-        <el-col :xs="24" :md="10">
-          <el-card shadow="never">
-            <template #header>
-              <strong>池二 · 溢价议价激励池（按真实票数 V_raw × 溢价差额核算，不乘大件系数）</strong>
-            </template>
-            <el-table :data="pool2Matrix" border size="small">
-              <el-table-column prop="role" label="分配对象" min-width="135" />
-              <el-table-column prop="ratio" label="分配比例" width="95" align="center" />
-              <el-table-column prop="note" label="说明" min-width="150" />
-            </el-table>
-          </el-card>
-        </el-col>
-      </el-row>
+
+      <el-card shadow="never" style="margin-bottom: 16px">
+        <template #header>
+          <strong>池一 · 基础业务费池（按折算标单超额累进：≤5,000单/日 0.15元/单，&gt;5,000单/日 0.10元/单）</strong>
+        </template>
+        <div class="pool-note">
+          <div><b>大盘固定切分：</b>直辖 P4 为「平台大盘 15%（平台净留 13% + 内部归口管家 2%）+ 驻仓 P0 15% + 外部团队池 70%」；独立新孵化 P4（单层孵化）为「平台大盘 12%（净留 10% + 归口管家 2%）+ 原孵化 P4 8%（侧翼达标发，未达标归平台）+ 驻仓 P0 15% + 新 P4 团队池 65%」。</div>
+          <div><b>池一与督导/归口区分：</b>池一不单设 10% 督导栏——外部各级上级（P2/P3/P4）已在 70%/65% 团队池内按工分分享；外部关联的直营 D/M 为<b>内部归口管家</b>，从平台大盘拿 2%（M 独享 2%，或 D3+ 跟单 1.5% + M 统筹 0.5%）。直营直带独立散客 P1 时，池一按 49% 散客 P1 + 6% D + 2% M + 15% P0 + 28% 系统/直营留存分配。</div>
+        </div>
+        <el-table :data="pool1Matrix" border size="small">
+          <el-table-column prop="scene" label="项目岗位协同形态（共 8 种）" min-width="180" />
+          <el-table-column prop="weights" label="团队内部默认比（P4可微调）" min-width="185" />
+          <el-table-column prop="directTotal" label="直辖 P4 总盘穿透（合 70%）" min-width="205" />
+          <el-table-column prop="spinOffTotal" label="新立 P4 总盘穿透（合 65%）" min-width="215" />
+          <el-table-column prop="pool2Direct" label="池二 35% 主拓" width="105" align="center" />
+          <el-table-column prop="pool2Supervisor" label="池二 10% 督导归属（最近直接上级）" min-width="185" />
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <strong>池二 · 溢价议价激励池（按真实发货票数 × 溢价差额核算，不乘大件折算系数）</strong>
+        </template>
+        <el-table :data="pool2Matrix" border size="small">
+          <el-table-column prop="role" label="分配对象" min-width="210" />
+          <el-table-column prop="ratio" label="分配比例" width="145" align="center" />
+          <el-table-column prop="note" label="口径与归属说明（区分「督导岗」与「内部归口管家」）" min-width="380" />
+        </el-table>
+      </el-card>
     </div>
   </div>
 </template>
@@ -152,18 +154,22 @@ const saving = ref(false)
 const reviewing = ref(false)
 const list = ref([])
 const pool1Matrix = [
-  { scene: '直辖 P4 本人直拓', platform: '15%（净13%+归2%）', p0: '15%', team: 'P4 独享总盘 70.0%（0.105 / 0.070 元）' },
-  { scene: '直辖 P1 + P4', platform: '15%（净13%+归2%）', p0: '15%', team: 'P1 49.0% + P4 21.0%（合计 70%）' },
-  { scene: '直辖 P1 + P2/P3 + P4', platform: '15%（净13%+归2%）', p0: '15%', team: 'P1 42.0% + P2/P3 14.0% + P4 14.0%' },
-  { scene: '直辖 P2 + P3 + P4', platform: '15%（净13%+归2%）', p0: '15%', team: 'P2 45.5% + P3 10.5% + P4 14.0%' },
-  { scene: '独立新孵化 P4（单层孵化）', platform: '12%（净10%+归2%）', p0: '15%', team: '原孵化 P4 8% + 新 P4 团队总池 65%' }
+  { scene: '① P4 单人直拓', weights: 'P4 100%', directTotal: 'P4 70.0%', spinOffTotal: '新P4 65.0%', pool2Direct: 'P4', pool2Supervisor: '无督导 → 10% 归平台净留' },
+  { scene: '② P4 + P1（缺 P2/P3）', weights: 'P1 70% : P4 30%', directTotal: 'P1 49.0% · P4 21.0%', spinOffTotal: 'P1 45.5% · 新P4 19.5%', pool2Direct: 'P1', pool2Supervisor: '给 P4' },
+  { scene: '③ P4 + P2（P2 直拓）', weights: 'P2 75% : P4 25%', directTotal: 'P2 52.5% · P4 17.5%', spinOffTotal: 'P2 48.75% · 新P4 16.25%', pool2Direct: 'P2', pool2Supervisor: '给 P4' },
+  { scene: '④ P4 + P3（P3 直拓）', weights: 'P3 80% : P4 20%', directTotal: 'P3 56.0% · P4 14.0%', spinOffTotal: 'P3 52.0% · 新P4 13.0%', pool2Direct: 'P3', pool2Supervisor: '给 P4' },
+  { scene: '⑤ P4 + P2 + P1（缺 P3）', weights: 'P1 60% : P2 20% : P4 20%', directTotal: 'P1 42.0% · P2 14.0% · P4 14.0%', spinOffTotal: 'P1 39.0% · P2 13.0% · 新P4 13.0%', pool2Direct: 'P1', pool2Supervisor: '给 P2' },
+  { scene: '⑥ P4 + P3 + P1（缺 P2）', weights: 'P1 60% : P3 20% : P4 20%', directTotal: 'P1 42.0% · P3 14.0% · P4 14.0%', spinOffTotal: 'P1 39.0% · P3 13.0% · 新P4 13.0%', pool2Direct: 'P1', pool2Supervisor: '给 P3（P4 不拿）' },
+  { scene: '⑦ P4 + P3 + P2（P2 直拓）', weights: 'P2 65% : P3 15% : P4 20%', directTotal: 'P2 45.5% · P3 10.5% · P4 14.0%', spinOffTotal: 'P2 42.25% · P3 9.75% · 新P4 13.0%', pool2Direct: 'P2', pool2Supervisor: '给 P3（P4 不拿）' },
+  { scene: '⑧ P4 → P3 → P2 → P1（满编）', weights: 'P1 55% : P2 10% : P3 15% : P4 20%', directTotal: 'P1 38.5% · P2 7.0% · P3 10.5% · P4 14.0%', spinOffTotal: 'P1 35.75% · P2 6.5% · P3 9.75% · 新P4 13.0%', pool2Direct: 'P1', pool2Supervisor: '给 P2（P3/P4 不拿）' }
 ]
 const pool2Matrix = [
   { role: '承接作业云仓', ratio: '25%', note: '履约溢价分成' },
-  { role: '平台大盘', ratio: '25%', note: '平台净留 23% + 归口管家 2%' },
-  { role: '驻仓客户经理 P0', ratio: '5%', note: '全轨道无差别护价奖' },
-  { role: '主拓业务岗', ratio: '35%', note: '客户首拓主责人员' },
-  { role: '督导 / 上级', ratio: '10%', note: '所属 P4 或直营经理督导激励' }
+  { role: '平台净留', ratio: '23%（无督导 33%）', note: '无合法直接上级（如 P4 单人直拓、虚拟 P4 池无实人上级或上级清退）时，10% 督导份额自动归平台净留' },
+  { role: '内部归口管家（外部关联直营 D/M）', ratio: '2%', note: '从平台大盘 25% 切出：M 直管独享 2%，或指派 D3+ 协管按 D 1.5% + M 0.5% 切分（与「督导岗」相互独立）' },
+  { role: '驻仓客户经理 P0', ratio: '5%', note: '全轨道无差别护价激励' },
+  { role: '主拓业务岗', ratio: '35%', note: '客户首拓主责人员（外部单给主拓 P1/P2/P3/P4；直营直带散客单给散客 P1）' },
+  { role: '督导岗（主拓最近一位直接上级）', ratio: '10%', note: '外部成建制单发给主拓最近外部直接上级（P2 / P3 / P4，并非关联直营 D/M）；仅直营直带独立散客 P1 时由直带 D(7%) + M(3%) 领取（M 单带拿满 10%）' }
 ]
 
 async function load() {
@@ -242,4 +248,5 @@ onMounted(load)
 .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .title { font-weight: 600; margin-right: auto; }
 .hint { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 12px; }
+.pool-note { font-size: 12px; color: var(--el-text-color-regular); line-height: 1.65; background: var(--el-fill-color-lighter); padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
 </style>

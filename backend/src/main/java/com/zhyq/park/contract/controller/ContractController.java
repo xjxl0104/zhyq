@@ -155,8 +155,9 @@ public class ContractController {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType(
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+        String docTitlePrefix = "PROPERTY".equalsIgnoreCase(contract.getContractCategory()) ? "物业管理服务协议" : "租赁合同";
         headers.setContentDisposition(ContentDisposition.attachment()
-                .filename("租赁合同" + namePart + tenantPart + ".docx", StandardCharsets.UTF_8).build());
+                .filename(docTitlePrefix + namePart + tenantPart + ".docx", StandardCharsets.UTF_8).build());
         return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
@@ -205,10 +206,11 @@ public class ContractController {
     public Result<Map<String, Object>> defaults(
             @RequestParam(required = false)
             @org.springframework.format.annotation.DateTimeFormat(iso =
-                    org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate startDate) {
+                    org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) String contractCategory) {
         int termYears = settings.getInt("contract", "default_term_years", 6);
         Map<String, Object> m = new java.util.LinkedHashMap<>();
-        m.put("code", nextContractCode());
+        m.put("code", nextContractCode(contractCategory));
         m.put("termYears", termYears);
         m.put("depositMonths", settings.getInt("contract", "deposit_months", 2));
         m.put("expireRemindDays", settings.getInt("contract", "expire_remind_days", 90));
@@ -220,14 +222,20 @@ public class ContractController {
     }
 
     /**
-     * 下一个合同编号 = 前缀 + 年份 + 4 位流水,例如 HT2026-0009。
+     * 下一个合同编号 = 前缀 + 年份 + 4 位流水,例如 HT2026-0009（物业合同默认 WYFW2026-0001）。
      *
      * <p>流水按「同前缀同年份」里已有编号的最大尾号 +1;取不出尾号就从已有条数续,
      * 保证不会给出一个已经存在的号。手工编号(如 HT2026-YP-001)不参与流水计算,
      * 但会被唯一性检查挡住重号。</p>
      */
     private String nextContractCode() {
-        String prefix = settings.getString("contract", "code_prefix", "HT");
+        return nextContractCode("LEASE");
+    }
+
+    private String nextContractCode(String contractCategory) {
+        String prefix = "PROPERTY".equalsIgnoreCase(contractCategory)
+                ? "WYFW"
+                : settings.getString("contract", "code_prefix", "HT");
         String head = prefix + LocalDate.now().getYear() + "-";
         List<Contract> sameYear = contractMapper.selectList(new LambdaQueryWrapper<Contract>()
                 .likeRight(Contract::getCode, head).select(Contract::getCode));
@@ -258,7 +266,7 @@ public class ContractController {
         }
         // 编号留空时按合同设置的前缀自动生成,不让用户对着空框猜格式
         if (!org.springframework.util.StringUtils.hasText(contract.getCode())) {
-            contract.setCode(nextContractCode());
+            contract.setCode(nextContractCode(contract.getContractCategory()));
         }
         Long dup = contractMapper.selectCount(new LambdaQueryWrapper<Contract>()
                 .eq(Contract::getCode, contract.getCode()));
@@ -266,9 +274,6 @@ public class ContractController {
             throw new BizException("合同编号已存在: " + contract.getCode());
         }
         contractMapper.insert(contract);
-        if (leaseFeeService != null) {
-            leaseFeeService.syncNewFormalContractToLedger(contract, resolveTenantName(contract));
-        }
         return Result.ok(contract.getId());
     }
 
@@ -284,12 +289,6 @@ public class ContractController {
     @PutMapping
     public Result<Void> update(@RequestBody Contract contract) {
         contractService.updateDraft(contract);
-        if (leaseFeeService != null && contract.getId() != null) {
-            Contract saved = contractMapper.selectById(contract.getId());
-            if (saved != null) {
-                leaseFeeService.updateLedgerFromDraftFormalContract(saved, resolveTenantName(saved));
-            }
-        }
         return Result.ok();
     }
 
@@ -300,9 +299,6 @@ public class ContractController {
         int changed = contractMapper.delete(new LambdaQueryWrapper<Contract>()
                 .eq(Contract::getId, id).eq(Contract::getStatus, 1));
         if (changed != 1) throw new BizException("仅草稿合同可删除，其他合同请按终止或归档流程处理");
-        if (leaseFeeService != null) {
-            leaseFeeService.deleteLedgerForDraftFormalContract(id);
-        }
         return Result.ok();
     }
 

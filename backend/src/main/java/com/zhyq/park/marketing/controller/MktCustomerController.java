@@ -218,15 +218,38 @@ public class MktCustomerController {
         return Result.ok();
     }
 
+    @Operation(summary = "补填或更正客户 18 位统一社会信用代码（询价/签约前补齐，全租户唯一防撞）")
+    @PreAuthorize("hasAuthority('crm:marketing:customer:edit')")
+    @PostMapping("/{id}/credit-code")
+    @Transactional
+    public Result<Map<String, Object>> updateCreditCode(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        String normalized = com.zhyq.park.marketing.service.MktCustomerCreditCode.normalize(
+                body == null ? null : body.get("creditCode"));
+        if (!StringUtils.hasText(normalized)) {
+            throw new BizException(400, "请填写有效的 18 位统一社会信用代码");
+        }
+        Customer c = customerMapper.selectForUpdate(id);
+        if (c == null) throw new BizException("客户不存在: " + id);
+        long tenantId = c.getTenantId() == null
+                ? com.zhyq.park.common.config.MyMetaObjectHandler.DEFAULT_TENANT_ID : c.getTenantId();
+        List<Long> occupied = customerMapper.findActiveByCreditCode(tenantId, normalized);
+        if (occupied.stream().anyMatch(otherId -> !id.equals(otherId))) {
+            throw new BizException(409, "该统一社会信用代码已被其他客户占用，请核对后重试");
+        }
+        String before = c.getCreditCode();
+        customerMapper.update(null, new LambdaUpdateWrapper<Customer>()
+                .eq(Customer::getId, id)
+                .set(Customer::getCreditCode, normalized));
+        auditService.log("customer.creditCode", "customer", id, "补填/更正统一社会信用代码", before, normalized);
+        return Result.ok(Map.of("id", id, "creditCode", normalized));
+    }
+
     @Operation(summary = "签约方式(有生效合同时不可改)")
     @PreAuthorize("hasAuthority('crm:marketing:customer:edit')")
     @PostMapping("/{id}/sign-mode")
     public Result<Void> signMode(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
         Integer mode = body.get("signMode");
         if (mode == null || (mode != 1 && mode != 2)) throw new BizException("签约方式只能是 1 园区签 / 2 云仓直签");
-        if (strictCloudIsolation && mode == 2) {
-            throw new BizException("云仓物理隔离拦截：V3.0 已废除云仓直签(signMode=2)，须统一走园区平台主签(signMode=1)");
-        }
         Customer c = require(id);
         long active = contractMapper.selectCount(new LambdaQueryWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getCustomerId, id)
@@ -328,6 +351,7 @@ public class MktCustomerController {
     private Map<String, Object> enrich(Customer c) {
         Map<String, Object> m = new HashMap<>();
         m.put("id", c.getId()); m.put("name", c.getName()); m.put("contact", c.getContact()); m.put("phone", c.getPhone());
+        m.put("creditCode", c.getCreditCode());
         m.put("projectId", c.getProjectId());
         m.put("brandName", c.getBrandName()); m.put("demand", c.getDemandArea()); m.put("remark", c.getRemark());
         m.put("requirements", MktReferralRequirements.parse(c.getFulfillmentRequirements()));

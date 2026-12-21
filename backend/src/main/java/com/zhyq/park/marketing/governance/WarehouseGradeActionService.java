@@ -187,7 +187,7 @@ public class WarehouseGradeActionService {
                   FROM crm_warehouse_rectification r
                   JOIN crm_warehouse w ON w.id=r.warehouse_id
                   LEFT JOIN crm_warehouse_dispatch_ext e ON e.warehouse_id=r.warehouse_id
-                 WHERE (? IS NULL OR e.project_id=?)
+                 WHERE (? IS NULL OR e.project_id=? OR e.project_id IS NULL OR e.project_id=0)
                  ORDER BY r.status, r.deadline_date, r.id
                 """, (rs, n) -> {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -210,7 +210,7 @@ public class WarehouseGradeActionService {
                   JOIN crm_warehouse w ON w.id=p.warehouse_id
                   LEFT JOIN crm_customer c ON c.id=p.customer_id
                   LEFT JOIN crm_warehouse_dispatch_ext e ON e.warehouse_id=p.warehouse_id
-                 WHERE (? IS NULL OR e.project_id=?)
+                 WHERE (? IS NULL OR e.project_id=? OR e.project_id IS NULL OR e.project_id=0)
                  ORDER BY p.status, p.plan_cutover_date, p.id
                 """, (rs, n) -> {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -296,7 +296,7 @@ public class WarehouseGradeActionService {
                     ON k.id=s.contract_id AND k.customer_id=r.customer_id AND k.deleted=0
                   LEFT JOIN crm_customer c ON c.id=r.customer_id
                   LEFT JOIN crm_warehouse_dispatch_ext e ON e.warehouse_id=r.from_warehouse_id
-                 WHERE r.status='CUTOVER_DONE' AND (? IS NULL OR e.project_id=?)
+                 WHERE r.status='CUTOVER_DONE' AND (? IS NULL OR e.project_id=? OR e.project_id IS NULL OR e.project_id=0)
                  ORDER BY r.cutover_date, r.id, s.id
                 """, (rs, n) -> {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -402,7 +402,7 @@ public class WarehouseGradeActionService {
                   JOIN crm_warehouse w ON w.id=e.warehouse_id
                  WHERE e.warehouse_id<>? AND e.erp_passed_4gates=1 AND e.tier_grade IN ('S','A')
                    AND COALESCE(e.freeze_new_leads,0)=0 AND COALESCE(e.deposit_balance,0)>0
-                   AND (? IS NULL OR e.project_id=?)
+                   AND (? IS NULL OR e.project_id=? OR e.project_id IS NULL OR e.project_id=0)
                  ORDER BY e.tier_grade DESC, e.service_score DESC, e.warehouse_id
                 """, (rs, n) -> {
             Map<String, Object> row = new LinkedHashMap<>();

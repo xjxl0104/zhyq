@@ -232,6 +232,16 @@ public class ActionPieceworkController {
         return Result.ok(actionService.unfreezeConversionRedLight(id, operator, reason));
     }
 
+    @Operation(summary = "管理员删除异常/非直营测试动作记录")
+    @PreAuthorize("hasRole('admin') or hasAuthority('crm:marketing:setting:edit')")
+    @DeleteMapping("/records/{id}")
+    public Result<Void> deleteRecord(@PathVariable Long id) {
+        Authentication auth = currentAuth();
+        String operator = auth == null ? "管理员" : auth.getName();
+        actionService.deleteRecord(id, operator);
+        return Result.ok();
+    }
+
     private static Authentication currentAuth() {
         return SecurityContextHolder.getContext().getAuthentication();
     }

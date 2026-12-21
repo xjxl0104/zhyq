@@ -88,7 +88,7 @@
         </el-form-item>
         <el-form-item label="角色 / 称号">
           <el-select v-model="query.positionCode" placeholder="全部" clearable style="width: 150px">
-            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+            <el-option v-for="p in externalPositions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
         </el-form-item>
         <el-form-item label="归口直营">
@@ -203,7 +203,7 @@
             <el-radio value="login">登录成员</el-radio>
             <el-radio value="nologin">不登录成员</el-radio>
           </el-radio-group>
-          <div class="hint">{{ manual.form.memberType === 'login' ? '必须填写手机号；该手机号微信授权登录小程序后自动绑定本档案。' : '不填手机号，只作记录和分佣对象，不能登录小程序。' }}</div>
+          <div class="hint">{{ manual.form.memberType === 'login' ? '必须填写手机号；该手机号微信授权登录小程序后自动绑定本档案。' : '不填手机号，只作记录和绩效核算对象，不能登录小程序。' }}</div>
         </el-form-item>
         <el-form-item label="姓名" prop="name"><el-input v-model="manual.form.name" /></el-form-item>
         <el-form-item v-if="manual.form.memberType === 'login'" label="手机号" prop="phone"><el-input v-model="manual.form.phone" maxlength="11" /></el-form-item>
@@ -212,7 +212,7 @@
         </el-form-item>
         <el-form-item label="岗位">
           <el-select v-model="manual.form.positionCode" style="width: 100%">
-            <el-option v-for="p in positions.filter(x => x.code !== 'P0')" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+            <el-option v-for="p in externalPositions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
           <div class="hint">注：驻仓客户经理 P0 归属加盟云仓管理，请在「云仓管理 → 驻仓P0」中维护。</div>
         </el-form-item>
@@ -237,7 +237,7 @@
       <el-form label-width="100px">
         <el-form-item v-if="act.type === 'position'" label="新岗位">
           <el-select v-model="act.value" style="width: 100%">
-            <el-option v-for="p in positions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
+            <el-option v-for="p in externalPositions" :key="p.code" :label="`${p.code} · ${p.name}`" :value="p.code" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="act.type === 'parent'" label="新上级伙伴">
@@ -475,6 +475,7 @@ async function reviewAccount(pass) {
   } finally { accountReview.busy = false }
 }
 const positions = ref([])
+const externalPositions = computed(() => (positions.value || []).filter(x => x.code !== 'P0'))
 const positionName = (code) => positions.value.find(p => p.code === code)?.name || DEFAULT_ROLE_TITLES[code] || code
 
 const loading = ref(false)

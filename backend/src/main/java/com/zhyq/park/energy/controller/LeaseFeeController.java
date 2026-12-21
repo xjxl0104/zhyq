@@ -60,6 +60,12 @@ public class LeaseFeeController {
         return Result.ok(service.listContracts(includeDisabled));
     }
 
+    @Operation(summary = "查询正式合同模块租户及其租赁/物业合同选项（供合同基础台账下拉联想自动回填）")
+    @GetMapping("/formal-contract-options")
+    public Result<List<Map<String, Object>>> formalContractOptions() {
+        return Result.ok(service.listFormalContractOptions());
+    }
+
     @Operation(summary = "从招商租赁正式合同同步到合同基础台账，并回写正确合同编号")
     @OperationLog(module = "合同基础台账", action = "同步招商正式合同")
     @PostMapping("/contracts/sync-formal")

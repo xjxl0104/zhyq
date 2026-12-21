@@ -22,8 +22,8 @@
 
     <div class="table-card">
       <div class="toolbar">
-        <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草100%平台主签合同</el-button>
-        <span class="hint" style="margin-left: 8px">V3红线：全面废除两方直签，统一由平台主签（园区统收 SETTLE_PARK / 过渡代收一键收回），一笔共享押金支持免重签扩全国多仓。</span>
+        <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon>起草云仓服务合同</el-button>
+        <span class="hint" style="margin-left: 8px">支持「园区主签」（客户与园区签，园区付云仓，支持免重签扩全国多仓）与「云仓直签」（客户推给租户后，租户直接与客户签约并上传合同备案生效）。</span>
       </div>
       <el-table :data="list" v-loading="loading" border stripe>
         <el-table-column prop="contractNo" label="合同号" width="170" />
@@ -63,7 +63,7 @@
 
             </template>
             <template v-else-if="row.status === 2">
-              <el-button v-if="row.signMode === 1" link type="success" @click="auditPass(row)">审核通过</el-button>
+              <el-button link type="success" @click="auditPass(row)">{{ row.signMode === 2 ? '审核通过并备案生效' : '审核通过' }}</el-button>
               <el-button link type="danger" @click="auditReject(row)">驳回</el-button>
             </template>
             <template v-else-if="row.status === 3">
@@ -108,11 +108,14 @@
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
         <el-row :gutter="12">
           <el-col :span="12"><el-form-item label="客户" prop="customerId"><el-select v-model="form.customerId" filterable remote :remote-method="searchCustomers" :loading="customersLoading" :disabled="!!form.id" placeholder="搜索有效客户（可先签园区总控主合同）" @change="selectCustomer"><el-option v-for="c in customers" :key="c.id" :value="c.id" :label="c.assignedWarehouseName ? `${c.name}（已选：${c.assignedWarehouseName}）` : `${c.name}（待园区指定云仓）`" /></el-select></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="签约方式">
-            <el-select v-model="form.signMode" :disabled="true" style="width: 100%" placeholder="签约方式"><el-option label="园区主签（V3.1 100%强制）" :value="1" /></el-select>
+          <el-col :span="12"><el-form-item label="签约方式" prop="signMode">
+            <el-select v-model="form.signMode" :disabled="!!form.id || dialog.amending" style="width: 100%" placeholder="选择签约方式">
+              <el-option label="园区主签（客户 ↔ 园区，园区付云仓）" :value="1" />
+              <el-option label="云仓直签（推给租户后，租户直接与客户签约）" :value="2" />
+            </el-select>
           </el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="承接云仓" prop="warehouseId">
-            <el-select v-model="form.warehouseId" :disabled="dialog.amending" clearable filterable style="width: 100%" placeholder="选填：可先与园区主签，签约后再指定云仓">
+          <el-col :span="12"><el-form-item label="承接云仓" prop="warehouseId" :required="form.signMode === 2">
+            <el-select v-model="form.warehouseId" :disabled="dialog.amending" clearable filterable style="width: 100%" :placeholder="form.signMode === 2 ? '必选：云仓直签须指定签约承接云仓' : '选填：可先与园区主签，签约后再指定云仓'">
               <el-option v-for="w in warehouses" :key="w.id" :label="`${w.code} ${w.name}`" :value="w.id" />
             </el-select>
           </el-form-item></el-col>
@@ -324,7 +327,7 @@ const PRICE = {storage:'仓储',perOrder:'每票',perItem:'每件',monthly:'包�
 function parseFiles(raw){try{return JSON.parse(raw||'[]').map(f=>typeof f==='number'?{id:f,name:'附件 '+f}:f).filter(f=>f.id)}catch{return []}}
 function formatPrices(raw){try{return Object.entries(JSON.parse(raw||'{}')).map(([k,v])=>(PRICE[k]||k)+' '+money(v)+'元').join('，')||'未设置'}catch{return '未设置'}}
 async function searchCustomers(keyword=''){customersLoading.value=true;try{const data=await mktCustomerApi.page({pageNo:1,pageSize:100,keyword});customers.value=(data.records||[]).filter(c=>c.status!==3)}finally{customersLoading.value=false}}
-function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId || null;form.signMode=1}
+function selectCustomer(id){const c=customers.value.find(c=>c.id===id);form.warehouseId=c?.assignedWarehouseId || null;form.signMode=c?.signMode===2?2:1}
 const list = ref([])
 const total = ref(0)
 const query = reactive({ pageNo: 1, pageSize: 10, keyword: '', status: null, signMode: null })
@@ -422,6 +425,7 @@ async function openAmend(row) {
 async function submit() {
   if(saving.value||uploading.value)return
   if(!await formRef.value.validate().catch(()=>false))return
+  if(form.signMode===2 && !form.warehouseId) return ElMessage.error('云仓直签必须选择承接云仓')
   if(!form.startDate||!form.endDate||form.endDate<=form.startDate)return ElMessage.error('请填写正确的合同起止日期')
   const terms=Object.fromEntries(Object.entries(prices).filter(([,v])=>v!=null));if(!Object.values(terms).some(v=>v>0))return ElMessage.error('请填写至少一项真实正单价')
   if(dialog.amending) {
@@ -445,7 +449,7 @@ async function reasonAct(row, fn, title) {
     await mktContractApi[fn](row.id, { reason: value.trim(), changeNote: value.trim() }); ElMessage.success('已处理'); load()
   } catch(e) { if(e !== 'cancel' && e !== 'close') throw e }
 }
-async function auditPass(row) { await mktContractApi.audit(row.id, { pass: true }); ElMessage.success('已通过,待客户签'); load() }
+async function auditPass(row) { await mktContractApi.audit(row.id, { pass: true }); ElMessage.success(row.signMode === 2 ? '直签合同已审核通过并备案生效' : '已通过,待客户签'); load() }
 async function auditReject(row) {
   const { value } = await ElMessageBox.prompt('驳回原因', '驳回', { inputPattern: /\S+/, inputErrorMessage: '原因必填' })
   await mktContractApi.audit(row.id, { pass: false, reason: value }); ElMessage.success('已驳回'); load()
