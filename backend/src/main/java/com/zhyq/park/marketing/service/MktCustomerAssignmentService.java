@@ -404,7 +404,7 @@ public class MktCustomerAssignmentService {
                 .eq(MktServiceContract::getProjectId, customer.getProjectId())
                 .eq(MktServiceContract::getCustomerId, customer.getId())
                 .eq(MktServiceContract::getWarehouseId, customer.getAssignedWarehouseId())
-                .eq(MktServiceContract::getSignMode, MktServiceContractService.SIGN_MODE_PARK)
+                .in(MktServiceContract::getSignMode, MktServiceContractService.SIGN_MODE_PARK, MktServiceContractService.SIGN_MODE_DIRECT)
                 .in(MktServiceContract::getStatus, MktServiceContractService.ST_EFFECTIVE,
                         MktServiceContractService.ST_PERFORMING, MktServiceContractService.ST_AMENDING)
                 .le(MktServiceContract::getSignedAt, LocalDateTime.now())

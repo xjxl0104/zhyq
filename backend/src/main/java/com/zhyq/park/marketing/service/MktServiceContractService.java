@@ -197,9 +197,6 @@ public class MktServiceContractService {
         if (draft.getSignMode() == null) {
             draft.setSignMode(customer.getSignMode() == null ? SIGN_MODE_PARK : customer.getSignMode());
         }
-        if (strictCloudIsolation && Integer.valueOf(SIGN_MODE_DIRECT).equals(draft.getSignMode())) {
-            throw new BizException(400, "V3.1 主签红线拦截：已全面废除客户与云仓两方直签，请100%使用平台主签总控合同（SETTLE_PARK / SETTLE_TRUST_WH）");
-        }
         if (draft.getAutoRenew() == null) draft.setAutoRenew(0);
         validateTerms(draft);
         assertDishonestPayCycleSafe(draft);
@@ -304,8 +301,6 @@ public class MktServiceContractService {
         MktServiceContract c = require(id);
         validateFiles(filesJson, true);
         if (isActive(c)) return;
-        if (strictCloudIsolation && !Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode()))
-            throw new BizException(400, "云仓服务合同须由园区平台主签");
         assignmentService.validateContractWarehouse(c);
         validateTerms(c);
         assertDishonestPayCycleSafe(c);
@@ -365,12 +360,9 @@ public class MktServiceContractService {
         }
     }
 
-    /** 直签备案(§2.3a):云仓上传合同 → 园区审核通过 → 直接已生效。V3.1 严格云仓主签模式下彻底阻断。 */
+    /** 直签备案(§2.3a):客户推给云仓租户后，租户直接与客户签约并上传签署件 → 园区审核通过 → 直接已生效。 */
     @Transactional
     public void effectDirect(Long id) {
-        if (strictCloudIsolation) {
-            throw new BizException(400, "V3.1 100%园区主签红线：已全面废除云仓私签直签备案模式，请走园区平台主签流程");
-        }
         MktServiceContract c = require(id);
         if (c.getSignMode() == null || c.getSignMode() != SIGN_MODE_DIRECT) {
             throw new BizException("只有云仓直签合同可以备案生效");
@@ -382,13 +374,15 @@ public class MktServiceContractService {
         assertDishonestPayCycleSafe(c);
         validateEconomics(c);
         validateFiles(c.getFiles(), true);
+        LocalDateTime now = LocalDateTime.now();
         int updated = contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getId, id)
                 .eq(MktServiceContract::getStatus, ST_PENDING_AUDIT)
                 .set(MktServiceContract::getStatus, ST_EFFECTIVE)
-                .set(MktServiceContract::getEffectiveAt, LocalDateTime.now()));
+                .set(MktServiceContract::getSignedAt, now)
+                .set(MktServiceContract::getEffectiveAt, now));
         requireUpdated(updated, id);
-        auditService.log("contract.effect.direct", BIZ_TYPE, id, "直签备案");
+        auditService.log("contract.effect.direct", BIZ_TYPE, id, "云仓直签审核备案生效");
         afterEffective(c);
     }
 
@@ -552,9 +546,10 @@ public class MktServiceContractService {
         // 合同生效与锁客成交必须在同一事务内完成；锁客更新失败时合同生效一起回滚。
         assignmentService.contractEffective(c);
         lockService.markDeal(c.getCustomerId(), c.getPartnerId());
-        // V3.1 阶段1：主合同正式生效后自动解除该客户对承接云仓的脱敏保护（unmasked_after_sign=1）
+        // 合同正式生效后自动解除该客户对承接云仓的脱敏保护（unmasked_after_sign=1）
         if (showingMapper != null && c.getTenantId() != null && c.getCustomerId() != null
-                && c.getWarehouseId() != null && Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode())) {
+                && c.getWarehouseId() != null
+                && (Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode()) || Integer.valueOf(SIGN_MODE_DIRECT).equals(c.getSignMode()))) {
             showingMapper.update(null, new LambdaUpdateWrapper<com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing>()
                     .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getCustomerId, c.getCustomerId())
                     .eq(com.zhyq.park.marketing.v3.persistence.V3Entities.WhInquiryShowing::getTenantId, c.getTenantId())

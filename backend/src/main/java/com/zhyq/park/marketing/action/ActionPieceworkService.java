@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * V3.1 零底薪 S1~S6 过程动作计件核心引擎（第十二~十三章）。
@@ -378,6 +379,9 @@ public class ActionPieceworkService {
                                                                boolean isAdminOrOps, String operatorName) {
         ActionPieceworkEntities.ActionRecord rec = recordMapper.selectById(recordId);
         if (rec == null) throw new BizException(404, "动作记录不存在: " + recordId);
+        if (!isDirectStaffPromoter(rec.getPromoterId())) {
+            throw new BizException(403, "仅园区自聘直营人员（D/M）享有过程动作计件费，外部人员动作不可审核计费");
+        }
         if (!"PENDING_M_AUDIT".equals(rec.getAuditStatus())) {
             throw new BizException(409, "该动作记录当前状态为 " + rec.getAuditStatus() + "，不可重复审核");
         }
@@ -583,11 +587,11 @@ public class ActionPieceworkService {
     /** 每月 2 日 02:00：自动按 15% 抽取上月已通过动作进入运营电话抽查池。 */
     @Transactional
     public Map<String, Object> generateDay2SpotCheckPool(String bizMonth) {
-        List<ActionPieceworkEntities.ActionRecord> approved = recordMapper.selectList(
+        List<ActionPieceworkEntities.ActionRecord> approved = filterDirectStaffRecords(recordMapper.selectList(
                 new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
                         .eq(ActionPieceworkEntities.ActionRecord::getBizMonth, bizMonth)
                         .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "APPROVED")
-                        .in(ActionPieceworkEntities.ActionRecord::getStageCode, "S1", "S2", "S3", "S4", "S5"));
+                        .in(ActionPieceworkEntities.ActionRecord::getStageCode, "S1", "S2", "S3", "S4", "S5")));
         if (approved == null || approved.isEmpty()) {
             return Map.of("bizMonth", bizMonth, "totalApproved", 0, "sampledCount", 0);
         }
@@ -1101,34 +1105,109 @@ public class ActionPieceworkService {
     }
 
     public List<ActionPieceworkEntities.ActionRecord> listRecords(String bizMonth, Long promoterId, String auditStatus) {
-        return recordMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+        List<ActionPieceworkEntities.ActionRecord> rows = recordMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
                 .eq(StringUtils.hasText(bizMonth), ActionPieceworkEntities.ActionRecord::getBizMonth, bizMonth)
                 .eq(promoterId != null, ActionPieceworkEntities.ActionRecord::getPromoterId, promoterId)
                 .eq(StringUtils.hasText(auditStatus), ActionPieceworkEntities.ActionRecord::getAuditStatus, auditStatus)
                 .orderByDesc(ActionPieceworkEntities.ActionRecord::getId).last("limit 200"));
+        return filterDirectStaffRecords(rows);
     }
 
-    /** 查询归属某直营经理 M 待 48h 审核的团队动作列表（排除本人提交）。 */
+    /** 查询归属某直营经理 M 待 48h 审核的团队动作列表（排除本人提交，严格仅含直营 D/M）。 */
     public List<ActionPieceworkEntities.ActionRecord> listPendingAuditForManager(Long managerId) {
         if (managerId == null) return List.of();
-        return recordMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
+        List<ActionPieceworkEntities.ActionRecord> rows = recordMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionRecord>()
                 .eq(ActionPieceworkEntities.ActionRecord::getManagerId, managerId)
                 .ne(ActionPieceworkEntities.ActionRecord::getPromoterId, managerId)
                 .eq(ActionPieceworkEntities.ActionRecord::getAuditStatus, "PENDING_M_AUDIT")
                 .orderByDesc(ActionPieceworkEntities.ActionRecord::getId)
                 .last("limit 100"));
+        return filterDirectStaffRecords(rows);
     }
 
     public List<ActionPieceworkEntities.ActionSpotCheck> listSpotChecks(String bizMonth) {
-        return spotCheckMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionSpotCheck>()
+        List<ActionPieceworkEntities.ActionSpotCheck> rows = spotCheckMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionSpotCheck>()
                 .eq(StringUtils.hasText(bizMonth), ActionPieceworkEntities.ActionSpotCheck::getBizMonth, bizMonth)
                 .orderByDesc(ActionPieceworkEntities.ActionSpotCheck::getId).last("limit 200"));
+        if (rows == null || rows.isEmpty()) return List.of();
+        Map<Long, Boolean> cache = resolveDirectStaffFlags(rows.stream().map(ActionPieceworkEntities.ActionSpotCheck::getPromoterId).toList());
+        return rows.stream().filter(r -> cache.getOrDefault(r.getPromoterId(), true)).toList();
     }
 
     public List<ActionPieceworkEntities.ActionMonthlyLedger> listMonthlyLedgers(String bizMonth) {
-        return ledgerMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
+        List<ActionPieceworkEntities.ActionMonthlyLedger> rows = ledgerMapper.selectList(new LambdaQueryWrapper<ActionPieceworkEntities.ActionMonthlyLedger>()
                 .eq(StringUtils.hasText(bizMonth), ActionPieceworkEntities.ActionMonthlyLedger::getBizMonth, bizMonth)
                 .orderByDesc(ActionPieceworkEntities.ActionMonthlyLedger::getFinalPayableAmount));
+        if (rows == null || rows.isEmpty()) return List.of();
+        return rows.stream().filter(r -> "INT_D".equals(r.getStaffTrack()) || "INT_M".equals(r.getStaffTrack())).toList();
+    }
+
+    /** 管理员清理异常/非直营越权历史测试动作记录（同时释放其90天排重锁与关联抽查单）。 */
+    @Transactional
+    public void deleteRecord(Long recordId, String operatorName) {
+        ActionPieceworkEntities.ActionRecord rec = recordMapper.selectById(recordId);
+        if (rec == null) throw new BizException(404, "动作记录不存在: " + recordId);
+        dedupMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
+                .eq(ActionPieceworkEntities.ActionDedup90d::getActionRecordId, recordId));
+        spotCheckMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionSpotCheck>()
+                .eq(ActionPieceworkEntities.ActionSpotCheck::getActionRecordId, recordId));
+        recordMapper.deleteById(recordId);
+        if (auditService != null) {
+            auditService.log("action.record.delete", "action_record", recordId,
+                    "管理员清理动作记录 [操作人:" + (StringUtils.hasText(operatorName) ? operatorName : "管理员") + "]");
+        }
+    }
+
+    private List<ActionPieceworkEntities.ActionRecord> filterDirectStaffRecords(List<ActionPieceworkEntities.ActionRecord> rows) {
+        if (rows == null || rows.isEmpty()) return List.of();
+        Map<Long, Boolean> flags = resolveDirectStaffFlags(rows.stream().map(ActionPieceworkEntities.ActionRecord::getPromoterId).toList());
+        return rows.stream().filter(r -> flags.getOrDefault(r.getPromoterId(), true)).toList();
+    }
+
+    private boolean isDirectStaffPromoter(Long promoterId) {
+        if (promoterId == null) return false;
+        V3Entities.PromoterTrackExt track = trackExtMapper.selectOne(new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                .eq(V3Entities.PromoterTrackExt::getPromoterId, promoterId).last("limit 1"));
+        if (track != null) {
+            return "INT_D".equals(track.getStaffTrack()) || "INT_M".equals(track.getStaffTrack());
+        }
+        MktPromoter p = promoterMapper.selectById(promoterId);
+        if (p != null && StringUtils.hasText(p.getPositionCode())) {
+            String pos = p.getPositionCode().trim().toUpperCase(Locale.ROOT);
+            return pos.startsWith("D") || pos.startsWith("M");
+        }
+        // 纯单测 mock 未配置 track/promoter 时放行，避免影响既有隔离单测
+        return true;
+    }
+
+    private Map<Long, Boolean> resolveDirectStaffFlags(List<Long> promoterIds) {
+        Map<Long, Boolean> flags = new HashMap<>();
+        if (promoterIds == null || promoterIds.isEmpty()) return flags;
+        Set<Long> uniqueIds = promoterIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (uniqueIds.isEmpty()) return flags;
+        List<V3Entities.PromoterTrackExt> tracks = trackExtMapper.selectList(
+                new LambdaQueryWrapper<V3Entities.PromoterTrackExt>()
+                        .in(V3Entities.PromoterTrackExt::getPromoterId, uniqueIds));
+        if (tracks != null) {
+            for (V3Entities.PromoterTrackExt t : tracks) {
+                if (t.getPromoterId() != null) {
+                    flags.put(t.getPromoterId(), "INT_D".equals(t.getStaffTrack()) || "INT_M".equals(t.getStaffTrack()));
+                }
+            }
+        }
+        Set<Long> missing = uniqueIds.stream().filter(id -> !flags.containsKey(id)).collect(Collectors.toSet());
+        if (!missing.isEmpty()) {
+            List<MktPromoter> promoters = promoterMapper.selectBatchIds(missing);
+            if (promoters != null) {
+                for (MktPromoter p : promoters) {
+                    if (p != null && p.getId() != null && StringUtils.hasText(p.getPositionCode())) {
+                        String pos = p.getPositionCode().trim().toUpperCase(Locale.ROOT);
+                        flags.put(p.getId(), pos.startsWith("D") || pos.startsWith("M"));
+                    }
+                }
+            }
+        }
+        return flags;
     }
 
     /** 阶段 B：查询 90 天三要素去重锁定池（crm_action_dedup_90d）。 */

@@ -224,9 +224,6 @@ public class MktCustomerController {
     public Result<Void> signMode(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
         Integer mode = body.get("signMode");
         if (mode == null || (mode != 1 && mode != 2)) throw new BizException("签约方式只能是 1 园区签 / 2 云仓直签");
-        if (strictCloudIsolation && mode == 2) {
-            throw new BizException("云仓物理隔离拦截：V3.0 已废除云仓直签(signMode=2)，须统一走园区平台主签(signMode=1)");
-        }
         Customer c = require(id);
         long active = contractMapper.selectCount(new LambdaQueryWrapper<MktServiceContract>()
                 .eq(MktServiceContract::getCustomerId, id)

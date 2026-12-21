@@ -224,11 +224,12 @@
     </el-dialog>
 
     <!-- 签约方式 -->
-    <el-dialog v-model="sign.visible" title="签约方式" width="420px">
-      <el-radio-group v-model="sign.value">
-        <el-radio :value="1">园区签(客户 ↔ 园区,园区付云仓)</el-radio>
+    <el-dialog v-model="sign.visible" title="签约方式" width="460px">
+      <el-radio-group v-model="sign.value" style="display: flex; flex-direction: column; align-items: flex-start; gap: 10px">
+        <el-radio :value="1">园区主签（客户 ↔ 园区，园区付云仓）</el-radio>
+        <el-radio :value="2">云仓直签（客户推给租户后，租户直接与客户签约）</el-radio>
       </el-radio-group>
-      <p class="hint">V3.1 强制 100% 园区主签，客户已有生效合同时不允许更改。</p>
+      <p class="hint">客户已有生效合同时不允许更改；起草新合同时也可按需选择签约方式。</p>
       <template #footer><el-button @click="sign.visible = false">取消</el-button><el-button type="primary" @click="submitSign">确定</el-button></template>
     </el-dialog>
 
