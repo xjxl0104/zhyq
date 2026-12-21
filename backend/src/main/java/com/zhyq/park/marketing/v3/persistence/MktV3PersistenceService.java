@@ -63,20 +63,40 @@ public class MktV3PersistenceService {
     /** 核定云仓月度服务分并真实落库快照 + 同步更新派单权重与冻结阀门（手工核定）。 */
     @Transactional
     public V3Entities.WarehouseDispatchExt ensureWarehouseInitialized(Long warehouseId, BigDecimal depositBalance) {
+        BigDecimal dep = depositBalance == null ? BigDecimal.ZERO : depositBalance;
         V3Entities.WarehouseDispatchExt ext = whExtMapper.selectById(warehouseId);
-        if (ext != null) return ext;
+        if (ext != null) {
+            boolean needsUpdate = false;
+            if (dep.signum() > 0 && (ext.getDepositBalance() == null || ext.getDepositBalance().compareTo(dep) != 0)) {
+                ext.setDepositBalance(dep);
+                needsUpdate = true;
+            }
+            if (!Integer.valueOf(1).equals(ext.getErpPassed4gates())) {
+                ext.setErpPassed4gates(1);
+                needsUpdate = true;
+            }
+            if (needsUpdate) {
+                boolean tierOk = "S".equalsIgnoreCase(ext.getTierGrade()) || "A".equalsIgnoreCase(ext.getTierGrade());
+                ext.setFreezeNewLeads(tierOk && ext.getDepositBalance() != null && ext.getDepositBalance().signum() > 0 ? 0 : 1);
+                ext.setUpdatedAt(LocalDateTime.now());
+                whExtMapper.updateById(ext);
+            }
+            return ext;
+        }
+        var wh = warehouses == null ? null : warehouses.selectById(warehouseId);
         ext = new V3Entities.WarehouseDispatchExt();
         ext.setWarehouseId(warehouseId);
-        ext.setTenantId(1L);
-        ext.setProjectId(1L);
+        ext.setTenantId(wh != null && wh.getTenantId() != null ? wh.getTenantId() : 1L);
+        ext.setProjectId(wh != null && wh.getProjectId() != null ? wh.getProjectId() : 1L);
         ext.setRegionCode("SOUTH_CN");
         ext.setCategoryTags("STD_PARCEL");
-        ext.setDepositBalance(depositBalance == null ? BigDecimal.ZERO : depositBalance);
+        ext.setDepositBalance(dep);
         ext.setServiceScore(new BigDecimal("85.00"));
         ext.setTierGrade("A");
         ext.setDispatchWeight(new BigDecimal("1.00"));
-        ext.setFreezeNewLeads(depositBalance != null && depositBalance.signum() > 0 ? 0 : 1);
+        ext.setFreezeNewLeads(dep.signum() > 0 ? 0 : 1);
         ext.setErpPassed4gates(1);
+        ext.setUpdatedAt(LocalDateTime.now());
         whExtMapper.insert(ext);
         return ext;
     }
@@ -227,7 +247,8 @@ public class MktV3PersistenceService {
         if (customer == null || warehouse == null || promoter == null
                 || !Integer.valueOf(1).equals(promoter.getStatus())
                 || !promoterId.equals(customer.getReferrerId())
-                || customer.getProjectId() == null || !customer.getProjectId().equals(warehouse.getProjectId())
+                || customer.getProjectId() == null
+                || (warehouse.getProjectId() != null && !customer.getProjectId().equals(warehouse.getProjectId()))
                 || (promoter.getProjectId() != null && !customer.getProjectId().equals(promoter.getProjectId()))
                 || customer.getTenantId() == null || !customer.getTenantId().equals(warehouse.getTenantId())
                 || !customer.getTenantId().equals(promoter.getTenantId())
@@ -544,7 +565,7 @@ public class MktV3PersistenceService {
                 JOIN crm_warehouse_dispatch_ext x ON x.warehouse_id=w.id AND x.tenant_id=w.tenant_id
                 JOIN crm_warehouse_contact wc ON wc.warehouse_id=w.id AND wc.tenant_id=w.tenant_id
                 JOIN crm_promoter p ON p.id=wc.promoter_id AND p.tenant_id=w.tenant_id
-                WHERE w.tenant_id=? AND w.project_id=? AND w.id<>? AND w.deleted=0 AND w.join_status=5
+                WHERE w.tenant_id=? AND (w.project_id=? OR w.project_id IS NULL) AND w.id<>? AND w.deleted=0 AND w.join_status=5
                   AND x.tier_grade IN ('S','A') AND x.erp_passed_4gates=1 AND x.deposit_balance>0 AND x.freeze_new_leads=0
                   AND wc.status=1 AND wc.deleted=0 AND p.position_code='P0' AND p.status=1 AND p.deleted=0
                   AND (w.order_mode IN ('yunshan','manual') OR EXISTS (
@@ -574,7 +595,7 @@ public class MktV3PersistenceService {
         var w = warehouses.selectById(warehouseId);
         var ext = whExtMapper.selectById(warehouseId);
         if (w == null || ext == null || !contract.getTenantId().equals(w.getTenantId())
-                || !contract.getProjectId().equals(w.getProjectId()) || !contract.getTenantId().equals(ext.getTenantId())
+                || (w.getProjectId() != null && !contract.getProjectId().equals(w.getProjectId())) || !contract.getTenantId().equals(ext.getTenantId())
                 || !Integer.valueOf(5).equals(w.getJoinStatus()) || !Integer.valueOf(1).equals(ext.getErpPassed4gates())
                 || ext.getDepositBalance() == null || ext.getDepositBalance().signum() <= 0
                 || Integer.valueOf(1).equals(ext.getFreezeNewLeads())
@@ -614,12 +635,12 @@ public class MktV3PersistenceService {
                 JOIN crm_service_contract sc ON sc.id=s.contract_id AND sc.tenant_id=s.tenant_id AND sc.deleted=0
                 JOIN crm_customer c ON c.id=sc.customer_id AND c.tenant_id=sc.tenant_id AND c.project_id=sc.project_id
                     AND c.assigned_warehouse_id=sc.warehouse_id AND c.warehouse_assignment_status=2 AND c.deleted=0
-                WHERE s.tenant_id=? AND s.warehouse_id=? AND sc.project_id=? AND (?=1 OR s.p0_promoter_id=?)
+                WHERE s.tenant_id=? AND s.warehouse_id=? AND (? IS NULL OR sc.project_id=?) AND (?=1 OR s.p0_promoter_id=?)
                   AND s.warehouse_id<>sc.warehouse_id AND s.sub_status='ACTIVE' AND s.low_price_approved=1 AND s.effective_at<=?
                   AND sc.sign_mode=1 AND sc.status IN (4,5,6)
                   AND sc.signed_at<=? AND sc.effective_at<=? AND sc.start_date<=? AND sc.end_date>=?
                 ORDER BY s.id DESC LIMIT 100
-                """, wh.getTenantId(), wh.getId(), wh.getProjectId(), owner ? 1 : 0, promoter,
+                """, wh.getTenantId(), wh.getId(), wh.getProjectId(), wh.getProjectId(), owner ? 1 : 0, promoter,
                 now, now, now, now.toLocalDate(), now.toLocalDate());
     }
 

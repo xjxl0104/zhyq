@@ -81,7 +81,7 @@ public class WarehouseMonthlyScoreService {
                 FROM crm_commission_v3_ledger l
                 JOIN crm_warehouse_dispatch_ext e
                   ON e.warehouse_id=l.warehouse_id AND e.tenant_id=l.tenant_id AND e.erp_passed_4gates=1
-                WHERE l.settle_month=? AND l.warehouse_id IS NOT NULL AND (? IS NULL OR e.project_id=?)
+                WHERE l.settle_month=? AND l.warehouse_id IS NOT NULL AND (? IS NULL OR e.project_id=? OR e.project_id IS NULL OR e.project_id=0)
                 ORDER BY l.warehouse_id
                 """, Long.class, evalMonth, projectId, projectId);
     }
@@ -206,10 +206,12 @@ public class WarehouseMonthlyScoreService {
         if (warehouses.size() != 1) throw new BizException(404, "云仓不存在");
         Map<String, Object> warehouse = warehouses.get(0);
         Long tenantId = ((Number) warehouse.get("tenant_id")).longValue();
-        Long projectOfWarehouse = ((Number) warehouse.get("project_id")).longValue();
-        if (request.projectId() != null && !Objects.equals(projectOfWarehouse, request.projectId())) {
+        Object rawProj = warehouse.get("project_id");
+        Long projectOfWarehouse = rawProj == null ? null : ((Number) rawProj).longValue();
+        if (request.projectId() != null && projectOfWarehouse != null && !Objects.equals(projectOfWarehouse, request.projectId())) {
             throw new BizException(403, "该云仓不属于当前项目");
         }
+        Long resolvedProjectId = projectOfWarehouse != null ? projectOfWarehouse : (request.projectId() != null ? request.projectId() : 1L);
         if (warehouse.get("erp_passed_4gates") == null
                 || ((Number) warehouse.get("erp_passed_4gates")).intValue() != 1) {
             throw new BizException("云仓尚未完成准入四关，不能录入月度评定依据");
@@ -220,7 +222,7 @@ public class WarehouseMonthlyScoreService {
         V3Entities.WarehouseScoreInput existing = findInput(request.warehouseId(), monthKey);
         V3Entities.WarehouseScoreInput row = existing == null ? new V3Entities.WarehouseScoreInput() : existing;
         row.setTenantId(tenantId);
-        row.setProjectId(projectOfWarehouse);
+        row.setProjectId(resolvedProjectId);
         row.setWarehouseId(request.warehouseId());
         row.setEvalMonth(monthKey);
         row.setTimely24hRate(request.timely24hRate());
