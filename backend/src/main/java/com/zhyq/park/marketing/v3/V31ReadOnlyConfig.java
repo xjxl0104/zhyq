@@ -64,7 +64,8 @@ public class V31ReadOnlyConfig implements WebMvcConfigurer, HandlerInterceptor {
                         "saveCommissionPlan", "bindMasterContract", "reclaimTrustToPark")
                 .contains(endpoint.getMethod().getName())) return true;
         if (warehouseScoreEvalEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
-                && Set.of("saveWarehouseScoreInput", "evaluateWarehouseScores", "evaluateWarehouseScore")
+                && Set.of("saveWarehouseScoreInput", "evaluateWarehouseScores", "evaluateWarehouseScore",
+                        "activateWarehouseFourGates")
                 .contains(endpoint.getMethod().getName())) return true;
         if (selfWarehouseGuardEnabled && endpoint.getMethod().getDeclaringClass() == MktV3Controller.class
                 && "markSelfWarehouse".equals(endpoint.getMethod().getName())) return true;
