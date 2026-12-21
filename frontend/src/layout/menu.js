@@ -119,7 +119,8 @@ export const menuTree = [
           { title: '保证金', path: '/energy/deposit' },
           { title: '租金及物业费', path: '/energy/rent' },
           { title: '水电及垃圾费', path: '/energy/electric' },
-          { title: '缴费汇总', path: '/energy/summary' }
+          { title: '缴费汇总', path: '/energy/summary' },
+          { title: '滞纳金管理', path: '/energy/late-fee' }
         ]
       },
       {

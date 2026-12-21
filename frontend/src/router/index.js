@@ -159,6 +159,7 @@ const routes = [
       { path: 'energy/water', redirect: () => ({ path: '/energy/electric', query: { tab: 'water' } }) },
       { path: 'energy/garbage', redirect: () => ({ path: '/energy/electric', query: { tab: 'garbage' } }) },
       { path: 'energy/summary', meta: { title: '缴费汇总' }, component: () => import('@/views/energy/FeeSummary.vue') },
+      { path: 'energy/late-fee', meta: { title: '滞纳金管理' }, component: () => import('@/views/energy/LateFeeManage.vue') },
 
       // 智慧物联
       { path: 'iot/alarm', meta: { title: '预警事件' }, component: () => import('@/views/iot/Alarm.vue') },

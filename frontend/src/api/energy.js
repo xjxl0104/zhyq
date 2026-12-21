@@ -142,3 +142,14 @@ export const paymentSummaryApi = {
   voidCredit: (id) => request.post(`/energy/payment-summary/credits/${id}/void`),
   noticeState: (mode, noticeId) => request.get('/energy/payment-summary/notice-state', { params: { mode, noticeId } })
 }
+
+// 缴费管理-滞纳金管理（动态日计息、手动消除、关联回执与催款/滞纳金通知函）
+export const lateFeeApi = {
+  list: (params) => request.get('/energy/late-fee/list', { params }),
+  getConfig: () => request.get('/energy/late-fee/config'),
+  updateConfig: (data) => request.put('/energy/late-fee/config', data),
+  waive: (data) => request.post('/energy/late-fee/waive', data),
+  restore: (data) => request.post('/energy/late-fee/restore', data),
+  override: (data) => request.post('/energy/late-fee/override', data),
+  recordLetter: (data) => request.post('/energy/late-fee/letter', data)
+}

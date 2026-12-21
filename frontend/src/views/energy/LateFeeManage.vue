@@ -1,0 +1,1071 @@
+<template>
+  <div class="page-container late-fee-page" v-loading="loading">
+    <!-- 顶部 5 张执行指标卡 -->
+    <div class="lf-kpi-grid">
+      <div class="lf-kpi-card is-danger" :class="{ active: stageFilter === 'ACTIVE' }" @click="applyStageCard('ACTIVE')">
+        <div class="kpi-top">
+          <span class="kpi-label">当前动态滞纳金</span>
+          <span class="kpi-pill danger">日增 +¥{{ money(summary.totalDailyIncrement) }}</span>
+        </div>
+        <div class="kpi-value">¥{{ money(summary.totalActiveLateFee) }}</div>
+        <div class="kpi-foot">统计基准日 {{ todayText }} · 日利率 {{ ratePercentText(config.dailyRate) }}</div>
+      </div>
+
+      <div class="lf-kpi-card" :class="{ active: stageFilter === 'ALL' && receiptFilter === 'ALL' }" @click="resetQuickFilter">
+        <div class="kpi-top">
+          <span class="kpi-label">逾期未结清款项</span>
+          <span class="kpi-pill info">{{ summary.overdueTenantCount || 0 }} 家租户</span>
+        </div>
+        <div class="kpi-value">{{ summary.activeOverdueCount || 0 }} <small>笔</small></div>
+        <div class="kpi-foot">逾期欠费本金 ¥{{ money(summary.totalOverdueArrears) }}</div>
+      </div>
+
+      <div class="lf-kpi-card is-warn" :class="{ active: stageFilter === 'REMINDER' }" @click="applyStageCard('REMINDER')">
+        <div class="kpi-top">
+          <span class="kpi-label">催款函阶段</span>
+          <span class="kpi-pill warn">超期第 {{ config.reminderDay || 1 }}~{{ Math.max((config.penaltyNoticeDay || 7) - 1, 1) }} 天</span>
+        </div>
+        <div class="kpi-value">{{ summary.reminderStageCount || 0 }} <small>笔</small></div>
+        <div class="kpi-foot">建议发出《费用催款函》警示</div>
+      </div>
+
+      <div class="lf-kpi-card is-critical" :class="{ active: stageFilter === 'PENALTY_NOTICE' }" @click="applyStageCard('PENALTY_NOTICE')">
+        <div class="kpi-top">
+          <span class="kpi-label">滞纳金通知函阶段</span>
+          <span class="kpi-pill danger">延误 ≥ {{ config.penaltyNoticeDay || 7 }} 天</span>
+        </div>
+        <div class="kpi-value">{{ summary.penaltyStageCount || 0 }} <small>笔</small></div>
+        <div class="kpi-foot">建议发出《滞纳金通知函》</div>
+      </div>
+
+      <div class="lf-kpi-card is-ok" :class="{ active: receiptFilter === 'HAS_RECEIPT' }" @click="applyReceiptCard">
+        <div class="kpi-top">
+          <span class="kpi-label">关联回执 / 已消除</span>
+          <span class="kpi-pill ok">回执 {{ summary.withReceiptCount || 0 }} 笔</span>
+        </div>
+        <div class="kpi-value">{{ summary.waivedCount || 0 }} <small>笔已消除</small></div>
+        <div class="kpi-foot">累计已消除 ¥{{ money(summary.totalWaivedAmount) }}</div>
+      </div>
+    </div>
+
+    <!-- 主工具栏与台账表格 -->
+    <div class="table-card lf-table-card">
+      <div class="lf-toolbar">
+        <div class="lf-toolbar-left">
+          <el-radio-group v-model="feeCategory" size="default" @change="load">
+            <el-radio-button value="ALL">全部费用</el-radio-button>
+            <el-radio-button value="RENT">租金</el-radio-button>
+            <el-radio-button value="PROPERTY">物业管理费</el-radio-button>
+            <el-radio-button value="UTILITY">水电及垃圾费</el-radio-button>
+          </el-radio-group>
+
+          <el-select v-model="stageFilter" size="default" style="width: 158px" @change="load">
+            <el-option label="全部逾期/跟踪记录" value="ALL" />
+            <el-option label="仅未结清计息中" value="ACTIVE" />
+            <el-option :label="`催款函阶段(${config.reminderDay || 1}~${Math.max((config.penaltyNoticeDay || 7) - 1, 1)}天)`" value="REMINDER" />
+            <el-option :label="`滞纳金函阶段(≥${config.penaltyNoticeDay || 7}天)`" value="PENALTY_NOTICE" />
+            <el-option label="已手动消除滞纳金" value="WAIVED" />
+            <el-option label="已结清(曾逾期)" value="SETTLED" />
+          </el-select>
+
+          <el-select v-model="receiptFilter" size="default" style="width: 132px" @change="load">
+            <el-option label="全部回执状态" value="ALL" />
+            <el-option label="已上传回执" value="HAS_RECEIPT" />
+            <el-option label="未上传回执" value="NO_RECEIPT" />
+          </el-select>
+
+          <el-select v-model="periodFilter" size="default" style="width: 118px" @change="load">
+            <el-option label="全部账期" value="ALL" />
+            <el-option v-for="p in periods" :key="p" :label="p" :value="p" />
+          </el-select>
+
+          <el-input
+            v-model.trim="keyword"
+            placeholder="搜索租户 / 单元 / 单号"
+            clearable
+            style="width: 196px"
+            @keyup.enter="load"
+            @clear="load"
+          />
+          <el-button type="primary" plain @click="load"><el-icon><Search /></el-icon>查询</el-button>
+        </div>
+
+        <div class="lf-toolbar-right">
+          <el-checkbox v-model="includeNotOverdue" @change="load" style="margin-right: 4px">含未逾期</el-checkbox>
+          <el-button
+            type="warning"
+            plain
+            :disabled="!selectedActiveRows.length"
+            @click="openBatchWaive"
+          >
+            批量消除 ({{ selectedActiveRows.length }})
+          </el-button>
+          <el-button @click="openConfigDialog"><el-icon><Setting /></el-icon>滞纳金规则</el-button>
+          <el-button plain @click="load"><el-icon><Refresh /></el-icon>刷新</el-button>
+        </div>
+      </div>
+
+      <el-table
+        ref="tableRef"
+        :data="records"
+        border
+        stripe
+        size="small"
+        row-key="rowKey"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="42" align="center" />
+
+        <el-table-column label="租户 / 单元" min-width="175" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="tenant-cell">
+              <strong class="tenant-name">{{ row.tenantName }}</strong>
+              <span v-if="row.unitName" class="unit-sub">{{ row.unitName }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="费用 / 账期" width="142">
+          <template #default="{ row }">
+            <div class="cat-period-cell">
+              <el-tag :type="catTagType(row.feeCategory)" size="small" effect="plain">{{ row.categoryLabel }}</el-tag>
+              <span class="period-txt">{{ row.period }}</span>
+            </div>
+            <div v-if="row.noticeNo" class="notice-no-sub">{{ row.noticeNo }}</div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="应收 / 已收 / 欠费" width="160" align="right">
+          <template #default="{ row }">
+            <div class="amt-stack">
+              <div class="amt-main" :class="Number(row.arrearsAmount) > 0 ? 'txt-danger' : 'txt-ok'">
+                {{ Number(row.arrearsAmount) > 0 ? `欠 ¥${money(row.arrearsAmount)}` : '已结清' }}
+              </div>
+              <div class="amt-sub">
+                应收 ¥{{ money(row.totalDue) }}<template v-if="Number(row.receivedAmount) > 0"> · 实收 ¥{{ money(row.receivedAmount) }}</template>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="付款截止 / 逾期" width="152" align="center">
+          <template #default="{ row }">
+            <div class="due-cell">
+              <span class="due-date">{{ row.dueDate || '-' }}</span>
+              <el-tag
+                v-if="row.overdueDays > 0"
+                size="small"
+                :type="row.overdueDays >= (config.penaltyNoticeDay || 7) ? 'danger' : 'warning'"
+                effect="dark"
+              >
+                逾期 {{ row.overdueDays }} 天
+              </el-tag>
+              <el-tag v-else size="small" type="info" effect="plain">未逾期</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="动态滞纳金" width="166" align="right">
+          <template #default="{ row }">
+            <template v-if="row.waived">
+              <div class="late-fee-waived">
+                <el-tag type="success" size="small" effect="plain">已手动消除</el-tag>
+                <div class="waived-orig">原 ¥{{ money(row.waivedAmount ?? row.calculatedLateFee) }}</div>
+                <div v-if="row.waivedReason" class="waived-reason" :title="`${row.waivedBy} ${row.waivedTime}：${row.waivedReason}`">
+                  {{ row.waivedReason }}
+                </div>
+              </div>
+            </template>
+            <template v-else-if="row.settled">
+              <div class="late-fee-settled">
+                <span class="amt-zero">¥0.00</span>
+                <div v-if="Number(row.calculatedLateFee) > 0" class="amt-sub">曾计 ¥{{ money(row.calculatedLateFee) }}</div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="late-fee-live">
+                <strong class="live-amt" :class="{ zero: Number(row.effectiveLateFee) <= 0 }">
+                  ¥{{ money(row.effectiveLateFee) }}
+                </strong>
+                <div v-if="Number(row.dailyIncrement) > 0" class="daily-inc">
+                  +¥{{ money(row.dailyIncrement) }}/天（{{ ratePercentText(row.dailyRate) }}）
+                </div>
+              </div>
+            </template>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="关联缴费回执" min-width="195">
+          <template #default="{ row }">
+            <div v-if="row.receipts && row.receipts.length" class="receipt-cell">
+              <div class="receipt-head">
+                <el-tag type="success" size="small" effect="light">已传 {{ row.receipts.length }} 份回执</el-tag>
+                <span v-if="row.latestReceiptTime" class="receipt-time">{{ row.latestReceiptTime }}</span>
+              </div>
+              <div class="receipt-chips">
+                <button
+                  v-for="f in row.receipts.slice(0, 2)"
+                  :key="f.id"
+                  type="button"
+                  class="receipt-chip"
+                  :title="f.originalName"
+                  @click="previewReceipt(f)"
+                >
+                  📎 {{ f.originalName }}
+                </button>
+                <span v-if="row.receipts.length > 2" class="receipt-more" @click="previewReceipt(row.receipts[2])">
+                  +{{ row.receipts.length - 2 }} 份
+                </span>
+              </div>
+            </div>
+            <div v-else class="receipt-empty">
+              <el-tag type="info" size="small" effect="plain">未上传回执</el-tag>
+              <el-button link type="primary" size="small" @click="jumpToSource(row)">去缴费页</el-button>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="催缴警示阶段 / 发函" width="175" align="center">
+          <template #default="{ row }">
+            <div class="stage-cell">
+              <el-tag :type="stageTagType(row.stage)" size="small" effect="plain">{{ row.stageLabel }}</el-tag>
+              <div class="letter-badges">
+                <el-tag v-if="row.reminderSent" size="small" type="warning" effect="light" :title="`催款函发出时间：${row.reminderSentTime}`">
+                  催款函已发
+                </el-tag>
+                <el-tag v-if="row.penaltyNoticeSent" size="small" type="danger" effect="light" :title="`滞纳金通知函发出时间：${row.penaltyNoticeSentTime}`">
+                  滞纳金函已发
+                </el-tag>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="215" fixed="right" align="center">
+          <template #default="{ row }">
+            <div class="op-actions">
+              <el-button
+                v-if="!row.waived && !row.settled && row.overdueDays > 0"
+                type="success"
+                link
+                size="small"
+                @click="openSingleWaive(row)"
+              >
+                消除滞纳金
+              </el-button>
+              <el-popconfirm
+                v-else-if="row.waived"
+                title="撤销消除并恢复每日动态计息？"
+                @confirm="doRestore(row)"
+              >
+                <template #reference>
+                  <el-button type="warning" link size="small">恢复计息</el-button>
+                </template>
+              </el-popconfirm>
+
+              <el-button
+                v-if="!row.settled && row.overdueDays >= (config.penaltyNoticeDay || 7)"
+                type="danger"
+                link
+                size="small"
+                @click="openLetterDialog(row, 'PENALTY_NOTICE')"
+              >
+                滞纳金函
+              </el-button>
+              <el-button
+                v-else-if="!row.settled && row.overdueDays >= (config.reminderDay || 1)"
+                type="warning"
+                link
+                size="small"
+                @click="openLetterDialog(row, 'REMINDER')"
+              >
+                催款函
+              </el-button>
+
+              <el-button type="primary" link size="small" @click="openOverrideDialog(row)">调期限</el-button>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-empty v-if="!loading && !records.length" description="当前筛选条件下暂无逾期滞纳金记录" :image-size="72" />
+    </div>
+
+    <!-- 手动消除滞纳金弹窗 -->
+    <el-dialog v-model="waiveDlg.visible" :title="waiveDlg.batch ? `批量消除滞纳金（${waiveDlg.items.length} 笔）` : '手动消除滞纳金'" width="460px" destroy-on-close>
+      <div v-if="!waiveDlg.batch && waiveDlg.row" class="waive-summary-box">
+        <div><strong>{{ waiveDlg.row.tenantName }}</strong> · {{ waiveDlg.row.period }} {{ waiveDlg.row.categoryLabel }}</div>
+        <div class="ws-amt">当前动态滞纳金：<b>¥{{ money(waiveDlg.row.effectiveLateFee) }}</b>（逾期 {{ waiveDlg.row.overdueDays }} 天）</div>
+      </div>
+      <el-form label-width="86px" style="margin-top: 12px">
+        <el-form-item label="消除原因">
+          <el-input
+            v-model="waiveDlg.reason"
+            type="textarea"
+            :rows="3"
+            placeholder="例如：租户已沟通承诺付款 / 已补交本金免收滞纳金 / 仅作警示"
+          />
+        </el-form-item>
+        <el-form-item label="快捷原因">
+          <div class="quick-reasons">
+            <el-tag v-for="r in QUICK_WAIVE_REASONS" :key="r" size="small" class="qr-tag" @click="waiveDlg.reason = r">{{ r }}</el-tag>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="waiveDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="waiveDlg.saving" @click="confirmWaive">确认消除（归零）</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 滞纳金规则设置弹窗 -->
+    <el-dialog v-model="cfgDlg.visible" title="滞纳金计息与发函规则设置" width="520px" destroy-on-close>
+      <el-form :model="cfgDlg.form" label-width="136px">
+        <el-form-item label="日滞纳金率">
+          <div style="display: flex; gap: 8px; align-items: center; width: 100%">
+            <el-input-number v-model="cfgDlg.ratePercent" :min="0" :max="5" :step="0.01" :precision="3" style="width: 150px" />
+            <span>% / 天</span>
+            <el-button size="small" @click="cfgDlg.ratePercent = 0.05">万五</el-button>
+            <el-button size="small" @click="cfgDlg.ratePercent = 0.1">千一</el-button>
+            <el-button size="small" @click="cfgDlg.ratePercent = 0.3">千三</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="催款函触发天数">
+          <el-input-number v-model="cfgDlg.form.reminderDay" :min="1" :max="60" style="width: 150px" />
+          <span style="margin-left: 8px; color: var(--text-secondary)">超期第 N 天起触发催款函</span>
+        </el-form-item>
+        <el-form-item label="滞纳金函触发天数">
+          <el-input-number v-model="cfgDlg.form.penaltyNoticeDay" :min="1" :max="120" style="width: 150px" />
+          <span style="margin-left: 8px; color: var(--text-secondary)">延误第 N 天起触发滞纳金通知函</span>
+        </el-form-item>
+        <el-form-item label="免计宽限天数">
+          <el-input-number v-model="cfgDlg.form.startAfterDays" :min="0" :max="60" style="width: 150px" />
+          <span style="margin-left: 8px; color: var(--text-secondary)">0 = 超期第 1 天即动态累计</span>
+        </el-form-item>
+        <el-form-item label="计息基数">
+          <el-radio-group v-model="cfgDlg.form.calcBasis">
+            <el-radio value="ARREARS">按当前未缴欠费本金</el-radio>
+            <el-radio value="TOTAL_DUE">按原应收总额</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="cfgDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="cfgDlg.saving" @click="saveConfig">保存规则</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 单笔截止日/利率微调弹窗 -->
+    <el-dialog v-model="overrideDlg.visible" title="调整单笔付款截止日 / 专属日利率" width="460px" destroy-on-close>
+      <el-form label-width="115px">
+        <el-form-item label="账单信息">
+          <span>{{ overrideDlg.row?.tenantName }} · {{ overrideDlg.row?.period }} {{ overrideDlg.row?.categoryLabel }}</span>
+        </el-form-item>
+        <el-form-item label="付款截止日">
+          <el-date-picker
+            v-model="overrideDlg.dueDateOverride"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="留空则沿用账期/抬头截止日"
+            clearable
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="专属日利率(%)">
+          <el-input-number
+            v-model="overrideDlg.ratePercent"
+            :min="0"
+            :max="5"
+            :step="0.01"
+            :precision="3"
+            placeholder="留空沿用全局"
+            style="width: 160px"
+          />
+          <el-button v-if="overrideDlg.ratePercent !== null" link type="info" style="margin-left: 8px" @click="overrideDlg.ratePercent = null">
+            恢复全局
+          </el-button>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="overrideDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="overrideDlg.saving" @click="saveOverride">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 催款函 / 滞纳金通知函生成与打印弹窗 -->
+    <el-dialog v-model="letterDlg.visible" :title="letterDlg.type === 'PENALTY_NOTICE' ? '生成滞纳金通知函' : '生成费用催款函'" width="720px" destroy-on-close>
+      <el-form label-width="82px">
+        <el-form-item label="函件类型">
+          <el-radio-group v-model="letterDlg.type" size="small" @change="rebuildLetterContent">
+            <el-radio-button value="REMINDER">费用催款函（超期第1天）</el-radio-button>
+            <el-radio-button value="PENALTY_NOTICE">滞纳金通知函（延误第7天）</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="公文标题">
+          <el-input v-model="letterDlg.title" />
+        </el-form-item>
+        <el-form-item label="函件正文">
+          <el-input v-model="letterDlg.content" type="textarea" :rows="13" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="copyLetter">复制正文</el-button>
+        <el-button @click="printLetter">直接打印</el-button>
+        <el-button type="warning" plain :loading="letterDlg.saving" @click="submitLetter(false)">仅标记已发</el-button>
+        <el-button type="primary" :loading="letterDlg.saving" @click="submitLetter(true)">保存至公文管理并去套红盖章</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 回执原件预览弹窗 -->
+    <FilePreviewDialog v-model="previewDlg.visible" :file="previewDlg.file" />
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { lateFeeApi } from '@/api/energy'
+import FilePreviewDialog from '@/views/energy/components/FilePreviewDialog.vue'
+
+const router = useRouter()
+const loading = ref(false)
+const todayText = ref('')
+const config = reactive({
+  dailyRate: 0.0005,
+  reminderDay: 1,
+  penaltyNoticeDay: 7,
+  startAfterDays: 0,
+  calcBasis: 'ARREARS'
+})
+const summary = reactive({
+  totalActiveLateFee: 0,
+  totalDailyIncrement: 0,
+  totalOverdueArrears: 0,
+  totalWaivedAmount: 0,
+  activeOverdueCount: 0,
+  overdueTenantCount: 0,
+  reminderStageCount: 0,
+  penaltyStageCount: 0,
+  waivedCount: 0,
+  withReceiptCount: 0
+})
+
+const periods = ref([])
+const records = ref([])
+const feeCategory = ref('ALL')
+const stageFilter = ref('ALL')
+const receiptFilter = ref('ALL')
+const periodFilter = ref('ALL')
+const keyword = ref('')
+const includeNotOverdue = ref(false)
+const selectedRows = ref([])
+const tableRef = ref(null)
+
+const selectedActiveRows = computed(() =>
+  selectedRows.value.filter(r => !r.waived && !r.settled && Number(r.overdueDays) > 0)
+)
+
+const QUICK_WAIVE_REASONS = [
+  '仅作警示，租户已承诺近期结清',
+  '租户已上传回执核销本金，免收滞纳金',
+  '领导审批同意豁免本次滞纳金',
+  '合同约定宽限期内免计'
+]
+
+function money(v) {
+  return Number(v || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function ratePercentText(rate) {
+  const pct = Number(rate || 0) * 100
+  return `${pct.toFixed(pct < 0.1 ? 2 : 2)}%/天`
+}
+
+function catTagType(cat) {
+  if (cat === 'RENT') return 'primary'
+  if (cat === 'PROPERTY') return 'success'
+  return 'warning'
+}
+
+function stageTagType(stage) {
+  if (stage === 'PENALTY_NOTICE') return 'danger'
+  if (stage === 'REMINDER') return 'warning'
+  if (stage === 'WAIVED' || stage === 'SETTLED') return 'success'
+  return 'info'
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const res = await lateFeeApi.list({
+      feeCategory: feeCategory.value,
+      stage: stageFilter.value,
+      receiptFilter: receiptFilter.value,
+      period: periodFilter.value,
+      keyword: keyword.value || undefined,
+      includeNotOverdue: includeNotOverdue.value
+    })
+    todayText.value = res?.today || ''
+    if (res?.config) Object.assign(config, res.config)
+    if (res?.summary) Object.assign(summary, res.summary)
+    periods.value = res?.periods || []
+    records.value = (res?.records || []).map(r => ({
+      ...r,
+      rowKey: `${r.mode}:${r.noticeId}`
+    }))
+  } finally {
+    loading.value = false
+  }
+}
+
+function onSelectionChange(rows) {
+  selectedRows.value = rows || []
+}
+
+function applyStageCard(stage) {
+  receiptFilter.value = 'ALL'
+  stageFilter.value = stageFilter.value === stage ? 'ALL' : stage
+  load()
+}
+
+function applyReceiptCard() {
+  stageFilter.value = 'ALL'
+  receiptFilter.value = receiptFilter.value === 'HAS_RECEIPT' ? 'ALL' : 'HAS_RECEIPT'
+  load()
+}
+
+function resetQuickFilter() {
+  stageFilter.value = 'ALL'
+  receiptFilter.value = 'ALL'
+  load()
+}
+
+function jumpToSource(row) {
+  if (row.mode === 'lease') {
+    router.push({ path: '/energy/rent', query: { tab: row.feeCategory === 'PROPERTY' ? 'PROPERTY' : 'RENT', period: row.period } })
+  } else {
+    router.push({ path: '/energy/summary', query: { period: row.period } })
+  }
+}
+
+// ---------- 回执预览 ----------
+const previewDlg = reactive({ visible: false, file: null })
+function previewReceipt(file) {
+  previewDlg.file = file
+  previewDlg.visible = true
+}
+
+// ---------- 手动消除 & 恢复 ----------
+const waiveDlg = reactive({ visible: false, batch: false, row: null, items: [], reason: '', saving: false })
+
+function openSingleWaive(row) {
+  waiveDlg.batch = false
+  waiveDlg.row = row
+  waiveDlg.items = [{ mode: row.mode, noticeId: row.noticeId }]
+  waiveDlg.reason = '仅作警示，租户已承诺近期结清'
+  waiveDlg.visible = true
+}
+
+function openBatchWaive() {
+  waiveDlg.batch = true
+  waiveDlg.row = null
+  waiveDlg.items = selectedActiveRows.value.map(r => ({ mode: r.mode, noticeId: r.noticeId }))
+  waiveDlg.reason = '物业批量手动消除滞纳金（仅作警示）'
+  waiveDlg.visible = true
+}
+
+async function confirmWaive() {
+  waiveDlg.saving = true
+  try {
+    await lateFeeApi.waive({
+      items: waiveDlg.items,
+      reason: waiveDlg.reason
+    })
+    ElMessage.success(waiveDlg.batch ? `已消除 ${waiveDlg.items.length} 笔滞纳金` : '滞纳金已手动消除')
+    waiveDlg.visible = false
+    await load()
+  } finally {
+    waiveDlg.saving = false
+  }
+}
+
+async function doRestore(row) {
+  await lateFeeApi.restore({ mode: row.mode, noticeId: row.noticeId })
+  ElMessage.success('已恢复动态计息')
+  await load()
+}
+
+// ---------- 规则配置 ----------
+const cfgDlg = reactive({
+  visible: false,
+  saving: false,
+  ratePercent: 0.05,
+  form: { reminderDay: 1, penaltyNoticeDay: 7, startAfterDays: 0, calcBasis: 'ARREARS' }
+})
+
+function openConfigDialog() {
+  cfgDlg.ratePercent = Number((Number(config.dailyRate || 0.0005) * 100).toFixed(4))
+  cfgDlg.form = {
+    reminderDay: Number(config.reminderDay || 1),
+    penaltyNoticeDay: Number(config.penaltyNoticeDay || 7),
+    startAfterDays: Number(config.startAfterDays || 0),
+    calcBasis: config.calcBasis || 'ARREARS'
+  }
+  cfgDlg.visible = true
+}
+
+async function saveConfig() {
+  cfgDlg.saving = true
+  try {
+    await lateFeeApi.updateConfig({
+      ...cfgDlg.form,
+      dailyRate: Number((Number(cfgDlg.ratePercent || 0) / 100).toFixed(6))
+    })
+    ElMessage.success('滞纳金规则已更新，台账金额已重新动态计算')
+    cfgDlg.visible = false
+    await load()
+  } finally {
+    cfgDlg.saving = false
+  }
+}
+
+// ---------- 单笔截止日/利率调整 ----------
+const overrideDlg = reactive({
+  visible: false,
+  saving: false,
+  row: null,
+  dueDateOverride: '',
+  ratePercent: null
+})
+
+function openOverrideDialog(row) {
+  overrideDlg.row = row
+  overrideDlg.dueDateOverride = row.dueDateOverride || row.dueDate || ''
+  overrideDlg.ratePercent = row.dailyRateOverride != null ? Number((Number(row.dailyRateOverride) * 100).toFixed(4)) : null
+  overrideDlg.visible = true
+}
+
+async function saveOverride() {
+  overrideDlg.saving = true
+  try {
+    await lateFeeApi.override({
+      mode: overrideDlg.row.mode,
+      noticeId: overrideDlg.row.noticeId,
+      dueDateOverride: overrideDlg.dueDateOverride || null,
+      dailyRateOverride: overrideDlg.ratePercent != null ? Number((Number(overrideDlg.ratePercent) / 100).toFixed(6)) : null
+    })
+    ElMessage.success('已更新单笔截止日/利率')
+    overrideDlg.visible = false
+    await load()
+  } finally {
+    overrideDlg.saving = false
+  }
+}
+
+// ---------- 催款函 / 滞纳金通知函 ----------
+const letterDlg = reactive({
+  visible: false,
+  saving: false,
+  row: null,
+  type: 'REMINDER',
+  title: '',
+  content: ''
+})
+
+function openLetterDialog(row, type) {
+  letterDlg.row = row
+  letterDlg.type = type
+  rebuildLetterContent()
+  letterDlg.visible = true
+}
+
+function rebuildLetterContent() {
+  const r = letterDlg.row
+  if (!r) return
+  const unit = r.unitName ? `（承租单元：${r.unitName}）` : ''
+  const ratePct = (Number(r.dailyRate || config.dailyRate || 0.0005) * 100).toFixed(2)
+  if (letterDlg.type === 'PENALTY_NOTICE') {
+    letterDlg.title = `关于${r.period}${r.categoryLabel}逾期计收滞纳金的通知函`
+    letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，约定付款截止日为 ${r.dueDate || '账期截止日'}。我司已向贵司发出逾期催缴提示，截至 ${todayText.value}，贵司尚欠本金人民币 ${money(r.arrearsAmount)} 元，已逾期 ${r.overdueDays} 天。\n\n    依据双方合同关于逾期付款违约责任的约定，按日 ${ratePct}% 计收滞纳金。截至本日，累计动态滞纳金为人民币 ${money(r.effectiveLateFee)} 元（每日新增约人民币 ${money(r.dailyIncrement)} 元）。\n\n    请贵司务必于收到本函后 3 个工作日内将欠费本金及滞纳金一并汇入合同指定账户，并将银行付款回单发至园区物业财务核销。如确有特殊情况，请及时与物业服务中心联系协商。\n\n    特此函告。`
+  } else {
+    letterDlg.title = `关于限期缴清${r.period}${r.categoryLabel}的催款函`
+    letterDlg.content = `${r.tenantName}：\n\n    根据双方签署的园区合同约定，贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，上述款项已逾期 ${r.overdueDays} 天，尚欠本金人民币 ${money(r.arrearsAmount)} 元。\n\n    请贵司于收到本函之日起 3 个工作日内将上述欠款足额汇入合同指定收款账户，并将付款回执发送至物业财务核销。逾期满 ${config.penaltyNoticeDay || 7} 天仍未结清的，我司将正式签发《滞纳金通知函》并按日 ${ratePct}% 计收滞纳金。\n\n    感谢贵司的理解与配合！\n\n    特此函告。`
+  }
+}
+
+async function copyLetter() {
+  try {
+    await navigator.clipboard.writeText(`${letterDlg.title}\n\n${letterDlg.content}`)
+    ElMessage.success('函件正文已复制到剪贴板')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
+function printLetter() {
+  const win = window.open('', '_blank', 'width=820,height=920')
+  if (!win) return ElMessage.warning('请允许浏览器弹出打印窗口')
+  const esc = (s) => String(s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(letterDlg.title)}</title>
+    <style>
+      body{font-family:"FangSong","STFangsong","SimSun",serif;padding:48px 56px;color:#111;line-height:2;}
+      .hdr{text-align:center;color:#c8161d;font-size:26px;font-weight:700;letter-spacing:2px;border-bottom:3px double #c8161d;padding-bottom:14px;margin-bottom:26px;}
+      h1{text-align:center;font-size:22px;margin:0 0 24px;}
+      .body{white-space:pre-wrap;font-size:16px;}
+      .sign{margin-top:48px;text-align:right;font-size:16px;}
+    </style></head><body>
+    <div class="hdr">DIPARK数智云仓产业园物业服务中心文件</div>
+    <h1>${esc(letterDlg.title)}</h1>
+    <div class="body">${esc(letterDlg.content)}</div>
+    <div class="sign">DIPARK数智云仓产业园物业服务中心<br/>${esc(todayText.value)}</div>
+    </body></html>`)
+  win.document.close()
+  win.focus()
+  win.print()
+}
+
+async function submitLetter(createOaDoc) {
+  letterDlg.saving = true
+  try {
+    await lateFeeApi.recordLetter({
+      mode: letterDlg.row.mode,
+      noticeId: letterDlg.row.noticeId,
+      letterType: letterDlg.type,
+      createOaDoc,
+      title: letterDlg.title,
+      content: letterDlg.content
+    })
+    letterDlg.visible = false
+    await load()
+    if (createOaDoc) {
+      ElMessage.success('已生成红头公文草稿，正在前往公文管理套红盖章')
+      router.push('/oa/document')
+    } else {
+      ElMessage.success('已标记发函记录')
+    }
+  } finally {
+    letterDlg.saving = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.late-fee-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lf-kpi-card {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+.lf-kpi-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+}
+
+.lf-kpi-card.active {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+}
+
+.lf-kpi-card.is-danger .kpi-value { color: #dc2626; }
+.lf-kpi-card.is-warn .kpi-value { color: #d97706; }
+.lf-kpi-card.is-critical .kpi-value { color: #b91c1c; }
+.lf-kpi-card.is-ok .kpi-value { color: #059669; }
+
+.kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kpi-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+}
+
+.kpi-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.kpi-pill.danger { background: #fef2f2; color: #dc2626; }
+.kpi-pill.warn { background: #fffbeb; color: #d97706; }
+.kpi-pill.ok { background: #ecfdf5; color: #059669; }
+.kpi-pill.info { background: #eff6ff; color: #2563eb; }
+
+.kpi-value {
+  margin-top: 8px;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.kpi-value small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary, #64748b);
+}
+
+.kpi-foot {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+
+.lf-table-card {
+  padding: 16px;
+}
+
+.lf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.lf-toolbar-left,
+.lf-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tenant-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tenant-name {
+  font-size: 13px;
+  color: var(--text-primary, #0f172a);
+}
+
+.unit-sub,
+.notice-no-sub,
+.amt-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary, #64748b);
+}
+
+.cat-period-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.period-txt {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.amt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.amt-main { font-weight: 700; font-size: 13px; }
+.txt-danger { color: #dc2626; }
+.txt-ok { color: #059669; }
+
+.due-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.due-date {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.late-fee-live {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-amt {
+  font-size: 15px;
+  color: #dc2626;
+}
+
+.live-amt.zero {
+  color: #94a3b8;
+}
+
+.daily-inc {
+  font-size: 11.5px;
+  color: #b45309;
+  font-weight: 500;
+}
+
+.late-fee-waived {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.waived-orig {
+  font-size: 11.5px;
+  color: #94a3b8;
+  text-decoration: line-through;
+}
+
+.waived-reason {
+  font-size: 11px;
+  color: #64748b;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amt-zero {
+  color: #059669;
+  font-weight: 600;
+}
+
+.receipt-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.receipt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.receipt-time {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.receipt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.receipt-chip {
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.receipt-chip:hover {
+  background: #dbeafe;
+}
+
+.receipt-more {
+  font-size: 11.5px;
+  color: #2563eb;
+  cursor: pointer;
+  align-self: center;
+}
+
+.receipt-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.letter-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.op-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.waive-summary-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.ws-amt {
+  margin-top: 4px;
+  color: #475569;
+}
+
+.ws-amt b {
+  color: #dc2626;
+}
+
+.quick-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qr-tag {
+  cursor: pointer;
+}
+
+@media (max-width: 1280px) {
+  .lf-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>
