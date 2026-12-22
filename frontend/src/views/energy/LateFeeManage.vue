@@ -319,28 +319,47 @@
     </el-dialog>
 
     <!-- 滞纳金规则设置弹窗 -->
-    <el-dialog v-model="cfgDlg.visible" title="滞纳金计息与发函规则设置" width="520px" destroy-on-close>
+    <el-dialog v-model="cfgDlg.visible" title="滞纳金计息与发函规则设置" width="540px" destroy-on-close>
       <el-form :model="cfgDlg.form" label-width="136px">
         <el-form-item label="日滞纳金率">
-          <div style="display: flex; gap: 8px; align-items: center; width: 100%">
-            <el-input-number v-model="cfgDlg.ratePercent" :min="0" :max="5" :step="0.01" :precision="3" style="width: 150px" />
-            <span>% / 天</span>
-            <el-button size="small" @click="cfgDlg.ratePercent = 0.05">万五</el-button>
-            <el-button size="small" @click="cfgDlg.ratePercent = 0.1">千一</el-button>
-            <el-button size="small" @click="cfgDlg.ratePercent = 0.3">千三</el-button>
+          <div class="cfg-rate-wrap">
+            <el-input
+              v-model.trim="cfgDlg.ratePercentStr"
+              placeholder="直接输入数字，如 0.05"
+              style="width: 210px"
+            >
+              <template #append>% / 天</template>
+            </el-input>
+            <div class="cfg-rate-presets">
+              <el-button size="small" @click="cfgDlg.ratePercentStr = '0.05'">万五 (0.05%)</el-button>
+              <el-button size="small" @click="cfgDlg.ratePercentStr = '0.1'">千一 (0.1%)</el-button>
+              <el-button size="small" @click="cfgDlg.ratePercentStr = '0.3'">千三 (0.3%)</el-button>
+            </div>
           </div>
         </el-form-item>
         <el-form-item label="催款函触发天数">
-          <el-input-number v-model="cfgDlg.form.reminderDay" :min="1" :max="60" style="width: 150px" />
-          <span style="margin-left: 8px; color: var(--text-secondary)">超期第 N 天起触发催款函</span>
+          <div class="cfg-inline-row">
+            <el-input v-model.trim="cfgDlg.form.reminderDay" placeholder="如 1" style="width: 140px">
+              <template #append>天</template>
+            </el-input>
+            <span class="cfg-inline-note">超期第 N 天起触发催款函</span>
+          </div>
         </el-form-item>
         <el-form-item label="滞纳金函触发天数">
-          <el-input-number v-model="cfgDlg.form.penaltyNoticeDay" :min="1" :max="120" style="width: 150px" />
-          <span style="margin-left: 8px; color: var(--text-secondary)">延误第 N 天起触发滞纳金通知函</span>
+          <div class="cfg-inline-row">
+            <el-input v-model.trim="cfgDlg.form.penaltyNoticeDay" placeholder="如 7" style="width: 140px">
+              <template #append>天</template>
+            </el-input>
+            <span class="cfg-inline-note">延误第 N 天起触发滞纳金通知函</span>
+          </div>
         </el-form-item>
         <el-form-item label="免计宽限天数">
-          <el-input-number v-model="cfgDlg.form.startAfterDays" :min="0" :max="60" style="width: 150px" />
-          <span style="margin-left: 8px; color: var(--text-secondary)">0 = 超期第 1 天即动态累计</span>
+          <div class="cfg-inline-row">
+            <el-input v-model.trim="cfgDlg.form.startAfterDays" placeholder="如 0" style="width: 140px">
+              <template #append>天</template>
+            </el-input>
+            <span class="cfg-inline-note">0 = 超期第 1 天即动态累计</span>
+          </div>
         </el-form-item>
         <el-form-item label="计息基数">
           <el-radio-group v-model="cfgDlg.form.calcBasis">
@@ -371,19 +390,20 @@
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="专属日利率(%)">
-          <el-input-number
-            v-model="overrideDlg.ratePercent"
-            :min="0"
-            :max="5"
-            :step="0.01"
-            :precision="3"
-            placeholder="留空沿用全局"
-            style="width: 160px"
-          />
-          <el-button v-if="overrideDlg.ratePercent !== null" link type="info" style="margin-left: 8px" @click="overrideDlg.ratePercent = null">
-            恢复全局
-          </el-button>
+        <el-form-item label="专属日利率">
+          <div class="cfg-inline-row">
+            <el-input
+              v-model.trim="overrideDlg.ratePercentStr"
+              placeholder="留空沿用全局，如 0.05"
+              clearable
+              style="width: 210px"
+            >
+              <template #append>% / 天</template>
+            </el-input>
+            <el-button v-if="overrideDlg.ratePercentStr" link type="info" @click="overrideDlg.ratePercentStr = ''">
+              恢复全局
+            </el-button>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -601,27 +621,43 @@ async function doRestore(row) {
 const cfgDlg = reactive({
   visible: false,
   saving: false,
-  ratePercent: 0.05,
-  form: { reminderDay: 1, penaltyNoticeDay: 7, startAfterDays: 0, calcBasis: 'ARREARS' }
+  ratePercentStr: '0.05',
+  form: { reminderDay: '1', penaltyNoticeDay: '7', startAfterDays: '0', calcBasis: 'ARREARS' }
 })
 
+function formatRateStr(decimalRate) {
+  const num = Number((Number(decimalRate || 0.0005) * 100).toFixed(4))
+  return String(num)
+}
+
 function openConfigDialog() {
-  cfgDlg.ratePercent = Number((Number(config.dailyRate || 0.0005) * 100).toFixed(4))
+  cfgDlg.ratePercentStr = formatRateStr(config.dailyRate)
   cfgDlg.form = {
-    reminderDay: Number(config.reminderDay || 1),
-    penaltyNoticeDay: Number(config.penaltyNoticeDay || 7),
-    startAfterDays: Number(config.startAfterDays || 0),
+    reminderDay: String(Number(config.reminderDay || 1)),
+    penaltyNoticeDay: String(Number(config.penaltyNoticeDay || 7)),
+    startAfterDays: String(Number(config.startAfterDays || 0)),
     calcBasis: config.calcBasis || 'ARREARS'
   }
   cfgDlg.visible = true
 }
 
 async function saveConfig() {
+  const ratePct = Number(cfgDlg.ratePercentStr)
+  if (!Number.isFinite(ratePct) || ratePct < 0 || ratePct > 5) {
+    return ElMessage.warning('请输入 0 ~ 5 之间的日滞纳金率数字（例如 0.05 表示万分之五）')
+  }
+  const reminderDay = Math.max(1, parseInt(cfgDlg.form.reminderDay, 10) || 1)
+  const penaltyNoticeDay = Math.max(reminderDay, parseInt(cfgDlg.form.penaltyNoticeDay, 10) || 7)
+  const startAfterDays = Math.max(0, parseInt(cfgDlg.form.startAfterDays, 10) || 0)
+
   cfgDlg.saving = true
   try {
     await lateFeeApi.updateConfig({
-      ...cfgDlg.form,
-      dailyRate: Number((Number(cfgDlg.ratePercent || 0) / 100).toFixed(6))
+      reminderDay,
+      penaltyNoticeDay,
+      startAfterDays,
+      calcBasis: cfgDlg.form.calcBasis,
+      dailyRate: Number((ratePct / 100).toFixed(6))
     })
     ElMessage.success('滞纳金规则已更新，台账金额已重新动态计算')
     cfgDlg.visible = false
@@ -637,24 +673,32 @@ const overrideDlg = reactive({
   saving: false,
   row: null,
   dueDateOverride: '',
-  ratePercent: null
+  ratePercentStr: ''
 })
 
 function openOverrideDialog(row) {
   overrideDlg.row = row
   overrideDlg.dueDateOverride = row.dueDateOverride || row.dueDate || ''
-  overrideDlg.ratePercent = row.dailyRateOverride != null ? Number((Number(row.dailyRateOverride) * 100).toFixed(4)) : null
+  overrideDlg.ratePercentStr = row.dailyRateOverride != null ? formatRateStr(row.dailyRateOverride) : ''
   overrideDlg.visible = true
 }
 
 async function saveOverride() {
+  let dailyRateOverride = null
+  if (overrideDlg.ratePercentStr !== '') {
+    const ratePct = Number(overrideDlg.ratePercentStr)
+    if (!Number.isFinite(ratePct) || ratePct < 0 || ratePct > 5) {
+      return ElMessage.warning('专属日利率请输入 0 ~ 5 之间的数字')
+    }
+    dailyRateOverride = Number((ratePct / 100).toFixed(6))
+  }
   overrideDlg.saving = true
   try {
     await lateFeeApi.override({
       mode: overrideDlg.row.mode,
       noticeId: overrideDlg.row.noticeId,
       dueDateOverride: overrideDlg.dueDateOverride || null,
-      dailyRateOverride: overrideDlg.ratePercent != null ? Number((Number(overrideDlg.ratePercent) / 100).toFixed(6)) : null
+      dailyRateOverride
     })
     ElMessage.success('已更新单笔截止日/利率')
     overrideDlg.visible = false
@@ -729,7 +773,7 @@ function printLetter() {
 async function submitLetter(createOaDoc) {
   letterDlg.saving = true
   try {
-    await lateFeeApi.recordLetter({
+    const res = await lateFeeApi.recordLetter({
       mode: letterDlg.row.mode,
       noticeId: letterDlg.row.noticeId,
       letterType: letterDlg.type,
@@ -740,7 +784,8 @@ async function submitLetter(createOaDoc) {
     letterDlg.visible = false
     await load()
     if (createOaDoc) {
-      ElMessage.success('已生成红头公文草稿，正在前往公文管理套红盖章')
+      const no = res?.docNo ? `（${res.docNo}）` : ''
+      ElMessage.success(`已生成红头公文草稿${no}，正在前往公文管理套红盖章`)
       router.push('/oa/document')
     } else {
       ElMessage.success('已标记发函记录')
@@ -1061,6 +1106,32 @@ onMounted(load)
 
 .qr-tag {
   cursor: pointer;
+}
+
+.cfg-rate-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.cfg-rate-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cfg-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cfg-inline-note {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  white-space: nowrap;
 }
 
 @media (max-width: 1280px) {

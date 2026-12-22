@@ -21,7 +21,9 @@ import com.zhyq.park.energy.mapper.NoticeHeaderProfileMapper;
 import com.zhyq.park.file.entity.SysFile;
 import com.zhyq.park.file.mapper.SysFileMapper;
 import com.zhyq.park.oa.entity.Document;
+import com.zhyq.park.oa.entity.OaDocumentConfig;
 import com.zhyq.park.oa.mapper.DocumentMapper;
+import com.zhyq.park.oa.mapper.OaDocumentConfigMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -38,6 +40,8 @@ import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -67,6 +71,8 @@ public class LateFeeManageService {
     private static final BigDecimal EPS = new BigDecimal("0.005");
     private static final BigDecimal DEFAULT_DAILY_RATE = new BigDecimal("0.000500");
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final String DEFAULT_RED_HEADER = "DIPARK数智云仓产业园物业服务中心";
+    private static final Pattern DOC_NO_SEQ_PATTERN = Pattern.compile("〔(\\d{4})〕(\\d+)号$");
 
     private final EngLateFeeConfigMapper configMapper;
     private final EngLateFeeRecordMapper recordMapper;
@@ -77,6 +83,7 @@ public class LateFeeManageService {
     private final NoticeHeaderProfileMapper headerProfileMapper;
     private final SysFileMapper sysFileMapper;
     private final DocumentMapper documentMapper;
+    private final OaDocumentConfigMapper oaDocumentConfigMapper;
     private final ObjectMapper objectMapper;
 
     public record NoticeKey(String mode, Long noticeId) {}
@@ -587,19 +594,27 @@ public class LateFeeManageService {
         EngLateFeeRecord rec = findOrCreateRecord(normMode, notice);
 
         Long createdDocId = null;
+        String createdDocNo = null;
         if (req.createOaDoc()) {
+            OaDocumentConfig docCfg = loadOrDefaultOaDocConfig();
+            LocalDate today = LocalDate.now();
+            String prefix = StringUtils.hasText(docCfg.getPrefixTenantOut()) ? docCfg.getPrefixTenantOut().trim() : "DP租发";
+            createdDocNo = generateNextTenantOutDocNo(prefix, today.getYear());
+
             Document doc = new Document();
+            doc.setDocNo(createdDocNo);
             doc.setCategory(Document.CAT_TENANT_OUT);
             doc.setSourceMode(Document.MODE_ONLINE);
-            doc.setDocType("PENALTY_NOTICE".equals(letterType) ? "滞纳金通知函" : "催款函");
+            doc.setDocType("发文");
+            doc.setFromUnit(StringUtils.hasText(docCfg.getSignOrg()) ? docCfg.getSignOrg().trim() : DEFAULT_RED_HEADER);
             doc.setTitle(StringUtils.hasText(req.title()) ? req.title().trim()
                     : ("PENALTY_NOTICE".equals(letterType)
                     ? "关于" + notice.period() + notice.categoryLabel() + "逾期计收滞纳金的通知函"
                     : "关于限期缴清" + notice.period() + notice.categoryLabel() + "的催款函"));
             doc.setRecipient(notice.tenantName());
             doc.setContent(StringUtils.hasText(req.content()) ? req.content() : "");
-            doc.setRedHeaderOrg("DIPARK数智云仓产业园物业服务中心");
-            doc.setDocDate(LocalDate.now());
+            doc.setRedHeaderOrg(StringUtils.hasText(docCfg.getRedHeaderOrg()) ? docCfg.getRedHeaderOrg().trim() : DEFAULT_RED_HEADER);
+            doc.setDocDate(today);
             doc.setStatus(1); // 草稿态，进入公文管理可直接套红盖章签发
             documentMapper.insert(doc);
             createdDocId = doc.getId();
@@ -619,8 +634,41 @@ public class LateFeeManageService {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("letterType", letterType);
         resp.put("docId", createdDocId);
+        resp.put("docNo", createdDocNo);
         resp.put("sentTime", LocalDateTime.now().format(DT_FMT));
         return resp;
+    }
+
+    private OaDocumentConfig loadOrDefaultOaDocConfig() {
+        List<OaDocumentConfig> rows = oaDocumentConfigMapper.selectList(
+                new LambdaQueryWrapper<OaDocumentConfig>().orderByAsc(OaDocumentConfig::getId));
+        if (rows != null && !rows.isEmpty()) return rows.get(0);
+        OaDocumentConfig def = new OaDocumentConfig();
+        def.setRedHeaderOrg(DEFAULT_RED_HEADER);
+        def.setSignOrg(DEFAULT_RED_HEADER);
+        def.setPrefixTenantOut("DP租发");
+        return def;
+    }
+
+    private String generateNextTenantOutDocNo(String prefix, int year) {
+        String marker = prefix + "〔" + year + "〕";
+        List<Document> existing = documentMapper.selectList(new LambdaQueryWrapper<Document>()
+                .likeRight(Document::getDocNo, marker));
+        int maxSeq = 0;
+        if (existing != null) {
+            for (Document d : existing) {
+                if (!StringUtils.hasText(d.getDocNo())) continue;
+                Matcher m = DOC_NO_SEQ_PATTERN.matcher(d.getDocNo().trim());
+                if (m.find() && String.valueOf(year).equals(m.group(1))) {
+                    try {
+                        int seq = Integer.parseInt(m.group(2));
+                        if (seq > maxSeq) maxSeq = seq;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        return marker + String.format("%03d", maxSeq + 1) + "号";
     }
 
     // =========================================================================
