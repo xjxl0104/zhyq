@@ -45,3 +45,14 @@ export const vendorApi = {
   remove: (id) => request.delete(`/iot/vendor/${id}`),
   test: (id) => request.post(`/iot/vendor/${id}/test`)
 }
+
+// 智能安防视频（海康 iSecure Center 方案 A 按需取流）
+export const cameraApi = {
+  configStatus: () => request.get('/iot/camera/config-status'),
+  regions: (refresh = false) => request.get('/iot/camera/regions', { params: { refresh } }),
+  list: (params) => request.get('/iot/camera/list', { params }),
+  sync: (data = {}) => request.post('/iot/camera/sync', data),
+  previewUrl: (data) => request.post('/iot/camera/preview-url', data),
+  playbackUrl: (data) => request.post('/iot/camera/playback-url', data),
+  ptz: (data) => request.post('/iot/camera/ptz', data)
+}

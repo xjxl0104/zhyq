@@ -1,0 +1,659 @@
+package com.zhyq.park.iot.hikvision;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.iot.entity.Vendor;
+import com.zhyq.park.iot.mapper.VendorMapper;
+import com.zhyq.park.receivable.service.FieldEncryptionService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.util.*;
+
+/**
+ * 海康 iSecure Center Artemis OpenAPI 客户端（按需调用，不常驻推流）。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class HikvisionArtemisClient {
+
+    private static final String ARTEMIS_PREFIX = "/artemis";
+    private static final Set<String> ALLOWED_PROTOCOLS = Set.of("wss", "ws", "hlss", "hls", "rtsp", "rtmp", "hik");
+    private static final Set<String> ALLOWED_PTZ_COMMANDS = Set.of(
+            "LEFT", "RIGHT", "UP", "DOWN",
+            "ZOOM_IN", "ZOOM_OUT",
+            "LEFT_UP", "LEFT_DOWN", "RIGHT_UP", "RIGHT_DOWN",
+            "FOCUS_NEAR", "FOCUS_FAR", "IRIS_ENLARGE", "IRIS_REDUCE",
+            "GOTO_PRESET"
+    );
+
+    private final HikvisionProperties properties;
+    private final VendorMapper vendorMapper;
+    private final FieldEncryptionService fieldEncryptionService;
+    private final ObjectMapper objectMapper;
+
+    private volatile HttpClient cachedHttpClient;
+
+    public record ResolvedConfig(
+            boolean configured,
+            String source,
+            String baseUrl,
+            String appKey,
+            String appSecret,
+            String defaultProtocol,
+            String h5PlayerBasePath
+    ) {}
+
+    public record RegionItem(
+            String indexCode,
+            String name,
+            String parentIndexCode,
+            String regionPath,
+            String regionPathName
+    ) {}
+
+    public record CameraItem(
+            String cameraIndexCode,
+            String cameraName,
+            String regionIndexCode,
+            String regionPathName,
+            Integer cameraType,
+            String cameraTypeName,
+            Integer status,
+            String statusName,
+            String encodeDevIndexCode,
+            Integer channelNo,
+            String capabilitySet
+    ) {}
+
+    public record CameraPageResult(
+            long total,
+            int pageNo,
+            int pageSize,
+            List<CameraItem> list
+    ) {}
+
+    public record StreamUrlResult(
+            String cameraIndexCode,
+            String protocol,
+            int streamType,
+            String url,
+            List<Map<String, Object>> segments
+    ) {}
+
+    public static boolean isHikvisionVendor(Vendor vendor) {
+        if (vendor == null) {
+            return false;
+        }
+        String platform = vendor.getPlatform() == null ? "" : vendor.getPlatform().trim().toLowerCase(Locale.ROOT);
+        String name = vendor.getName() == null ? "" : vendor.getName().trim().toLowerCase(Locale.ROOT);
+        return platform.contains("hik") || platform.contains("isecure")
+                || name.contains("海康") || name.contains("hik");
+    }
+
+    /**
+     * 解析当前生效的海康平台配置：优先取 iot_vendor 中启用且填有有效凭据的记录，其次回落环境变量配置。
+     */
+    public ResolvedConfig resolveConfig() {
+        Vendor vendor = findEnabledHikvisionVendor();
+        if (vendor != null) {
+            String baseUrl = normalizeBaseUrl(vendor.getApiUrl());
+            String appKey = trimToEmpty(vendor.getAppKey());
+            String appSecret = decryptSecretIfNeeded(trimToEmpty(vendor.getAppSecret()));
+            if (isUsableCredential(baseUrl, appKey, appSecret)) {
+                return new ResolvedConfig(
+                        true,
+                        "vendor:" + vendor.getId(),
+                        baseUrl,
+                        appKey,
+                        appSecret,
+                        normalizeProtocol(properties.getDefaultProtocol()),
+                        properties.getH5PlayerBasePath()
+                );
+            }
+        }
+        String envUrl = normalizeBaseUrl(properties.getApiUrl());
+        String envKey = trimToEmpty(properties.getAppKey());
+        String envSecret = trimToEmpty(properties.getAppSecret());
+        boolean ok = isUsableCredential(envUrl, envKey, envSecret);
+        return new ResolvedConfig(
+                ok,
+                ok ? "env" : "none",
+                envUrl,
+                envKey,
+                envSecret,
+                normalizeProtocol(properties.getDefaultProtocol()),
+                properties.getH5PlayerBasePath()
+        );
+    }
+
+    /**
+     * 使用指定厂商配置进行实时连通性测试（调用 Artemis 根区域接口验证网络与签名）。
+     */
+    public String testVendorConnection(Vendor vendor) {
+        if (vendor == null) {
+            throw new BizException("厂商配置不存在");
+        }
+        String baseUrl = normalizeBaseUrl(vendor.getApiUrl());
+        String appKey = trimToEmpty(vendor.getAppKey());
+        String appSecret = decryptSecretIfNeeded(trimToEmpty(vendor.getAppSecret()));
+        if (!isUsableCredential(baseUrl, appKey, appSecret)) {
+            throw new BizException("请先在厂商配置中填写有效的海康 API 地址、AppKey 和 AppSecret");
+        }
+        ResolvedConfig cfg = new ResolvedConfig(
+                true, "vendor:" + vendor.getId(), baseUrl, appKey, appSecret,
+                normalizeProtocol(properties.getDefaultProtocol()), properties.getH5PlayerBasePath()
+        );
+        JsonNode data = postArtemis(cfg, "/api/resource/v1/regions/root", Map.of());
+        String rootName = data != null && data.hasNonNull("name") ? data.get("name").asText() : "根区域";
+        return "海康 iSecure Center 连接成功（根区域：" + rootName + "）";
+    }
+
+    /**
+     * 拉取海康全量区域列表（自动分页）。
+     */
+    public List<RegionItem> listAllRegions() {
+        ResolvedConfig cfg = requireConfigured();
+        List<RegionItem> regions = new ArrayList<>();
+        int pageNo = 1;
+        int pageSize = 500;
+        for (int guard = 0; guard < 20; guard++) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("pageNo", pageNo);
+            body.put("pageSize", pageSize);
+            body.put("treeCode", "0");
+            JsonNode data = postArtemis(cfg, "/api/resource/v1/regions", body);
+            JsonNode listNode = data == null ? null : data.get("list");
+            if (listNode == null || !listNode.isArray() || listNode.isEmpty()) {
+                break;
+            }
+            for (JsonNode item : listNode) {
+                regions.add(new RegionItem(
+                        text(item, "indexCode"),
+                        text(item, "name"),
+                        text(item, "parentIndexCode"),
+                        text(item, "regionPath"),
+                        text(item, "regionPathName")
+                ));
+            }
+            long total = data.path("total").asLong(regions.size());
+            if (regions.size() >= total || listNode.size() < pageSize) {
+                break;
+            }
+            pageNo++;
+        }
+        return regions;
+    }
+
+    /**
+     * 分页查询海康监控点列表，并补充在线状态。
+     */
+    public CameraPageResult searchCameras(String regionIndexCode, String keyword, int pageNo, int pageSize) {
+        ResolvedConfig cfg = requireConfigured();
+        int safePageNo = Math.max(1, pageNo);
+        int safePageSize = Math.min(Math.max(1, pageSize), 500);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("pageNo", safePageNo);
+        body.put("pageSize", safePageSize);
+        if (StringUtils.hasText(regionIndexCode)) {
+            body.put("regionIndexCodes", List.of(regionIndexCode.trim()));
+            body.put("isSubRegion", true);
+        }
+        if (StringUtils.hasText(keyword)) {
+            body.put("name", keyword.trim());
+        }
+
+        JsonNode data;
+        try {
+            data = postArtemis(cfg, "/api/resource/v2/camera/search", body);
+        } catch (BizException ex) {
+            // 兼容部分早期 iSecure Center 版本无 v2/camera/search 的情况
+            if (!StringUtils.hasText(regionIndexCode) && !StringUtils.hasText(keyword)) {
+                log.warn("海康 v2/camera/search 失败，尝试回落 v1/cameras: {}", ex.getMessage());
+                data = postArtemis(cfg, "/api/resource/v1/cameras", Map.of("pageNo", safePageNo, "pageSize", safePageSize));
+            } else {
+                throw ex;
+            }
+        }
+
+        long total = data == null ? 0L : data.path("total").asLong(0L);
+        JsonNode listNode = data == null ? null : data.get("list");
+        List<CameraItem> rawList = new ArrayList<>();
+        List<String> indexCodes = new ArrayList<>();
+        if (listNode != null && listNode.isArray()) {
+            for (JsonNode n : listNode) {
+                String code = firstNonBlank(text(n, "indexCode"), text(n, "cameraIndexCode"));
+                if (!StringUtils.hasText(code)) {
+                    continue;
+                }
+                indexCodes.add(code);
+                Integer status = n.hasNonNull("status") ? n.get("status").asInt() : null;
+                Integer cameraType = n.hasNonNull("cameraType") ? n.get("cameraType").asInt() : null;
+                Integer channelNo = n.hasNonNull("chanNum")
+                        ? n.get("chanNum").asInt()
+                        : (n.hasNonNull("channelNo") ? n.get("channelNo").asInt() : null);
+                rawList.add(new CameraItem(
+                        code,
+                        firstNonBlank(text(n, "name"), text(n, "cameraName")),
+                        text(n, "regionIndexCode"),
+                        text(n, "regionPathName"),
+                        cameraType,
+                        firstNonBlank(text(n, "cameraTypeName"), cameraTypeLabel(cameraType)),
+                        status,
+                        statusLabel(status),
+                        firstNonBlank(text(n, "encodeDevIndexCode"), text(n, "parentIndexCode")),
+                        channelNo,
+                        firstNonBlank(text(n, "capabilitySet"), text(n, "capability"))
+                ));
+            }
+        }
+
+        // 批量补充实时在线状态（网络管理服务接口，失败不影响列表返回）
+        Map<String, Integer> onlineMap = fetchCameraOnlineStatus(cfg, indexCodes);
+        List<CameraItem> enriched = new ArrayList<>(rawList.size());
+        for (CameraItem c : rawList) {
+            Integer resolvedStatus = onlineMap.getOrDefault(c.cameraIndexCode(), c.status());
+            enriched.add(new CameraItem(
+                    c.cameraIndexCode(),
+                    c.cameraName(),
+                    c.regionIndexCode(),
+                    c.regionPathName(),
+                    c.cameraType(),
+                    c.cameraTypeName(),
+                    resolvedStatus,
+                    statusLabel(resolvedStatus),
+                    c.encodeDevIndexCode(),
+                    c.channelNo(),
+                    c.capabilitySet()
+            ));
+        }
+
+        return new CameraPageResult(total, safePageNo, safePageSize, enriched);
+    }
+
+    /**
+     * 按需获取监控点实时预览取流 URL（默认 protocol=wss，方案 A 浏览器直连海康 H5Player 播放）。
+     */
+    public StreamUrlResult getPreviewUrl(String cameraIndexCode,
+                                         Integer streamType,
+                                         String protocol,
+                                         Integer transmode,
+                                         String expand) {
+        if (!StringUtils.hasText(cameraIndexCode)) {
+            throw new BizException("cameraIndexCode 不能为空");
+        }
+        ResolvedConfig cfg = requireConfigured();
+        String safeProtocol = normalizeProtocol(StringUtils.hasText(protocol) ? protocol : cfg.defaultProtocol());
+        int safeStreamType = (streamType != null && (streamType == 0 || streamType == 1 || streamType == 2)) ? streamType : 1;
+        int safeTransmode = (transmode != null && (transmode == 0 || transmode == 1)) ? transmode : properties.getDefaultTransmode();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cameraIndexCode", cameraIndexCode.trim());
+        body.put("streamType", safeStreamType);
+        body.put("protocol", safeProtocol);
+        body.put("transmode", safeTransmode);
+        if (StringUtils.hasText(expand)) {
+            body.put("expand", expand.trim());
+        } else if ("wss".equals(safeProtocol) || "ws".equals(safeProtocol)) {
+            body.put("expand", "transcode=0");
+        }
+
+        JsonNode data = postArtemis(cfg, "/api/video/v2/cameras/previewURLs", body);
+        String url = data == null ? "" : text(data, "url");
+        if (!StringUtils.hasText(url)) {
+            throw new BizException("海康平台未返回有效预览流地址");
+        }
+        String finalUrl = rewriteStreamUrlIfNeeded(url);
+        return new StreamUrlResult(cameraIndexCode.trim(), safeProtocol, safeStreamType, finalUrl, List.of());
+    }
+
+    /**
+     * 按需获取 NVR/中心录像回放取流 URL 及录像片段列表。
+     */
+    public StreamUrlResult getPlaybackUrl(String cameraIndexCode,
+                                          String beginTime,
+                                          String endTime,
+                                          String protocol,
+                                          Integer recordLocation,
+                                          Integer transmode) {
+        if (!StringUtils.hasText(cameraIndexCode)) {
+            throw new BizException("cameraIndexCode 不能为空");
+        }
+        if (!StringUtils.hasText(beginTime) || !StringUtils.hasText(endTime)) {
+            throw new BizException("回放开始时间和结束时间不能为空");
+        }
+        ResolvedConfig cfg = requireConfigured();
+        String safeProtocol = normalizeProtocol(StringUtils.hasText(protocol) ? protocol : cfg.defaultProtocol());
+        int safeLocation = (recordLocation != null && (recordLocation == 0 || recordLocation == 1)) ? recordLocation : 1;
+        int safeTransmode = (transmode != null && (transmode == 0 || transmode == 1)) ? transmode : properties.getDefaultTransmode();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cameraIndexCode", cameraIndexCode.trim());
+        body.put("recordLocation", safeLocation);
+        body.put("protocol", safeProtocol);
+        body.put("transmode", safeTransmode);
+        body.put("beginTime", beginTime.trim());
+        body.put("endTime", endTime.trim());
+
+        JsonNode data = postArtemis(cfg, "/api/video/v2/cameras/playbackURLs", body);
+        String url = data == null ? "" : text(data, "url");
+        List<Map<String, Object>> segments = new ArrayList<>();
+        JsonNode listNode = data == null ? null : data.get("list");
+        if (listNode != null && listNode.isArray()) {
+            for (JsonNode seg : listNode) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("beginTime", text(seg, "beginTime"));
+                item.put("endTime", text(seg, "endTime"));
+                item.put("size", seg.path("size").asLong(0L));
+                segments.add(item);
+            }
+        }
+        if (!StringUtils.hasText(url)) {
+            throw new BizException("所选时间段暂无可回放录像");
+        }
+        return new StreamUrlResult(cameraIndexCode.trim(), safeProtocol, 0, rewriteStreamUrlIfNeeded(url), segments);
+    }
+
+    /**
+     * 云台控制（白名单命令校验，防止非法指令注入）。
+     */
+    public void ptzControl(String cameraIndexCode, String command, int action, Integer speed, Integer presetIndex) {
+        if (!StringUtils.hasText(cameraIndexCode)) {
+            throw new BizException("cameraIndexCode 不能为空");
+        }
+        String normalizedCmd = command == null ? "" : command.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_PTZ_COMMANDS.contains(normalizedCmd)) {
+            throw new BizException("不支持的云台指令：" + command);
+        }
+        if (action != 0 && action != 1) {
+            throw new BizException("云台 action 仅支持 0（开始）或 1（停止）");
+        }
+        ResolvedConfig cfg = requireConfigured();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cameraIndexCode", cameraIndexCode.trim());
+        body.put("action", action);
+        body.put("command", normalizedCmd);
+        body.put("speed", speed == null ? 50 : Math.min(Math.max(speed, 1), 100));
+        if (presetIndex != null && presetIndex > 0) {
+            body.put("presetIndex", presetIndex);
+        }
+        postArtemis(cfg, "/api/video/v1/ptzs/controlling", body);
+    }
+
+    private Map<String, Integer> fetchCameraOnlineStatus(ResolvedConfig cfg, List<String> indexCodes) {
+        if (indexCodes == null || indexCodes.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> result = new HashMap<>();
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("indexCodes", indexCodes);
+            body.put("pageNo", 1);
+            body.put("pageSize", indexCodes.size());
+            JsonNode data = postArtemis(cfg, "/api/nms/v1/online/camera/get", body);
+            JsonNode list = data == null ? null : data.get("list");
+            if (list != null && list.isArray()) {
+                for (JsonNode item : list) {
+                    String code = text(item, "indexCode");
+                    if (StringUtils.hasText(code) && item.hasNonNull("online")) {
+                        // 海康 online: 1=在线, 0=离线；映射到本系统: 1=在线, 2=离线
+                        int online = item.get("online").asInt();
+                        result.put(code, online == 1 ? 1 : 2);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("拉取海康监控点在线状态失败（已忽略，不影响目录展示）: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    private JsonNode postArtemis(ResolvedConfig cfg, String subPath, Map<String, Object> bodyObj) {
+        String apiPath = subPath.startsWith(ARTEMIS_PREFIX) ? subPath : ARTEMIS_PREFIX + subPath;
+        String targetUrl = cfg.baseUrl() + apiPath;
+        try {
+            String jsonBody = objectMapper.writeValueAsString(bodyObj == null ? Map.of() : bodyObj);
+            Map<String, String> headers = HikvisionArtemisSigner.buildSignedHeaders(
+                    "POST", apiPath, null, cfg.appKey(), cfg.appSecret()
+            );
+
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .timeout(Duration.ofMillis(Math.max(2000, properties.getReadTimeoutMs())))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
+            headers.forEach(reqBuilder::header);
+
+            HttpResponse<String> response = getHttpClient().send(
+                    reqBuilder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+            );
+            int statusCode = response.statusCode();
+            String respBody = response.body();
+            if (statusCode == 401 || statusCode == 403) {
+                throw new BizException("海康 OpenAPI 鉴权失败（HTTP " + statusCode + "），请检查 AppKey/AppSecret、接口权限及服务器时间同步");
+            }
+            if (statusCode < 200 || statusCode >= 300) {
+                throw new BizException("海康 OpenAPI 调用失败（HTTP " + statusCode + "）");
+            }
+            JsonNode root = objectMapper.readTree(respBody);
+            String code = text(root, "code");
+            if (!"0".equals(code)) {
+                String msg = firstNonBlank(text(root, "msg"), "未知错误");
+                throw new BizException(translateHikError(code, msg));
+            }
+            return root.get("data");
+        } catch (BizException e) {
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("请求海康平台被中断");
+        } catch (IOException e) {
+            log.warn("海康 OpenAPI 网络异常 url={}: {}", targetUrl, e.getMessage());
+            throw new BizException("无法连接到海康平台（" + cfg.baseUrl() + "）：" + e.getMessage());
+        }
+    }
+
+    private ResolvedConfig requireConfigured() {
+        ResolvedConfig cfg = resolveConfig();
+        if (!cfg.configured()) {
+            throw new BizException("尚未配置海康 iSecure Center OpenAPI 凭据，请先在「厂商配置」或环境变量中配置 API 地址、AppKey 和 AppSecret");
+        }
+        return cfg;
+    }
+
+    private Vendor findEnabledHikvisionVendor() {
+        List<Vendor> vendors = vendorMapper.selectList(
+                new LambdaQueryWrapper<Vendor>().eq(Vendor::getStatus, 1).orderByDesc(Vendor::getId)
+        );
+        for (Vendor v : vendors) {
+            if (isHikvisionVendor(v)) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private String decryptSecretIfNeeded(String stored) {
+        if (!StringUtils.hasText(stored)) {
+            return "";
+        }
+        if (stored.startsWith("v1:")) {
+            return fieldEncryptionService.decrypt(stored);
+        }
+        return stored;
+    }
+
+    static boolean isUsableCredential(String baseUrl, String appKey, String appSecret) {
+        if (!StringUtils.hasText(baseUrl) || !StringUtils.hasText(appKey) || !StringUtils.hasText(appSecret)) {
+            return false;
+        }
+        if (baseUrl.contains("example.com") || "demo_ak".equalsIgnoreCase(appKey) || appSecret.matches("^\\*+$")) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 规范化并校验海康网关根地址（防 SSRF：仅允许 http/https，禁止 userInfo，自动剥离尾部 /artemis）。
+     */
+    static String normalizeBaseUrl(String rawUrl) {
+        if (!StringUtils.hasText(rawUrl)) {
+            return "";
+        }
+        String trimmed = rawUrl.trim().replaceAll("/+$", "");
+        if (trimmed.endsWith(ARTEMIS_PREFIX)) {
+            trimmed = trimmed.substring(0, trimmed.length() - ARTEMIS_PREFIX.length());
+        }
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (IllegalArgumentException e) {
+            throw new BizException("海康 API 地址格式不合法：" + rawUrl);
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"https".equals(scheme) && !"http".equals(scheme)) {
+            throw new BizException("海康 API 地址仅支持 https 或 http 协议");
+        }
+        if (!StringUtils.hasText(uri.getHost()) || uri.getUserInfo() != null) {
+            throw new BizException("海康 API 地址缺少合法主机名或包含非法凭据片段");
+        }
+        int port = uri.getPort();
+        return scheme + "://" + uri.getHost() + (port > 0 ? ":" + port : "");
+    }
+
+    static String normalizeProtocol(String protocol) {
+        String p = protocol == null ? "wss" : protocol.trim().toLowerCase(Locale.ROOT);
+        if (!ALLOWED_PROTOCOLS.contains(p)) {
+            throw new BizException("不支持的取流协议：" + protocol + "（可选：wss、hlss、hls、ws、rtsp）");
+        }
+        return p;
+    }
+
+    String rewriteStreamUrlIfNeeded(String rawStreamUrl) {
+        if (!StringUtils.hasText(properties.getPublicStreamHost())) {
+            return rawStreamUrl;
+        }
+        try {
+            URI uri = URI.create(rawStreamUrl);
+            int targetPort = properties.getPublicStreamPort() > 0 ? properties.getPublicStreamPort() : uri.getPort();
+            URI rewritten = new URI(
+                    uri.getScheme(),
+                    uri.getUserInfo(),
+                    properties.getPublicStreamHost().trim(),
+                    targetPort,
+                    uri.getPath(),
+                    uri.getQuery(),
+                    uri.getFragment()
+            );
+            return rewritten.toString();
+        } catch (Exception e) {
+            log.warn("流地址域名替换失败，保持原地址返回: {}", e.getMessage());
+            return rawStreamUrl;
+        }
+    }
+
+    private HttpClient getHttpClient() {
+        HttpClient client = cachedHttpClient;
+        if (client != null) {
+            return client;
+        }
+        synchronized (this) {
+            if (cachedHttpClient == null) {
+                HttpClient.Builder builder = HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofMillis(Math.max(1000, properties.getConnectTimeoutMs())))
+                        .followRedirects(HttpClient.Redirect.NEVER);
+                if (properties.isInsecureSsl()) {
+                    builder.sslContext(buildTrustAllSslContext());
+                }
+                cachedHttpClient = builder.build();
+            }
+            return cachedHttpClient;
+        }
+    }
+
+    private SSLContext buildTrustAllSslContext() {
+        try {
+            TrustManager[] trustAll = new TrustManager[]{
+                    new X509TrustManager() {
+                        @Override
+                        public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                        @Override
+                        public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                        @Override
+                        public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                    }
+            };
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, trustAll, new SecureRandom());
+            return sc;
+        } catch (GeneralSecurityException e) {
+            throw new BizException("初始化 SSL 上下文失败");
+        }
+    }
+
+    private static String translateHikError(String code, String msg) {
+        return switch (code) {
+            case "0x02401000" -> "海康 OpenAPI 缺少 AppKey（" + code + "）";
+            case "0x02401003" -> "海康 OpenAPI 签名校验失败，请检查 AppSecret 是否正确（" + code + "）";
+            case "0x02401004" -> "海康 OpenAPI 请求时间偏差过大，请检查服务器时钟同步（" + code + "）";
+            case "0x02401009" -> "海康 OpenAPI 合作方无当前接口权限，请在海康平台勾选视频预览/回放/资源权限（" + code + "）";
+            case "0x02402000" -> "海康 BIC 网域管理未绑定当前访问域名/IP，请在海康运行管理中心配置外网网域（" + code + "）";
+            case "0x01b0110b", "0x0d200d4b" -> "海康外网网域未配置 6014(mgc) WSS/HLSS 多路由映射，请在海康运行管理中心补充外网流媒体路由（" + code + "）";
+            default -> "海康平台返回错误 [" + code + "]：" + msg;
+        };
+    }
+
+    private static String cameraTypeLabel(Integer type) {
+        if (type == null) return "";
+        return switch (type) {
+            case 0 -> "枪机";
+            case 1 -> "半球";
+            case 2 -> "快球";
+            case 3 -> "带云台枪机";
+            default -> "摄像头";
+        };
+    }
+
+    private static String statusLabel(Integer status) {
+        if (status == null) return "未知";
+        return switch (status) {
+            case 1 -> "在线";
+            case 0, 2 -> "离线";
+            default -> "未知";
+        };
+    }
+
+    private static String text(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field)) {
+            return "";
+        }
+        return node.get(field).asText("");
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        return StringUtils.hasText(a) ? a : (b == null ? "" : b);
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+}
