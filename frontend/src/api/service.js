@@ -1,12 +1,19 @@
 import request from '@/utils/request'
 
-// 访客预约
+// 访客预约（含海康 iSecure Center 双向联动）
 export const visitorApi = {
   page: (params) => request.get('/service/visitor/page', { params }),
   add: (data) => request.post('/service/visitor', data),
   update: (data) => request.put('/service/visitor', data),
   remove: (id) => request.delete(`/service/visitor/${id}`),
-  approve: (id) => request.post(`/service/visitor/${id}/approve`)
+  approve: (id, data = {}) => request.post(`/service/visitor/${id}/approve`, data),
+  syncHik: (id, data = {}) => request.post(`/service/visitor/${id}/sync-hik`, data),
+  hikStatus: () => request.get('/service/visitor/hik/status'),
+  hikReceptionists: (params) => request.get('/service/visitor/hik/receptionists', { params }),
+  hikAppointments: (params) => request.get('/service/visitor/hik/appointments', { params }),
+  hikVisiting: (params) => request.get('/service/visitor/hik/visiting', { params }),
+  createHikAppointment: (data) => request.post('/service/visitor/hik/appointment', data),
+  cancelHikAppointment: (orderId) => request.post('/service/visitor/hik/appointment/cancel', { orderId })
 }
 
 // 商城商品

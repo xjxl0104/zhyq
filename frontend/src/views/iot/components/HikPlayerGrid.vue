@@ -477,8 +477,8 @@ async function startBridgeStream(idx, streamUrl) {
           if (!resolved) {
             throw new Error(
               codecType === CODEC_H265
-                ? '当前浏览器缺少 H.265 (HEVC) 硬件解码支持，请使用新版 Edge / Chrome / Safari'
-                : '当前浏览器不支持该视频编码'
+                ? '当前浏览器缺少 H.265 解码支持，请将顶部编码切为 H.264 (全浏览器)'
+                : '当前浏览器不支持 WebCodecs H.264 解码，请升级 Chrome / Edge / Safari / Firefox'
             )
           }
           session.lengthPrefixed = resolved.lengthPrefixed

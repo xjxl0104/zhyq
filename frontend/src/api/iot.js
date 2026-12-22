@@ -57,3 +57,25 @@ export const cameraApi = {
   playbackUrl: (data) => request.post('/iot/camera/playback-url', data),
   ptz: (data) => request.post('/iot/camera/ptz', data)
 }
+
+// 门禁梯控（海康 iSecure Center ACS）
+export const accessApi = {
+  overview: () => request.get('/iot/access/overview'),
+  doors: (params) => request.get('/iot/access/doors', { params }),
+  controlDoor: (data) => request.post('/iot/access/doors/control', data),
+  events: (params) => request.get('/iot/access/events', { params }),
+  eventPictureBlob: (params) => request.get('/iot/access/event-picture', { params, responseType: 'blob' }),
+  persons: (params) => request.get('/iot/access/persons', { params }),
+  sync: (data = {}) => request.post('/iot/access/sync', data)
+}
+
+// 智慧停车场（海康 iSecure Center PMS）
+export const parkingApi = {
+  overview: () => request.get('/iot/parking/overview'),
+  crossRecords: (params) => request.get('/iot/parking/cross-records', { params }),
+  inPark: (params) => request.get('/iot/parking/in-park', { params }),
+  vehicles: (params) => request.get('/iot/parking/vehicles', { params }),
+  addVehicle: (data) => request.post('/iot/parking/vehicles', data),
+  deleteVehicle: (vehicleId) => request.delete(`/iot/parking/vehicles/${vehicleId}`),
+  controlRoadway: (data) => request.post('/iot/parking/roadway/control', data)
+}

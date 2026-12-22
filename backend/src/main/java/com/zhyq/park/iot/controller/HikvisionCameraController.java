@@ -158,12 +158,17 @@ public class HikvisionCameraController {
                 ? req.getProtocol().trim().toLowerCase(Locale.ROOT)
                 : artemisClient.resolveConfig().defaultProtocol();
         if ("bridge".equals(protocol)) {
+            // 默认通过海康平台按需转 H.264（transcode=1&videotype=h264），保证全平台浏览器（Chrome/Edge/Firefox/Safari）均可稳定播放；
+            // 若前端显式传 videoCodec=h265 则保持原画直出
+            String expand = "h265".equalsIgnoreCase(req.getVideoCodec())
+                    ? (StringUtils.hasText(req.getExpand()) ? req.getExpand().trim() : null)
+                    : (StringUtils.hasText(req.getExpand()) ? req.getExpand().trim() : "transcode=1&videotype=h264");
             HikvisionArtemisClient.StreamUrlResult rtsp = artemisClient.getPreviewUrl(
                     req.getCameraIndexCode(),
                     req.getStreamType(),
                     "rtsp",
                     req.getTransmode() == null ? 1 : req.getTransmode(),
-                    null
+                    expand
             );
             String token = rtspBridgeService.createStreamToken(rtsp.url(), false);
             return Result.ok(new HikvisionArtemisClient.StreamUrlResult(
@@ -199,13 +204,15 @@ public class HikvisionCameraController {
                 ? req.getProtocol().trim().toLowerCase(Locale.ROOT)
                 : artemisClient.resolveConfig().defaultProtocol();
         if ("bridge".equals(protocol)) {
+            String expand = "h265".equalsIgnoreCase(req.getVideoCodec()) ? null : "transcode=1&videotype=h264";
             HikvisionArtemisClient.StreamUrlResult rtsp = artemisClient.getPlaybackUrl(
                     req.getCameraIndexCode(),
                     req.getBeginTime(),
                     req.getEndTime(),
                     "rtsp",
                     req.getRecordLocation(),
-                    req.getTransmode() == null ? 1 : req.getTransmode()
+                    req.getTransmode() == null ? 1 : req.getTransmode(),
+                    expand
             );
             String token = rtspBridgeService.createStreamToken(rtsp.url(), true);
             return Result.ok(new HikvisionArtemisClient.StreamUrlResult(
@@ -368,6 +375,8 @@ public class HikvisionCameraController {
         private String protocol;
         private Integer transmode;
         private String expand;
+        /** 可选：h264（默认，全浏览器兼容） / h265（原画直出） */
+        private String videoCodec;
     }
 
     @Data
@@ -378,6 +387,8 @@ public class HikvisionCameraController {
         private String protocol;
         private Integer recordLocation;
         private Integer transmode;
+        /** 可选：h264（默认） / h265 */
+        private String videoCodec;
     }
 
     @Data
