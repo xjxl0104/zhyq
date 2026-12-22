@@ -413,13 +413,31 @@
     </el-dialog>
 
     <!-- 催款函 / 滞纳金通知函生成与打印弹窗 -->
-    <el-dialog v-model="letterDlg.visible" :title="letterDlg.type === 'PENALTY_NOTICE' ? '生成滞纳金通知函' : '生成费用催款函'" width="720px" destroy-on-close>
-      <el-form label-width="82px">
+    <el-dialog v-model="letterDlg.visible" :title="letterDlg.type === 'PENALTY_NOTICE' ? '生成滞纳金通知函' : '生成费用催款函'" width="740px" destroy-on-close>
+      <el-form label-width="86px" v-loading="letterDlg.loadingTemplates">
         <el-form-item label="函件类型">
-          <el-radio-group v-model="letterDlg.type" size="small" @change="rebuildLetterContent">
+          <el-radio-group v-model="letterDlg.type" size="small" @change="onLetterTypeChange">
             <el-radio-button value="REMINDER">费用催款函（超期第1天）</el-radio-button>
             <el-radio-button value="PENALTY_NOTICE">滞纳金通知函（延误第7天）</el-radio-button>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item label="公文模板">
+          <div style="display: flex; align-items: center; gap: 8px; width: 100%">
+            <el-select
+              v-model="letterDlg.templateId"
+              placeholder="自动匹配公文管理模板"
+              style="flex: 1"
+              @change="rebuildLetterContent"
+            >
+              <el-option
+                v-for="t in oaTemplates"
+                :key="t.id"
+                :label="t.name"
+                :value="t.id"
+              />
+            </el-select>
+            <el-button size="small" @click="refreshOaTemplates(true)">同步最新模板</el-button>
+          </div>
         </el-form-item>
         <el-form-item label="公文标题">
           <el-input v-model="letterDlg.title" />
@@ -447,6 +465,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, Setting } from '@element-plus/icons-vue'
 import { lateFeeApi } from '@/api/energy'
+import { documentApi } from '@/api/oa'
 import FilePreviewDialog from '@/views/energy/components/FilePreviewDialog.vue'
 
 const router = useRouter()
@@ -708,34 +727,197 @@ async function saveOverride() {
   }
 }
 
-// ---------- 催款函 / 滞纳金通知函 ----------
+// ---------- 催款函 / 滞纳金通知函（实时读取公文管理模板库 + 自动填入当前账单数据） ----------
+const oaTemplates = ref([])
+const oaDocConfig = reactive({
+  redHeaderOrg: 'DIPARK数智云仓产业园物业服务中心',
+  signOrg: 'DIPARK数智云仓产业园物业服务中心'
+})
+
 const letterDlg = reactive({
   visible: false,
+  loadingTemplates: false,
   saving: false,
   row: null,
   type: 'REMINDER',
+  templateId: null,
   title: '',
   content: ''
 })
 
-function openLetterDialog(row, type) {
+function formatPeriodCn(period) {
+  const m = String(period || '').match(/^(\d{4})-(\d{2})$/)
+  return m ? `${m[1]}年${m[2]}月` : (period || '')
+}
+
+function formatDateCn(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return m ? `${m[1]}年${m[2]}月${m[3]}日` : (iso || '')
+}
+
+function addDaysIso(iso, days) {
+  const d = iso ? new Date(`${iso}T00:00:00`) : new Date()
+  if (Number.isNaN(d.getTime())) return iso || ''
+  d.setDate(d.getDate() + days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function formatReadableRate(rate) {
+  const num = Number(rate || config.dailyRate || 0.0005)
+  const pct = Number((num * 100).toFixed(4))
+  if (Math.abs(pct - 0.05) < 1e-6) return '万分之五（0.05%）'
+  if (Math.abs(pct - 0.1) < 1e-6) return '千分之一（0.1%）'
+  if (Math.abs(pct - 0.3) < 1e-6) return '千分之三（0.3%）'
+  return `${pct}%`
+}
+
+function matchDefaultTemplate(type) {
+  const list = oaTemplates.value || []
+  if (!list.length) return null
+  if (type === 'PENALTY_NOTICE') {
+    return list.find(t => String(t.name || '').includes('滞纳金')) || list[0]
+  }
+  return list.find(t => String(t.name || '').includes('催款') || String(t.name || '').includes('催告')) || list[0]
+}
+
+function fillTemplatePlaceholders(rawText, r) {
+  if (!rawText) return ''
+  let text = String(rawText).replace(/\\n/g, '\n')
+  const today = todayText.value || new Date().toISOString().slice(0, 10)
+  const todayCn = formatDateCn(today)
+  const payByIso = addDaysIso(today, 3)
+  const payByCn = formatDateCn(payByIso)
+  const dueDate = r.dueDate || '账期截止日'
+  const dueDateCn = formatDateCn(r.dueDate) || dueDate
+  const unit = r.unitName || '园区承租物业'
+  const periodCn = formatPeriodCn(r.period)
+  const rateText = formatReadableRate(r.dailyRate)
+  const totalWithLate = money(Number(r.arrearsAmount || 0) + Number(r.effectiveLateFee || 0))
+  const rentAmt = r.feeCategory === 'RENT' ? money(r.arrearsAmount) : '0.00'
+  const propAmt = r.feeCategory === 'PROPERTY' ? money(r.arrearsAmount) : '0.00'
+  const utilAmt = r.feeCategory === 'UTILITY' ? money(r.arrearsAmount) : '0.00'
+
+  // 1) 显式变量占位符 {{...}}
+  const vars = {
+    '租户名称': r.tenantName || '',
+    '租户公司全称': r.tenantName || '',
+    '承租单元': unit,
+    '房号/仓区': unit,
+    '账期': r.period || '',
+    '账期中文': periodCn,
+    '费用类别': r.categoryLabel || '',
+    '通知单号': r.noticeNo || '',
+    '合同编号': r.noticeNo || '',
+    '应收总额': money(r.totalDue),
+    '已收金额': money(r.receivedAmount),
+    '欠费本金': money(r.arrearsAmount),
+    '付款截止日': dueDate,
+    '今天': today,
+    '当前日期': today,
+    '逾期天数': String(r.overdueDays ?? 0),
+    '日利率': rateText,
+    '滞纳金': money(r.effectiveLateFee),
+    '动态滞纳金': money(r.effectiveLateFee),
+    '每日新增': money(r.dailyIncrement),
+    '本息合计': totalWithLate
+  }
+  text = text.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, k) => (k in vars ? vars[k] : `{{${k}}}`))
+
+  // 2) 公文模板库自带的中文【...】占位符（保持用户在模板管理中改写的其余文字原样不变）
+  text = text
+    .replace(/【填写租户公司全称】|【租户公司全称】|【租户名称】/g, r.tenantName || '')
+    .replace(/【填写房号\/仓区】|【房号\/仓区】|【承租单元】/g, unit)
+    .replace(/【XXXX年XX月】|【账期中文】/g, periodCn)
+    .replace(/【XXXX-XX】|【账期】/g, r.period || '')
+    .replace(/【费用类别】/g, r.categoryLabel || '')
+    .replace(/【填写合同编号】|【合同编号】|【通知单号】/g, r.noticeNo || '合同台账')
+    .replace(/【万分之五】|【日利率】/g, rateText)
+    .replace(/(逾期\s*)【X】(\s*天)/g, `$1${r.overdueDays ?? 0}$2`)
+    .replace(/【逾期天数】/g, String(r.overdueDays ?? 0))
+
+  // 上下文日期占位符替换
+  text = text
+    .replace(/(截止日(?:期)?为\s*)【XXXX-XX-XX】/g, `$1${dueDate}`)
+    .replace(/(截止日(?:期)?为\s*)【XXXX年XX月XX日】/g, `$1${dueDateCn}`)
+    .replace(/(截至\s*)【XXXX-XX-XX】/g, `$1${today}`)
+    .replace(/(截至\s*)【XXXX年XX月XX日】/g, `$1${todayCn}`)
+    .replace(/(即\s*)【XXXX年XX月XX日】/g, `$1${payByCn}`)
+    .replace(/(即\s*)【XXXX-XX-XX】/g, `$1${payByIso}`)
+    .replace(/【XXXX-XX-XX】/g, today)
+    .replace(/【XXXX年XX月XX日】/g, todayCn)
+
+  // 上下文金额占位符替换（催告函分项 & 滞纳金函四项金额）
+  text = text
+    .replace(/(租金[：:]\s*人民币\s*)【XXXX\.XX】/g, `$1${rentAmt}`)
+    .replace(/(物业管理费[：:]\s*人民币\s*)【XXXX\.XX】/g, `$1${propAmt}`)
+    .replace(/(水电及垃圾处理费[：:]\s*人民币\s*)【XXXX\.XX】/g, `$1${utilAmt}`)
+    .replace(/(以上合计人民币\s*)【XXXX\.XX】/g, `$1${money(r.arrearsAmount)}`)
+    .replace(/(共计人民币\s*)【XXXX\.XX】/g, `$1${money(r.totalDue)}`)
+    .replace(/(尚欠本金人民币\s*)【XXXX\.XX】/g, `$1${money(r.arrearsAmount)}`)
+    .replace(/(滞纳金(?:为)?人民币\s*)【XXXX\.XX】/g, `$1${money(r.effectiveLateFee)}`)
+    .replace(/(每日新增约?人民币\s*)【X+\.XX】/g, `$1${money(r.dailyIncrement)}`)
+    .replace(/(本息合计(?:人民币)?\s*)【XXXX\.XX】/g, `$1${totalWithLate}`)
+    .replace(/【XXXX\.XX】/g, money(r.arrearsAmount))
+    .replace(/【XX\.XX】/g, money(r.dailyIncrement))
+
+  return text
+}
+
+async function refreshOaTemplates(showToast = false) {
+  letterDlg.loadingTemplates = true
+  try {
+    const [tpls, cfg] = await Promise.all([
+      documentApi.listTemplates('TENANT_OUT'),
+      documentApi.getConfig().catch(() => null)
+    ])
+    oaTemplates.value = Array.isArray(tpls) ? tpls : []
+    if (cfg?.redHeaderOrg) oaDocConfig.redHeaderOrg = cfg.redHeaderOrg
+    if (cfg?.signOrg) oaDocConfig.signOrg = cfg.signOrg
+
+    const currentValid = oaTemplates.value.some(t => t.id === letterDlg.templateId)
+    if (!currentValid) {
+      const matched = matchDefaultTemplate(letterDlg.type)
+      letterDlg.templateId = matched ? matched.id : null
+    }
+    rebuildLetterContent()
+    if (showToast) ElMessage.success('已同步公文管理最新模板')
+  } finally {
+    letterDlg.loadingTemplates = false
+  }
+}
+
+async function openLetterDialog(row, type) {
   letterDlg.row = row
   letterDlg.type = type
-  rebuildLetterContent()
+  letterDlg.templateId = null
   letterDlg.visible = true
+  await refreshOaTemplates(false)
+}
+
+function onLetterTypeChange() {
+  const matched = matchDefaultTemplate(letterDlg.type)
+  letterDlg.templateId = matched ? matched.id : null
+  rebuildLetterContent()
 }
 
 function rebuildLetterContent() {
   const r = letterDlg.row
   if (!r) return
+  const tpl = (oaTemplates.value || []).find(t => t.id === letterDlg.templateId)
+  if (tpl) {
+    letterDlg.title = fillTemplatePlaceholders(tpl.titleTemplate || tpl.name || '', r)
+    letterDlg.content = fillTemplatePlaceholders(tpl.contentTemplate || '', r)
+    return
+  }
+  // 兜底：若公文管理模板库为空时使用默认文案
   const unit = r.unitName ? `（承租单元：${r.unitName}）` : ''
-  const ratePct = (Number(r.dailyRate || config.dailyRate || 0.0005) * 100).toFixed(2)
+  const rateText = formatReadableRate(r.dailyRate)
   if (letterDlg.type === 'PENALTY_NOTICE') {
     letterDlg.title = `关于${r.period}${r.categoryLabel}逾期计收滞纳金的通知函`
-    letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，约定付款截止日为 ${r.dueDate || '账期截止日'}。我司已向贵司发出逾期催缴提示，截至 ${todayText.value}，贵司尚欠本金人民币 ${money(r.arrearsAmount)} 元，已逾期 ${r.overdueDays} 天。\n\n    依据双方合同关于逾期付款违约责任的约定，按日 ${ratePct}% 计收滞纳金。截至本日，累计动态滞纳金为人民币 ${money(r.effectiveLateFee)} 元（每日新增约人民币 ${money(r.dailyIncrement)} 元）。\n\n    请贵司务必于收到本函后 3 个工作日内将欠费本金及滞纳金一并汇入合同指定账户，并将银行付款回单发至园区物业财务核销。如确有特殊情况，请及时与物业服务中心联系协商。\n\n    特此函告。`
+    letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，约定付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，贵司尚欠本金人民币 ${money(r.arrearsAmount)} 元，已逾期 ${r.overdueDays} 天。\n\n    依据合同约定，按日 ${rateText} 计收滞纳金。截至本日，累计动态滞纳金为人民币 ${money(r.effectiveLateFee)} 元（每日新增约人民币 ${money(r.dailyIncrement)} 元）。\n\n    请贵司务必于收到本函后 3 个工作日内结清上述款项。\n\n    特此函告。`
   } else {
     letterDlg.title = `关于限期缴清${r.period}${r.categoryLabel}的催款函`
-    letterDlg.content = `${r.tenantName}：\n\n    根据双方签署的园区合同约定，贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，上述款项已逾期 ${r.overdueDays} 天，尚欠本金人民币 ${money(r.arrearsAmount)} 元。\n\n    请贵司于收到本函之日起 3 个工作日内将上述欠款足额汇入合同指定收款账户，并将付款回执发送至物业财务核销。逾期满 ${config.penaltyNoticeDay || 7} 天仍未结清的，我司将正式签发《滞纳金通知函》并按日 ${ratePct}% 计收滞纳金。\n\n    感谢贵司的理解与配合！\n\n    特此函告。`
+    letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，已逾期 ${r.overdueDays} 天，尚欠本金人民币 ${money(r.arrearsAmount)} 元。\n\n    请贵司于收到本函之日起 3 个工作日内结清上述欠款。\n\n    特此函告。`
   }
 }
 
@@ -760,10 +942,10 @@ function printLetter() {
       .body{white-space:pre-wrap;font-size:16px;}
       .sign{margin-top:48px;text-align:right;font-size:16px;}
     </style></head><body>
-    <div class="hdr">DIPARK数智云仓产业园物业服务中心文件</div>
+    <div class="hdr">${esc(oaDocConfig.redHeaderOrg)}文件</div>
     <h1>${esc(letterDlg.title)}</h1>
     <div class="body">${esc(letterDlg.content)}</div>
-    <div class="sign">DIPARK数智云仓产业园物业服务中心<br/>${esc(todayText.value)}</div>
+    <div class="sign">${esc(oaDocConfig.signOrg)}<br/>${esc(todayText.value)}</div>
     </body></html>`)
   win.document.close()
   win.focus()
