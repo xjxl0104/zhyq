@@ -138,6 +138,10 @@
                   <el-option label="HLSS 直连 (HTTPS HLS)" value="hlss" />
                   <el-option label="HLS (HTTP)" value="hls" />
                 </el-select>
+                <el-select v-if="protocol === 'bridge'" v-model="videoCodec" size="small" style="width: 130px">
+                  <el-option label="H.264 (全浏览器)" value="h264" />
+                  <el-option label="H.265 (原画)" value="h265" />
+                </el-select>
                 <el-select v-model="streamType" size="small" style="width: 120px">
                   <el-option label="子码流(流畅)" :value="1" />
                   <el-option label="主码流(高清)" :value="0" />
@@ -343,6 +347,7 @@ const savingConfig = ref(false)
 
 const splitCount = ref(4)
 const protocol = ref('bridge')
+const videoCodec = ref('h264')
 const streamType = ref(1)
 const liveGridRef = ref(null)
 const playbackGridRef = ref(null)
@@ -487,6 +492,7 @@ async function playCamera(cam) {
       cameraIndexCode: cam.cameraIndexCode,
       streamType: streamType.value,
       protocol: protocol.value,
+      videoCodec: videoCodec.value,
       transmode: 1
     })
     await liveGridRef.value?.playStream({
@@ -562,6 +568,7 @@ async function startPlayback(customRange) {
       endTime,
       recordLocation: playbackForm.recordLocation,
       protocol: protocol.value,
+      videoCodec: videoCodec.value,
       transmode: 1
     })
     playbackSegments.value = res?.segments || []

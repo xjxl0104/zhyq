@@ -336,6 +336,16 @@ public class HikvisionArtemisClient {
                                           String protocol,
                                           Integer recordLocation,
                                           Integer transmode) {
+        return getPlaybackUrl(cameraIndexCode, beginTime, endTime, protocol, recordLocation, transmode, null);
+    }
+
+    public StreamUrlResult getPlaybackUrl(String cameraIndexCode,
+                                          String beginTime,
+                                          String endTime,
+                                          String protocol,
+                                          Integer recordLocation,
+                                          Integer transmode,
+                                          String expand) {
         if (!StringUtils.hasText(cameraIndexCode)) {
             throw new BizException("cameraIndexCode 不能为空");
         }
@@ -354,6 +364,9 @@ public class HikvisionArtemisClient {
         body.put("transmode", safeTransmode);
         body.put("beginTime", beginTime.trim());
         body.put("endTime", endTime.trim());
+        if (StringUtils.hasText(expand)) {
+            body.put("expand", expand.trim());
+        }
 
         JsonNode data = postArtemis(cfg, "/api/video/v2/cameras/playbackURLs", body);
         String url = data == null ? "" : text(data, "url");

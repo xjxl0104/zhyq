@@ -167,6 +167,33 @@ class HikvisionArtemisTest {
     }
 
     @Test
+    void parsesHikvisionH264SdpAndDepacketizesRfc6184Keyframe() {
+        String sdp = """
+                v=0
+                m=video 0 RTP/AVP 96
+                a=rtpmap:96 H264/90000
+                a=control:rtsp://183.6.89.83:554/openUrl/test/trackID=0
+                """;
+        HikvisionRtspBridgeService.SdpInfo info = HikvisionRtspBridgeService.parseSdp(sdp, "rtsp://183.6.89.83:554/openUrl/test");
+        assertEquals(HikvisionRtspBridgeService.CODEC_H264, info.codec());
+
+        HikvisionRtspBridgeService.RtpDepacketizer dep = new HikvisionRtspBridgeService.RtpDepacketizer(
+                HikvisionRtspBridgeService.CODEC_H264, List.of()
+        );
+        // Feed SPS (NAL 7), PPS (NAL 8), then 2-part FU-A (NAL 28 -> IDR type 5) with M=1
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x67, 0x64, 0x0C, 0x1F})).isEmpty());
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x68, (byte) 0xEE, 0x3C, (byte) 0x80})).isEmpty());
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x7C, (byte) 0x85, 0x11, 0x22})).isEmpty());
+        List<HikvisionRtspBridgeService.EncodedFrame> emitted = dep.feedRtpPacket(buildRtp(true, 9000, new byte[]{0x7C, 0x45, 0x33, 0x44}));
+
+        assertEquals(1, emitted.size());
+        HikvisionRtspBridgeService.EncodedFrame frame = emitted.get(0);
+        assertEquals(HikvisionRtspBridgeService.CODEC_H264, frame.codec());
+        assertTrue(frame.keyframe());
+        assertTrue(frame.annexB().length > 16);
+    }
+
+    @Test
     void decodesHttpChunkedBodyAndGo2rtcSpec() {
         assertEquals("{\"code\":\"0\"}", HikvisionArtemisClient.decodeChunkedBody("c\r\n{\"code\":\"0\"}\r\n0\r\n\r\n"));
 
