@@ -280,17 +280,18 @@ function toggleAuditDetail(id) {
   expandedAuditId.value = expandedAuditId.value === id ? null : id
 }
 
+const loadedOnce = ref(false)
 function clear() {
   request++
   stopAudio()
   records.value = []
   pendingTeamActions.value = []
   rules.value = []
+  loadedOnce.value = false
 }
 async function load() {
-  clear()
-  const seq = request
-  loading.value = true
+  const seq = ++request
+  if (!loadedOnce.value) loading.value = true
   error.value = ''
   try {
     const [mine, prices] = await Promise.all([v3WorkbenchApi.myActions(), v3WorkbenchApi.actionRules()])
@@ -298,19 +299,20 @@ async function load() {
     if (!Array.isArray(mine) || !Array.isArray(prices)) throw new Error('数据格式异常')
     records.value = mine
     rules.value = prices.filter(row => Number(row.enabled) === 1)
+    loadedOnce.value = true
     if (typeof v3WorkbenchApi.pendingAudit === 'function') {
       v3WorkbenchApi.pendingAudit().then(list => {
         if (seq === request && Array.isArray(list)) pendingTeamActions.value = list
       }).catch(() => {})
     }
   } catch {
-    if (seq === request) error.value = '未能读取本月记录，请检查登录状态后重试'
+    if (seq === request && !loadedOnce.value) error.value = '未能读取本月记录，请检查登录状态后重试'
   } finally {
     if (seq === request) loading.value = false
   }
 }
 onShow(load)
-onHide(clear)
+onHide(stopAudio)
 onUnload(clear)
 
 const customers = ref([])
@@ -407,19 +409,63 @@ function onCustomerChange(event) {
     }
   }
 }
+function ensurePrivacyAuthorized() {
+  return new Promise((resolve, reject) => {
+    if (typeof wx === 'undefined' || typeof wx.requirePrivacyAuthorize !== 'function') return resolve()
+    wx.requirePrivacyAuthorize({
+      success: () => resolve(),
+      fail: err => {
+        const msg = String(err?.errMsg || '')
+        if (/disagree|deny|cancel/i.test(msg)) {
+          return reject(new Error('请先同意小程序隐私保护指引后再拍照或选图'))
+        }
+        resolve()
+      }
+    })
+  })
+}
 function chooseFile(options) {
-  return new Promise((resolve, reject) => uni.chooseMessageFile({ count: 1, type: 'file', ...options, success: resolve, fail: reject }))
+  return ensurePrivacyAuthorized().then(() => new Promise((resolve, reject) => uni.chooseMessageFile({ count: 1, type: 'file', ...options, success: resolve, fail: reject })))
 }
-function chooseImage() {
-  return new Promise((resolve, reject) => uni.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'], success: resolve, fail: reject }))
+function pickMediaPaths({ count, sourceType }) {
+  return new Promise((resolve, reject) => {
+    if (typeof uni.chooseMedia === 'function') {
+      uni.chooseMedia({
+        count,
+        mediaType: ['image'],
+        sizeType: ['compressed'],
+        sourceType,
+        success: res => {
+          const paths = (res?.tempFiles || []).map(item => item?.tempFilePath || item?.path).filter(Boolean)
+          resolve(paths)
+        },
+        fail: reject
+      })
+      return
+    }
+    uni.chooseImage({
+      count,
+      sizeType: ['compressed'],
+      sourceType,
+      success: res => resolve((res?.tempFilePaths || []).filter(Boolean)),
+      fail: reject
+    })
+  })
 }
-function choosePhotos(count) {
-  return new Promise((resolve, reject) => uni.chooseImage({ count, sizeType: ['compressed'], sourceType: ['camera'], success: resolve, fail: reject }))
+async function chooseImage() {
+  await ensurePrivacyAuthorized()
+  return pickMediaPaths({ count: 1, sourceType: ['album', 'camera'] })
+}
+async function choosePhotos(count) {
+  await ensurePrivacyAuthorized()
+  return pickMediaPaths({ count, sourceType: ['camera'] })
 }
 async function run(task) {
   busy.value = true
   try { await task() } catch (error) {
-    if (error?.message) uni.showToast({ title: describeActionError(error), icon: 'none', duration: 3000 })
+    const rawMsg = String(error?.message || error?.errMsg || '')
+    if (/cancel/i.test(rawMsg) && !/隐私/.test(rawMsg)) return
+    uni.showToast({ title: describeActionError(error), icon: 'none', duration: 3000 })
   } finally { busy.value = false }
 }
 function pickRecording() {
@@ -431,8 +477,9 @@ function pickRecording() {
 }
 function pickImage(field) {
   return run(async () => {
-    const picked = await chooseImage()
-    const localPath = picked.tempFilePaths[0]
+    const paths = await chooseImage()
+    const localPath = paths[0]
+    if (!localPath) return
     const uploaded = await v3WorkbenchApi.uploadActionEvidence(localPath, 'image')
     form[field] = uploaded.reference
     previews[field] = localPath
@@ -462,12 +509,13 @@ function pickWatermarkPhotos() {
     if (!form.deviceLocation) throw new Error('请先获取实时定位，再拍摄水印照')
     const remain = Math.max(0, 6 - form.watermarkPhotos.length)
     if (remain <= 0) throw new Error('最多上传 6 张现场水印照')
-    const picked = await choosePhotos(Math.min(3, remain))
+    const paths = await choosePhotos(Math.min(3, remain))
+    if (!paths.length) return
     const text = watermarkText({ time: form.deviceLocation.recordedAt, latitude: form.deviceLocation.latitude,
       longitude: form.deviceLocation.longitude, operator: operatorName.value || '招商业务员', customerName: form.customerName })
     const references = []
     const markedPaths = []
-    for (const path of picked.tempFilePaths) {
+    for (const path of paths) {
       const marked = await watermarkPhoto(path, text)
       const uploaded = await v3WorkbenchApi.uploadActionEvidence(marked, 'image')
       references.push(uploaded.reference)

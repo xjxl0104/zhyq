@@ -158,6 +158,8 @@ test('动作证据：提交内容只含文件引用，不含本机临时路径�
   assert.ok(oneDegree > 111000 && oneDegree < 111400)
   assert.match(describeActionError(new Error('S3 校验未通过：实时定位距客户地址超过 500 米')), /500 米/)
   assert.match(describeActionError(new Error('该客户尚未登记地址坐标')), /尚未登记地址坐标/)
+  assert.match(describeActionError({ errMsg: 'chooseMedia:fail api scope is not declared in the privacy agreement' }), /隐私权限尚未生效/)
+  assert.match(describeActionError({ errMsg: 'chooseMedia:fail auth deny' }), /未授权相机或相册权限/)
 })
 
 test('动作提交页使用真实上传与定位，未加水印的原片不作为证据', () => {
@@ -180,8 +182,10 @@ test('动作提交页使用真实上传与定位，未加水印的原片不作�
 test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱台、仓端真实客户勾选、30分首响与 2.2.4 版本号', () => {
   const read = path => readFileSync(join(root, 'src', path), 'utf8')
 
-  // Gate 20: S3 水印照强制仅相机、支持累加拍照/缩略图预览/删除与地图查看实时定位
+  // Gate 20: S3 水印照强制仅相机、支持累加拍照/缩略图预览/删除与地图查看实时定位、使用 chooseMedia 与隐私预检
   const workbench = read('pages/v3-workbench/index.vue')
+  assert.match(workbench, /uni\.chooseMedia\(/)
+  assert.match(workbench, /requirePrivacyAuthorize/)
   assert.match(workbench, /function choosePhotos\(count\)[\s\S]*sourceType:\s*\['camera'\]/)
   assert.match(workbench, /\[\.\.\.form\.watermarkPhotos,\s*\.\.\.references\]/)
   assert.match(workbench, /uni\.openLocation\(/)
@@ -224,8 +228,8 @@ test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const manifest = JSON.parse(read('manifest.json'))
-  assert.equal(pkg.version, '2.2.5')
+  assert.equal(pkg.version, '2.2.6')
   assert.doesNotMatch(pkg.description, /园区伙伴/)
-  assert.equal(manifest.versionName, '2.2.5')
-  assert.equal(manifest.versionCode, '235')
+  assert.equal(manifest.versionName, '2.2.6')
+  assert.equal(manifest.versionCode, '236')
 })

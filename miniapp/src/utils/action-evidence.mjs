@@ -151,11 +151,17 @@ export function parseActionEvidence(raw) {
   }
 }
 
-/** 把接口返回的错误码转成适合业务员看的提示。 */
+/** 把接口或微信原生 API 返回的错误转成适合业务员看的提示。 */
 export function describeActionError(error) {
-  const message = error?.message || ''
+  const message = String(error?.message || error?.errMsg || '').trim()
   if (/500 米/.test(message)) return '当前位置距离客户地址超过 500 米，现场动作不能计件，请到客户地址附近再提交'
   if (/尚未登记地址坐标/.test(message)) return '该客户尚未登记地址坐标，请运营在客户档案登记后再提交现场动作'
   if (/基因锁|无权|不属于/.test(message)) return message
-  return message || '提交失败，请稍后重试'
+  if (/not declared in the privacy agreement|privacy permission is not authorized|errno.*112/i.test(message)) {
+    return '隐私权限尚未生效或未同意，请先同意隐私指引（若刚更新指引，请稍候重进小程序重试）'
+  }
+  if (/auth deny|auth denied|authorize.*fail/i.test(message)) {
+    return '未授权相机或相册权限，请在小程序右上角「设置」中开启后再试'
+  }
+  return message || '操作失败，请稍后重试'
 }
