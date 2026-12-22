@@ -1,6 +1,7 @@
 package com.zhyq.park.iot.hikvision;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhyq.park.auth.BusinessRouteAccess;
 import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.iot.controller.HikvisionCameraController;
 import com.zhyq.park.iot.entity.Vendor;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -206,6 +208,36 @@ class HikvisionArtemisTest {
                 "ffmpeg:rtsp://183.6.89.83:554/openUrl/abc#video=h264#hardware=auto",
                 relay.buildGo2rtcSourceSpec("rtsp://183.6.89.83:554/openUrl/abc")
         );
+    }
+
+    @Test
+    void validatesAccessVisitorParkingHelpersAndRouteBoundaries() {
+        // Access control label & time normalization
+        assertEquals("人脸认证通过", HikvisionAccessService.translateEventLabel("acs.acs.eventType.successFace", 196893));
+        assertEquals("远程开门", HikvisionAccessService.controlTypeLabel(2));
+        assertEquals("关门", HikvisionAccessService.doorStateLabel(2));
+        assertEquals("2026-12-22T09:00:00+08:00", HikvisionAccessService.normalizeHikTime("2026-12-22 09:00:00"));
+
+        // Invalid controlType rejected before hitting Hikvision
+        HikvisionArtemisClient mockClient = mock(HikvisionArtemisClient.class);
+        HikvisionAccessService accessService = new HikvisionAccessService(mockClient);
+        assertThrows(BizException.class, () -> accessService.controlDoor("door-1", 9));
+        assertThrows(BizException.class, () -> accessService.controlDoor("", 2));
+
+        // Invalid parking roadway command rejected
+        HikvisionParkingService parkingService = new HikvisionParkingService(mockClient);
+        assertThrows(BizException.class, () -> parkingService.controlRoadway("road-1", 99));
+        assertThrows(BizException.class, () -> parkingService.addVehicle("", null, 0, 0, 1, null));
+
+        // Visitor status labels
+        assertEquals("正常/待到访", HikvisionVisitorService.visitorStatusLabel(1));
+        assertEquals("已签离", HikvisionVisitorService.visitorStatusLabel(6));
+
+        // RBAC route access: security staff with /iot/camera menu can access /iot/access endpoints
+        assertTrue(BusinessRouteAccess.allowed("/iot/access/doors", "GET", Set.of("MENU:/iot/camera")));
+        assertTrue(BusinessRouteAccess.allowed("/iot/parking/overview", "GET", Set.of("MENU:/iot/parking")));
+        assertTrue(BusinessRouteAccess.allowed("/service/visitor/hik/appointments", "GET", Set.of("MENU:/service/visitor")));
+        assertFalse(BusinessRouteAccess.allowed("/iot/access/doors", "GET", Set.of("MENU:/finance/bill")));
     }
 
     private static byte[] buildRtp(boolean marker, long ts, byte[] payload) {

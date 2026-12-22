@@ -102,6 +102,175 @@ public class HikvisionArtemisClient {
             List<Map<String, Object>> segments
     ) {}
 
+    public record PictureResult(
+            byte[] bytes,
+            String contentType
+    ) {}
+
+    /**
+     * 供同包下门禁、访客、停车场等子模块复用的通用 Artemis POST 调用（自动走凭据解密与 BIC IP-Host 严格 TLS 回退）。
+     */
+    public JsonNode postArtemisData(String subPath, Object bodyObj) {
+        ResolvedConfig cfg = requireConfigured();
+        return postArtemisRawObject(cfg, subPath, bodyObj);
+    }
+
+    /**
+     * 调用返回 302 图片地址的海康接口（如 /api/acs/v1/event/pictures）并安全抓取图片字节流。
+     */
+    public PictureResult fetchRedirectedPicture(String subPath, Map<String, Object> bodyObj) {
+        ResolvedConfig cfg = requireConfigured();
+        String apiPath = subPath.startsWith(ARTEMIS_PREFIX) ? subPath : ARTEMIS_PREFIX + subPath;
+        String targetUrl = cfg.baseUrl() + apiPath;
+        try {
+            String jsonBody = objectMapper.writeValueAsString(bodyObj == null ? Map.of() : bodyObj);
+            Map<String, String> headers = HikvisionArtemisSigner.buildSignedHeaders(
+                    "POST", apiPath, null, cfg.appKey(), cfg.appSecret()
+            );
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(targetUrl))
+                    .timeout(Duration.ofSeconds(6))
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
+            headers.forEach(reqBuilder::header);
+
+            HttpResponse<byte[]> response = getHttpClient().send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) {
+                String ct = response.headers().firstValue("content-type").orElse("image/jpeg");
+                if (ct.toLowerCase(Locale.ROOT).startsWith("image/")) {
+                    return new PictureResult(response.body(), ct);
+                }
+                // 部分情况网关返回 200 JSON 报错（如 0x02402000）
+                String bodyStr = new String(response.body(), StandardCharsets.UTF_8);
+                JsonNode root = objectMapper.readTree(bodyStr);
+                String code = text(root, "code");
+                if ("0x02402000".equals(code)) {
+                    String redirectUrl = retryPictureLocationWithIpHost(cfg, apiPath, jsonBody);
+                    if (StringUtils.hasText(redirectUrl)) {
+                        return downloadPictureUrl(cfg, redirectUrl);
+                    }
+                }
+                throw new BizException(translateHikError(code, firstNonBlank(text(root, "msg"), "抓拍图片暂不可用")));
+            }
+            if (status == 301 || status == 302 || status == 303 || status == 307) {
+                String loc = response.headers().firstValue("location").orElse("");
+                if (!StringUtils.hasText(loc)) {
+                    throw new BizException("海康图片服务未返回跳转地址");
+                }
+                return downloadPictureUrl(cfg, loc);
+            }
+            throw new BizException("获取抓拍图片失败（HTTP " + status + "）");
+        } catch (BizException e) {
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("拉取抓拍图片被中断");
+        } catch (Exception e) {
+            throw new BizException("抓拍图片暂不可访问（园区图片服务端口可能未映射至公网）：" + e.getMessage());
+        }
+    }
+
+    private PictureResult downloadPictureUrl(ResolvedConfig cfg, String rawLocation) throws IOException, InterruptedException {
+        URI baseUri = URI.create(cfg.baseUrl());
+        URI resolved = rawLocation.startsWith("http://") || rawLocation.startsWith("https://")
+                ? URI.create(rawLocation)
+                : baseUri.resolve(rawLocation);
+        // 防止 SSRF：仅允许访问与海康配置同主机或私网海康回源重写到海康公网主机
+        String host = resolved.getHost();
+        if (!StringUtils.hasText(host)) {
+            throw new BizException("无效的图片地址");
+        }
+        String cfgHost = baseUri.getHost();
+        if (!host.equalsIgnoreCase(cfgHost) && isPrivateIpv4(host)) {
+            try {
+                resolved = new URI(
+                        resolved.getScheme(),
+                        null,
+                        cfgHost,
+                        resolved.getPort(),
+                        resolved.getPath(),
+                        resolved.getQuery(),
+                        null
+                );
+            } catch (Exception ignored) {
+            }
+        } else if (!host.equalsIgnoreCase(cfgHost)) {
+            // 仅允许解析到与海康域名相同的 IP
+            String resolvedCfgIp = InetAddress.getByName(cfgHost).getHostAddress();
+            if (!host.equals(resolvedCfgIp)) {
+                throw new BizException("已拒绝跳转到非海康主机获取图片");
+            }
+        }
+        HttpRequest imgReq = HttpRequest.newBuilder()
+                .uri(resolved)
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+                .build();
+        HttpResponse<byte[]> imgResp = getHttpClient().send(imgReq, HttpResponse.BodyHandlers.ofByteArray());
+        if (imgResp.statusCode() < 200 || imgResp.statusCode() >= 300) {
+            throw new BizException("抓拍图片服务返回 HTTP " + imgResp.statusCode());
+        }
+        String ct = imgResp.headers().firstValue("content-type").orElse("image/jpeg");
+        return new PictureResult(imgResp.body(), ct);
+    }
+
+    private String retryPictureLocationWithIpHost(ResolvedConfig cfg, String apiPath, String jsonBody) {
+        try {
+            URI uri = URI.create(cfg.baseUrl());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return null;
+            String domain = uri.getHost();
+            if (!StringUtils.hasText(domain) || isIpv4Literal(domain)) return null;
+            String resolvedIp = InetAddress.getByName(domain).getHostAddress();
+            int port = uri.getPort() > 0 ? uri.getPort() : 443;
+            Map<String, String> headers = HikvisionArtemisSigner.buildSignedHeaders(
+                    "POST", apiPath, null, cfg.appKey(), cfg.appSecret()
+            );
+            byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+            SSLSocketFactory factory = properties.isInsecureSsl()
+                    ? buildTrustAllSslContext().getSocketFactory()
+                    : (SSLSocketFactory) SSLSocketFactory.getDefault();
+            try (SSLSocket sslSocket = (SSLSocket) factory.createSocket()) {
+                SSLParameters sslParams = sslSocket.getSSLParameters();
+                if (!properties.isInsecureSsl()) {
+                    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+                }
+                sslParams.setServerNames(List.of(new SNIHostName(domain)));
+                sslSocket.setSSLParameters(sslParams);
+                sslSocket.connect(new InetSocketAddress(domain, port), 3000);
+                sslSocket.setSoTimeout(5000);
+                sslSocket.startHandshake();
+
+                StringBuilder req = new StringBuilder();
+                req.append("POST ").append(apiPath).append(" HTTP/1.1\r\n");
+                req.append("Host: ").append(resolvedIp).append(port == 443 ? "" : ":" + port).append("\r\n");
+                req.append("Connection: close\r\n");
+                req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+                headers.forEach((k, v) -> req.append(k).append(": ").append(v).append("\r\n"));
+                req.append("\r\n");
+                OutputStream out = sslSocket.getOutputStream();
+                out.write(req.toString().getBytes(StandardCharsets.US_ASCII));
+                out.write(bodyBytes);
+                out.flush();
+
+                String rawResp = readAllToString(sslSocket.getInputStream());
+                int split = rawResp.indexOf("\r\n\r\n");
+                if (split < 0) return null;
+                for (String line : rawResp.substring(0, split).split("\r\n")) {
+                    if (line.toLowerCase(Locale.ROOT).startsWith("location:")) {
+                        return line.substring(9).trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isPrivateIpv4(String host) {
+        return host != null && (host.startsWith("192.168.") || host.startsWith("10.")
+                || host.matches("^172\\.(1[6-9]|2\\d|3[0-1])\\..*"));
+    }
+
     public static boolean isHikvisionVendor(Vendor vendor) {
         if (vendor == null) {
             return false;
@@ -441,6 +610,10 @@ public class HikvisionArtemisClient {
     }
 
     private JsonNode postArtemis(ResolvedConfig cfg, String subPath, Map<String, Object> bodyObj) {
+        return postArtemisRawObject(cfg, subPath, bodyObj == null ? Map.of() : bodyObj);
+    }
+
+    private JsonNode postArtemisRawObject(ResolvedConfig cfg, String subPath, Object bodyObj) {
         String apiPath = subPath.startsWith(ARTEMIS_PREFIX) ? subPath : ARTEMIS_PREFIX + subPath;
         String targetUrl = cfg.baseUrl() + apiPath;
         try {

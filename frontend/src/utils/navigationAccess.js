@@ -12,7 +12,7 @@ const SHARED_PATHS = {
   'pur:plan': ['/budget/plan-year', '/budget/plan-month'],
   'pur:request': ['/budget/plan-year', '/budget/plan-month'],
   'property:check': ['/property/check-clean', '/property/check-green'],
-  'iot:device': ['/iot/camera', '/iot/parking', '/iot/fire'],
+  'iot:device': ['/iot/camera', '/iot/access', '/iot/parking', '/iot/fire'],
   contract: ['/contract/list'],
   tenant: ['/building/room'],
   receivable: ['/finance/receivable-register'],
@@ -71,6 +71,10 @@ export function allowedNavigationPaths(menus) {
   if (paths.has('/crm/channel') || paths.has('/crm/lead')) {
     paths.add('/crm/inv-customer')
     paths.add('/crm/map')
+  }
+  // 智慧物联新增「门禁梯控」，自动继承既有「智能安防」菜单授权
+  if (paths.has('/iot/camera')) {
+    paths.add('/iot/access')
   }
   return paths
 }

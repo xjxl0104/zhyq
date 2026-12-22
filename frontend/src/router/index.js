@@ -164,7 +164,8 @@ const routes = [
       // 智慧物联
       { path: 'iot/alarm', meta: { title: '预警事件' }, component: () => import('@/views/iot/Alarm.vue') },
       { path: 'iot/camera', meta: { title: '智能安防', category: '摄像头' }, component: () => import('@/views/iot/CameraCenter.vue') },
-      { path: 'iot/parking', meta: { title: '智慧停车场', category: '停车' }, component: () => import('@/views/iot/DeviceCategory.vue') },
+      { path: 'iot/access', meta: { title: '门禁梯控', category: '门禁' }, component: () => import('@/views/iot/AccessCenter.vue') },
+      { path: 'iot/parking', meta: { title: '智慧停车场', category: '停车' }, component: () => import('@/views/iot/ParkingCenter.vue') },
       { path: 'iot/fire', meta: { title: '智慧安消', category: '消防' }, component: () => import('@/views/iot/DeviceCategory.vue') },
 
       // 数据中心已下线（保留旧路由平滑重定向至经营看板防死链）

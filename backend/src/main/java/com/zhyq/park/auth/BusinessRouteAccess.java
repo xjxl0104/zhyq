@@ -174,8 +174,12 @@ public final class BusinessRouteAccess {
                 yield canUseSeal && ("GET".equals(method) || path.startsWith("/oa/seal/placement/"));
             }
             case "oa/periodic-task" -> hasMenu(grants, "/oa/task") || hasPrefix(grants, "oa:task:");
-            case "iot/device" -> anyMenu(grants, "/iot/camera", "/iot/parking", "/iot/fire")
+            case "iot/device" -> anyMenu(grants, "/iot/camera", "/iot/access", "/iot/parking", "/iot/fire")
                     || hasPrefix(grants, "iot:device:");
+            case "iot/access" -> anyMenu(grants, "/iot/access", "/iot/camera")
+                    || hasPrefix(grants, "iot:access:") || hasPrefix(grants, "iot:device:");
+            case "iot/parking" -> anyMenu(grants, "/iot/parking")
+                    || hasPrefix(grants, "iot:parking:") || hasPrefix(grants, "iot:device:");
             case "service/product" -> hasMenu(grants, "/service/mall");
             case "space/", "space/room" -> hasMenu(grants, "/building/room") || hasPrefix(grants, "building:room:");
             case "app/", "app/vending", "vending/", "vending/machine" -> hasMenu(grants, "/app/center") || hasPrefix(grants, "vending:");

@@ -69,7 +69,7 @@ it('flattens overview, property service and smart iot menus and organizes park o
     '访客预约', '装修及动火'
   ])
   const smartIot = menuTree.find(n => n.title === '智慧物联')
-  expect(smartIot.children.map(c => c.title)).toEqual(['预警事件', '智能安防', '智慧停车场', '智慧安消'])
+  expect(smartIot.children.map(c => c.title)).toEqual(['预警事件', '智能安防', '门禁梯控', '智慧停车场', '智慧安消'])
   const ops = menuTree.find(n => n.title === '园区运营')
   expect(ops.children[0].title).toBe('办公管理')
   expect(ops.children[0].children.map(c => c.title)).toEqual(['员工管理', '供应商档案', '任务管理', '印章管理', '公文管理', '审批中心', '流程管理'])
