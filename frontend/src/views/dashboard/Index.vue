@@ -140,12 +140,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { dashboardApi } from '@/api/dashboard'
 import { todoApi } from '@/api/todo'
 import request from '@/utils/request'
 import { useChart } from '@/composables/useChart'
+import { useProjectStore } from '@/stores/project'
 import GlassSurface from '@/components/GlassSurface.vue'
+
+const projectStore = useProjectStore()
 
 const wb = reactive({})
 const metrics = [
@@ -268,18 +271,32 @@ const { refresh: refreshTrend } = useChart(trendRef, (theme) => ({
   ]
 }))
 
+let loadSeq = 0
 async function load() {
-  try { Object.assign(wb, await dashboardApi.workbench()) } catch (e) { /* 保留 0 占位 */ }
+  if (!projectStore.loaded) {
+    try { await projectStore.init() } catch (e) { /* 忽略 */ }
+  }
+  const seq = ++loadSeq
+  try {
+    const wbRes = await dashboardApi.workbench()
+    if (seq !== loadSeq) return
+    Object.assign(wb, wbRes)
+  } catch (e) { /* 保留 0 占位 */ }
 
   try {
     const ov = await dashboardApi.overview()
+    if (seq !== loadSeq) return
+    const execLease = Number(ov.contract.executingLease || 0)
+    const execProp = Number(ov.contract.executingProperty || 0)
+    const contractVal = execProp > 0 ? `${ov.contract.executing}（租${execLease}/物${execProp}）` : ov.contract.executing
     overviewCards.value = [
       { label: '在租房间', value: `${ov.room.rented} / ${ov.room.total}`, icon: 'House' },
       { label: '出租率', value: `${ov.room.rentRate}%`, icon: 'PieChart' },
-      { label: '执行中合同', value: ov.contract.executing, icon: 'DocumentChecked' },
+      { label: '执行中合同', value: contractVal, icon: 'DocumentChecked' },
       { label: '在租租客', value: ov.other.tenantTotal, icon: 'UserFilled' }
     ]
   } catch (e) {
+    if (seq !== loadSeq) return
     overviewCards.value = [
       { label: '在租房间', value: '—', icon: 'House' },
       { label: '出租率', value: '—', icon: 'PieChart' },
@@ -288,7 +305,10 @@ async function load() {
     ]
   }
 
-  try { todos.value = await todoApi.list() } catch (e) { todos.value = [] }
+  try {
+    const tList = await todoApi.list()
+    if (seq === loadSeq) todos.value = tList
+  } catch (e) { if (seq === loadSeq) todos.value = [] }
   try {
     const al = await request.get('/iot/alarm/page', { params: { pageNo: 1, pageSize: 5, status: 1 } })
     let list = al.records || []
@@ -296,16 +316,21 @@ async function load() {
       const recent = await request.get('/iot/alarm/page', { params: { pageNo: 1, pageSize: 5 } })
       list = recent.records || []
     }
-    alarms.value = list
-  } catch (e) { alarms.value = [] }
+    if (seq === loadSeq) alarms.value = list
+  } catch (e) { if (seq === loadSeq) alarms.value = [] }
 
   try {
     const t = await dashboardApi.revenueTrend()
+    if (seq !== loadSeq) return
     Object.assign(trendData, { months: t.months, receivable: t.receivable, received: t.received })
   } catch (e) { /* 趋势图留空 */ }
   await nextTick()
-  refreshTrend()
+  if (seq === loadSeq) refreshTrend()
 }
+
+watch(() => projectStore.currentProjectId, () => {
+  load()
+})
 
 onMounted(() => {
   tickClock()
