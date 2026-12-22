@@ -8,26 +8,26 @@
           <el-tag :type="configStatus.configured ? 'success' : 'warning'" size="small" effect="plain">
             {{ configStatus.configured ? `已接入海康平台：${configStatus.apiUrl}` : '待配置海康 OpenAPI 凭据' }}
           </el-tag>
-          <span class="subtitle-tip">按需取流（方案 A：浏览器直连海康，点击才拉流，不常驻占带宽）</span>
+          <span class="subtitle-tip">按需取流（未点击不占带宽，关闭即停流；内置免插件解码，支持 1/4/9/16 分屏与 NVR 回放）</span>
         </div>
       </div>
       <div class="camera-header__actions">
-        <el-button :loading="syncing" @click="syncToLedger">同步摄像头台账</el-button>
+        <el-button @click="openConfigDialog">接入配置</el-button>
+        <el-button :loading="syncing" :disabled="!configStatus.configured" @click="syncToLedger">同步摄像头台账</el-button>
         <el-button type="primary" plain :loading="loadingCameras" @click="reloadAll(true)">刷新目录</el-button>
       </div>
     </div>
 
     <el-alert
       v-if="configLoaded && !configStatus.configured"
-      title="尚未检测到海康 iSecure Center OpenAPI 凭据"
+      title="尚未配置海康 iSecure Center OpenAPI 凭据"
       type="warning"
       show-icon
       :closable="false"
       style="margin-bottom: 14px"
     >
       <template #default>
-        请在「智慧物联 - 厂商配置」中启用海康威视记录并填写 API 地址（如 <code>https://hik.dipark.tech</code>）、<code>AppKey</code>、<code>AppSecret</code>，
-        或在后端环境变量中配置 <code>ZHYQ_HIKVISION_API_URL</code> / <code>ZHYQ_HIKVISION_APP_KEY</code> / <code>ZHYQ_HIKVISION_APP_SECRET</code>。
+        请点击右上角 <strong>「接入配置」</strong> 填写平台地址（如 <code>https://hik.dipark.tech</code>）、<code>AppKey</code> 与 <code>AppSecret</code>，保存后即自动拉取园区全部摄像头目录。
       </template>
     </el-alert>
 
@@ -72,7 +72,7 @@
                 <span class="online-count">在线 {{ onlineCameraCount }}</span>
               </div>
               <div v-if="!cameraList.length" class="sidebar-empty">
-                {{ configStatus.configured ? '当前区域暂无摄像头' : '配置海康凭据后自动拉取摄像头目录' }}
+                {{ configStatus.configured ? '当前区域暂无摄像头' : '请先点击右上角「接入配置」' }}
               </div>
               <ul v-else class="camera-list">
                 <li
@@ -131,9 +131,11 @@
               </div>
 
               <div class="toolbar-group">
-                <el-select v-model="protocol" size="small" style="width: 155px">
-                  <el-option label="WSS (H5Player)" value="wss" />
-                  <el-option label="HLSS (HTTPS HLS)" value="hlss" />
+                <el-select v-model="protocol" size="small" style="width: 175px">
+                  <el-option label="内置直通 (免插件推荐)" value="bridge" />
+                  <el-option v-if="configStatus.relayEnabled" label="云端转发 (go2rtc)" value="relay" />
+                  <el-option label="WSS 直连 (H5Player)" value="wss" />
+                  <el-option label="HLSS 直连 (HTTPS HLS)" value="hlss" />
                   <el-option label="HLS (HTTP)" value="hls" />
                 </el-select>
                 <el-select v-model="streamType" size="small" style="width: 120px">
@@ -226,7 +228,7 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 3: 本地设备台账（保留原 DeviceCategory 完整能力） -->
+      <!-- Tab 3: 本地设备台账 -->
       <el-tab-pane label="摄像头台账" name="ledger">
         <div class="search-bar">
           <el-form :inline="true" :model="ledgerQuery">
@@ -241,7 +243,7 @@
             <el-form-item>
               <el-button type="primary" @click="loadLedger">查询</el-button>
               <el-button @click="resetLedger">重置</el-button>
-              <el-button type="success" plain :loading="syncing" @click="syncToLedger">从海康平台同步</el-button>
+              <el-button type="success" plain :loading="syncing" :disabled="!configStatus.configured" @click="syncToLedger">从海康平台同步</el-button>
             </el-form-item>
           </el-form>
         </div>
@@ -282,6 +284,34 @@
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 海康 OpenAPI 接入配置弹窗 -->
+    <el-dialog v-model="configDialog.visible" title="海康 iSecure Center 接入配置" width="520px">
+      <el-form :model="configForm" label-width="96px">
+        <el-form-item label="平台地址">
+          <el-input v-model="configForm.apiUrl" placeholder="https://hik.dipark.tech" />
+        </el-form-item>
+        <el-form-item label="AppKey">
+          <el-input v-model="configForm.appKey" placeholder="海康 OpenAPI AppKey" />
+        </el-form-item>
+        <el-form-item label="AppSecret">
+          <el-input
+            v-model="configForm.appSecret"
+            type="password"
+            show-password
+            :placeholder="configStatus.hasSecret ? '留空保持已加密密钥不变' : '请输入 AppSecret'"
+          />
+        </el-form-item>
+      </el-form>
+      <div class="config-tip">
+        保存后密钥将使用 AES-GCM 加密写入数据库，不会回传明文给浏览器；若海康平台 BIC 未绑定域名，后端会自动在严格证书校验下回退公网 IP Host 取流。
+      </div>
+      <template #footer>
+        <el-button @click="configDialog.visible = false">取消</el-button>
+        <el-button :loading="savingConfig" @click="submitConfig(false)">仅保存</el-button>
+        <el-button type="primary" :loading="savingConfig" @click="submitConfig(true)">保存并测试连接</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -299,12 +329,20 @@ const configStatus = reactive({
   configured: false,
   source: 'none',
   apiUrl: '',
-  defaultProtocol: 'wss',
+  appKey: '',
+  hasSecret: false,
+  defaultProtocol: 'bridge',
+  bridgeEnabled: true,
+  relayEnabled: false,
   h5PlayerBasePath: '/h5player'
 })
 
+const configDialog = reactive({ visible: false })
+const configForm = reactive({ apiUrl: 'https://hik.dipark.tech', appKey: '', appSecret: '' })
+const savingConfig = ref(false)
+
 const splitCount = ref(4)
-const protocol = ref('wss')
+const protocol = ref('bridge')
 const streamType = ref(1)
 const liveGridRef = ref(null)
 const playbackGridRef = ref(null)
@@ -323,7 +361,6 @@ let heldPtzCommand = ''
 const canPtz = computed(() => Boolean(activePane.cameraIndexCode && configStatus.configured))
 const onlineCameraCount = computed(() => cameraList.value.filter((c) => c.status === 1).length)
 
-// 录像回放表单（默认最近 2 小时）
 const now = new Date()
 const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60 * 1000)
 const playbackForm = reactive({
@@ -334,7 +371,6 @@ const playbackForm = reactive({
 const loadingPlayback = ref(false)
 const playbackSegments = ref([])
 
-// 台账
 const loadingLedger = ref(false)
 const ledgerList = ref([])
 const ledgerTotal = ref(0)
@@ -349,6 +385,34 @@ function toHikIso8601(dateObj) {
   const d = dateObj instanceof Date ? dateObj : new Date(dateObj)
   const pad = (n, len = 2) => String(n).padStart(len, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.000+08:00`
+}
+
+function openConfigDialog() {
+  configForm.apiUrl = configStatus.apiUrl || 'https://hik.dipark.tech'
+  configForm.appKey = configStatus.appKey || ''
+  configForm.appSecret = ''
+  configDialog.visible = true
+}
+
+async function submitConfig(testNow) {
+  if (!configForm.apiUrl.trim() || !configForm.appKey.trim()) {
+    ElMessage.warning('请填写海康平台地址和 AppKey')
+    return
+  }
+  savingConfig.value = true
+  try {
+    const msg = await cameraApi.saveConfig({
+      apiUrl: configForm.apiUrl.trim(),
+      appKey: configForm.appKey.trim(),
+      appSecret: configForm.appSecret.trim(),
+      testNow
+    })
+    ElMessage.success(msg || '配置保存成功')
+    configDialog.visible = false
+    await reloadAll(true)
+  } finally {
+    savingConfig.value = false
+  }
 }
 
 async function loadConfigStatus() {
@@ -415,7 +479,7 @@ function onActivePaneChange({ index, pane }) {
 
 async function playCamera(cam) {
   if (!configStatus.configured) {
-    ElMessage.warning('请先配置海康 OpenAPI 凭据')
+    ElMessage.warning('请先点击右上角「接入配置」填写海康凭据')
     return
   }
   try {
@@ -467,7 +531,7 @@ async function ptzStop(command) {
       action: 1,
       speed: ptzSpeed.value
     })
-  } catch { /* 忽略停止失败 */ }
+  } catch { /* 忽略 */ }
 }
 
 function ptzStopIfHeld() {
@@ -595,6 +659,12 @@ onMounted(() => {
 .camera-header__actions {
   display: flex;
   gap: 8px;
+}
+.config-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  line-height: 1.6;
 }
 .live-layout {
   display: grid;

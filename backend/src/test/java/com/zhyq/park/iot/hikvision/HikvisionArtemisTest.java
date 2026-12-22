@@ -8,6 +8,7 @@ import com.zhyq.park.iot.mapper.VendorMapper;
 import com.zhyq.park.receivable.service.FieldEncryptionService;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Map;
 
@@ -32,9 +33,6 @@ class HikvisionArtemisTest {
         assertEquals("application/json", headers.get("Content-Type"));
         assertEquals("20123456", headers.get("x-ca-key"));
         assertEquals("x-ca-key,x-ca-nonce,x-ca-timestamp", headers.get("x-ca-signature-headers"));
-        assertNotNull(headers.get("x-ca-signature"));
-        assertFalse(headers.get("x-ca-signature").isBlank());
-
         String expectedCanonical = "POST\n*/*\napplication/json\n"
                 + "x-ca-key:20123456\n"
                 + "x-ca-nonce:11111111-2222-3333-4444-555555555555\n"
@@ -62,7 +60,7 @@ class HikvisionArtemisTest {
     }
 
     @Test
-    void rewritesInternalStreamHostWhenConfigured() {
+    void rewritesInternalStreamHostWhenConfiguredOrDomainMatched() {
         HikvisionProperties props = new HikvisionProperties();
         props.setPublicStreamHost("hik.dipark.tech");
         props.setPublicStreamPort(6014);
@@ -73,8 +71,18 @@ class HikvisionArtemisTest {
                 new ObjectMapper()
         );
 
-        String rewritten = client.rewriteStreamUrlIfNeeded("wss://192.168.20.2:6014/proxy/192.168.20.2:559/openUrl/abc123");
-        assertEquals("wss://hik.dipark.tech:6014/proxy/192.168.20.2:559/openUrl/abc123", rewritten);
+        assertEquals(
+                "wss://hik.dipark.tech:6014/proxy/192.168.20.2:559/openUrl/abc123",
+                client.rewriteStreamUrlIfNeeded("wss://192.168.20.2:6014/proxy/192.168.20.2:559/openUrl/abc123")
+        );
+
+        // Auto-rewrites IP returned by BIC fallback back to configured domain for WSS/HLSS TLS validation
+        props.setPublicStreamHost("");
+        props.setPublicStreamPort(0);
+        assertEquals(
+                "wss://hik.dipark.tech:6014/proxy/192.168.20.2:559/openUrl/abc123",
+                client.rewriteStreamUrlIfNeeded("wss://183.6.89.83:6014/proxy/192.168.20.2:559/openUrl/abc123", "https://hik.dipark.tech", "wss")
+        );
     }
 
     @Test
@@ -113,5 +121,73 @@ class HikvisionArtemisTest {
         List<Map<String, Object>> children = (List<Map<String, Object>>) tree.get(0).get("children");
         assertEquals(1, children.size());
         assertEquals("A栋仓库", children.get(0).get("name"));
+    }
+
+    @Test
+    void parsesHikvisionH265SdpAndDepacketizesRfc7798Keyframe() throws Exception {
+        String sdp = """
+                v=0
+                m=video 0 RTP/AVP 96
+                a=rtpmap:96 H265/90000
+                a=control:rtsp://183.6.89.83:554/openUrl/test/trackID=0
+                m=audio 0 RTP/AVP 8
+                a=control:rtsp://183.6.89.83:554/openUrl/test/trackID=1
+                """;
+        HikvisionRtspBridgeService.SdpInfo info = HikvisionRtspBridgeService.parseSdp(sdp, "rtsp://183.6.89.83:554/openUrl/test");
+        assertEquals(HikvisionRtspBridgeService.CODEC_H265, info.codec());
+        assertEquals("rtsp://183.6.89.83:554/openUrl/test/trackID=0", info.videoControl());
+        assertEquals("rtsp://183.6.89.83:554/openUrl/test/trackID=1", info.audioControl());
+
+        HikvisionRtspBridgeService.RtpDepacketizer dep = new HikvisionRtspBridgeService.RtpDepacketizer(
+                HikvisionRtspBridgeService.CODEC_H265, List.of()
+        );
+        // Feed VPS (NAL 32), SPS (NAL 33), PPS (NAL 34), then 2-part FU (NAL 49 -> IDR type 19) with M=1 on second part
+        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x40, 0x01, 0x0C, 0x01})));
+        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x42, 0x01, 0x01, 0x01})));
+        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x44, 0x01, (byte) 0xC0, (byte) 0xF2})));
+        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x62, 0x01, (byte) 0x93, 0x11, 0x22})));
+        HikvisionRtspBridgeService.EncodedFrame frame = dep.feedRtpPacket(buildRtp(true, 9000, new byte[]{0x62, 0x01, 0x53, 0x33, 0x44}));
+
+        assertNotNull(frame);
+        assertEquals(HikvisionRtspBridgeService.CODEC_H265, frame.codec());
+        assertTrue(frame.keyframe());
+        assertEquals(0L, frame.ptsMs());
+        // Should contain 4 start codes (VPS + SPS + PPS + reassembled IDR 0x26 0x01 0x11 0x22 0x33 0x44)
+        assertTrue(frame.annexB().length > 20);
+
+        ByteArrayOutputStream framed = new ByteArrayOutputStream();
+        HikvisionRtspBridgeService.writeFramedUnit(framed, frame);
+        byte[] wire = framed.toByteArray();
+        assertEquals(HikvisionRtspBridgeService.FRAME_MAGIC, wire[0]);
+        assertEquals(HikvisionRtspBridgeService.CODEC_H265, wire[1]);
+        assertEquals(HikvisionRtspBridgeService.FLAG_KEYFRAME, wire[2]);
+        assertEquals(11 + frame.annexB().length, wire.length);
+    }
+
+    @Test
+    void decodesHttpChunkedBodyAndGo2rtcSpec() {
+        assertEquals("{\"code\":\"0\"}", HikvisionArtemisClient.decodeChunkedBody("c\r\n{\"code\":\"0\"}\r\n0\r\n\r\n"));
+
+        HikvisionProperties props = new HikvisionProperties();
+        props.setRelayApiUrl("http://zhyq-go2rtc:1984");
+        props.setRelayTranscodeH264(true);
+        HikvisionStreamRelayService relay = new HikvisionStreamRelayService(props);
+        assertTrue(relay.isEnabled());
+        assertEquals(
+                "ffmpeg:rtsp://183.6.89.83:554/openUrl/abc#video=h264#hardware=auto",
+                relay.buildGo2rtcSourceSpec("rtsp://183.6.89.83:554/openUrl/abc")
+        );
+    }
+
+    private static byte[] buildRtp(boolean marker, long ts, byte[] payload) {
+        byte[] pkt = new byte[12 + payload.length];
+        pkt[0] = (byte) 0x80;
+        pkt[1] = (byte) ((marker ? 0x80 : 0x00) | 96);
+        pkt[4] = (byte) ((ts >>> 24) & 0xFF);
+        pkt[5] = (byte) ((ts >>> 16) & 0xFF);
+        pkt[6] = (byte) ((ts >>> 8) & 0xFF);
+        pkt[7] = (byte) (ts & 0xFF);
+        System.arraycopy(payload, 0, pkt, 12, payload.length);
+        return pkt;
     }
 }

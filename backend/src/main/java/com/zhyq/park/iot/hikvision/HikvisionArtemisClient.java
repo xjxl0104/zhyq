@@ -12,10 +12,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
+import javax.net.ssl.*;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -36,7 +39,7 @@ import java.util.*;
 public class HikvisionArtemisClient {
 
     private static final String ARTEMIS_PREFIX = "/artemis";
-    private static final Set<String> ALLOWED_PROTOCOLS = Set.of("wss", "ws", "hlss", "hls", "rtsp", "rtmp", "hik");
+    private static final Set<String> ALLOWED_PROTOCOLS = Set.of("bridge", "relay", "wss", "ws", "hlss", "hls", "rtsp", "rtmp", "hik");
     private static final Set<String> ALLOWED_PTZ_COMMANDS = Set.of(
             "LEFT", "RIGHT", "UP", "DOWN",
             "ZOOM_IN", "ZOOM_OUT",
@@ -156,7 +159,7 @@ public class HikvisionArtemisClient {
         String appKey = trimToEmpty(vendor.getAppKey());
         String appSecret = decryptSecretIfNeeded(trimToEmpty(vendor.getAppSecret()));
         if (!isUsableCredential(baseUrl, appKey, appSecret)) {
-            throw new BizException("请先在厂商配置中填写有效的海康 API 地址、AppKey 和 AppSecret");
+            throw new BizException("请先在配置中填写有效的海康 API 地址、AppKey 和 AppSecret");
         }
         ResolvedConfig cfg = new ResolvedConfig(
                 true, "vendor:" + vendor.getId(), baseUrl, appKey, appSecret,
@@ -226,7 +229,6 @@ public class HikvisionArtemisClient {
         try {
             data = postArtemis(cfg, "/api/resource/v2/camera/search", body);
         } catch (BizException ex) {
-            // 兼容部分早期 iSecure Center 版本无 v2/camera/search 的情况
             if (!StringUtils.hasText(regionIndexCode) && !StringUtils.hasText(keyword)) {
                 log.warn("海康 v2/camera/search 失败，尝试回落 v1/cameras: {}", ex.getMessage());
                 data = postArtemis(cfg, "/api/resource/v1/cameras", Map.of("pageNo", safePageNo, "pageSize", safePageSize));
@@ -267,7 +269,6 @@ public class HikvisionArtemisClient {
             }
         }
 
-        // 批量补充实时在线状态（网络管理服务接口，失败不影响列表返回）
         Map<String, Integer> onlineMap = fetchCameraOnlineStatus(cfg, indexCodes);
         List<CameraItem> enriched = new ArrayList<>(rawList.size());
         for (CameraItem c : rawList) {
@@ -291,7 +292,7 @@ public class HikvisionArtemisClient {
     }
 
     /**
-     * 按需获取监控点实时预览取流 URL（默认 protocol=wss，方案 A 浏览器直连海康 H5Player 播放）。
+     * 按需获取监控点实时预览取流 URL。
      */
     public StreamUrlResult getPreviewUrl(String cameraIndexCode,
                                          Integer streamType,
@@ -322,7 +323,7 @@ public class HikvisionArtemisClient {
         if (!StringUtils.hasText(url)) {
             throw new BizException("海康平台未返回有效预览流地址");
         }
-        String finalUrl = rewriteStreamUrlIfNeeded(url);
+        String finalUrl = rewriteStreamUrlIfNeeded(url, cfg.baseUrl(), safeProtocol);
         return new StreamUrlResult(cameraIndexCode.trim(), safeProtocol, safeStreamType, finalUrl, List.of());
     }
 
@@ -370,7 +371,7 @@ public class HikvisionArtemisClient {
         if (!StringUtils.hasText(url)) {
             throw new BizException("所选时间段暂无可回放录像");
         }
-        return new StreamUrlResult(cameraIndexCode.trim(), safeProtocol, 0, rewriteStreamUrlIfNeeded(url), segments);
+        return new StreamUrlResult(cameraIndexCode.trim(), safeProtocol, 0, rewriteStreamUrlIfNeeded(url, cfg.baseUrl(), safeProtocol), segments);
     }
 
     /**
@@ -415,7 +416,6 @@ public class HikvisionArtemisClient {
                 for (JsonNode item : list) {
                     String code = text(item, "indexCode");
                     if (StringUtils.hasText(code) && item.hasNonNull("online")) {
-                        // 海康 online: 1=在线, 0=离线；映射到本系统: 1=在线, 2=离线
                         int online = item.get("online").asInt();
                         result.put(code, online == 1 ? 1 : 2);
                     }
@@ -456,6 +456,13 @@ public class HikvisionArtemisClient {
             }
             JsonNode root = objectMapper.readTree(respBody);
             String code = text(root, "code");
+            if ("0x02402000".equals(code)) {
+                // 海康 BIC 未登记域名但登记了公网 IP 时，保持严格 TLS 域名证书校验，仅改以解析后的 IP 作为 Host 头重试一次
+                JsonNode retried = retryWithResolvedIpHost(cfg, apiPath, jsonBody);
+                if (retried != null) {
+                    return retried;
+                }
+            }
             if (!"0".equals(code)) {
                 String msg = firstNonBlank(text(root, "msg"), "未知错误");
                 throw new BizException(translateHikError(code, msg));
@@ -472,10 +479,119 @@ public class HikvisionArtemisClient {
         }
     }
 
+    /**
+     * 针对海康 BIC 报 0x02402000（未绑定域名仅绑定 IP）的无损自动回退：
+     * 使用 SSLSocket 建立到域名的严格 HTTPS 连接（SNI + 完整证书链与域名校验），HTTP Host 头发送解析后的公网 IP。
+     */
+    private JsonNode retryWithResolvedIpHost(ResolvedConfig cfg, String apiPath, String jsonBody) {
+        try {
+            URI uri = URI.create(cfg.baseUrl());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                return null;
+            }
+            String domain = uri.getHost();
+            if (!StringUtils.hasText(domain) || isIpv4Literal(domain)) {
+                return null;
+            }
+            String resolvedIp = InetAddress.getByName(domain).getHostAddress();
+            int port = uri.getPort() > 0 ? uri.getPort() : 443;
+
+            Map<String, String> headers = HikvisionArtemisSigner.buildSignedHeaders(
+                    "POST", apiPath, null, cfg.appKey(), cfg.appSecret()
+            );
+            byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+
+            SSLSocketFactory factory = properties.isInsecureSsl()
+                    ? buildTrustAllSslContext().getSocketFactory()
+                    : (SSLSocketFactory) SSLSocketFactory.getDefault();
+
+            try (SSLSocket sslSocket = (SSLSocket) factory.createSocket()) {
+                SSLParameters sslParams = sslSocket.getSSLParameters();
+                if (!properties.isInsecureSsl()) {
+                    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+                }
+                sslParams.setServerNames(List.of(new SNIHostName(domain)));
+                sslSocket.setSSLParameters(sslParams);
+                sslSocket.connect(new InetSocketAddress(domain, port), Math.max(2000, properties.getConnectTimeoutMs()));
+                sslSocket.setSoTimeout(Math.max(3000, properties.getReadTimeoutMs()));
+                sslSocket.startHandshake();
+
+                StringBuilder req = new StringBuilder();
+                req.append("POST ").append(apiPath).append(" HTTP/1.1\r\n");
+                req.append("Host: ").append(resolvedIp).append(port == 443 ? "" : ":" + port).append("\r\n");
+                req.append("Connection: close\r\n");
+                req.append("Content-Length: ").append(bodyBytes.length).append("\r\n");
+                headers.forEach((k, v) -> req.append(k).append(": ").append(v).append("\r\n"));
+                req.append("\r\n");
+
+                OutputStream sockOut = sslSocket.getOutputStream();
+                sockOut.write(req.toString().getBytes(StandardCharsets.US_ASCII));
+                sockOut.write(bodyBytes);
+                sockOut.flush();
+
+                String rawResp = readAllToString(sslSocket.getInputStream());
+                int split = rawResp.indexOf("\r\n\r\n");
+                if (split < 0) return null;
+                String respHeaders = rawResp.substring(0, split);
+                String respBody = rawResp.substring(split + 4);
+                if (respHeaders.toLowerCase(Locale.ROOT).contains("transfer-encoding: chunked")) {
+                    respBody = decodeChunkedBody(respBody);
+                }
+                JsonNode root = objectMapper.readTree(respBody);
+                if ("0".equals(text(root, "code"))) {
+                    return root.get("data");
+                }
+                log.debug("海康 BIC IP-Host 自动回退返回 code={} msg={}", text(root, "code"), text(root, "msg"));
+                return null;
+            }
+        } catch (Exception e) {
+            log.debug("海康 BIC IP-Host 自动回退失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private static String readAllToString(InputStream in) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(4096);
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            baos.write(buf, 0, n);
+        }
+        return baos.toString(StandardCharsets.UTF_8);
+    }
+
+    static String decodeChunkedBody(String chunked) {
+        StringBuilder out = new StringBuilder();
+        int idx = 0;
+        while (idx < chunked.length()) {
+            int crlf = chunked.indexOf("\r\n", idx);
+            if (crlf < 0) break;
+            String hex = chunked.substring(idx, crlf).trim();
+            int semi = hex.indexOf(';');
+            if (semi >= 0) hex = hex.substring(0, semi).trim();
+            int size;
+            try {
+                size = Integer.parseInt(hex, 16);
+            } catch (NumberFormatException e) {
+                break;
+            }
+            if (size <= 0) break;
+            int dataStart = crlf + 2;
+            int dataEnd = Math.min(dataStart + size, chunked.length());
+            out.append(chunked, dataStart, dataEnd);
+            idx = dataEnd + 2;
+        }
+        return out.toString();
+    }
+
+    private static boolean isIpv4Literal(String host) {
+        return host != null && host.matches("^\\d{1,3}(\\.\\d{1,3}){3}$");
+    }
+
     private ResolvedConfig requireConfigured() {
         ResolvedConfig cfg = resolveConfig();
         if (!cfg.configured()) {
-            throw new BizException("尚未配置海康 iSecure Center OpenAPI 凭据，请先在「厂商配置」或环境变量中配置 API 地址、AppKey 和 AppSecret");
+            throw new BizException("尚未配置海康 iSecure Center OpenAPI 凭据，请先点击右上角「接入配置」填写 API 地址、AppKey 和 AppSecret");
         }
         return cfg;
     }
@@ -512,9 +628,6 @@ public class HikvisionArtemisClient {
         return true;
     }
 
-    /**
-     * 规范化并校验海康网关根地址（防 SSRF：仅允许 http/https，禁止 userInfo，自动剥离尾部 /artemis）。
-     */
     static String normalizeBaseUrl(String rawUrl) {
         if (!StringUtils.hasText(rawUrl)) {
             return "";
@@ -541,15 +654,31 @@ public class HikvisionArtemisClient {
     }
 
     static String normalizeProtocol(String protocol) {
-        String p = protocol == null ? "wss" : protocol.trim().toLowerCase(Locale.ROOT);
+        String p = protocol == null ? "bridge" : protocol.trim().toLowerCase(Locale.ROOT);
         if (!ALLOWED_PROTOCOLS.contains(p)) {
-            throw new BizException("不支持的取流协议：" + protocol + "（可选：wss、hlss、hls、ws、rtsp）");
+            throw new BizException("不支持的取流协议：" + protocol + "（可选：bridge、relay、wss、hlss、hls、ws、rtsp）");
         }
         return p;
     }
 
     String rewriteStreamUrlIfNeeded(String rawStreamUrl) {
-        if (!StringUtils.hasText(properties.getPublicStreamHost())) {
+        return rewriteStreamUrlIfNeeded(rawStreamUrl, "", "");
+    }
+
+    String rewriteStreamUrlIfNeeded(String rawStreamUrl, String configuredBaseUrl, String protocol) {
+        String targetHost = trimToEmpty(properties.getPublicStreamHost());
+        // 若通过 IP-Host 回退拿到了 wss://183.6.89.83:6014/... 而配置的是正式域名 https://hik.dipark.tech，自动替回域名以通过浏览器证书校验
+        if (!StringUtils.hasText(targetHost) && ("wss".equals(protocol) || "hlss".equals(protocol)) && StringUtils.hasText(configuredBaseUrl)) {
+            try {
+                String cfgHost = URI.create(configuredBaseUrl).getHost();
+                String rawHost = URI.create(rawStreamUrl).getHost();
+                if (StringUtils.hasText(cfgHost) && !isIpv4Literal(cfgHost) && isIpv4Literal(rawHost)) {
+                    targetHost = cfgHost;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!StringUtils.hasText(targetHost)) {
             return rawStreamUrl;
         }
         try {
@@ -558,7 +687,7 @@ public class HikvisionArtemisClient {
             URI rewritten = new URI(
                     uri.getScheme(),
                     uri.getUserInfo(),
-                    properties.getPublicStreamHost().trim(),
+                    targetHost,
                     targetPort,
                     uri.getPath(),
                     uri.getQuery(),
@@ -617,7 +746,7 @@ public class HikvisionArtemisClient {
             case "0x02401004" -> "海康 OpenAPI 请求时间偏差过大，请检查服务器时钟同步（" + code + "）";
             case "0x02401009" -> "海康 OpenAPI 合作方无当前接口权限，请在海康平台勾选视频预览/回放/资源权限（" + code + "）";
             case "0x02402000" -> "海康 BIC 网域管理未绑定当前访问域名/IP，请在海康运行管理中心配置外网网域（" + code + "）";
-            case "0x01b0110b", "0x0d200d4b" -> "海康外网网域未配置 6014(mgc) WSS/HLSS 多路由映射，请在海康运行管理中心补充外网流媒体路由（" + code + "）";
+            case "0x01b0110b", "0x0d200d4b" -> "海康外网网域未配置 6014(mgc) WSS/HLSS 多路由映射（" + code + "）";
             default -> "海康平台返回错误 [" + code + "]：" + msg;
         };
     }
