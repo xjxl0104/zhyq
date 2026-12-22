@@ -142,11 +142,13 @@ class HikvisionArtemisTest {
                 HikvisionRtspBridgeService.CODEC_H265, List.of()
         );
         // Feed VPS (NAL 32), SPS (NAL 33), PPS (NAL 34), then 2-part FU (NAL 49 -> IDR type 19) with M=1 on second part
-        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x40, 0x01, 0x0C, 0x01})));
-        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x42, 0x01, 0x01, 0x01})));
-        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x44, 0x01, (byte) 0xC0, (byte) 0xF2})));
-        assertNull(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x62, 0x01, (byte) 0x93, 0x11, 0x22})));
-        HikvisionRtspBridgeService.EncodedFrame frame = dep.feedRtpPacket(buildRtp(true, 9000, new byte[]{0x62, 0x01, 0x53, 0x33, 0x44}));
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x40, 0x01, 0x0C, 0x01})).isEmpty());
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x42, 0x01, 0x01, 0x01})).isEmpty());
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x44, 0x01, (byte) 0xC0, (byte) 0xF2})).isEmpty());
+        assertTrue(dep.feedRtpPacket(buildRtp(false, 9000, new byte[]{0x62, 0x01, (byte) 0x93, 0x11, 0x22})).isEmpty());
+        List<HikvisionRtspBridgeService.EncodedFrame> emitted = dep.feedRtpPacket(buildRtp(true, 9000, new byte[]{0x62, 0x01, 0x53, 0x33, 0x44}));
+        assertEquals(1, emitted.size());
+        HikvisionRtspBridgeService.EncodedFrame frame = emitted.get(0);
 
         assertNotNull(frame);
         assertEquals(HikvisionRtspBridgeService.CODEC_H265, frame.codec());

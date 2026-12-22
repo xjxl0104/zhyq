@@ -174,8 +174,7 @@ public class HikvisionRtspBridgeService {
                     continue;
                 }
 
-                EncodedFrame readyFrame = depacketizer.feedRtpPacket(pkt);
-                if (readyFrame != null) {
+                for (EncodedFrame readyFrame : depacketizer.feedRtpPacket(pkt)) {
                     writeFramedUnit(out, readyFrame);
                     out.flush();
                 }
@@ -421,6 +420,7 @@ public class HikvisionRtspBridgeService {
         private boolean auHasVcl = false;
         private long currentRtpTs = -1L;
         private long baseRtpTs = -1L;
+        private long lastPtsMs = -1L;
 
         RtpDepacketizer(byte codec, List<byte[]> initNals) {
             this.codec = codec;
@@ -431,9 +431,9 @@ public class HikvisionRtspBridgeService {
             }
         }
 
-        EncodedFrame feedRtpPacket(byte[] pkt) {
+        List<EncodedFrame> feedRtpPacket(byte[] pkt) {
             if (pkt == null || pkt.length < 13) {
-                return null;
+                return List.of();
             }
             int vpxcc = pkt[0] & 0xFF;
             int cc = vpxcc & 0x0F;
@@ -447,7 +447,7 @@ public class HikvisionRtspBridgeService {
 
             int off = 12 + cc * 4;
             if (hasExt) {
-                if (off + 4 > pkt.length) return null;
+                if (off + 4 > pkt.length) return List.of();
                 int extWords = ((pkt[off + 2] & 0xFF) << 8) | (pkt[off + 3] & 0xFF);
                 off += 4 + extWords * 4;
             }
@@ -457,15 +457,19 @@ public class HikvisionRtspBridgeService {
                 end -= padLen;
             }
             if (off >= end) {
-                return null;
+                return List.of();
             }
 
             if (baseRtpTs < 0) {
                 baseRtpTs = rtpTs;
             }
-            EncodedFrame flushed = null;
+            List<EncodedFrame> frames = null;
             if (currentRtpTs >= 0 && rtpTs != currentRtpTs && auHasVcl) {
-                flushed = flushAccessUnit(currentRtpTs);
+                EncodedFrame prev = flushAccessUnit(currentRtpTs);
+                if (prev != null) {
+                    frames = new ArrayList<>(2);
+                    frames.add(prev);
+                }
             }
             currentRtpTs = rtpTs;
 
@@ -477,9 +481,12 @@ public class HikvisionRtspBridgeService {
 
             if (marker && auHasVcl) {
                 EncodedFrame endFrame = flushAccessUnit(rtpTs);
-                return endFrame != null ? endFrame : flushed;
+                if (endFrame != null) {
+                    if (frames == null) return List.of(endFrame);
+                    frames.add(endFrame);
+                }
             }
-            return flushed;
+            return frames == null ? List.of() : frames;
         }
 
         private void processH265(byte[] pkt, int off, int end) {
@@ -640,6 +647,10 @@ public class HikvisionRtspBridgeService {
             }
             long deltaTicks = (rtpTs - baseRtpTs) & 0xFFFFFFFFL;
             long ptsMs = deltaTicks / 90L;
+            if (lastPtsMs >= 0 && ptsMs <= lastPtsMs) {
+                ptsMs = lastPtsMs + 1L;
+            }
+            lastPtsMs = ptsMs;
             return new EncodedFrame(codec, isKey, ptsMs, outBytes);
         }
     }

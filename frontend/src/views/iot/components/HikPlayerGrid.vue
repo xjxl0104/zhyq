@@ -169,7 +169,7 @@ function selectPane(idx) {
   emit('active-change', { index: idx, pane: { ...panes[idx] } })
 }
 
-// ===== WebCodecs 内置 RTSP 帧流解码引擎（原生硬件解码 H.265 / H.264，免插件） =====
+// ===== WebCodecs 内置 RTSP 帧流解码引擎（优先 hvc1+hvcC / avc1+avcC 4字节长度前缀，完美兼容 iOS Safari VideoToolbox / Chrome / Edge） =====
 function stripEmulationBytes(bytes) {
   const out = []
   for (let i = 0; i < bytes.length; i++) {
@@ -189,72 +189,206 @@ function reverseBits32(n) {
   return r >>> 0
 }
 
-function parseCodecCandidates(codecType, annexB) {
-  // 扫描 Annex-B 中的 SPS NAL（00 00 00 01 后）动态构造精确的 WebCodecs codec 字符串
+function splitAnnexBNals(annexB) {
   const nals = []
   let start = -1
   for (let i = 0; i <= annexB.length - 4; i++) {
     if (annexB[i] === 0 && annexB[i + 1] === 0 && annexB[i + 2] === 0 && annexB[i + 3] === 1) {
-      if (start >= 0) nals.push(annexB.subarray(start, i))
+      if (start >= 0 && i > start) nals.push(annexB.subarray(start, i))
       start = i + 4
       i += 3
     }
   }
   if (start >= 0 && start < annexB.length) nals.push(annexB.subarray(start))
+  return nals
+}
 
+function buildHvcCBox(vps, sps, pps) {
+  if (!vps || !sps || !pps || sps.length < 16) return null
+  const rbsp = stripEmulationBytes(sps.subarray(2))
+  if (rbsp.length < 13) return null
+  const arrays = [
+    { type: 32, data: vps },
+    { type: 33, data: sps },
+    { type: 34, data: pps }
+  ]
+  let total = 23
+  for (const a of arrays) total += 5 + a.data.length
+  const buf = new Uint8Array(total)
+  buf[0] = 1 // configurationVersion
+  buf[1] = rbsp[1] // general_profile_space | tier | profile_idc
+  buf.set(rbsp.subarray(2, 13), 2) // compatibility(4) + constraint(6) + level_idc(1)
+  buf[13] = 0xF0
+  buf[14] = 0x00
+  buf[15] = 0xFC
+  buf[16] = 0xFD // chromaFormat = 1 (4:2:0)
+  buf[17] = 0xF8 // bitDepthLumaMinus8 = 0
+  buf[18] = 0xF8 // bitDepthChromaMinus8 = 0
+  buf[19] = 0x00
+  buf[20] = 0x00
+  buf[21] = 0x0F // numTemporalLayers=1, temporalIdNested=1, lengthSizeMinusOne=3 (4-byte length)
+  buf[22] = arrays.length
+  let off = 23
+  for (const a of arrays) {
+    buf[off++] = 0x80 | a.type
+    buf[off++] = 0x00
+    buf[off++] = 0x01
+    buf[off++] = (a.data.length >>> 8) & 0xFF
+    buf[off++] = a.data.length & 0xFF
+    buf.set(a.data, off)
+    off += a.data.length
+  }
+  return buf
+}
+
+function buildAvcCBox(sps, pps) {
+  if (!sps || !pps || sps.length < 4) return null
+  const buf = new Uint8Array(11 + sps.length + pps.length)
+  buf[0] = 1
+  buf[1] = sps[1]
+  buf[2] = sps[2]
+  buf[3] = sps[3]
+  buf[4] = 0xFF // lengthSizeMinusOne = 3 (4-byte length)
+  buf[5] = 0xE1 // 1 SPS
+  buf[6] = (sps.length >>> 8) & 0xFF
+  buf[7] = sps.length & 0xFF
+  buf.set(sps, 8)
+  let off = 8 + sps.length
+  buf[off++] = 1 // 1 PPS
+  buf[off++] = (pps.length >>> 8) & 0xFF
+  buf[off++] = pps.length & 0xFF
+  buf.set(pps, off)
+  return buf
+}
+
+function annexBToLengthPrefixed(codecType, annexB) {
+  const nals = splitAnnexBNals(annexB).filter((nal) => {
+    if (nal.length < 2) return false
+    if (codecType === CODEC_H265) {
+      const t = (nal[0] >>> 1) & 0x3F
+      return t !== 32 && t !== 33 && t !== 34 // 参数集已在 hvcC description 中，仅保留视频帧 NAL
+    }
+    const t = nal[0] & 0x1F
+    return t !== 7 && t !== 8
+  })
+  let total = 0
+  for (const nal of nals) total += 4 + nal.length
+  if (total === 0) return null
+  const out = new Uint8Array(total)
+  const view = new DataView(out.buffer)
+  let off = 0
+  for (const nal of nals) {
+    view.setUint32(off, nal.length, false)
+    off += 4
+    out.set(nal, off)
+    off += nal.length
+  }
+  return out
+}
+
+function parseCodecInfo(codecType, annexB) {
+  const nals = splitAnnexBNals(annexB)
   if (codecType === CODEC_H265) {
-    const candidates = []
+    let vps = null
+    let sps = null
+    let pps = null
     for (const nal of nals) {
-      if (nal.length < 16) continue
-      const nalType = (nal[0] >>> 1) & 0x3F
-      if (nalType === 33) {
-        const rbsp = stripEmulationBytes(nal.subarray(2))
-        if (rbsp.length >= 13) {
-          const ptl = rbsp[1]
-          const tier = (ptl & 0x20) ? 'H' : 'L'
-          const profileIdc = ptl & 0x1F
-          const compatRaw = ((rbsp[2] << 24) | (rbsp[3] << 16) | (rbsp[4] << 8) | rbsp[5]) >>> 0
-          const compatHex = reverseBits32(compatRaw).toString(16).toUpperCase() || '0'
-          const levelIdc = rbsp[12]
-          const c0 = rbsp[6].toString(16).toUpperCase().padStart(2, '0')
-          candidates.push(`hev1.${profileIdc}.${compatHex}.${tier}${levelIdc}.${c0}`)
-          candidates.push(`hev1.${profileIdc}.${compatHex}.${tier}${levelIdc}.B0`)
-        }
+      if (nal.length < 2) continue
+      const t = (nal[0] >>> 1) & 0x3F
+      if (t === 32) vps = nal
+      else if (t === 33) sps = nal
+      else if (t === 34) pps = nal
+    }
+    const baseSuffixes = []
+    if (sps && sps.length >= 16) {
+      const rbsp = stripEmulationBytes(sps.subarray(2))
+      if (rbsp.length >= 13) {
+        const ptl = rbsp[1]
+        const tier = (ptl & 0x20) ? 'H' : 'L'
+        const profileIdc = ptl & 0x1F
+        const compatRaw = ((rbsp[2] << 24) | (rbsp[3] << 16) | (rbsp[4] << 8) | rbsp[5]) >>> 0
+        const compatHex = reverseBits32(compatRaw).toString(16).toUpperCase() || '0'
+        const levelIdc = rbsp[12]
+        const c0 = rbsp[6].toString(16).toUpperCase().padStart(2, '0')
+        baseSuffixes.push(`${profileIdc}.${compatHex}.${tier}${levelIdc}.${c0}`)
+        baseSuffixes.push(`${profileIdc}.${compatHex}.${tier}${levelIdc}.B0`)
       }
     }
-    candidates.push('hev1.1.6.L90.B0', 'hev1.1.6.L93.B0', 'hev1.1.6.L120.B0', 'hev1.1.6.L150.B0')
-    return [...new Set(candidates)]
-  }
-
-  const avcCandidates = []
-  for (const nal of nals) {
-    if (nal.length >= 4 && (nal[0] & 0x1F) === 7) {
-      const hex = [nal[1], nal[2], nal[3]].map((b) => b.toString(16).padStart(2, '0')).join('')
-      avcCandidates.push(`avc1.${hex}`)
+    baseSuffixes.push('1.6.L90.B0', '1.6.L93.B0', '1.6.L120.B0')
+    const uniq = [...new Set(baseSuffixes)]
+    return {
+      description: buildHvcCBox(vps, sps, pps),
+      hvccCodecs: uniq.map((s) => `hvc1.${s}`),
+      annexbCodecs: uniq.map((s) => `hev1.${s}`)
     }
   }
-  avcCandidates.push('avc1.42E01E', 'avc1.4D401F', 'avc1.640028')
-  return [...new Set(avcCandidates)]
+
+  let sps = null
+  let pps = null
+  for (const nal of nals) {
+    if (nal.length < 2) continue
+    const t = nal[0] & 0x1F
+    if (t === 7) sps = nal
+    else if (t === 8) pps = nal
+  }
+  const avcList = []
+  if (sps && sps.length >= 4) {
+    const hex = [sps[1], sps[2], sps[3]].map((b) => b.toString(16).padStart(2, '0')).join('')
+    avcList.push(`avc1.${hex}`)
+  }
+  avcList.push('avc1.42E01E', 'avc1.4D401F', 'avc1.640028')
+  const uniqAvc = [...new Set(avcList)]
+  return {
+    description: buildAvcCBox(sps, pps),
+    hvccCodecs: uniqAvc,
+    annexbCodecs: uniqAvc
+  }
 }
 
 async function resolveSupportedDecoderConfig(codecType, firstKeyframe) {
-  const candidates = parseCodecCandidates(codecType, firstKeyframe)
-  for (const codec of candidates) {
+  const info = parseCodecInfo(codecType, firstKeyframe)
+  // 1. 优先尝试 length-prefixed (hvc1+hvcC / avc1+avcC)，这是 iOS Safari VideoToolbox 与 Chrome/Edge 最稳定的原生格式
+  if (info.description) {
+    for (const codec of info.hvccCodecs) {
+      const cfg = {
+        codec,
+        description: info.description,
+        hardwareAcceleration: 'no-preference',
+        optimizeForLatency: true
+      }
+      try {
+        const res = await window.VideoDecoder.isConfigSupported(cfg)
+        if (res?.supported) return { config: cfg, lengthPrefixed: true }
+      } catch { /* 尝试下一个 */ }
+    }
+  }
+  // 2. 兜底尝试 Annex-B
+  for (const codec of info.annexbCodecs) {
     const cfg = codecType === CODEC_H265
-      ? { codec, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true, hevc: { format: 'annexb' } }
-      : { codec, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true, avc: { format: 'annexb' } }
+      ? { codec, optimizeForLatency: true, hevc: { format: 'annexb' } }
+      : { codec, optimizeForLatency: true, avc: { format: 'annexb' } }
     try {
       const res = await window.VideoDecoder.isConfigSupported(cfg)
-      if (res?.supported) return cfg
+      if (res?.supported) return { config: cfg, lengthPrefixed: false }
     } catch { /* 尝试下一个 */ }
-    // 部分浏览器不支持 hevc/avc 扩展字典键，降级测试纯 codec
     try {
       const simple = { codec, optimizeForLatency: true }
       const res2 = await window.VideoDecoder.isConfigSupported(simple)
-      if (res2?.supported) return simple
+      if (res2?.supported) return { config: simple, lengthPrefixed: false }
     } catch { /* 忽略 */ }
   }
   return null
+}
+
+function resetDecoderForRecovery(session) {
+  try {
+    if (session.decoder && session.decoder.state !== 'closed') {
+      session.decoder.close()
+    }
+  } catch { /* 忽略 */ }
+  session.decoder = null
+  session.configured = false
+  session.waitingKey = true
 }
 
 function stopBridgeSession(idx) {
@@ -262,11 +396,7 @@ function stopBridgeSession(idx) {
   if (!sess) return
   bridgeSessions.delete(idx)
   try { sess.abortController?.abort() } catch { /* 忽略 */ }
-  try {
-    if (sess.decoder && sess.decoder.state !== 'closed') {
-      sess.decoder.close()
-    }
-  } catch { /* 忽略 */ }
+  resetDecoderForRecovery(sess)
   const canvas = canvasEls.get(idx)
   if (canvas) {
     const ctx = canvas.getContext('2d')
@@ -284,7 +414,15 @@ async function startBridgeStream(idx, streamUrl) {
 
   await nextTick()
   const abortController = new AbortController()
-  const session = { abortController, decoder: null, configured: false, waitingKey: true, frameCount: 0 }
+  const session = {
+    abortController,
+    decoder: null,
+    configured: false,
+    lengthPrefixed: false,
+    waitingKey: true,
+    frameCount: 0,
+    errorTimestamps: []
+  }
   bridgeSessions.set(idx, session)
 
   const token = localStorage.getItem('zhyq_token')
@@ -313,7 +451,6 @@ async function startBridgeStream(idx, streamUrl) {
 
       while (pending.length >= 11) {
         if (pending[0] !== FRAME_MAGIC) {
-          // 重新对齐魔数
           const nextMagic = pending.indexOf(FRAME_MAGIC, 1)
           pending = nextMagic >= 0 ? pending.subarray(nextMagic) : new Uint8Array(0)
           continue
@@ -335,15 +472,16 @@ async function startBridgeStream(idx, streamUrl) {
 
         if (!session.configured) {
           if (!isKey) continue
-          const decoderCfg = await resolveSupportedDecoderConfig(codecType, frameData)
+          const resolved = await resolveSupportedDecoderConfig(codecType, frameData)
           if (bridgeSessions.get(idx) !== session) break
-          if (!decoderCfg) {
+          if (!resolved) {
             throw new Error(
               codecType === CODEC_H265
                 ? '当前浏览器缺少 H.265 (HEVC) 硬件解码支持，请使用新版 Edge / Chrome / Safari'
                 : '当前浏览器不支持该视频编码'
             )
           }
+          session.lengthPrefixed = resolved.lengthPrefixed
           session.decoder = new window.VideoDecoder({
             output: (videoFrame) => {
               try {
@@ -358,33 +496,55 @@ async function startBridgeStream(idx, streamUrl) {
                   ctx?.drawImage(videoFrame, 0, 0, canvas.width, canvas.height)
                 }
                 panes[idx].loading = false
+                panes[idx].error = ''
                 session.frameCount++
               } finally {
                 videoFrame.close()
               }
             },
             error: (err) => {
-              if (bridgeSessions.get(idx) === session) {
-                panes[idx].error = `视频解码异常：${err?.message || err}`
+              if (bridgeSessions.get(idx) !== session) return
+              // 自动无感重建解码器并在下一个关键帧（约 1 秒后）恢复，避免偶发 VideoToolbox 报错锁死画面
+              const nowMs = Date.now()
+              session.errorTimestamps = session.errorTimestamps.filter((t) => nowMs - t < 20000)
+              session.errorTimestamps.push(nowMs)
+              resetDecoderForRecovery(session)
+              if (session.errorTimestamps.length >= 6) {
+                panes[idx].error = `视频解码连续失败（${err?.message || 'Decoder failure'}），建议减少同时播放画面数`
                 panes[idx].loading = false
               }
             }
           })
-          session.decoder.configure(decoderCfg)
+          session.decoder.configure(resolved.config)
           session.configured = true
           session.waitingKey = false
         }
 
         if (session.decoder && session.decoder.state === 'configured') {
-          // 积压超过 6 帧时自动丢弃非关键帧保持超低延迟
-          if (!isKey && session.decoder.decodeQueueSize > 6) {
+          // 重要：H.265/H.264 绝不能单独丢弃某帧 P 帧后再喂后续 P 帧（会导致参考帧缺失触发 Decoder failure）
+          // 积压超过 12 帧时标记 waitingKey，丢弃整段 GOP 直到下一个关键帧（约 1 秒）干净续播
+          if (session.waitingKey) {
+            if (!isKey) continue
+            session.waitingKey = false
+          } else if (!isKey && session.decoder.decodeQueueSize > 12) {
+            session.waitingKey = true
             continue
           }
-          session.decoder.decode(new window.EncodedVideoChunk({
-            type: isKey ? 'key' : 'delta',
-            timestamp: ptsMs * 1000,
-            data: frameData
-          }))
+
+          const chunkBytes = session.lengthPrefixed
+            ? annexBToLengthPrefixed(codecType, frameData)
+            : frameData
+          if (!chunkBytes || !chunkBytes.length) continue
+
+          try {
+            session.decoder.decode(new window.EncodedVideoChunk({
+              type: isKey ? 'key' : 'delta',
+              timestamp: ptsMs * 1000,
+              data: chunkBytes
+            }))
+          } catch {
+            resetDecoderForRecovery(session)
+          }
         }
       }
     }
@@ -826,6 +986,8 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -834,11 +996,17 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 .hik-meta {
   color: #94a3b8;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .hik-meta {
+    display: none;
+  }
 }
 .hik-pane__body {
   flex: 1;
