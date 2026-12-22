@@ -107,8 +107,14 @@ public class RoutineInspectionService {
             String result,
             String issueCategory,
             String issueDesc,
-            String capturedBy
-    ) {}
+            String capturedBy,
+            List<Long> inspectorIds
+    ) {
+        public CaptureItemReq(List<PhotoProof> photos, String result, String issueCategory,
+                              String issueDesc, String capturedBy) {
+            this(photos, result, issueCategory, issueDesc, capturedBy, null);
+        }
+    }
 
     // ------------------------------------------------------------------ 巡检人管理
 
@@ -579,6 +585,7 @@ public class RoutineInspectionService {
     public Map<String, Object> getTaskDetail(Long taskId) {
         PmRoutineTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BizException("巡检任务不存在");
+        hydrateMissingInspectorInfo(task);
         List<PmRoutineTaskItem> items = taskItemMapper.selectList(new LambdaQueryWrapper<PmRoutineTaskItem>()
                 .eq(PmRoutineTaskItem::getTaskId, taskId)
                 .orderByAsc(PmRoutineTaskItem::getSeqNo)
@@ -588,6 +595,42 @@ public class RoutineInspectionService {
         m.put("task", task);
         m.put("items", items);
         return m;
+    }
+
+    private void hydrateMissingInspectorInfo(PmRoutineTask task) {
+        if (task == null || StringUtils.hasText(task.getInspectorName())) return;
+        List<Long> ids = new ArrayList<>();
+        if (StringUtils.hasText(task.getInspectorIds())) {
+            for (String s : task.getInspectorIds().split(",")) {
+                try {
+                    long id = Long.parseLong(s.trim());
+                    if (id > 0 && !ids.contains(id)) ids.add(id);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        if (ids.isEmpty() && task.getInspectorId() != null && task.getInspectorId() > 0) {
+            ids.add(task.getInspectorId());
+        }
+        if (ids.isEmpty()) return;
+        List<PmInspector> picked = inspectorMapper.selectBatchIds(ids);
+        if (picked == null || picked.isEmpty()) return;
+        Map<Long, PmInspector> byId = picked.stream()
+                .collect(Collectors.toMap(PmInspector::getId, i -> i, (a, b) -> a));
+        List<PmInspector> ordered = ids.stream().map(byId::get).filter(Objects::nonNull).toList();
+        if (ordered.isEmpty()) return;
+        task.setInspectorId(ordered.get(0).getId());
+        task.setInspectorIds(ordered.stream().map(i -> String.valueOf(i.getId())).collect(Collectors.joining(",")));
+        task.setInspectorName(ordered.stream().map(PmInspector::getName).filter(StringUtils::hasText).collect(Collectors.joining("、")));
+        task.setInspectorPhone(ordered.stream().map(PmInspector::getPhone).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
+        task.setInspectorPosition(ordered.stream().map(PmInspector::getPosition).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
+        taskMapper.update(null, new UpdateWrapper<PmRoutineTask>()
+                .eq("id", task.getId())
+                .set("inspector_id", task.getInspectorId())
+                .set("inspector_ids", task.getInspectorIds())
+                .set("inspector_name", task.getInspectorName())
+                .set("inspector_phone", task.getInspectorPhone())
+                .set("inspector_position", task.getInspectorPosition()));
     }
 
     private static String workOrderStatusLabel(Integer st) {
@@ -731,7 +774,16 @@ public class RoutineInspectionService {
             task.setInspectorPhone(ordered.stream().map(PmInspector::getPhone).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
             task.setInspectorPosition(ordered.stream().map(PmInspector::getPosition).filter(StringUtils::hasText).distinct().collect(Collectors.joining("、")));
         }
-        taskMapper.updateById(task);
+        int updated = taskMapper.updateById(task);
+        if (updated == 0) {
+            taskMapper.update(null, new UpdateWrapper<PmRoutineTask>()
+                    .eq("id", taskId)
+                    .set("inspector_id", task.getInspectorId())
+                    .set("inspector_ids", task.getInspectorIds())
+                    .set("inspector_name", task.getInspectorName())
+                    .set("inspector_phone", task.getInspectorPhone())
+                    .set("inspector_position", task.getInspectorPosition()));
+        }
         return getTaskDetail(taskId);
     }
 
@@ -755,6 +807,12 @@ public class RoutineInspectionService {
     public Map<String, Object> submitItemCapture(Long taskId, Long itemId, CaptureItemReq req) {
         PmRoutineTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BizException("巡检任务不存在");
+        hydrateMissingInspectorInfo(task);
+        if (task.getInspectorId() == null && !StringUtils.hasText(task.getInspectorName())
+                && req != null && req.inspectorIds() != null && !req.inspectorIds().isEmpty()) {
+            assignTaskInspectors(taskId, req.inspectorIds());
+            task = taskMapper.selectById(taskId);
+        }
         if (task.getInspectorId() == null && !StringUtils.hasText(task.getInspectorName())) {
             throw new BizException("请先选择本班次巡检人后再进行现场拍照打卡");
         }

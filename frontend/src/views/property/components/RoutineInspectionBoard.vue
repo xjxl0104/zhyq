@@ -281,7 +281,7 @@
           <div>
             <div class="dh-title">{{ currentTask.task.templateName }} · {{ currentTask.task.slotLabel }}</div>
             <div class="dh-meta">
-              巡检人：<strong>{{ currentTask.task.inspectorName || '待选择（请在下方选定）' }}</strong>
+              巡检人：<strong>{{ resolvedInspectorName || '待选择（请在下方选定）' }}</strong>
               <span v-if="currentTask.task.inspectorPosition || currentTask.task.inspectorPhone">
                 （{{ currentTask.task.inspectorPosition || '-' }} / {{ currentTask.task.inspectorPhone || '-' }}）
               </span>
@@ -954,11 +954,21 @@ const currentTask = ref(null)
 const selectedTaskInspectorIds = ref([])
 const assigningInspectors = ref(false)
 const drawerTitle = computed(() => currentTask.value ? `${moduleMeta.value.title} · 现场拍照打卡` : '现场拍照打卡')
+const resolvedInspectorName = computed(() => {
+  const savedName = String(currentTask.value?.task?.inspectorName || '').trim()
+  if (savedName) return savedName
+  if (!selectedTaskInspectorIds.value.length) return ''
+  const byId = new Map((inspectors.value || []).map((i) => [Number(i.id), i]))
+  return selectedTaskInspectorIds.value
+    .map((id) => byId.get(Number(id))?.name)
+    .filter(Boolean)
+    .join('、')
+})
 const hasSavedInspector = computed(() => {
   if (assigningInspectors.value) return false
   const task = currentTask.value?.task
   if (!task) return false
-  return selectedTaskInspectorIds.value.length > 0 && Boolean(String(task.inspectorName || '').trim())
+  return selectedTaskInspectorIds.value.length > 0 || Boolean(String(task.inspectorName || '').trim())
 })
 
 function parseTaskInspectorIds(task) {
@@ -975,22 +985,29 @@ async function openTaskDrawer(row) {
   ;(currentTask.value.items || []).forEach((it) => parsePhotos(it))
   if (isGreening.value && !greeningPlants.value.length) loadGreeningPlants()
   drawerVisible.value = true
+  if (selectedTaskInspectorIds.value.length > 0 && !String(currentTask.value?.task?.inspectorName || '').trim()) {
+    onTaskInspectorsChange(selectedTaskInspectorIds.value).catch(() => {})
+  }
 }
 
 async function onTaskInspectorsChange(ids) {
   if (!currentTask.value?.task?.id) return
   const task = currentTask.value.task
-  if ((!ids || !ids.length) && ((task.completedItems || 0) > 0 || task.status === 'COMPLETED')) {
+  const cleanIds = (ids || []).map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0)
+  if (!cleanIds.length && ((task.completedItems || 0) > 0 || task.status === 'COMPLETED')) {
     ElMessage.warning(`本班次已有现场拍照记录，不能清空${roleLabel.value}`)
     selectedTaskInspectorIds.value = parseTaskInspectorIds(task)
     return
   }
   assigningInspectors.value = true
   try {
-    const updated = await routineInspectionApi.assignTaskInspectors(task.id, ids || [])
+    const updated = await routineInspectionApi.assignTaskInspectors(task.id, cleanIds)
     currentTask.value = updated
     selectedTaskInspectorIds.value = parseTaskInspectorIds(updated.task)
-    await loadTasks()
+    if (cleanIds.length) {
+      ElMessage.success(`已选定本班次${roleLabel.value}，可开始现场拍照打卡`)
+    }
+    loadTasks().catch(() => {})
   } catch (err) {
     selectedTaskInspectorIds.value = parseTaskInspectorIds(currentTask.value.task)
     throw err
@@ -1010,18 +1027,26 @@ const captureDlg = reactive({
   submitting: false
 })
 
-function openCaptureDialog(item) {
+async function openCaptureDialog(item) {
   if (assigningInspectors.value) {
     return ElMessage.warning(`正在保存本班次${roleLabel.value}，请稍候...`)
   }
   if (!hasSavedInspector.value) {
     return ElMessage.warning(`必须先在上方选定本班次${roleLabel.value}后才能现场拍照打卡`)
   }
+  // 若已选中巡检人但服务端尚未同步姓名，打开相机前自动补存一次，确保拍照与水印人名完全一致
+  if (selectedTaskInspectorIds.value.length > 0 && !String(currentTask.value?.task?.inspectorName || '').trim()) {
+    try {
+      await onTaskInspectorsChange(selectedTaskInspectorIds.value)
+    } catch {
+      return
+    }
+  }
   captureDlg.item = item
   captureDlg.result = item.result === 'ABNORMAL' ? 'ABNORMAL' : 'NORMAL'
   captureDlg.issueCategory = item.issueCategory || issueCategories.value[0]
   captureDlg.issueDesc = item.issueDesc || ''
-  captureDlg.capturedBy = item.capturedBy || currentTask.value?.task?.inspectorName || ''
+  captureDlg.capturedBy = item.capturedBy || resolvedInspectorName.value || ''
   captureDlg.photos = parsePhotos(item).map((p) => ({ ...p }))
   captureDlg.visible = true
 }
@@ -1044,7 +1069,8 @@ async function submitCapture() {
       result: captureDlg.result,
       issueCategory: captureDlg.result === 'ABNORMAL' ? captureDlg.issueCategory : '',
       issueDesc: captureDlg.result === 'ABNORMAL' ? captureDlg.issueDesc.trim() : '',
-      capturedBy: captureDlg.capturedBy
+      capturedBy: captureDlg.capturedBy || resolvedInspectorName.value || '',
+      inspectorIds: selectedTaskInspectorIds.value
     })
     currentTask.value = { task: res.task, items: res.items }
     ;(res.items || []).forEach((it) => parsePhotos(it))
