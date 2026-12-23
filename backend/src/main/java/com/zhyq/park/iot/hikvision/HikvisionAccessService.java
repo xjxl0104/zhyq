@@ -166,21 +166,29 @@ public class HikvisionAccessService {
             }
         }
 
-        Map<String, AcsDeviceOnlineInfo> deviceOnlineMap = fetchAcsDeviceOnlineMap();
+        Map<String, AcsDeviceOnlineInfo> deviceOnlineMap = fetchAllDeviceOnlineMap();
+        Map<String, AcsDeviceOnlineInfo> doorOnlineMap = fetchDoorOnlineMap();
         Map<String, Integer> doorStateMap = fetchDoorStates(doorCodes);
 
         List<DoorItem> enriched = new ArrayList<>(rawDoors.size());
         int onlineCount = 0;
         int offlineCount = 0;
         for (DoorItem d : rawDoors) {
-            AcsDeviceOnlineInfo devInfo = deviceOnlineMap.get(d.parentIndexCode());
-            Integer online = devInfo == null ? null : devInfo.online();
-            if (Integer.valueOf(1).equals(online)) {
-                onlineCount++;
-            } else if (online != null) {
-                offlineCount++;
+            AcsDeviceOnlineInfo devInfo = doorOnlineMap.get(d.indexCode());
+            if (devInfo == null && StringUtils.hasText(d.parentIndexCode())) {
+                devInfo = deviceOnlineMap.get(d.parentIndexCode());
             }
             Integer state = doorStateMap.get(d.indexCode());
+            Integer online = devInfo == null ? null : devInfo.online();
+            // 若海康 NMS 未返回该读卡点/父设备的在线记录，但门禁实时开关状态接口返回了有效状态，则视为在线通信正常
+            if (online == null && state != null) {
+                online = 1;
+            }
+            if (Integer.valueOf(1).equals(online)) {
+                onlineCount++;
+            } else if (Integer.valueOf(0).equals(online)) {
+                offlineCount++;
+            }
             enriched.add(new DoorItem(
                     d.indexCode(),
                     d.name(),
@@ -361,7 +369,7 @@ public class HikvisionAccessService {
         JsonNode devData = artemisClient.postArtemisData("/api/resource/v2/ecsDevice/search", devBody);
         JsonNode devList = devData == null ? null : devData.get("list");
 
-        Map<String, AcsDeviceOnlineInfo> ladderOnlineMap = fetchLadderControllerOnlineMap();
+        Map<String, AcsDeviceOnlineInfo> ladderOnlineMap = fetchAllDeviceOnlineMap();
         Map<String, List<FloorItem>> floorsByParent = fetchFloorsGroupedByController();
 
         List<ElevatorControllerItem> controllers = new ArrayList<>();
@@ -399,30 +407,49 @@ public class HikvisionAccessService {
         return new ElevatorOverviewResult(controllers.size(), onlineCount, offlineCount, totalFloors, controllers);
     }
 
-    private Map<String, AcsDeviceOnlineInfo> fetchLadderControllerOnlineMap() {
+    /**
+     * 合并拉取海康 NMS 中门禁控制器、梯控主机（ladder_controller / ecs_device）在线状态，
+     * 解决电梯门禁挂在梯控主机下导致单一 acs_device 接口查不到而被误判离线/未知的问题。
+     */
+    private Map<String, AcsDeviceOnlineInfo> fetchAllDeviceOnlineMap() {
+        Map<String, AcsDeviceOnlineInfo> merged = new HashMap<>();
+        putOnlineRecords(merged, "/api/nms/v1/online/acs_device/get");
+        putOnlineRecords(merged, "/api/nms/v1/online/ladder_controller/get");
+        putOnlineRecords(merged, "/api/nms/v1/online/ecs_device/get");
+        return merged;
+    }
+
+    private Map<String, AcsDeviceOnlineInfo> fetchDoorOnlineMap() {
         Map<String, AcsDeviceOnlineInfo> map = new HashMap<>();
+        putOnlineRecords(map, "/api/nms/v1/online/door/get");
+        return map;
+    }
+
+    private void putOnlineRecords(Map<String, AcsDeviceOnlineInfo> target, String apiPath) {
         try {
-            JsonNode data = artemisClient.postArtemisData(
-                    "/api/nms/v1/online/ladder_controller/get",
-                    Map.of("pageNo", 1, "pageSize", 200)
-            );
+            JsonNode data = artemisClient.postArtemisData(apiPath, Map.of("pageNo", 1, "pageSize", 500));
             JsonNode list = data == null ? null : data.get("list");
             if (list != null && list.isArray()) {
                 for (JsonNode n : list) {
-                    String code = text(n, "indexCode");
-                    if (StringUtils.hasText(code)) {
-                        map.put(code, new AcsDeviceOnlineInfo(
-                                n.path("online").asInt(0),
-                                text(n, "deviceType"),
-                                text(n, "ip")
+                    String code = firstNonBlank(text(n, "indexCode"), text(n, "deviceIndexCode"));
+                    if (!StringUtils.hasText(code)) continue;
+                    int online = n.path("online").asInt(0);
+                    String deviceType = firstNonBlank(text(n, "deviceType"), text(n, "treatyType"));
+                    String ip = text(n, "ip");
+                    AcsDeviceOnlineInfo existing = target.get(code);
+                    // 若已有记录且为在线(1)，不被其他接口的 0 覆盖；否则以新记录补全
+                    if (existing == null || existing.online() != 1 || online == 1) {
+                        target.put(code, new AcsDeviceOnlineInfo(
+                                existing != null && existing.online() == 1 ? 1 : online,
+                                firstNonBlank(deviceType, existing == null ? "" : existing.deviceType()),
+                                firstNonBlank(ip, existing == null ? "" : existing.ip())
                         ));
                     }
                 }
             }
         } catch (Exception e) {
-            log.debug("拉取海康梯控主机在线状态失败（已降级忽略）: {}", e.getMessage());
+            log.debug("拉取海康设备在线状态失败 path={}（已降级忽略）: {}", apiPath, e.getMessage());
         }
-        return map;
     }
 
     private Map<String, List<FloorItem>> fetchFloorsGroupedByController() {
@@ -474,32 +501,6 @@ public class HikvisionAccessService {
     }
 
     private record AcsDeviceOnlineInfo(int online, String deviceType, String ip) {}
-
-    private Map<String, AcsDeviceOnlineInfo> fetchAcsDeviceOnlineMap() {
-        Map<String, AcsDeviceOnlineInfo> map = new HashMap<>();
-        try {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("pageNo", 1);
-            body.put("pageSize", 500);
-            JsonNode data = artemisClient.postArtemisData("/api/nms/v1/online/acs_device/get", body);
-            JsonNode list = data == null ? null : data.get("list");
-            if (list != null && list.isArray()) {
-                for (JsonNode n : list) {
-                    String code = text(n, "indexCode");
-                    if (StringUtils.hasText(code)) {
-                        map.put(code, new AcsDeviceOnlineInfo(
-                                n.path("online").asInt(0),
-                                text(n, "deviceType"),
-                                text(n, "ip")
-                        ));
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.debug("拉取海康门禁设备在线状态失败（已降级忽略）: {}", e.getMessage());
-        }
-        return map;
-    }
 
     private Map<String, Integer> fetchDoorStates(List<String> doorIndexCodes) {
         if (doorIndexCodes == null || doorIndexCodes.isEmpty()) {
@@ -575,7 +576,7 @@ public class HikvisionAccessService {
     }
 
     private static String onlineLabel(Integer online) {
-        if (online == null) return "未知";
+        if (online == null) return "未上报";
         return online == 1 ? "在线" : "离线";
     }
 

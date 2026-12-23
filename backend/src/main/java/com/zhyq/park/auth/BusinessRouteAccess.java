@@ -16,6 +16,7 @@ public final class BusinessRouteAccess {
         if (grants.contains("ROLE_MP")) return path.startsWith("/mp/v1/");
         if (grants.contains("ROLE_WH")) return path.startsWith("/wh/v1/");
         if (grants.contains("ROLE_PK")) return path.startsWith("/pk/v1/");
+        if (grants.contains("ROLE_TENANT_ACCESS")) return path.startsWith("/tenant-portal/");
         if (path.startsWith("/auth/") || path.startsWith("/file/")
                 || path.startsWith("/mp/v1/") || path.startsWith("/wh/v1/")
                 || path.startsWith("/open/v1/")

@@ -18,6 +18,8 @@ const routes = [
   { path: '/open/public-calc', name: 'PublicCalcOpen', meta: { title: '30秒云仓底价计算器', public: true }, component: () => import('@/views/open/PublicCalcOpen.vue') },
   // 零配置钉钉卡片一键传发票（HMAC 签名直达单张缴费通知单，免登录）
   { path: '/open/invoice-upload/:token', name: 'InvoiceUploadOpen', meta: { title: '上传电子发票', public: true }, component: () => import('@/views/open/InvoiceUploadOpen.vue') },
+  // 园区租户门禁自助申报端（独立租户账号登录，仅可给本企业组织录入员工，园区后台确认后自动下发）
+  { path: '/tenant-access', name: 'TenantAccessPortal', meta: { title: '企业员工门禁自助申报', public: true }, component: () => import('@/views/iot/TenantAccessPortal.vue') },
   {
     path: '/',
     component: Layout,

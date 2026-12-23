@@ -53,33 +53,276 @@
     <!-- 统计卡片 -->
     <div class="stat-grid">
       <div class="stat-card">
+        <div class="stat-label">门禁组织模板</div>
+        <div class="stat-value is-primary">{{ managedOrgs.length }}</div>
+        <div class="stat-sub">已配租户自助账号 {{ tenantAccounts.length }} 个</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">在权 / 未打卡失效</div>
+        <div class="stat-value is-success">
+          {{ grantStats.active }}
+          <span v-if="grantStats.autoExpired > 0" class="stat-inline-danger">/ {{ grantStats.autoExpired }} 失效</span>
+        </div>
+        <div class="stat-sub">已冻结 {{ grantStats.frozen }} · 待确认申报 {{ pendingEnrollCount }} 条</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">门禁 / 梯控读卡点</div>
         <div class="stat-value">{{ overview.doorTotal }}</div>
         <div class="stat-sub">在线 {{ overview.onlineCount }} · 离线 {{ overview.offlineCount }}</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">梯控主机（DS-K2210）</div>
-        <div class="stat-value is-success">{{ overview.elevatorTotal }}</div>
-        <div class="stat-sub">受控楼层通道 {{ overview.floorTotal }} 个</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">已授权控制人员</div>
-        <div class="stat-value is-primary">{{ grantStats.active }}</div>
-        <div class="stat-sub">已冻结 {{ grantStats.frozen }} · 共计 {{ grantStats.total }} 人</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">海康园区人员库</div>
-        <div class="stat-value">{{ overview.personTotal }}</div>
-        <div class="stat-sub">人脸 / 门禁卡实名底库</div>
+        <div class="stat-value">{{ overview.elevatorTotal }}</div>
+        <div class="stat-sub">受控楼层通道 {{ overview.floorTotal }} 个 · 人员库 {{ overview.personTotal }}</div>
       </div>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <!-- Tab 1: 门禁与梯控权限 -->
-      <el-tab-pane label="门禁与梯控权限" name="permissions">
+      <!-- Tab 1: 组织管理与按组织录人 -->
+      <el-tab-pane label="组织管理与按组织录人" name="orgs">
+        <div class="filter-bar">
+          <el-button type="primary" @click="openOrgDialog()">+ 新建组织（配置门禁/梯控权限）</el-button>
+          <el-button plain :loading="importingOrgs" :disabled="!overview.configured" @click="handleImportHikOrgs()">
+            从海康导入已有组织
+          </el-button>
+          <div class="filter-spacer" />
+          <el-input
+            v-model="orgKeyword"
+            placeholder="搜索组织名称 / 关联企业 / 楼层"
+            clearable
+            style="width: 250px"
+            @keyup.enter="loadManagedOrgs()"
+            @clear="loadManagedOrgs()"
+          />
+          <el-button type="primary" plain :loading="loadingManagedOrgs" @click="loadManagedOrgs()">查询</el-button>
+        </div>
+
+        <div v-loading="loadingManagedOrgs" class="org-grid">
+          <div v-if="!managedOrgs.length" class="empty-tip">
+            暂无门禁组织，点击上方「+ 新建组织」配置门禁与梯控权限，后续录入到该组织的人员将自动获得全部权限
+          </div>
+          <div v-for="org in managedOrgs" :key="org.id" class="org-card">
+            <div class="org-card__head">
+              <div class="org-card__title-wrap">
+                <span class="org-card__name">{{ org.orgName }}</span>
+                <el-tag v-if="org.defaultWorkerType === 'TEMP'" type="warning" size="small" effect="plain">默认临时工</el-tag>
+                <el-tag v-if="org.tenantName" type="primary" size="small" effect="light">{{ org.tenantName }}</el-tag>
+              </div>
+              <div class="org-card__counts">
+                <el-tag size="small" type="success" effect="plain">在权 {{ org.activeCount }}</el-tag>
+                <el-tag v-if="org.autoExpiredCount > 0" size="small" type="danger" effect="plain">失效 {{ org.autoExpiredCount }}</el-tag>
+                <el-tag v-if="org.frozenCount > 0" size="small" type="warning" effect="plain">冻结 {{ org.frozenCount }}</el-tag>
+              </div>
+            </div>
+
+            <div class="org-card__body">
+              <div class="org-perm-line">
+                <span class="org-perm-label">默认门禁：</span>
+                <span class="org-perm-val" :title="org.doorNames">{{ org.doorNames || '未配置（请先点配置权限）' }}</span>
+              </div>
+              <div class="org-perm-line">
+                <span class="org-perm-label">默认梯控：</span>
+                <span class="org-perm-val" :title="org.floorNames">{{ org.floorNames || '未配置' }}</span>
+              </div>
+              <div class="org-perm-line">
+                <span class="org-perm-label">默认策略：</span>
+                <span class="org-perm-val">
+                  {{ org.followContractEnd && org.tenantRefId ? '跟随企业合同到期' : `有效 ${org.defaultValidDays} 天` }}
+                  ·
+                  {{ org.inactivityDaysOverride === 0 ? '未打卡免检' : (org.inactivityDaysOverride > 0 ? `连续${org.inactivityDaysOverride}天未打卡失效` : `跟随全局(${inactivityRule.inactiveDays}天)`) }}
+                </span>
+              </div>
+            </div>
+
+            <div class="org-card__actions">
+              <el-button type="primary" size="small" :disabled="!overview.configured" @click="openOrgEnrollDialog(org)">
+                + 录入门禁人员
+              </el-button>
+              <el-button size="small" plain @click="openOrgDialog(org)">配置组织权限</el-button>
+              <el-button size="small" plain @click="viewOrgMembers(org)">成员({{ org.memberTotal }})</el-button>
+              <el-dropdown trigger="click" @command="(cmd) => onOrgMenuCmd(org, cmd)">
+                <el-button size="small" text>更多</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="sync">同步组织权限给全员</el-dropdown-item>
+                    <el-dropdown-item command="account">开通租户自助账号</el-dropdown-item>
+                    <el-dropdown-item divided command="delete">删除此组织</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 2: 租户账号与待审确认 -->
+      <el-tab-pane name="tenantPortal">
+        <template #label>
+          <span>租户账号与待审确认</span>
+          <el-badge v-if="pendingEnrollCount > 0" :value="pendingEnrollCount" class="tab-badge" />
+        </template>
+
+        <!-- 上半区：待审核申报队列 -->
+        <div class="section-block">
+          <div class="section-head">
+            <div class="section-title">租户员工门禁申报 · 园区确认队列</div>
+            <div class="section-actions">
+              <el-select v-model="enrollReqQuery.status" style="width: 130px" @change="loadEnrollRequests()">
+                <el-option label="待园区确认" value="PENDING" />
+                <el-option label="全部记录" value="ALL" />
+                <el-option label="已通过" value="APPROVED" />
+                <el-option label="已驳回" value="REJECTED" />
+              </el-select>
+              <el-button
+                type="success"
+                :disabled="!selectedEnrollIds.length"
+                :loading="batchApproving"
+                @click="handleBatchApprove()"
+              >
+                批量确认并下发 ({{ selectedEnrollIds.length }})
+              </el-button>
+              <el-button plain :loading="loadingEnrollRequests" @click="loadEnrollRequests()">刷新</el-button>
+            </div>
+          </div>
+
+          <el-table
+            :data="enrollRequests"
+            v-loading="loadingEnrollRequests"
+            border
+            stripe
+            empty-text="暂无租户提交的员工门禁申报"
+            @selection-change="onEnrollSelectionChange"
+          >
+            <el-table-column type="selection" width="44" :selectable="(row) => row.status === 'PENDING'" />
+            <el-table-column label="人脸" width="72" align="center">
+              <template #default="{ row }">
+                <img
+                  v-if="row.faceDataBase64"
+                  :src="row.faceDataBase64"
+                  class="mini-face"
+                  alt="人脸"
+                  @click="previewBase64Face(row)"
+                />
+                <span v-else class="muted">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="申报员工" min-width="140">
+              <template #default="{ row }">
+                <div class="cell-strong">{{ row.personName }}</div>
+                <div class="cell-sub">{{ [row.phoneNo, row.cardNo ? `卡:${row.cardNo}` : ''].filter(Boolean).join(' · ') }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="申报类型 / 员工性质" width="165">
+              <template #default="{ row }">
+                <el-tag size="small" :type="enrollTypeTag(row.requestType)" effect="plain" style="margin-right: 4px">
+                  {{ enrollTypeLabel(row.requestType) }}
+                </el-tag>
+                <el-tag size="small" :type="row.workerType === 'TEMP' ? 'warning' : 'info'">
+                  {{ row.workerType === 'TEMP' ? '临时工' : '正式' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="所属租户 / 目标组织" min-width="190" show-overflow-tooltip>
+              <template #default="{ row }">
+                <div>{{ row.tenantName }}</div>
+                <div class="cell-sub">组织：{{ row.orgName }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="remark" label="租户备注" min-width="130" show-overflow-tooltip />
+            <el-table-column prop="createTime" label="提交时间" width="160" />
+            <el-table-column label="状态" width="105" align="center">
+              <template #default="{ row }">
+                <el-tag :type="enrollStatusType(row.status)" size="small">{{ enrollStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="160" fixed="right">
+              <template #default="{ row }">
+                <template v-if="row.status === 'PENDING'">
+                  <el-button link type="success" size="small" @click="handleApproveEnroll(row)">确认并下发</el-button>
+                  <el-button link type="danger" size="small" @click="handleRejectEnroll(row)">驳回</el-button>
+                </template>
+                <span v-else class="cell-sub">{{ row.reviewRemark || row.reviewedBy || '-' }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <!-- 下半区：租户自助账号管理 -->
+        <div class="section-block">
+          <div class="section-head">
+            <div class="section-title">园区租户门禁自助账号（租户登录后仅可给本企业组织录人）</div>
+            <div class="section-actions">
+              <el-button type="primary" @click="openTenantAccountDialog()">+ 开通租户账号</el-button>
+              <el-button type="success" plain @click="copyTenantPortalUrl()">复制租户登录入口链接</el-button>
+            </div>
+          </div>
+
+          <el-table :data="tenantAccounts" v-loading="loadingTenantAccounts" border stripe empty-text="暂未开通租户门禁账号">
+            <el-table-column prop="tenantName" label="入驻企业" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="username" label="登录账号" width="150" />
+            <el-table-column label="绑定门禁组织" min-width="170" show-overflow-tooltip>
+              <template #default="{ row }">
+                <div class="cell-strong">{{ row.orgName }}</div>
+                <div class="cell-sub" v-if="row.orgFloorNames">{{ row.orgFloorNames }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="联系人" width="160">
+              <template #default="{ row }">{{ [row.contactName, row.contactPhone].filter(Boolean).join(' / ') || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="85" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
+                  {{ row.status === 1 ? '正常' : '停用' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="lastLoginTime" label="最近登录" width="160">
+              <template #default="{ row }">{{ row.lastLoginTime || '尚未登录' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="175" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openTenantAccountDialog(row)">编辑 / 改密</el-button>
+                <el-button
+                  link
+                  :type="row.status === 1 ? 'warning' : 'success'"
+                  size="small"
+                  @click="handleToggleTenantAccount(row)"
+                >
+                  {{ row.status === 1 ? '停用' : '启用' }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 3: 人员权限与未打卡自动失效 -->
+      <el-tab-pane label="人员权限与未打卡失效" name="permissions">
+        <!-- 连续 N 天未打卡自动失效规则条 -->
+        <div class="rule-bar">
+          <div class="rule-bar__left">
+            <span class="rule-bar__title">未打卡自动失效规则</span>
+            <el-switch v-model="inactivityRuleForm.enabled" :active-value="1" :inactive-value="0" />
+            <span>连续</span>
+            <el-input-number v-model="inactivityRuleForm.inactiveDays" :min="1" :max="365" size="small" style="width: 105px" />
+            <span>天未打卡自动失效</span>
+            <el-select v-model="inactivityRuleForm.applyScope" size="small" style="width: 130px">
+              <el-option label="适用全部人员" value="ALL" />
+              <el-option label="仅适用临时工" value="TEMP_ONLY" />
+            </el-select>
+            <el-button type="primary" size="small" :loading="savingRule" @click="saveInactivityRule()">保存规则</el-button>
+            <el-button type="warning" plain size="small" :loading="scanningInactivity" @click="runInactivityScan()">
+              立即检测不活跃人员
+            </el-button>
+          </div>
+          <div v-if="inactivityRule.lastScanSummary" class="rule-bar__meta">
+            最近巡检：{{ formatIsoTime(inactivityRule.lastScanTime) }} · {{ inactivityRule.lastScanSummary }}
+          </div>
+        </div>
+
         <div class="filter-bar">
           <el-button type="primary" :disabled="!overview.configured" @click="openGrantDialog()">
-            + 配置人员门禁/梯控权限
+            + 手动配置人员权限
           </el-button>
           <el-button type="warning" plain :disabled="!overview.configured" @click="openTenantActionDialog()">
             按企业一键冻结/恢复
@@ -90,63 +333,76 @@
 
           <el-input
             v-model="grantQuery.keyword"
-            placeholder="搜索姓名 / 手机 / 企业 / 门禁 / 楼层"
+            placeholder="搜索姓名 / 手机 / 企业 / 组织"
             clearable
-            style="width: 240px"
+            style="width: 210px"
             @keyup.enter="loadGrants()"
             @clear="loadGrants()"
           />
-          <el-select v-model="grantQuery.status" style="width: 120px" @change="loadGrants()">
+          <el-select v-model="grantQuery.status" style="width: 135px" @change="loadGrants()">
             <el-option label="全部状态" value="ALL" />
             <el-option label="生效中" value="ACTIVE" />
+            <el-option label="未打卡自动失效" value="AUTO_EXPIRED" />
             <el-option label="已冻结" value="FROZEN" />
             <el-option label="已回收" value="REVOKED" />
           </el-select>
           <el-select
-            v-model="grantQuery.tenantRefId"
-            placeholder="按入驻企业筛选"
+            v-model="grantQuery.orgRefId"
+            placeholder="按组织筛选"
             clearable
             filterable
-            style="width: 200px"
+            style="width: 165px"
             @change="loadGrants()"
           >
-            <el-option
-              v-for="t in tenantPresets"
-              :key="t.tenantId"
-              :label="t.tenantName"
-              :value="t.tenantId"
-            />
+            <el-option v-for="o in managedOrgs" :key="o.id" :label="o.orgName" :value="o.id" />
+          </el-select>
+          <el-select
+            v-model="grantQuery.tenantRefId"
+            placeholder="按企业筛选"
+            clearable
+            filterable
+            style="width: 175px"
+            @change="loadGrants()"
+          >
+            <el-option v-for="t in tenantPresets" :key="t.tenantId" :label="t.tenantName" :value="t.tenantId" />
           </el-select>
           <el-button type="primary" plain :loading="loadingGrants" @click="loadGrants()">查询</el-button>
         </div>
 
         <div class="table-card">
-          <el-table :data="grantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录，点击上方「配置人员门禁/梯控权限」即可开始">
-            <el-table-column label="人员" min-width="150">
+          <el-table :data="grantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录">
+            <el-table-column label="人员" min-width="155">
               <template #default="{ row }">
-                <div class="cell-strong">{{ row.personName }}</div>
-                <div class="cell-sub" v-if="row.phoneNo || row.orgName">
-                  {{ [row.phoneNo, row.orgName].filter(Boolean).join(' · ') }}
+                <div class="person-name-row">
+                  <span class="cell-strong">{{ row.personName }}</span>
+                  <el-tag :type="row.workerType === 'TEMP' ? 'warning' : 'info'" size="small" effect="plain">
+                    {{ row.workerType === 'TEMP' ? '临时工' : '正式' }}
+                  </el-tag>
+                  <el-tag v-if="row.inactivityExempt === 1" type="success" size="small" effect="plain">免检</el-tag>
                 </div>
+                <div class="cell-sub" v-if="row.phoneNo">{{ row.phoneNo }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="关联入驻企业" min-width="165" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.tenantName || '-' }}</template>
+            <el-table-column label="组织 / 关联企业" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">
+                <div>{{ row.orgName || '-' }}</div>
+                <div class="cell-sub" v-if="row.tenantName">{{ row.tenantName }}</div>
+              </template>
             </el-table-column>
-            <el-table-column label="已授权门禁点" min-width="180">
+            <el-table-column label="门禁点" min-width="155">
               <template #default="{ row }">
                 <template v-if="row.doorCount > 0">
                   <el-tooltip :content="row.doorNames" placement="top">
                     <div class="resource-summary">
-                      <el-tag size="small" type="primary" effect="plain">{{ row.doorCount }} 个门禁</el-tag>
+                      <el-tag size="small" type="primary" effect="plain">{{ row.doorCount }} 门</el-tag>
                       <span class="resource-text">{{ row.doorNames }}</span>
                     </div>
                   </el-tooltip>
                 </template>
-                <span v-else class="muted">未配置</span>
+                <span v-else class="muted">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="已授权电梯楼层" min-width="190">
+            <el-table-column label="电梯楼层" min-width="160">
               <template #default="{ row }">
                 <template v-if="row.floorCount > 0">
                   <el-tooltip :content="row.floorNames" placement="top">
@@ -156,20 +412,20 @@
                     </div>
                   </el-tooltip>
                 </template>
-                <span v-else class="muted">未配置</span>
+                <span v-else class="muted">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="权限有效期" width="185">
+            <el-table-column label="最后打卡" width="155">
+              <template #default="{ row }">{{ row.lastPassTime || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="权限状态" width="130" align="center">
               <template #default="{ row }">
-                <span>{{ shortDate(row.startTime) }} ~ {{ shortDate(row.endTime) }}</span>
+                <el-tooltip :content="row.autoExpireReason || grantStatusLabel(row.status)" placement="top">
+                  <el-tag :type="grantStatusType(row.status)" size="small">{{ grantStatusLabel(row.status) }}</el-tag>
+                </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="权限状态" width="95" align="center">
-              <template #default="{ row }">
-                <el-tag :type="grantStatusType(row.status)" size="small">{{ grantStatusLabel(row.status) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="海康下发状态" min-width="165">
+            <el-table-column label="海康下发" min-width="145">
               <template #default="{ row }">
                 <div class="sync-cell">
                   <el-tooltip :content="row.lastSyncMessage || '已同步'" placement="top">
@@ -184,25 +440,15 @@
                     size="small"
                     @click="openProgressDialog(row.lastDownloadTaskId, row.personName)"
                   >
-                    查进度
+                    进度
                   </el-button>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="230" fixed="right">
+            <el-table-column label="操作" width="235" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openGrantDialog(row)">编辑权限</el-button>
                 <el-button
-                  v-if="row.status === 'ACTIVE'"
-                  link
-                  type="warning"
-                  size="small"
-                  @click="handleFreezeOrRevoke(row, false)"
-                >
-                  冻结停权
-                </el-button>
-                <el-button
-                  v-if="row.status === 'FROZEN'"
+                  v-if="row.status === 'AUTO_EXPIRED' || row.status === 'FROZEN'"
                   link
                   type="success"
                   size="small"
@@ -210,31 +456,38 @@
                 >
                   恢复权限
                 </el-button>
+                <el-button link type="primary" size="small" @click="openGrantDialog(row)">编辑</el-button>
                 <el-button
-                  v-if="row.status === 'ACTIVE' && row.lastSyncStatus !== 'SYNCED'"
+                  v-if="row.status === 'ACTIVE'"
                   link
-                  type="primary"
+                  type="warning"
                   size="small"
-                  @click="handleRetrySync(row)"
+                  @click="handleFreezeOrRevoke(row, false)"
                 >
-                  重试下发
+                  冻结
                 </el-button>
-                <el-button
-                  v-if="row.status !== 'REVOKED'"
-                  link
-                  type="danger"
-                  size="small"
-                  @click="handleFreezeOrRevoke(row, true)"
-                >
-                  回收
-                </el-button>
+                <el-dropdown trigger="click" @command="(cmd) => onGrantRowCmd(row, cmd)">
+                  <el-button link size="small">更多</el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="toggleWorkerType">
+                        切换为{{ row.workerType === 'TEMP' ? '正式员工' : '临时工' }}
+                      </el-dropdown-item>
+                      <el-dropdown-item command="toggleExempt">
+                        {{ row.inactivityExempt === 1 ? '取消未打卡免检' : '设为未打卡免检' }}
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="row.status === 'ACTIVE'" command="retrySync">重新下发至设备</el-dropdown-item>
+                      <el-dropdown-item v-if="row.status !== 'REVOKED'" divided command="revoke">彻底回收权限</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </template>
             </el-table-column>
           </el-table>
         </div>
       </el-tab-pane>
 
-      <!-- Tab 2: 门禁与梯控点 -->
+      <!-- Tab 4: 门禁与梯控点 -->
       <el-tab-pane label="门禁与梯控点" name="doors">
         <div class="filter-bar">
           <el-input
@@ -255,7 +508,7 @@
           <div v-for="door in doorList" :key="door.indexCode" class="door-card">
             <div class="door-card__top">
               <div class="door-name-wrap">
-                <span class="status-dot" :class="door.online === 1 ? 'is-online' : 'is-offline'" />
+                <span class="status-dot" :class="onlineDotClass(door.online)" />
                 <span class="door-name" :title="door.name">{{ door.name }}</span>
               </div>
               <el-tag :type="doorStateTagType(door.doorState)" size="small" effect="light">
@@ -268,7 +521,11 @@
                 终端：{{ door.deviceType || '门禁控制器' }}
                 <span v-if="door.deviceIp">（{{ door.deviceIp }}）</span>
               </div>
-              <div>连接状态：{{ door.onlineLabel }}</div>
+              <div>
+                连接状态：
+                <el-tag :type="onlineTagType(door.online)" size="small" effect="plain">{{ door.onlineLabel }}</el-tag>
+                <span v-if="door.online === 0" class="offline-hint">（海康平台回报离线，请核查网络/轿厢网桥）</span>
+              </div>
             </div>
             <div class="door-actions">
               <el-button
@@ -296,7 +553,7 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 3: 梯控主机与楼层 -->
+      <!-- Tab 5: 梯控主机与楼层 -->
       <el-tab-pane label="梯控主机与楼层" name="elevators">
         <div class="filter-bar">
           <el-input
@@ -318,16 +575,17 @@
           <div v-for="el in elevatorList" :key="el.indexCode" class="door-card">
             <div class="door-card__top">
               <div class="door-name-wrap">
-                <span class="status-dot" :class="el.online === 1 ? 'is-online' : 'is-offline'" />
+                <span class="status-dot" :class="onlineDotClass(el.online)" />
                 <span class="door-name">{{ el.name }}</span>
               </div>
-              <el-tag :type="el.online === 1 ? 'success' : 'info'" size="small" effect="light">
+              <el-tag :type="onlineTagType(el.online)" size="small" effect="light">
                 {{ el.onlineLabel }}
               </el-tag>
             </div>
             <div class="door-meta">
               <div>型号：{{ el.deviceModel || 'DS-K2210' }} <span v-if="el.ip">（{{ el.ip }}）</span></div>
               <div>区域：{{ el.regionPathName || '梯控' }}</div>
+              <div v-if="el.online === 0" class="offline-hint">海康平台回报离线：请核查电梯随行网线/轿厢无线网桥与主机供电</div>
               <div>受控楼层（{{ el.floorCount }} 层）：</div>
             </div>
             <div class="floor-tags">
@@ -340,7 +598,7 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 4: 海康人员库 -->
+      <!-- Tab 6: 海康人员库 -->
       <el-tab-pane label="海康人员库" name="persons">
         <div class="filter-bar">
           <el-button type="primary" :disabled="!overview.configured" @click="openCreatePersonDialog()">
@@ -403,7 +661,7 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 5: 实时通行记录 -->
+      <!-- Tab 7: 实时通行记录 -->
       <el-tab-pane label="实时通行记录" name="events">
         <div class="filter-bar">
           <el-select
@@ -479,7 +737,7 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 6: 本地门禁台账 -->
+      <!-- Tab 8: 本地门禁台账 -->
       <el-tab-pane label="本地门禁台账" name="ledger">
         <div class="filter-bar">
           <el-button type="success" plain :loading="syncing" :disabled="!overview.configured" @click="syncToLedger()">
@@ -515,10 +773,292 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 弹窗 1：配置门禁与梯控权限 -->
+    <!-- 弹窗 A：新建/编辑门禁组织与默认权限模板 -->
+    <el-dialog
+      v-model="orgDialog.visible"
+      :title="orgDialog.id ? '配置组织门禁与梯控权限模板' : '新建门禁梯控组织'"
+      width="840px"
+      destroy-on-close
+    >
+      <el-form label-width="110px">
+        <el-form-item label="组织名称" required>
+          <el-input v-model="orgDialog.orgName" placeholder="如：云山供应链、临时施工队、物业工程部" />
+        </el-form-item>
+        <el-form-item label="关联入驻企业">
+          <div class="preset-row">
+            <el-select
+              v-model="orgDialog.tenantRefId"
+              placeholder="关联园区租户可一键套用楼层梯控与合同到期日（选填）"
+              clearable
+              filterable
+              style="flex: 1"
+              @change="onOrgTenantChange"
+            >
+              <el-option
+                v-for="t in tenantPresets"
+                :key="t.tenantId"
+                :label="`${t.tenantName}${t.roomNames ? `（${t.roomNames}）` : ''}`"
+                :value="t.tenantId"
+              />
+            </el-select>
+            <el-button v-if="orgSelectedTenantPreset" type="primary" plain @click="applyTenantPresetToOrg(orgSelectedTenantPreset)">
+              套用楼层({{ orgSelectedTenantPreset.recommendedFloors.map((n) => `${n}F`).join('/') }})
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="绑定海康组织">
+          <div class="preset-row">
+            <el-select
+              v-model="orgDialog.hikOrgIndexCode"
+              placeholder="选填：选择已有海康组织，或留空自动在海康同步新建"
+              clearable
+              filterable
+              style="flex: 1"
+            >
+              <el-option v-for="o in orgList" :key="o.orgIndexCode" :label="o.orgPathName || o.orgName" :value="o.orgIndexCode" />
+            </el-select>
+            <el-checkbox v-if="!orgDialog.hikOrgIndexCode" v-model="orgDialog.createInHikvision">同步在海康新建</el-checkbox>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="默认门禁点">
+          <div class="picker-panel">
+            <div class="picker-panel__head">
+              <span>已选 <strong>{{ orgDialog.doorCodes.length }}</strong> / {{ doorList.length }} 个门禁点</span>
+              <div class="picker-panel__btns">
+                <el-button link type="primary" size="small" @click="orgDialog.doorCodes = doorList.map((d) => d.indexCode)">全选</el-button>
+                <el-button link size="small" @click="orgDialog.doorCodes = []">清空</el-button>
+              </div>
+            </div>
+            <el-checkbox-group v-model="orgDialog.doorCodes" class="check-grid">
+              <el-checkbox v-for="d in doorList" :key="d.indexCode" :value="d.indexCode">{{ d.name }}</el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="默认电梯楼层">
+          <div class="picker-panel">
+            <div class="picker-panel__head">
+              <span>已选 <strong>{{ orgDialog.floorCodes.length }}</strong> / {{ allFloorItems.length }} 个楼层通道</span>
+              <div class="picker-panel__btns">
+                <el-button link type="primary" size="small" @click="orgDialog.floorCodes = allFloorItems.map((f) => f.indexCode)">全选全部</el-button>
+                <el-button link size="small" @click="orgDialog.floorCodes = []">清空</el-button>
+              </div>
+            </div>
+            <div v-if="availableFloorNos.length" class="quick-floor-bar">
+              <span class="quick-floor-label">按楼层快选（全部电梯）：</span>
+              <el-button
+                v-for="fno in availableFloorNos"
+                :key="fno"
+                size="small"
+                :type="isFloorNoSelectedIn(orgDialog.floorCodes, fno) ? 'primary' : 'default'"
+                :plain="!isFloorNoSelectedIn(orgDialog.floorCodes, fno)"
+                @click="orgDialog.floorCodes = toggleFloorNoIn(orgDialog.floorCodes, fno)"
+              >
+                {{ fno }}F
+              </el-button>
+            </div>
+            <div v-if="elevatorList.length" class="elevator-picker-list">
+              <div v-for="el in elevatorList" :key="el.indexCode" class="elevator-picker-row">
+                <div class="elevator-picker-name">
+                  <span>{{ el.name }}</span>
+                  <el-button link type="primary" size="small" @click="orgDialog.floorCodes = toggleElevatorIn(orgDialog.floorCodes, el)">
+                    {{ isElevatorSelectedIn(orgDialog.floorCodes, el) ? '取消本梯' : '全选本梯' }}
+                  </el-button>
+                </div>
+                <el-checkbox-group v-model="orgDialog.floorCodes" class="elevator-floor-checks">
+                  <el-checkbox v-for="fl in el.floors" :key="fl.indexCode" :value="fl.indexCode">{{ fl.name }}</el-checkbox>
+                </el-checkbox-group>
+              </div>
+            </div>
+          </div>
+        </el-form-item>
+
+        <div class="two-col-row">
+          <el-form-item label="默认人员类型">
+            <el-radio-group v-model="orgDialog.defaultWorkerType">
+              <el-radio value="REGULAR">正式员工</el-radio>
+              <el-radio value="TEMP">临时工</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="默认有效天数">
+            <el-input-number v-model="orgDialog.defaultValidDays" :min="1" :max="3650" style="width: 140px" />
+          </el-form-item>
+        </div>
+
+        <div class="two-col-row">
+          <el-form-item label="有效期策略">
+            <el-checkbox v-model="orgDialog.followContractEnd" :true-value="1" :false-value="0">
+              关联企业时优先跟随合同到期日
+            </el-checkbox>
+          </el-form-item>
+          <el-form-item label="未打卡失效">
+            <el-select v-model="orgDialog.inactivityMode" style="width: 190px">
+              <el-option :label="`跟随全局规则(${inactivityRule.inactiveDays}天)`" value="global" />
+              <el-option label="本组织免检" value="exempt" />
+              <el-option label="自定义天数" value="custom" />
+            </el-select>
+            <el-input-number
+              v-if="orgDialog.inactivityMode === 'custom'"
+              v-model="orgDialog.inactivityCustomDays"
+              :min="1"
+              :max="365"
+              size="small"
+              style="width: 100px; margin-left: 8px"
+            />
+          </el-form-item>
+        </div>
+
+        <el-form-item v-if="orgDialog.id" label="同步存量成员">
+          <el-checkbox v-model="orgDialog.syncToMembers">保存后同步更新本组织所有在权人员的门禁/梯控权限</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="orgDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="orgDialog.saving" @click="submitSaveOrg()">保存组织配置</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 弹窗 B：按组织录入门禁人员（自动继承组织权限并下发） -->
+    <el-dialog
+      v-model="orgEnrollDialog.visible"
+      :title="`按组织录入门禁 · ${orgEnrollDialog.orgName}`"
+      width="560px"
+      destroy-on-close
+    >
+      <div class="inherit-banner">
+        <div><strong>自动继承门禁：</strong>{{ orgEnrollDialog.doorNames || '无' }}</div>
+        <div><strong>自动继承梯控：</strong>{{ orgEnrollDialog.floorNames || '无' }}</div>
+      </div>
+
+      <el-form label-width="96px">
+        <el-form-item label="录入方式">
+          <el-radio-group v-model="orgEnrollDialog.mode">
+            <el-radio value="new">新建人员并下发</el-radio>
+            <el-radio value="existing">选择已有海康人员加入</el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item v-if="orgEnrollDialog.mode === 'existing'" label="选择人员" required>
+          <el-select
+            v-model="orgEnrollDialog.existingPersonId"
+            filterable
+            remote
+            reserve-keyword
+            :remote-method="searchPersonPicker"
+            :loading="loadingPersonPicker"
+            placeholder="输入姓名搜索已有海康人员"
+            style="width: 100%"
+            @change="onPickExistingForOrg"
+          >
+            <el-option
+              v-for="p in personPickerOptions"
+              :key="p.personId"
+              :label="`${p.personName}${p.phoneNo ? `（${p.phoneNo}）` : ''}`"
+              :value="p.personId"
+            />
+          </el-select>
+        </el-form-item>
+
+        <template v-if="orgEnrollDialog.mode === 'new'">
+          <el-form-item label="人员姓名" required>
+            <el-input v-model="orgEnrollDialog.personName" placeholder="请输入真实姓名" />
+          </el-form-item>
+          <el-form-item label="手机号">
+            <el-input v-model="orgEnrollDialog.phoneNo" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="性别">
+            <el-radio-group v-model="orgEnrollDialog.gender">
+              <el-radio value="1">男</el-radio>
+              <el-radio value="2">女</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </template>
+
+        <el-form-item label="人员性质">
+          <el-radio-group v-model="orgEnrollDialog.workerType">
+            <el-radio value="REGULAR">正式员工</el-radio>
+            <el-radio value="TEMP">临时工</el-radio>
+          </el-radio-group>
+          <el-checkbox v-model="orgEnrollDialog.inactivityExempt" :true-value="1" :false-value="0" style="margin-left: 16px">
+            免检连续未打卡失效
+          </el-checkbox>
+        </el-form-item>
+
+        <el-form-item label="门禁卡号">
+          <el-input v-model="orgEnrollDialog.cardNo" placeholder="选填，填写后自动绑卡" />
+        </el-form-item>
+
+        <el-form-item label="人脸照片">
+          <div class="face-upload-box">
+            <input type="file" accept="image/jpeg,image/png" @change="(e) => onPickFaceFile(e, 'orgEnroll')" />
+            <img v-if="orgEnrollDialog.facePreview" :src="orgEnrollDialog.facePreview" class="face-thumb" alt="人脸预览" />
+          </div>
+        </el-form-item>
+
+        <el-form-item label="备注">
+          <el-input v-model="orgEnrollDialog.remark" placeholder="选填，如：3天临时装卸工" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="orgEnrollDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="orgEnrollDialog.saving" @click="submitOrgEnroll()">
+          确认录入并自动下发权限
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 弹窗 C：开通/编辑租户门禁自助账号 -->
+    <el-dialog
+      v-model="tenantAcctDialog.visible"
+      :title="tenantAcctDialog.id ? '编辑租户门禁自助账号' : '开通租户门禁自助账号'"
+      width="520px"
+    >
+      <el-form label-width="105px">
+        <el-form-item label="入驻企业" required>
+          <el-select v-model="tenantAcctDialog.tenantRefId" filterable placeholder="选择园区入驻企业" style="width: 100%">
+            <el-option v-for="t in tenantPresets" :key="t.tenantId" :label="t.tenantName" :value="t.tenantId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="绑定门禁组织">
+          <el-select
+            v-model="tenantAcctDialog.orgRefId"
+            clearable
+            filterable
+            placeholder="选择该企业专属组织（留空将自动为该企业创建组织）"
+            style="width: 100%"
+          >
+            <el-option v-for="o in managedOrgs" :key="o.id" :label="o.orgName" :value="o.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="登录账号" required>
+          <el-input v-model="tenantAcctDialog.username" placeholder="如：yunshan_hr（3~40位）" />
+        </el-form-item>
+        <el-form-item :label="tenantAcctDialog.id ? '重置密码' : '初始密码'" :required="!tenantAcctDialog.id">
+          <el-input
+            v-model="tenantAcctDialog.password"
+            type="password"
+            show-password
+            :placeholder="tenantAcctDialog.id ? '留空表示不修改密码' : '至少 6 位密码'"
+          />
+        </el-form-item>
+        <el-form-item label="企业负责人">
+          <el-input v-model="tenantAcctDialog.contactName" placeholder="选填" />
+        </el-form-item>
+        <el-form-item label="联系电话">
+          <el-input v-model="tenantAcctDialog.contactPhone" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="tenantAcctDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="tenantAcctDialog.saving" @click="submitTenantAccount()">保存账号</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 弹窗 1：手动配置门禁与梯控权限 -->
     <el-dialog
       v-model="grantDialog.visible"
-      :title="grantDialog.editingPersonId ? '编辑门禁与梯控权限' : '配置人员门禁与梯控权限'"
+      :title="grantDialog.editingPersonId ? '编辑门禁与梯控权限' : '手动配置人员门禁与梯控权限'"
       width="820px"
       destroy-on-close
     >
@@ -578,61 +1118,51 @@
             <div class="picker-panel__head">
               <span>已选 <strong>{{ grantDialog.doorCodes.length }}</strong> / {{ doorList.length }} 个门禁点</span>
               <div class="picker-panel__btns">
-                <el-button link type="primary" size="small" @click="selectAllDoors(true)">全选</el-button>
-                <el-button link size="small" @click="selectAllDoors(false)">清空</el-button>
+                <el-button link type="primary" size="small" @click="grantDialog.doorCodes = doorList.map((d) => d.indexCode)">全选</el-button>
+                <el-button link size="small" @click="grantDialog.doorCodes = []">清空</el-button>
               </div>
             </div>
             <el-checkbox-group v-model="grantDialog.doorCodes" class="check-grid">
-              <el-checkbox v-for="d in doorList" :key="d.indexCode" :value="d.indexCode">
-                {{ d.name }}
-              </el-checkbox>
+              <el-checkbox v-for="d in doorList" :key="d.indexCode" :value="d.indexCode">{{ d.name }}</el-checkbox>
             </el-checkbox-group>
-            <div v-if="!doorList.length" class="muted">暂无可选门禁点</div>
           </div>
         </el-form-item>
 
         <el-form-item label="电梯楼层梯控">
           <div class="picker-panel">
             <div class="picker-panel__head">
-              <span>已选 <strong>{{ grantDialog.floorCodes.length }}</strong> / {{ allFloorItems.length }} 个电梯楼层通道</span>
+              <span>已选 <strong>{{ grantDialog.floorCodes.length }}</strong> / {{ allFloorItems.length }} 个楼层通道</span>
               <div class="picker-panel__btns">
-                <el-button link type="primary" size="small" @click="selectAllFloors(true)">全选全部</el-button>
-                <el-button link size="small" @click="selectAllFloors(false)">清空</el-button>
+                <el-button link type="primary" size="small" @click="grantDialog.floorCodes = allFloorItems.map((f) => f.indexCode)">全选全部</el-button>
+                <el-button link size="small" @click="grantDialog.floorCodes = []">清空</el-button>
               </div>
             </div>
-
-            <!-- 按楼层一键跨全部电梯勾选 -->
             <div v-if="availableFloorNos.length" class="quick-floor-bar">
               <span class="quick-floor-label">按楼层快选（全部电梯）：</span>
               <el-button
                 v-for="fno in availableFloorNos"
                 :key="fno"
                 size="small"
-                :type="isFloorNoFullySelected(fno) ? 'primary' : 'default'"
-                :plain="!isFloorNoFullySelected(fno)"
-                @click="toggleFloorNoAcrossElevators(fno)"
+                :type="isFloorNoSelectedIn(grantDialog.floorCodes, fno) ? 'primary' : 'default'"
+                :plain="!isFloorNoSelectedIn(grantDialog.floorCodes, fno)"
+                @click="grantDialog.floorCodes = toggleFloorNoIn(grantDialog.floorCodes, fno)"
               >
                 {{ fno }}F
               </el-button>
             </div>
-
-            <!-- 按电梯控制器明细微调 -->
             <div v-if="elevatorList.length" class="elevator-picker-list">
               <div v-for="el in elevatorList" :key="el.indexCode" class="elevator-picker-row">
                 <div class="elevator-picker-name">
                   <span>{{ el.name }}</span>
-                  <el-button link type="primary" size="small" @click="toggleSingleElevator(el)">
-                    {{ isElevatorFullySelected(el) ? '取消本梯' : '全选本梯' }}
+                  <el-button link type="primary" size="small" @click="grantDialog.floorCodes = toggleElevatorIn(grantDialog.floorCodes, el)">
+                    {{ isElevatorSelectedIn(grantDialog.floorCodes, el) ? '取消本梯' : '全选本梯' }}
                   </el-button>
                 </div>
                 <el-checkbox-group v-model="grantDialog.floorCodes" class="elevator-floor-checks">
-                  <el-checkbox v-for="fl in el.floors" :key="fl.indexCode" :value="fl.indexCode">
-                    {{ fl.name }}
-                  </el-checkbox>
+                  <el-checkbox v-for="fl in el.floors" :key="fl.indexCode" :value="fl.indexCode">{{ fl.name }}</el-checkbox>
                 </el-checkbox-group>
               </div>
             </div>
-            <div v-else class="muted">暂无可选电梯楼层通道</div>
           </div>
         </el-form-item>
 
@@ -656,14 +1186,12 @@
         </el-form-item>
 
         <el-form-item label="备注">
-          <el-input v-model="grantDialog.remark" placeholder="如：新入职开通、租户续签延期（选填）" />
+          <el-input v-model="grantDialog.remark" placeholder="选填" />
         </el-form-item>
-
         <el-form-item label="硬件下发">
           <el-checkbox v-model="grantDialog.pushImmediately">保存后立即触发海康设备实时下发</el-checkbox>
         </el-form-item>
       </el-form>
-
       <template #footer>
         <el-button @click="grantDialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="grantDialog.saving" @click="submitGrant()">
@@ -709,19 +1237,8 @@
           <el-input v-model="createPersonDialog.personName" placeholder="请输入真实姓名" />
         </el-form-item>
         <el-form-item label="所属组织" required>
-          <el-select
-            v-model="createPersonDialog.orgIndexCode"
-            filterable
-            placeholder="选择海康组织机构"
-            style="width: 100%"
-            :loading="loadingOrgs"
-          >
-            <el-option
-              v-for="o in orgList"
-              :key="o.orgIndexCode"
-              :label="o.orgPathName || o.orgName"
-              :value="o.orgIndexCode"
-            />
+          <el-select v-model="createPersonDialog.orgIndexCode" filterable placeholder="选择海康组织机构" style="width: 100%" :loading="loadingOrgs">
+            <el-option v-for="o in orgList" :key="o.orgIndexCode" :label="o.orgPathName || o.orgName" :value="o.orgIndexCode" />
           </el-select>
         </el-form-item>
         <el-form-item label="性别">
@@ -731,18 +1248,10 @@
             <el-radio value="0">未知</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="手机号">
-          <el-input v-model="createPersonDialog.phoneNo" placeholder="选填" />
-        </el-form-item>
-        <el-form-item label="工号">
-          <el-input v-model="createPersonDialog.jobNo" placeholder="选填" />
-        </el-form-item>
-        <el-form-item label="身份证号">
-          <el-input v-model="createPersonDialog.certificateNo" placeholder="选填" />
-        </el-form-item>
-        <el-form-item label="门禁卡号">
-          <el-input v-model="createPersonDialog.cardNo" placeholder="选填，填写后建档时自动绑卡" />
-        </el-form-item>
+        <el-form-item label="手机号"><el-input v-model="createPersonDialog.phoneNo" placeholder="选填" /></el-form-item>
+        <el-form-item label="工号"><el-input v-model="createPersonDialog.jobNo" placeholder="选填" /></el-form-item>
+        <el-form-item label="身份证号"><el-input v-model="createPersonDialog.certificateNo" placeholder="选填" /></el-form-item>
+        <el-form-item label="门禁卡号"><el-input v-model="createPersonDialog.cardNo" placeholder="选填" /></el-form-item>
         <el-form-item label="人脸照片">
           <div class="face-upload-box">
             <input type="file" accept="image/jpeg,image/png" @change="(e) => onPickFaceFile(e, 'create')" />
@@ -790,11 +1299,7 @@
     <el-dialog v-model="progressDialog.visible" :title="`硬件下发进度 · ${progressDialog.personName}`" width="460px">
       <div v-loading="progressDialog.loading" class="progress-box">
         <div class="progress-meta">任务编号：{{ progressDialog.taskId }}</div>
-        <el-progress
-          :percentage="progressDialog.totalPercent"
-          :status="progressDialog.isDownloadFinished ? 'success' : undefined"
-          :stroke-width="14"
-        />
+        <el-progress :percentage="progressDialog.totalPercent" :status="progressDialog.isDownloadFinished ? 'success' : undefined" :stroke-width="14" />
         <div class="progress-meta">
           状态：
           <el-tag :type="progressDialog.isDownloadFinished ? 'success' : 'primary'" size="small">
@@ -816,7 +1321,7 @@
           <template #default="{ row }">{{ formatIsoTime(row.createTime) }}</template>
         </el-table-column>
         <el-table-column prop="personName" label="人员" width="105" />
-        <el-table-column label="操作类型" width="100" align="center">
+        <el-table-column label="操作类型" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="logActionTag(row.action)">{{ logActionLabel(row.action) }}</el-tag>
           </template>
@@ -838,10 +1343,10 @@
       </template>
     </el-dialog>
 
-    <!-- 抓拍图弹窗 -->
+    <!-- 抓拍图 / 人脸大图预览弹窗 -->
     <el-dialog v-model="picDialog.visible" :title="picDialog.title" width="440px" @closed="revokePicUrl">
       <div v-loading="picDialog.loading" class="pic-box">
-        <img v-if="picDialog.url" :src="picDialog.url" alt="抓拍图" class="pic-img" />
+        <img v-if="picDialog.url" :src="picDialog.url" alt="预览图" class="pic-img" />
         <div v-else-if="picDialog.error" class="pic-error">{{ picDialog.error }}</div>
       </div>
     </el-dialog>
@@ -853,7 +1358,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { accessApi, deviceApi } from '@/api/iot'
 
-const activeTab = ref('permissions')
+const activeTab = ref('orgs')
 const loaded = ref(false)
 const loadingOverview = ref(false)
 const overview = reactive({
@@ -871,21 +1376,45 @@ const overview = reactive({
 const probingCapabilities = ref(false)
 const capabilityPanel = reactive({ visible: false, checks: [] })
 
-// 门禁与梯控授权台账
+// 门禁组织管理
+const orgKeyword = ref('')
+const loadingManagedOrgs = ref(false)
+const importingOrgs = ref(false)
+const managedOrgs = ref([])
+
+// 未打卡自动失效规则
+const inactivityRule = reactive({ enabled: 1, inactiveDays: 7, applyScope: 'ALL', lastScanTime: '', lastScanSummary: '' })
+const inactivityRuleForm = reactive({ enabled: 1, inactiveDays: 7, applyScope: 'ALL' })
+const savingRule = ref(false)
+const scanningInactivity = ref(false)
+
+// 租户账号与待审核队列
+const loadingTenantAccounts = ref(false)
+const tenantAccounts = ref([])
+const loadingEnrollRequests = ref(false)
+const enrollRequests = ref([])
+const enrollReqQuery = reactive({ status: 'PENDING' })
+const selectedEnrollIds = ref([])
+const batchApproving = ref(false)
+const pendingEnrollCount = ref(0)
+
+// 授权台账
 const loadingGrants = ref(false)
 const grantList = ref([])
 const tenantPresets = ref([])
-const grantQuery = reactive({ keyword: '', status: 'ALL', tenantRefId: undefined })
+const grantQuery = reactive({ keyword: '', status: 'ALL', tenantRefId: undefined, orgRefId: undefined })
 
 const grantStats = computed(() => {
   const list = grantList.value || []
   let active = 0
+  let autoExpired = 0
   let frozen = 0
   for (const g of list) {
     if (g.status === 'ACTIVE') active++
+    else if (g.status === 'AUTO_EXPIRED') autoExpired++
     else if (g.status === 'FROZEN') frozen++
   }
-  return { total: list.length, active, frozen }
+  return { total: list.length, active, autoExpired, frozen }
 })
 
 // 门禁点与梯控主机
@@ -914,13 +1443,12 @@ const eventQuery = reactive({
   pageSize: 20
 })
 
-// 人员库
+// 海康人员库
 const loadingPersons = ref(false)
 const personList = ref([])
 const personTotal = ref(0)
 const personQuery = reactive({ personName: '', phoneNo: '', pageNo: 1, pageSize: 20 })
 
-// 人员选择器与组织列表
 const loadingPersonPicker = ref(false)
 const personPickerOptions = ref([])
 const loadingOrgs = ref(false)
@@ -932,10 +1460,59 @@ const ledgerList = ref([])
 const ledgerTotal = ref(0)
 const ledgerQuery = reactive({ pageNo: 1, pageSize: 20 })
 
-// 抓拍图弹窗
-const picDialog = reactive({ visible: false, title: '通行抓拍', loading: false, url: '', error: '' })
+// 弹窗状态
+const picDialog = reactive({ visible: false, title: '图片预览', loading: false, url: '', isBlob: false, error: '' })
 
-// 授权配置弹窗
+const orgDialog = reactive({
+  visible: false,
+  saving: false,
+  id: null,
+  orgName: '',
+  hikOrgIndexCode: '',
+  tenantRefId: undefined,
+  doorCodes: [],
+  floorCodes: [],
+  defaultValidDays: 365,
+  followContractEnd: 1,
+  defaultWorkerType: 'REGULAR',
+  inactivityMode: 'global',
+  inactivityCustomDays: 7,
+  createInHikvision: true,
+  syncToMembers: false
+})
+
+const orgEnrollDialog = reactive({
+  visible: false,
+  saving: false,
+  orgId: null,
+  orgName: '',
+  doorNames: '',
+  floorNames: '',
+  mode: 'new',
+  existingPersonId: '',
+  personName: '',
+  phoneNo: '',
+  gender: '1',
+  workerType: 'REGULAR',
+  inactivityExempt: 0,
+  cardNo: '',
+  faceDataBase64: '',
+  facePreview: '',
+  remark: ''
+})
+
+const tenantAcctDialog = reactive({
+  visible: false,
+  saving: false,
+  id: null,
+  tenantRefId: undefined,
+  orgRefId: undefined,
+  username: '',
+  password: '',
+  contactName: '',
+  contactPhone: ''
+})
+
 const grantDialog = reactive({
   visible: false,
   saving: false,
@@ -949,64 +1526,16 @@ const grantDialog = reactive({
   pushImmediately: true
 })
 
-// 企业批量冻结/恢复弹窗
-const tenantActionDialog = reactive({
-  visible: false,
-  saving: false,
-  tenantRefId: undefined,
-  mode: 'freeze',
-  reason: ''
-})
+const tenantActionDialog = reactive({ visible: false, saving: false, tenantRefId: undefined, mode: 'freeze', reason: '' })
 
-// 新建海康人员弹窗
 const createPersonDialog = reactive({
-  visible: false,
-  saving: false,
-  personName: '',
-  orgIndexCode: '',
-  gender: '1',
-  phoneNo: '',
-  jobNo: '',
-  certificateNo: '',
-  cardNo: '',
-  faceDataBase64: '',
-  facePreview: ''
+  visible: false, saving: false, personName: '', orgIndexCode: '', gender: '1',
+  phoneNo: '', jobNo: '', certificateNo: '', cardNo: '', faceDataBase64: '', facePreview: ''
 })
 
-// 上传人脸弹窗
-const faceDialog = reactive({
-  visible: false,
-  saving: false,
-  personId: '',
-  personName: '',
-  faceDataBase64: '',
-  facePreview: ''
-})
-
-// 门禁卡管理弹窗
-const cardDialog = reactive({
-  visible: false,
-  loading: false,
-  binding: false,
-  personId: '',
-  personName: '',
-  orgIndexCode: '',
-  newCardNo: '',
-  cards: []
-})
-
-// 设备下发进度弹窗
-const progressDialog = reactive({
-  visible: false,
-  loading: false,
-  taskId: '',
-  personName: '',
-  totalPercent: 0,
-  isDownloadFinished: false,
-  leftTime: 0
-})
-
-// 审计日志弹窗
+const faceDialog = reactive({ visible: false, saving: false, personId: '', personName: '', faceDataBase64: '', facePreview: '' })
+const cardDialog = reactive({ visible: false, loading: false, binding: false, personId: '', personName: '', orgIndexCode: '', newCardNo: '', cards: [] })
+const progressDialog = reactive({ visible: false, loading: false, taskId: '', personName: '', totalPercent: 0, isDownloadFinished: false, leftTime: 0 })
 const logDialog = reactive({ visible: false, loading: false, list: [] })
 
 const allFloorItems = computed(() => {
@@ -1032,6 +1561,10 @@ const selectedTenantPreset = computed(() =>
   (tenantPresets.value || []).find((t) => t.tenantId === grantDialog.tenantRefId) || null
 )
 
+const orgSelectedTenantPreset = computed(() =>
+  (tenantPresets.value || []).find((t) => t.tenantId === orgDialog.tenantRefId) || null
+)
+
 function extractFloorNumber(fl) {
   if (fl?.floorNo !== undefined && fl?.floorNo !== null && !Number.isNaN(Number(fl.floorNo))) {
     return Number(fl.floorNo)
@@ -1040,53 +1573,82 @@ function extractFloorNumber(fl) {
   return m ? Number(m[1]) : null
 }
 
-function pad(n) {
-  return String(n).padStart(2, '0')
+function isFloorNoSelectedIn(codes, fno) {
+  const matching = allFloorItems.value.filter((fl) => extractFloorNumber(fl) === fno)
+  if (!matching.length) return false
+  const set = new Set(codes || [])
+  return matching.every((fl) => set.has(fl.indexCode))
 }
 
+function toggleFloorNoIn(codes, fno) {
+  const matchingCodes = allFloorItems.value.filter((fl) => extractFloorNumber(fl) === fno).map((fl) => fl.indexCode)
+  const set = new Set(codes || [])
+  const fully = matchingCodes.every((c) => set.has(c))
+  if (fully) matchingCodes.forEach((c) => set.delete(c))
+  else matchingCodes.forEach((c) => set.add(c))
+  return Array.from(set)
+}
+
+function isElevatorSelectedIn(codes, el) {
+  const list = (el.floors || []).map((f) => f.indexCode)
+  if (!list.length) return false
+  const set = new Set(codes || [])
+  return list.every((c) => set.has(c))
+}
+
+function toggleElevatorIn(codes, el) {
+  const list = (el.floors || []).map((f) => f.indexCode)
+  const set = new Set(codes || [])
+  const fully = list.every((c) => set.has(c))
+  if (fully) list.forEach((c) => set.delete(c))
+  else list.forEach((c) => set.add(c))
+  return Array.from(set)
+}
+
+function pad(n) { return String(n).padStart(2, '0') }
 function formatLocalDateTime(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
-
 function toHikIso(dateVal) {
   if (!dateVal) return undefined
   const d = dateVal instanceof Date ? dateVal : new Date(dateVal)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}+08:00`
 }
-
 function formatIsoTime(raw) {
   if (!raw) return '-'
   return String(raw).replace('T', ' ').replace(/(\.\d+)?([+-]\d{2}:\d{2}|Z)$/, '')
 }
 
-function shortDate(raw) {
-  if (!raw) return '-'
-  return String(raw).slice(0, 10)
+function onlineDotClass(online) {
+  if (online === 1) return 'is-online'
+  if (online === 0) return 'is-dead'
+  return 'is-unknown'
 }
-
+function onlineTagType(online) {
+  if (online === 1) return 'success'
+  if (online === 0) return 'danger'
+  return 'warning'
+}
 function doorStateTagType(state) {
   if (state === 1 || state === 0) return 'success'
   if (state === 3) return 'danger'
   return 'info'
 }
-
 function eventTagType(label) {
   if (!label) return 'info'
   if (label.includes('失败')) return 'danger'
   if (label.includes('通过') || label.includes('开门')) return 'success'
   return 'info'
 }
-
 function grantStatusType(st) {
   if (st === 'ACTIVE') return 'success'
+  if (st === 'AUTO_EXPIRED') return 'danger'
   if (st === 'FROZEN') return 'warning'
   return 'info'
 }
-
 function grantStatusLabel(st) {
-  return { ACTIVE: '生效中', FROZEN: '已冻结', REVOKED: '已回收' }[st] || st || '-'
+  return { ACTIVE: '生效中', AUTO_EXPIRED: '未打卡自动失效', FROZEN: '已冻结', REVOKED: '已回收' }[st] || st || '-'
 }
-
 function syncStatusType(st) {
   if (st === 'SYNCED' || st === 'SUCCESS') return 'success'
   if (st === 'CONFIGURED') return 'primary'
@@ -1094,37 +1656,42 @@ function syncStatusType(st) {
   if (st === 'FAILED') return 'danger'
   return 'info'
 }
-
 function syncStatusLabel(st) {
-  return {
-    SYNCED: '已下发设备',
-    SUCCESS: '成功',
-    CONFIGURED: '已写平台',
-    PENDING_HIK_PERM: '待开海康写权限',
-    FAILED: '下发失败'
-  }[st] || st || '-'
+  return { SYNCED: '已下发设备', SUCCESS: '成功', CONFIGURED: '已写平台', PENDING_HIK_PERM: '待开海康写权限', FAILED: '下发失败' }[st] || st || '-'
 }
-
 function logActionTag(action) {
-  if (action === 'GRANT' || action === 'RESTORE' || action === 'PERSON_ADD') return 'success'
-  if (action === 'FREEZE') return 'warning'
-  if (action === 'REVOKE' || action === 'CARD_UNBIND') return 'danger'
+  if (['GRANT', 'RESTORE', 'PERSON_ADD'].includes(action)) return 'success'
+  if (['FREEZE', 'AUTO_EXPIRE'].includes(action)) return 'warning'
+  if (['REVOKE', 'CARD_UNBIND'].includes(action)) return 'danger'
   return 'primary'
 }
-
 function logActionLabel(action) {
   return {
-    GRANT: '新增授权',
-    UPDATE: '变更权限',
-    FREEZE: '冻结停权',
-    RESTORE: '恢复权限',
-    REVOKE: '回收权限',
-    PERSON_ADD: '新建人员',
-    FACE_UPLOAD: '上传人脸',
-    CARD_BIND: '绑定门禁卡',
-    CARD_UNBIND: '退卡解绑'
+    GRANT: '新增授权', UPDATE: '变更权限', FREEZE: '冻结停权', AUTO_EXPIRE: '未打卡失效',
+    RESTORE: '恢复权限', REVOKE: '回收权限', PERSON_ADD: '新建人员', FACE_UPLOAD: '上传人脸',
+    CARD_BIND: '绑定门禁卡', CARD_UNBIND: '退卡解绑'
   }[action] || action || '-'
 }
+function enrollTypeTag(t) {
+  if (t === 'ENROLL') return 'primary'
+  if (t === 'RESTORE') return 'success'
+  return 'warning'
+}
+function enrollTypeLabel(t) {
+  return { ENROLL: '新人录入', RESTORE: '申请恢复', FREEZE: '离职停权' }[t] || t
+}
+function enrollStatusType(st) {
+  if (st === 'APPROVED') return 'success'
+  if (st === 'REJECTED') return 'danger'
+  return 'warning'
+}
+function enrollStatusLabel(st) {
+  return { PENDING: '待园区确认', APPROVED: '已通过', REJECTED: '已驳回' }[st] || st
+}
+
+// ============================================================================
+// 数据加载
+// ============================================================================
 
 async function runCapabilityProbe() {
   probingCapabilities.value = true
@@ -1132,11 +1699,8 @@ async function runCapabilityProbe() {
     const res = await accessApi.capabilities()
     capabilityPanel.checks = res?.checks || []
     capabilityPanel.visible = true
-    if (res?.allReadReady) {
-      ElMessage.success('海康 OpenAPI 基础与权限接口已连通')
-    } else {
-      ElMessage.warning('部分海康接口需核查权限，请将鼠标悬停在黄色标签查看说明')
-    }
+    if (res?.allReadReady) ElMessage.success('海康 OpenAPI 基础与权限接口已连通')
+    else ElMessage.warning('部分海康接口需核查权限，请悬停黄色标签查看')
   } finally {
     probingCapabilities.value = false
   }
@@ -1153,13 +1717,62 @@ async function loadOverview() {
   }
 }
 
+async function loadManagedOrgs() {
+  loadingManagedOrgs.value = true
+  try {
+    const res = await accessApi.managedOrgs({ keyword: orgKeyword.value || undefined })
+    managedOrgs.value = Array.isArray(res) ? res : []
+  } finally {
+    loadingManagedOrgs.value = false
+  }
+}
+
+async function loadInactivityRule() {
+  try {
+    const res = await accessApi.getInactivityRule()
+    if (res) {
+      Object.assign(inactivityRule, res)
+      inactivityRuleForm.enabled = res.enabled ?? 1
+      inactivityRuleForm.inactiveDays = res.inactiveDays ?? 7
+      inactivityRuleForm.applyScope = res.applyScope || 'ALL'
+    }
+  } catch { /* ignore */ }
+}
+
+async function loadTenantAccounts() {
+  loadingTenantAccounts.value = true
+  try {
+    const res = await accessApi.tenantAccounts()
+    tenantAccounts.value = Array.isArray(res) ? res : []
+  } finally {
+    loadingTenantAccounts.value = false
+  }
+}
+
+async function loadEnrollRequests() {
+  loadingEnrollRequests.value = true
+  try {
+    const res = await accessApi.enrollRequests({ status: enrollReqQuery.status })
+    enrollRequests.value = Array.isArray(res) ? res : []
+    if (enrollReqQuery.status === 'PENDING') {
+      pendingEnrollCount.value = enrollRequests.value.length
+    } else {
+      const pending = await accessApi.enrollRequests({ status: 'PENDING' })
+      pendingEnrollCount.value = Array.isArray(pending) ? pending.length : 0
+    }
+  } finally {
+    loadingEnrollRequests.value = false
+  }
+}
+
 async function loadGrants() {
   loadingGrants.value = true
   try {
     const res = await accessApi.grants({
       keyword: grantQuery.keyword || undefined,
       status: grantQuery.status || undefined,
-      tenantRefId: grantQuery.tenantRefId || undefined
+      tenantRefId: grantQuery.tenantRefId || undefined,
+      orgRefId: grantQuery.orgRefId || undefined
     })
     grantList.value = Array.isArray(res) ? res : []
   } finally {
@@ -1177,10 +1790,7 @@ async function loadTenantPresets() {
 }
 
 async function loadDoors() {
-  if (!overview.configured) {
-    doorList.value = []
-    return
-  }
+  if (!overview.configured) { doorList.value = []; return }
   loadingDoors.value = true
   try {
     const res = await accessApi.doors({ keyword: doorKeyword.value || undefined, pageNo: 1, pageSize: 200 })
@@ -1191,11 +1801,7 @@ async function loadDoors() {
 }
 
 async function loadElevators() {
-  if (!overview.configured) {
-    elevatorList.value = []
-    elevatorFloorTotal.value = 0
-    return
-  }
+  if (!overview.configured) { elevatorList.value = []; elevatorFloorTotal.value = 0; return }
   loadingElevators.value = true
   try {
     const res = await accessApi.elevators({ keyword: elevatorKeyword.value || undefined })
@@ -1221,11 +1827,7 @@ async function searchPersonPicker(query) {
   if (!overview.configured) return
   loadingPersonPicker.value = true
   try {
-    const res = await accessApi.persons({
-      personName: query || undefined,
-      pageNo: 1,
-      pageSize: 100
-    })
+    const res = await accessApi.persons({ personName: query || undefined, pageNo: 1, pageSize: 100 })
     mergePersonPickerOptions(res?.list || [])
   } finally {
     loadingPersonPicker.value = false
@@ -1247,6 +1849,392 @@ function mergePersonPickerOptions(items) {
   personPickerOptions.value = Array.from(map.values())
 }
 
+// ============================================================================
+// 组织管理与按组织录人
+// ============================================================================
+
+async function ensureResourcesReady() {
+  const tasks = []
+  if (!doorList.value.length && overview.configured) tasks.push(loadDoors())
+  if (!elevatorList.value.length && overview.configured) tasks.push(loadElevators())
+  if (!orgList.value.length && overview.configured) tasks.push(loadOrgs())
+  if (!tenantPresets.value.length) tasks.push(loadTenantPresets())
+  if (tasks.length) await Promise.all(tasks)
+}
+
+async function openOrgDialog(org = null) {
+  await ensureResourcesReady()
+  if (org) {
+    let mode = 'global'
+    let customDays = inactivityRule.inactiveDays || 7
+    if (org.inactivityDaysOverride === 0) mode = 'exempt'
+    else if (org.inactivityDaysOverride > 0) { mode = 'custom'; customDays = org.inactivityDaysOverride }
+    Object.assign(orgDialog, {
+      visible: true,
+      saving: false,
+      id: org.id,
+      orgName: org.orgName,
+      hikOrgIndexCode: org.hikOrgIndexCode || '',
+      tenantRefId: org.tenantRefId || undefined,
+      doorCodes: (org.doors || []).map((d) => d.indexCode),
+      floorCodes: (org.floors || []).map((f) => f.indexCode),
+      defaultValidDays: org.defaultValidDays || 365,
+      followContractEnd: org.followContractEnd ?? 1,
+      defaultWorkerType: org.defaultWorkerType || 'REGULAR',
+      inactivityMode: mode,
+      inactivityCustomDays: customDays,
+      createInHikvision: false,
+      syncToMembers: false
+    })
+  } else {
+    Object.assign(orgDialog, {
+      visible: true,
+      saving: false,
+      id: null,
+      orgName: '',
+      hikOrgIndexCode: '',
+      tenantRefId: undefined,
+      doorCodes: [],
+      floorCodes: [],
+      defaultValidDays: 365,
+      followContractEnd: 1,
+      defaultWorkerType: 'REGULAR',
+      inactivityMode: 'global',
+      inactivityCustomDays: 7,
+      createInHikvision: true,
+      syncToMembers: false
+    })
+  }
+}
+
+function onOrgTenantChange(tenantId) {
+  if (!tenantId) return
+  const preset = tenantPresets.value.find((t) => t.tenantId === tenantId)
+  if (!preset) return
+  if (!orgDialog.orgName) orgDialog.orgName = preset.tenantName
+  if (!orgDialog.floorCodes.length) applyTenantPresetToOrg(preset)
+}
+
+function applyTenantPresetToOrg(preset) {
+  const targetFloors = new Set((preset.recommendedFloors || []).map((n) => Number(n)))
+  const matched = allFloorItems.value.filter((fl) => targetFloors.has(extractFloorNumber(fl))).map((fl) => fl.indexCode)
+  orgDialog.floorCodes = Array.from(new Set(matched))
+  ElMessage.success(`已套用「${preset.tenantName}」推荐梯控楼层（${matched.length} 通道）`)
+}
+
+function buildResourcePayloads(doorCodes, floorCodes) {
+  const doorSet = new Set(doorCodes || [])
+  const doors = doorList.value.filter((d) => doorSet.has(d.indexCode)).map((d) => ({
+    indexCode: d.indexCode, name: d.name, channelNo: d.channelNo || '1'
+  }))
+  const floorSet = new Set(floorCodes || [])
+  const floors = allFloorItems.value.filter((f) => floorSet.has(f.indexCode)).map((f) => ({
+    indexCode: f.indexCode, name: f.name, channelNo: f.channelNo || '1',
+    floorNo: extractFloorNumber(f), parentIndexCode: f.parentIndexCode || '', elevatorName: f.elevatorName || ''
+  }))
+  return { doors, floors }
+}
+
+async function submitSaveOrg() {
+  if (!orgDialog.orgName.trim()) {
+    ElMessage.warning('请输入组织名称')
+    return
+  }
+  const { doors, floors } = buildResourcePayloads(orgDialog.doorCodes, orgDialog.floorCodes)
+  let inactivityDaysOverride = null
+  if (orgDialog.inactivityMode === 'exempt') inactivityDaysOverride = 0
+  else if (orgDialog.inactivityMode === 'custom') inactivityDaysOverride = orgDialog.inactivityCustomDays
+
+  orgDialog.saving = true
+  try {
+    const res = await accessApi.saveManagedOrg({
+      id: orgDialog.id,
+      orgName: orgDialog.orgName.trim(),
+      hikOrgIndexCode: orgDialog.hikOrgIndexCode || null,
+      tenantRefId: orgDialog.tenantRefId || null,
+      tenantName: orgSelectedTenantPreset.value?.tenantName || null,
+      doors,
+      floors,
+      defaultValidDays: orgDialog.defaultValidDays,
+      followContractEnd: orgDialog.followContractEnd,
+      defaultWorkerType: orgDialog.defaultWorkerType,
+      inactivityDaysOverride,
+      createInHikvision: orgDialog.createInHikvision,
+      syncToMembers: orgDialog.syncToMembers
+    })
+    ElMessage.success(res?.message || '组织配置已保存')
+    orgDialog.visible = false
+    await Promise.all([loadManagedOrgs(), loadGrants()])
+  } finally {
+    orgDialog.saving = false
+  }
+}
+
+async function handleImportHikOrgs() {
+  importingOrgs.value = true
+  try {
+    const res = await accessApi.importHikOrgs()
+    ElMessage.success(res?.message || '已从海康导入组织')
+    await loadManagedOrgs()
+  } finally {
+    importingOrgs.value = false
+  }
+}
+
+async function openOrgEnrollDialog(org) {
+  if (!org.doorCount && !org.floorCount) {
+    ElMessage.warning(`组织「${org.orgName}」尚未配置门禁点或梯控楼层，请先点击「配置组织权限」`)
+    await openOrgDialog(org)
+    return
+  }
+  if (!personPickerOptions.value.length && overview.configured) searchPersonPicker('')
+  Object.assign(orgEnrollDialog, {
+    visible: true,
+    saving: false,
+    orgId: org.id,
+    orgName: org.orgName,
+    doorNames: org.doorNames,
+    floorNames: org.floorNames,
+    mode: 'new',
+    existingPersonId: '',
+    personName: '',
+    phoneNo: '',
+    gender: '1',
+    workerType: org.defaultWorkerType || 'REGULAR',
+    inactivityExempt: 0,
+    cardNo: '',
+    faceDataBase64: '',
+    facePreview: '',
+    remark: ''
+  })
+}
+
+function onPickExistingForOrg(personId) {
+  const p = personPickerOptions.value.find((x) => x.personId === personId)
+  if (p) {
+    orgEnrollDialog.personName = p.personName
+    orgEnrollDialog.phoneNo = p.phoneNo
+  }
+}
+
+async function submitOrgEnroll() {
+  if (orgEnrollDialog.mode === 'new' && !orgEnrollDialog.personName.trim()) {
+    ElMessage.warning('请输入人员姓名')
+    return
+  }
+  if (orgEnrollDialog.mode === 'existing' && !orgEnrollDialog.existingPersonId) {
+    ElMessage.warning('请选择已有海康人员')
+    return
+  }
+  orgEnrollDialog.saving = true
+  try {
+    const res = await accessApi.enrollToOrg({
+      orgId: orgEnrollDialog.orgId,
+      existingPersonId: orgEnrollDialog.mode === 'existing' ? orgEnrollDialog.existingPersonId : null,
+      personName: orgEnrollDialog.personName.trim(),
+      phoneNo: orgEnrollDialog.phoneNo.trim(),
+      gender: orgEnrollDialog.gender,
+      workerType: orgEnrollDialog.workerType,
+      inactivityExempt: orgEnrollDialog.inactivityExempt,
+      cardNo: orgEnrollDialog.cardNo.trim(),
+      faceDataBase64: orgEnrollDialog.faceDataBase64 || null,
+      remark: orgEnrollDialog.remark.trim()
+    })
+    ElMessage.success(res?.message || '录入并自动赋权成功')
+    orgEnrollDialog.visible = false
+    await Promise.all([loadManagedOrgs(), loadGrants()])
+  } finally {
+    orgEnrollDialog.saving = false
+  }
+}
+
+function viewOrgMembers(org) {
+  grantQuery.orgRefId = org.id
+  grantQuery.status = 'ALL'
+  activeTab.value = 'permissions'
+  loadGrants()
+}
+
+async function onOrgMenuCmd(org, cmd) {
+  if (cmd === 'sync') {
+    const res = await accessApi.syncOrgMembers(org.id)
+    ElMessage.success(res?.message || '同步完成')
+    await loadGrants()
+  } else if (cmd === 'account') {
+    openTenantAccountDialog(null, org)
+  } else if (cmd === 'delete') {
+    try {
+      await ElMessageBox.confirm(`确认删除门禁组织「${org.orgName}」？`, '删除组织', { type: 'warning' })
+    } catch { return }
+    await accessApi.deleteManagedOrg(org.id)
+    ElMessage.success('已删除组织')
+    await loadManagedOrgs()
+  }
+}
+
+// ============================================================================
+// 连续 N 天未打卡自动失效
+// ============================================================================
+
+async function saveInactivityRule() {
+  savingRule.value = true
+  try {
+    const res = await accessApi.saveInactivityRule({ ...inactivityRuleForm })
+    Object.assign(inactivityRule, res || {})
+    ElMessage.success(`规则已保存：连续 ${inactivityRule.inactiveDays} 天未打卡自动失效`)
+  } finally {
+    savingRule.value = false
+  }
+}
+
+async function runInactivityScan() {
+  scanningInactivity.value = true
+  try {
+    const res = await accessApi.scanInactivity()
+    ElMessage.success(res?.message || '巡检完成')
+    await Promise.all([loadInactivityRule(), loadGrants(), loadManagedOrgs()])
+  } finally {
+    scanningInactivity.value = false
+  }
+}
+
+// ============================================================================
+// 租户账号与待审确认
+// ============================================================================
+
+function openTenantAccountDialog(row = null, presetOrg = null) {
+  if (!tenantPresets.value.length) loadTenantPresets()
+  if (row) {
+    Object.assign(tenantAcctDialog, {
+      visible: true,
+      saving: false,
+      id: row.id,
+      tenantRefId: row.tenantRefId,
+      orgRefId: row.orgRefId,
+      username: row.username,
+      password: '',
+      contactName: row.contactName || '',
+      contactPhone: row.contactPhone || ''
+    })
+  } else {
+    Object.assign(tenantAcctDialog, {
+      visible: true,
+      saving: false,
+      id: null,
+      tenantRefId: presetOrg?.tenantRefId || undefined,
+      orgRefId: presetOrg?.id || undefined,
+      username: '',
+      password: '',
+      contactName: '',
+      contactPhone: ''
+    })
+  }
+}
+
+async function submitTenantAccount() {
+  if (!tenantAcctDialog.tenantRefId || !tenantAcctDialog.username.trim()) {
+    ElMessage.warning('请选择入驻企业并填写登录账号')
+    return
+  }
+  if (!tenantAcctDialog.id && (!tenantAcctDialog.password || tenantAcctDialog.password.length < 6)) {
+    ElMessage.warning('请设置至少 6 位初始密码')
+    return
+  }
+  tenantAcctDialog.saving = true
+  try {
+    const res = await accessApi.saveTenantAccount({
+      id: tenantAcctDialog.id,
+      tenantRefId: tenantAcctDialog.tenantRefId,
+      orgRefId: tenantAcctDialog.orgRefId || null,
+      username: tenantAcctDialog.username.trim(),
+      password: tenantAcctDialog.password || null,
+      contactName: tenantAcctDialog.contactName.trim(),
+      contactPhone: tenantAcctDialog.contactPhone.trim()
+    })
+    ElMessage.success(res?.message || '租户账号已保存')
+    tenantAcctDialog.visible = false
+    await Promise.all([loadTenantAccounts(), loadManagedOrgs()])
+  } finally {
+    tenantAcctDialog.saving = false
+  }
+}
+
+async function handleToggleTenantAccount(row) {
+  const next = row.status === 1 ? 0 : 1
+  await accessApi.toggleTenantAccount(row.id, next)
+  ElMessage.success(next === 1 ? '已启用租户账号' : '已停用租户账号')
+  await loadTenantAccounts()
+}
+
+async function copyTenantPortalUrl() {
+  const url = `${window.location.origin}/tenant-access`
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success(`已复制租户登录入口：${url}`)
+  } catch {
+    ElMessage.info(`租户自助登录地址：${url}`)
+  }
+}
+
+function onEnrollSelectionChange(rows) {
+  selectedEnrollIds.value = (rows || []).map((r) => r.id)
+}
+
+async function handleApproveEnroll(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认通过「${row.tenantName} - ${row.personName}」的【${enrollTypeLabel(row.requestType)}】并立即下发门禁梯控权限？`,
+      '确认通过申报',
+      { confirmButtonText: '确认并下发', cancelButtonText: '取消', type: 'info' }
+    )
+  } catch { return }
+  const res = await accessApi.approveEnrollRequest(row.id, '园区后台已确认')
+  ElMessage.success(res?.message || '已确认并下发')
+  await Promise.all([loadEnrollRequests(), loadGrants(), loadManagedOrgs()])
+}
+
+async function handleBatchApprove() {
+  if (!selectedEnrollIds.value.length) return
+  batchApproving.value = true
+  try {
+    const res = await accessApi.batchApproveEnrollRequests(selectedEnrollIds.value, '批量确认通过')
+    ElMessage.success(res?.message || '批量确认完成')
+    selectedEnrollIds.value = []
+    await Promise.all([loadEnrollRequests(), loadGrants(), loadManagedOrgs()])
+  } finally {
+    batchApproving.value = false
+  }
+}
+
+async function handleRejectEnroll(row) {
+  let reason = ''
+  try {
+    const r = await ElMessageBox.prompt(`请填写驳回「${row.personName}」申报的原因`, '驳回申报', {
+      confirmButtonText: '确认驳回',
+      cancelButtonText: '取消',
+      inputPlaceholder: '如：人脸照片不清晰，请重新拍摄正面照'
+    })
+    reason = r?.value || '资料不符合要求'
+  } catch { return }
+  await accessApi.rejectEnrollRequest(row.id, reason)
+  ElMessage.success('已驳回申报')
+  await loadEnrollRequests()
+}
+
+function previewBase64Face(row) {
+  revokePicUrl()
+  picDialog.title = `${row.tenantName} · ${row.personName}`
+  picDialog.url = row.faceDataBase64
+  picDialog.isBlob = false
+  picDialog.error = ''
+  picDialog.loading = false
+  picDialog.visible = true
+}
+
+// ============================================================================
+// 手动权限配置、冻结/恢复/回收
+// ============================================================================
+
 function setQuickDuration(years) {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
@@ -1256,168 +2244,70 @@ function setQuickDuration(years) {
   grantDialog.timeRange = [formatLocalDateTime(start), formatLocalDateTime(end)]
 }
 
-async function ensureGrantResourcesLoaded() {
-  const tasks = []
-  if (!doorList.value.length && overview.configured) tasks.push(loadDoors())
-  if (!elevatorList.value.length && overview.configured) tasks.push(loadElevators())
-  if (!tenantPresets.value.length) tasks.push(loadTenantPresets())
-  if (!personPickerOptions.value.length && overview.configured) tasks.push(searchPersonPicker(''))
-  if (tasks.length) await Promise.all(tasks)
-}
-
 async function openGrantDialog(existingGrant = null) {
-  await ensureGrantResourcesLoaded()
+  await ensureResourcesReady()
+  if (!personPickerOptions.value.length && overview.configured) await searchPersonPicker('')
   if (existingGrant) {
     mergePersonPickerOptions([existingGrant])
-    grantDialog.editingPersonId = existingGrant.personId
-    grantDialog.personIds = [existingGrant.personId]
-    grantDialog.tenantRefId = existingGrant.tenantRefId || undefined
-    grantDialog.doorCodes = (existingGrant.doors || []).map((d) => d.indexCode)
-    grantDialog.floorCodes = (existingGrant.floors || []).map((f) => f.indexCode)
-    grantDialog.timeRange = existingGrant.startTime && existingGrant.endTime
-      ? [existingGrant.startTime, existingGrant.endTime]
-      : []
+    Object.assign(grantDialog, {
+      visible: true,
+      saving: false,
+      editingPersonId: existingGrant.personId,
+      personIds: [existingGrant.personId],
+      tenantRefId: existingGrant.tenantRefId || undefined,
+      doorCodes: (existingGrant.doors || []).map((d) => d.indexCode),
+      floorCodes: (existingGrant.floors || []).map((f) => f.indexCode),
+      timeRange: existingGrant.startTime && existingGrant.endTime ? [existingGrant.startTime, existingGrant.endTime] : [],
+      remark: existingGrant.remark || '',
+      pushImmediately: true
+    })
     if (!grantDialog.timeRange.length) setQuickDuration(1)
-    grantDialog.remark = existingGrant.remark || ''
-    grantDialog.pushImmediately = true
   } else {
-    grantDialog.editingPersonId = ''
-    grantDialog.personIds = []
-    grantDialog.tenantRefId = undefined
-    grantDialog.doorCodes = []
-    grantDialog.floorCodes = []
+    Object.assign(grantDialog, {
+      visible: true, saving: false, editingPersonId: '', personIds: [], tenantRefId: undefined,
+      doorCodes: [], floorCodes: [], remark: '', pushImmediately: true
+    })
     setQuickDuration(1)
-    grantDialog.remark = ''
-    grantDialog.pushImmediately = true
   }
-  grantDialog.visible = true
 }
 
 async function openGrantForPerson(personRow) {
   mergePersonPickerOptions([personRow])
   const existing = (grantList.value || []).find((g) => g.personId === personRow.personId)
-  if (existing) {
-    await openGrantDialog(existing)
-    return
-  }
+  if (existing) { await openGrantDialog(existing); return }
   await openGrantDialog(null)
   grantDialog.personIds = [personRow.personId]
 }
 
 function onSelectTenantPreset(tenantId) {
   if (!tenantId) return
-  const preset = (tenantPresets.value || []).find((t) => t.tenantId === tenantId)
-  if (preset && !grantDialog.floorCodes.length) {
-    applyTenantPreset(preset)
-  }
+  const preset = tenantPresets.value.find((t) => t.tenantId === tenantId)
+  if (preset && !grantDialog.floorCodes.length) applyTenantPreset(preset)
 }
 
 function applyTenantPreset(preset) {
-  if (!preset) return
   const targetFloors = new Set((preset.recommendedFloors || []).map((n) => Number(n)))
-  const matchedCodes = allFloorItems.value
-    .filter((fl) => targetFloors.has(extractFloorNumber(fl)))
-    .map((fl) => fl.indexCode)
-  grantDialog.floorCodes = Array.from(new Set(matchedCodes))
+  const matched = allFloorItems.value.filter((fl) => targetFloors.has(extractFloorNumber(fl))).map((fl) => fl.indexCode)
+  grantDialog.floorCodes = Array.from(new Set(matched))
   if (preset.contractEndDate) {
     const start = new Date()
     start.setHours(0, 0, 0, 0)
     grantDialog.timeRange = [formatLocalDateTime(start), `${preset.contractEndDate} 23:59:59`]
   }
-  ElMessage.success(`已套用「${preset.tenantName}」推荐楼层（${matchedCodes.length} 个电梯通道）`)
-}
-
-function selectAllDoors(selectAll) {
-  grantDialog.doorCodes = selectAll ? doorList.value.map((d) => d.indexCode) : []
-}
-
-function selectAllFloors(selectAll) {
-  grantDialog.floorCodes = selectAll ? allFloorItems.value.map((f) => f.indexCode) : []
-}
-
-function isFloorNoFullySelected(fno) {
-  const matching = allFloorItems.value.filter((fl) => extractFloorNumber(fl) === fno)
-  if (!matching.length) return false
-  const selectedSet = new Set(grantDialog.floorCodes)
-  return matching.every((fl) => selectedSet.has(fl.indexCode))
-}
-
-function toggleFloorNoAcrossElevators(fno) {
-  const matchingCodes = allFloorItems.value
-    .filter((fl) => extractFloorNumber(fl) === fno)
-    .map((fl) => fl.indexCode)
-  const selectedSet = new Set(grantDialog.floorCodes)
-  const fullySelected = matchingCodes.every((c) => selectedSet.has(c))
-  if (fullySelected) {
-    matchingCodes.forEach((c) => selectedSet.delete(c))
-  } else {
-    matchingCodes.forEach((c) => selectedSet.add(c))
-  }
-  grantDialog.floorCodes = Array.from(selectedSet)
-}
-
-function isElevatorFullySelected(el) {
-  const codes = (el.floors || []).map((f) => f.indexCode)
-  if (!codes.length) return false
-  const selectedSet = new Set(grantDialog.floorCodes)
-  return codes.every((c) => selectedSet.has(c))
-}
-
-function toggleSingleElevator(el) {
-  const codes = (el.floors || []).map((f) => f.indexCode)
-  const selectedSet = new Set(grantDialog.floorCodes)
-  const fully = codes.every((c) => selectedSet.has(c))
-  if (fully) codes.forEach((c) => selectedSet.delete(c))
-  else codes.forEach((c) => selectedSet.add(c))
-  grantDialog.floorCodes = Array.from(selectedSet)
+  ElMessage.success(`已套用「${preset.tenantName}」推荐楼层（${matched.length} 通道）`)
 }
 
 async function submitGrant() {
-  if (!grantDialog.personIds.length) {
-    ElMessage.warning('请至少选择一名授权人员')
-    return
-  }
-  if (!grantDialog.doorCodes.length && !grantDialog.floorCodes.length) {
-    ElMessage.warning('请至少勾选一个门禁点或电梯楼层')
-    return
-  }
-  if (!Array.isArray(grantDialog.timeRange) || grantDialog.timeRange.length < 2) {
-    ElMessage.warning('请选择权限有效期')
-    return
-  }
+  if (!grantDialog.personIds.length) { ElMessage.warning('请至少选择一名授权人员'); return }
+  if (!grantDialog.doorCodes.length && !grantDialog.floorCodes.length) { ElMessage.warning('请至少勾选一个门禁点或电梯楼层'); return }
+  if (!Array.isArray(grantDialog.timeRange) || grantDialog.timeRange.length < 2) { ElMessage.warning('请选择权限有效期'); return }
 
   const personMap = new Map(personPickerOptions.value.map((p) => [p.personId, p]))
   const persons = grantDialog.personIds.map((pid) => {
     const p = personMap.get(pid)
-    return {
-      personId: pid,
-      personName: p?.personName || pid,
-      phoneNo: p?.phoneNo || '',
-      orgIndexCode: p?.orgIndexCode || '',
-      orgName: p?.orgName || ''
-    }
+    return { personId: pid, personName: p?.personName || pid, phoneNo: p?.phoneNo || '', orgIndexCode: p?.orgIndexCode || '', orgName: p?.orgName || '' }
   })
-
-  const doorSet = new Set(grantDialog.doorCodes)
-  const doors = doorList.value
-    .filter((d) => doorSet.has(d.indexCode))
-    .map((d) => ({
-      indexCode: d.indexCode,
-      name: d.name,
-      channelNo: d.channelNo || '1'
-    }))
-
-  const floorSet = new Set(grantDialog.floorCodes)
-  const floors = allFloorItems.value
-    .filter((f) => floorSet.has(f.indexCode))
-    .map((f) => ({
-      indexCode: f.indexCode,
-      name: f.name,
-      channelNo: f.channelNo || '1',
-      floorNo: extractFloorNumber(f),
-      parentIndexCode: f.parentIndexCode || '',
-      elevatorName: f.elevatorName || ''
-    }))
+  const { doors, floors } = buildResourcePayloads(grantDialog.doorCodes, grantDialog.floorCodes)
 
   grantDialog.saving = true
   try {
@@ -1432,11 +2322,8 @@ async function submitGrant() {
       remark: grantDialog.remark,
       pushImmediately: grantDialog.pushImmediately
     })
-    if (res?.syncStatus === 'SYNCED') {
-      ElMessage.success(res?.message || '权限已保存并触发设备下发')
-    } else {
-      ElMessage.warning(res?.message || '权限配置已保存，请关注海康同步状态')
-    }
+    if (res?.syncStatus === 'SYNCED') ElMessage.success(res?.message || '权限已保存并下发')
+    else ElMessage.warning(res?.message || '权限已保存，请关注海康同步状态')
     grantDialog.visible = false
     await loadGrants()
   } finally {
@@ -1447,95 +2334,84 @@ async function submitGrant() {
 async function handleFreezeOrRevoke(row, permanentRevoke) {
   const title = permanentRevoke ? '彻底回收权限确认' : '冻结停权确认'
   const tip = permanentRevoke
-    ? `确认彻底回收「${row.personName}」的全部门禁与电梯权限？回收后将清空配置并立即下发设备生效。`
-    : `确认冻结「${row.personName}」的门禁与电梯权限？冻结后将从设备移除通行权，原配置保留可随时一键恢复。`
+    ? `确认彻底回收「${row.personName}」的全部门禁与电梯权限？`
+    : `确认冻结「${row.personName}」的门禁与电梯权限？（保留配置可一键恢复）`
   let reason = ''
   try {
-    const promptRes = await ElMessageBox.prompt(tip, title, {
+    const r = await ElMessageBox.prompt(tip, title, {
       confirmButtonText: permanentRevoke ? '确认回收' : '确认冻结',
       cancelButtonText: '取消',
-      inputPlaceholder: '选填原因（如：退租离场 / 欠费暂停）',
+      inputPlaceholder: '选填原因',
       type: 'warning'
     })
-    reason = promptRes?.value || ''
-  } catch {
-    return
-  }
-  const res = await accessApi.freezeOrRevoke({
-    personId: row.personId,
-    permanentRevoke,
-    reason
-  })
-  if (res?.syncStatus === 'SYNCED') ElMessage.success(res?.message || '操作已完成')
-  else ElMessage.warning(res?.message || '状态已更新，请关注海康同步状态')
-  await loadGrants()
+    reason = r?.value || ''
+  } catch { return }
+  const res = await accessApi.freezeOrRevoke({ personId: row.personId, permanentRevoke, reason })
+  ElMessage.success(res?.message || '操作已完成')
+  await Promise.all([loadGrants(), loadManagedOrgs()])
 }
 
 async function handleRestore(row) {
   try {
     await ElMessageBox.confirm(
-      `确认恢复「${row.personName}」已冻结的门禁与电梯权限并立即下发至硬件设备？`,
+      `确认恢复「${row.personName}」的门禁与电梯权限并重新开始计算未打卡天数？`,
       '恢复权限确认',
       { confirmButtonText: '确认恢复', cancelButtonText: '取消', type: 'info' }
     )
-  } catch {
-    return
-  }
+  } catch { return }
   const res = await accessApi.restoreGrant(row.personId)
-  if (res?.syncStatus === 'SYNCED') ElMessage.success(res?.message || '权限已恢复并下发')
-  else ElMessage.warning(res?.message || '已触发恢复，请关注海康同步状态')
-  await loadGrants()
+  ElMessage.success(res?.message || '权限已恢复并下发')
+  await Promise.all([loadGrants(), loadManagedOrgs()])
 }
 
-async function handleRetrySync(row) {
-  const res = await accessApi.restoreGrant(row.personId)
-  if (res?.syncStatus === 'SYNCED') ElMessage.success(res?.message || '已重试下发至海康设备')
-  else ElMessage.warning(res?.message || '重试完成，请查看海康同步提示')
-  await loadGrants()
+async function onGrantRowCmd(row, cmd) {
+  if (cmd === 'toggleWorkerType') {
+    const next = row.workerType === 'TEMP' ? 'REGULAR' : 'TEMP'
+    await accessApi.updateGrantPolicy({ personId: row.personId, workerType: next })
+    ElMessage.success(`已调整为${next === 'TEMP' ? '临时工' : '正式员工'}`)
+    await loadGrants()
+  } else if (cmd === 'toggleExempt') {
+    const next = row.inactivityExempt === 1 ? 0 : 1
+    await accessApi.updateGrantPolicy({ personId: row.personId, inactivityExempt: next })
+    ElMessage.success(next === 1 ? '已设为未打卡免检' : '已取消免检')
+    await loadGrants()
+  } else if (cmd === 'retrySync') {
+    const res = await accessApi.restoreGrant(row.personId)
+    ElMessage.success(res?.message || '已重新下发')
+    await loadGrants()
+  } else if (cmd === 'revoke') {
+    await handleFreezeOrRevoke(row, true)
+  }
 }
 
 function openTenantActionDialog() {
   if (!tenantPresets.value.length) loadTenantPresets()
-  tenantActionDialog.tenantRefId = undefined
-  tenantActionDialog.mode = 'freeze'
-  tenantActionDialog.reason = ''
-  tenantActionDialog.visible = true
+  Object.assign(tenantActionDialog, { visible: true, saving: false, tenantRefId: undefined, mode: 'freeze', reason: '' })
 }
 
 async function submitTenantAction() {
-  if (!tenantActionDialog.tenantRefId) {
-    ElMessage.warning('请选择入驻企业')
-    return
-  }
+  if (!tenantActionDialog.tenantRefId) { ElMessage.warning('请选择入驻企业'); return }
   tenantActionDialog.saving = true
   try {
     const payload = { tenantRefId: tenantActionDialog.tenantRefId, reason: tenantActionDialog.reason }
-    const res = tenantActionDialog.mode === 'freeze'
-      ? await accessApi.freezeTenant(payload)
-      : await accessApi.restoreTenant(payload)
+    const res = tenantActionDialog.mode === 'freeze' ? await accessApi.freezeTenant(payload) : await accessApi.restoreTenant(payload)
     ElMessage.success(res?.message || '批量操作已执行')
     tenantActionDialog.visible = false
-    await loadGrants()
+    await Promise.all([loadGrants(), loadManagedOrgs()])
   } finally {
     tenantActionDialog.saving = false
   }
 }
 
-// 人员建档、人脸压缩上传、门禁卡管理
+// ============================================================================
+// 海康人员建档、人脸压缩上传、门禁卡、进度与日志
+// ============================================================================
+
 async function openCreatePersonDialog() {
   if (!orgList.value.length) await loadOrgs()
   Object.assign(createPersonDialog, {
-    visible: true,
-    saving: false,
-    personName: '',
-    orgIndexCode: orgList.value[0]?.orgIndexCode || '',
-    gender: '1',
-    phoneNo: '',
-    jobNo: '',
-    certificateNo: '',
-    cardNo: '',
-    faceDataBase64: '',
-    facePreview: ''
+    visible: true, saving: false, personName: '', orgIndexCode: orgList.value[0]?.orgIndexCode || '',
+    gender: '1', phoneNo: '', jobNo: '', certificateNo: '', cardNo: '', faceDataBase64: '', facePreview: ''
   })
 }
 
@@ -1580,6 +2456,9 @@ async function onPickFaceFile(event, mode) {
     if (mode === 'create') {
       createPersonDialog.faceDataBase64 = compressed
       createPersonDialog.facePreview = compressed
+    } else if (mode === 'orgEnroll') {
+      orgEnrollDialog.faceDataBase64 = compressed
+      orgEnrollDialog.facePreview = compressed
     } else {
       faceDialog.faceDataBase64 = compressed
       faceDialog.facePreview = compressed
@@ -1590,10 +2469,7 @@ async function onPickFaceFile(event, mode) {
 }
 
 async function submitCreatePerson() {
-  if (!createPersonDialog.personName.trim()) {
-    ElMessage.warning('请输入人员姓名')
-    return
-  }
+  if (!createPersonDialog.personName.trim()) { ElMessage.warning('请输入人员姓名'); return }
   createPersonDialog.saving = true
   try {
     const res = await accessApi.createPerson({
@@ -1606,7 +2482,7 @@ async function submitCreatePerson() {
       cardNo: createPersonDialog.cardNo.trim(),
       faceDataBase64: createPersonDialog.faceDataBase64 || null
     })
-    ElMessage.success(`建档成功：${res?.personName || createPersonDialog.personName}（${res?.faceNote || '已同步海康'}）`)
+    ElMessage.success(`建档成功：${res?.personName || createPersonDialog.personName}`)
     createPersonDialog.visible = false
     await Promise.all([loadPersons(), searchPersonPicker('')])
   } finally {
@@ -1615,29 +2491,15 @@ async function submitCreatePerson() {
 }
 
 function openFaceDialog(personRow) {
-  Object.assign(faceDialog, {
-    visible: true,
-    saving: false,
-    personId: personRow.personId,
-    personName: personRow.personName,
-    faceDataBase64: '',
-    facePreview: ''
-  })
+  Object.assign(faceDialog, { visible: true, saving: false, personId: personRow.personId, personName: personRow.personName, faceDataBase64: '', facePreview: '' })
 }
 
 async function submitUploadFace() {
-  if (!faceDialog.faceDataBase64) {
-    ElMessage.warning('请先选择人脸照片')
-    return
-  }
+  if (!faceDialog.faceDataBase64) { ElMessage.warning('请先选择人脸照片'); return }
   faceDialog.saving = true
   try {
-    const res = await accessApi.uploadFace({
-      personId: faceDialog.personId,
-      personName: faceDialog.personName,
-      faceDataBase64: faceDialog.faceDataBase64
-    })
-    ElMessage.success(res?.message || '人脸照片已上传至海康平台')
+    const res = await accessApi.uploadFace({ personId: faceDialog.personId, personName: faceDialog.personName, faceDataBase64: faceDialog.faceDataBase64 })
+    ElMessage.success(res?.message || '人脸已上传')
     faceDialog.visible = false
     await loadPersons()
   } finally {
@@ -1646,16 +2508,7 @@ async function submitUploadFace() {
 }
 
 async function openCardDialog(personRow) {
-  Object.assign(cardDialog, {
-    visible: true,
-    loading: true,
-    binding: false,
-    personId: personRow.personId,
-    personName: personRow.personName,
-    orgIndexCode: personRow.orgIndexCode || '',
-    newCardNo: '',
-    cards: []
-  })
+  Object.assign(cardDialog, { visible: true, loading: true, binding: false, personId: personRow.personId, personName: personRow.personName, orgIndexCode: personRow.orgIndexCode || '', newCardNo: '', cards: [] })
   try {
     const res = await accessApi.personCards(personRow.personId)
     cardDialog.cards = Array.isArray(res) ? res : []
@@ -1665,19 +2518,11 @@ async function openCardDialog(personRow) {
 }
 
 async function submitBindCard() {
-  if (!cardDialog.newCardNo.trim()) {
-    ElMessage.warning('请输入门禁卡号')
-    return
-  }
+  if (!cardDialog.newCardNo.trim()) { ElMessage.warning('请输入门禁卡号'); return }
   cardDialog.binding = true
   try {
-    const res = await accessApi.bindCard({
-      personId: cardDialog.personId,
-      personName: cardDialog.personName,
-      orgIndexCode: cardDialog.orgIndexCode,
-      cardNo: cardDialog.newCardNo.trim()
-    })
-    ElMessage.success(res?.message || '门禁卡绑定成功')
+    const res = await accessApi.bindCard({ personId: cardDialog.personId, personName: cardDialog.personName, orgIndexCode: cardDialog.orgIndexCode, cardNo: cardDialog.newCardNo.trim() })
+    ElMessage.success(res?.message || '绑定成功')
     cardDialog.newCardNo = ''
     cardDialog.cards = await accessApi.personCards(cardDialog.personId)
   } finally {
@@ -1687,19 +2532,9 @@ async function submitBindCard() {
 
 async function submitUnbindCard(cardRow) {
   try {
-    await ElMessageBox.confirm(`确认对卡号「${cardRow.cardNo}」执行退卡解绑？`, '退卡确认', {
-      confirmButtonText: '确认解绑',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-  } catch {
-    return
-  }
-  const res = await accessApi.unbindCard({
-    personId: cardDialog.personId,
-    personName: cardDialog.personName,
-    cardNo: cardRow.cardNo
-  })
+    await ElMessageBox.confirm(`确认对卡号「${cardRow.cardNo}」执行退卡解绑？`, '退卡确认', { type: 'warning' })
+  } catch { return }
+  const res = await accessApi.unbindCard({ personId: cardDialog.personId, personName: cardDialog.personName, cardNo: cardRow.cardNo })
   ElMessage.success(res?.message || '门禁卡已解绑')
   cardDialog.cards = await accessApi.personCards(cardDialog.personId)
 }
@@ -1724,11 +2559,7 @@ async function refreshProgress() {
   }
 }
 
-async function openLogDialog() {
-  logDialog.visible = true
-  await loadLogs()
-}
-
+async function openLogDialog() { logDialog.visible = true; await loadLogs() }
 async function loadLogs() {
   logDialog.loading = true
   try {
@@ -1739,17 +2570,11 @@ async function loadLogs() {
   }
 }
 
-// 远程开门与通行记录、人员库、本地台账
+// 远程控制、通行记录、人员库、本地台账
 async function confirmControl(door, controlType, actionLabel) {
   try {
-    await ElMessageBox.confirm(
-      `确认对「${door.name}」执行【${actionLabel}】操作？该操作会实时下发至现场门禁设备并记录审计日志。`,
-      '远程门禁控制确认',
-      { confirmButtonText: '确认执行', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch {
-    return
-  }
+    await ElMessageBox.confirm(`确认对「${door.name}」执行【${actionLabel}】操作？`, '远程门禁控制确认', { type: 'warning' })
+  } catch { return }
   controllingCode.value = door.indexCode
   try {
     const res = await accessApi.controlDoor({ doorIndexCode: door.indexCode, controlType })
@@ -1773,11 +2598,7 @@ function onDoorMenuCmd(door, cmd) {
 }
 
 async function loadEvents() {
-  if (!overview.configured) {
-    eventList.value = []
-    eventTotal.value = 0
-    return
-  }
+  if (!overview.configured) { eventList.value = []; eventTotal.value = 0; return }
   loadingEvents.value = true
   try {
     const range = eventQuery.timeRange || []
@@ -1795,28 +2616,17 @@ async function loadEvents() {
     loadingEvents.value = false
   }
 }
-
-function searchEvents() {
-  eventQuery.pageNo = 1
-  loadEvents()
-}
-
+function searchEvents() { eventQuery.pageNo = 1; loadEvents() }
 function resetEvents() {
   const n = new Date()
-  Object.assign(eventQuery, {
-    doorIndexCode: '',
-    personName: '',
-    timeRange: [new Date(n.getTime() - 7 * 24 * 60 * 60 * 1000), n],
-    pageNo: 1
-  })
+  Object.assign(eventQuery, { doorIndexCode: '', personName: '', timeRange: [new Date(n.getTime() - 7 * 24 * 60 * 60 * 1000), n], pageNo: 1 })
   loadEvents()
 }
 
 function revokePicUrl() {
-  if (picDialog.url) {
-    URL.revokeObjectURL(picDialog.url)
-    picDialog.url = ''
-  }
+  if (picDialog.url && picDialog.isBlob) URL.revokeObjectURL(picDialog.url)
+  picDialog.url = ''
+  picDialog.isBlob = false
 }
 
 async function previewEventPicture(row) {
@@ -1829,28 +2639,20 @@ async function previewEventPicture(row) {
     const resp = await accessApi.eventPictureBlob({ svrIndexCode: row.svrIndexCode, picUri: row.picUri })
     const blob = resp?.data
     if (!blob || (blob.type && blob.type.includes('json'))) {
-      let msg = '抓拍图片暂不可访问（园区图片服务端口可能未映射至公网）'
-      try {
-        const parsed = JSON.parse(await blob.text())
-        if (parsed?.message) msg = parsed.message
-      } catch { /* ignore */ }
-      picDialog.error = msg
+      picDialog.error = '抓拍图片暂不可访问（园区图片服务端口可能未映射至公网）'
     } else {
       picDialog.url = URL.createObjectURL(blob)
+      picDialog.isBlob = true
     }
   } catch (e) {
-    picDialog.error = e?.message || '抓拍图片加载失败（园区图片服务端口可能未映射至公网）'
+    picDialog.error = e?.message || '抓拍图片加载失败'
   } finally {
     picDialog.loading = false
   }
 }
 
 async function loadPersons() {
-  if (!overview.configured) {
-    personList.value = []
-    personTotal.value = 0
-    return
-  }
+  if (!overview.configured) { personList.value = []; personTotal.value = 0; return }
   loadingPersons.value = true
   try {
     const res = await accessApi.persons({
@@ -1866,16 +2668,8 @@ async function loadPersons() {
     loadingPersons.value = false
   }
 }
-
-function searchPersons() {
-  personQuery.pageNo = 1
-  loadPersons()
-}
-
-function resetPersons() {
-  Object.assign(personQuery, { personName: '', phoneNo: '', pageNo: 1 })
-  loadPersons()
-}
+function searchPersons() { personQuery.pageNo = 1; loadPersons() }
+function resetPersons() { Object.assign(personQuery, { personName: '', phoneNo: '', pageNo: 1 }); loadPersons() }
 
 async function loadLedger() {
   loadingLedger.value = true
@@ -1900,7 +2694,9 @@ async function syncToLedger() {
 }
 
 function onTabChange(name) {
-  if (name === 'permissions') loadGrants()
+  if (name === 'orgs') loadManagedOrgs()
+  if (name === 'tenantPortal') { loadEnrollRequests(); loadTenantAccounts() }
+  if (name === 'permissions') { loadGrants(); loadInactivityRule() }
   if (name === 'doors' && !doorList.value.length && overview.configured) loadDoors()
   if (name === 'elevators' && !elevatorList.value.length && overview.configured) loadElevators()
   if (name === 'events' && !eventList.value.length && overview.configured) loadEvents()
@@ -1909,7 +2705,15 @@ function onTabChange(name) {
 }
 
 async function reloadAll() {
-  await Promise.all([loadOverview(), loadGrants(), loadTenantPresets()])
+  await Promise.all([
+    loadOverview(),
+    loadManagedOrgs(),
+    loadGrants(),
+    loadInactivityRule(),
+    loadTenantPresets(),
+    loadTenantAccounts(),
+    loadEnrollRequests()
+  ])
   if (overview.configured) {
     await Promise.all([loadDoors(), loadElevators()])
     if (activeTab.value === 'events') await loadEvents()
@@ -2001,12 +2805,20 @@ onUnmounted(revokePicUrl)
   color: var(--el-text-color-primary, #0f172a);
 }
 .stat-value.is-success { color: #16a34a; }
-.stat-value.is-danger { color: #dc2626; }
 .stat-value.is-primary { color: #2563eb; }
+.stat-inline-danger {
+  font-size: 14px;
+  color: #dc2626;
+  margin-left: 4px;
+}
 .stat-sub {
   margin-top: 4px;
   font-size: 12px;
   color: var(--text-secondary, #64748b);
+}
+.tab-badge {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 .filter-bar {
   display: flex;
@@ -2018,6 +2830,142 @@ onUnmounted(revokePicUrl)
 .filter-spacer {
   flex: 1;
   min-width: 12px;
+}
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 12px;
+  min-height: 120px;
+}
+.org-card {
+  background: var(--el-bg-color, #fff);
+  border: 1px solid var(--el-border-color-lighter, #e5e7eb);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.org-card:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+}
+.org-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.org-card__title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.org-card__name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.org-card__counts {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.org-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #475569;
+}
+.org-perm-line {
+  display: flex;
+  gap: 4px;
+  line-height: 1.5;
+}
+.org-perm-label {
+  color: #64748b;
+  flex-shrink: 0;
+}
+.org-perm-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+  margin-top: auto;
+}
+.section-block {
+  background: var(--el-bg-color, #fff);
+  border: 1px solid var(--el-border-color-lighter, #e5e7eb);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mini-face {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid #cbd5e1;
+}
+.rule-bar {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rule-bar__left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #78350f;
+}
+.rule-bar__title {
+  font-weight: 600;
+}
+.rule-bar__meta {
+  font-size: 12px;
+  color: #92400e;
+}
+.person-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 .cell-strong {
   font-weight: 600;
@@ -2047,17 +2995,28 @@ onUnmounted(revokePicUrl)
   gap: 6px;
   flex-wrap: wrap;
 }
-.preset-row {
+.preset-row, .date-row {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
 }
-.date-row {
-  display: flex;
-  align-items: center;
+.two-col-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  width: 100%;
+}
+.inherit-banner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: #1e3a8a;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .picker-panel {
   width: 100%;
@@ -2105,7 +3064,7 @@ onUnmounted(revokePicUrl)
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 220px;
+  max-height: 210px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -2206,7 +3165,12 @@ onUnmounted(revokePicUrl)
   flex-shrink: 0;
 }
 .status-dot.is-online { background: #16a34a; }
-.status-dot.is-offline { background: #94a3b8; }
+.status-dot.is-dead { background: #dc2626; }
+.status-dot.is-unknown { background: #f59e0b; }
+.offline-hint {
+  color: #dc2626;
+  font-size: 12px;
+}
 .door-name {
   font-weight: 600;
   font-size: 14px;
@@ -2264,11 +3228,9 @@ onUnmounted(revokePicUrl)
 }
 
 @media (max-width: 768px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .check-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .org-grid { grid-template-columns: 1fr; }
+  .two-col-row { grid-template-columns: 1fr; }
+  .check-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

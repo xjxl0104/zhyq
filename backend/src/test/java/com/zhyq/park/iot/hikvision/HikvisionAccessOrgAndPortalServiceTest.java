@@ -1,0 +1,144 @@
+package com.zhyq.park.iot.hikvision;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhyq.park.iot.entity.*;
+import com.zhyq.park.iot.hikvision.HikvisionAccessOrgAndPortalService.*;
+import com.zhyq.park.iot.hikvision.HikvisionAccessPermissionService.ResourceRef;
+import com.zhyq.park.iot.mapper.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class HikvisionAccessOrgAndPortalServiceTest {
+
+    @Test
+    void enrollToOrgAutomaticallyInheritsOrgDoorsAndFloors() throws Exception {
+        HikvisionArtemisClient artemis = mock(HikvisionArtemisClient.class);
+        HikvisionAccessService accessSvc = mock(HikvisionAccessService.class);
+        IotAccessGrantMapper grantMapper = mock(IotAccessGrantMapper.class);
+        IotAccessGrantLogMapper logMapper = mock(IotAccessGrantLogMapper.class);
+        IotAccessOrgMapper orgMapper = mock(IotAccessOrgMapper.class);
+        IotAccessInactivityRuleMapper ruleMapper = mock(IotAccessInactivityRuleMapper.class);
+        IotAccessTenantAccountMapper acctMapper = mock(IotAccessTenantAccountMapper.class);
+        IotAccessEnrollRequestMapper reqMapper = mock(IotAccessEnrollRequestMapper.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ObjectMapper om = new ObjectMapper();
+
+        HikvisionAccessPermissionService permSvc = new HikvisionAccessPermissionService(artemis, grantMapper, logMapper, jdbc, om);
+        HikvisionAccessOrgAndPortalService svc = new HikvisionAccessOrgAndPortalService(
+                artemis, accessSvc, permSvc, orgMapper, grantMapper, ruleMapper, acctMapper, reqMapper,
+                new BCryptPasswordEncoder(), jdbc);
+
+        IotAccessOrg org = new IotAccessOrg();
+        org.setId(5L);
+        org.setOrgName("云山供应链临时装卸组");
+        org.setHikOrgIndexCode("hik-org-5");
+        org.setTenantRefId(10L);
+        org.setTenantName("广东云山供应链科技有限公司");
+        org.setDoorCodesJson(om.writeValueAsString(List.of(new ResourceRef("door-1", "1F大堂", "1", null, null, null))));
+        org.setFloorCodesJson(om.writeValueAsString(List.of(new ResourceRef("fl-1-6", "6F", "6", 6, "ele-1", "电梯1"))));
+        org.setDefaultValidDays(30);
+        org.setFollowContractEnd(0);
+        org.setDefaultWorkerType(IotAccessGrant.WORKER_TEMP);
+        when(orgMapper.selectById(5L)).thenReturn(org);
+
+        when(artemis.postArtemisData(eq("/api/resource/v2/person/single/add"), anyMap()))
+                .thenReturn(om.readTree("{\"personId\":\"p-temp-1\"}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/auth_config/add"), anyMap()))
+                .thenReturn(om.readTree("{\"taskId\":\"cfg-1\"}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), anyMap()))
+                .thenReturn(om.readTree("{\"taskId\":\"dl-1\"}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/data/addition"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/task/start"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+
+        Map<String, Object> res = svc.enrollPersonToOrg(new OrgEnrollReq(
+                5L, null, "王临时", "13800138001", "1", null, null, null, null, null, 0, null, null, "临时装卸两天"));
+
+        assertEquals("p-temp-1", res.get("personId"));
+        assertEquals(IotAccessGrant.SYNC_SYNCED, res.get("syncStatus"));
+        verify(grantMapper).insert(argThat((IotAccessGrant g) ->
+                Long.valueOf(5L).equals(g.getOrgRefId())
+                        && IotAccessGrant.WORKER_TEMP.equals(g.getWorkerType())
+                        && g.getDoorNames().contains("1F大堂")
+                        && g.getFloorNames().contains("6F")
+        ));
+    }
+
+    @Test
+    void inactivityScanExpiresStaleWorkerAndRestoreResetsPassTime() throws Exception {
+        HikvisionArtemisClient artemis = mock(HikvisionArtemisClient.class);
+        HikvisionAccessService accessSvc = mock(HikvisionAccessService.class);
+        IotAccessGrantMapper grantMapper = mock(IotAccessGrantMapper.class);
+        IotAccessGrantLogMapper logMapper = mock(IotAccessGrantLogMapper.class);
+        IotAccessOrgMapper orgMapper = mock(IotAccessOrgMapper.class);
+        IotAccessInactivityRuleMapper ruleMapper = mock(IotAccessInactivityRuleMapper.class);
+        IotAccessTenantAccountMapper acctMapper = mock(IotAccessTenantAccountMapper.class);
+        IotAccessEnrollRequestMapper reqMapper = mock(IotAccessEnrollRequestMapper.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ObjectMapper om = new ObjectMapper();
+
+        HikvisionAccessPermissionService permSvc = new HikvisionAccessPermissionService(artemis, grantMapper, logMapper, jdbc, om);
+        HikvisionAccessOrgAndPortalService svc = new HikvisionAccessOrgAndPortalService(
+                artemis, accessSvc, permSvc, orgMapper, grantMapper, ruleMapper, acctMapper, reqMapper,
+                new BCryptPasswordEncoder(), jdbc);
+
+        IotAccessInactivityRule rule = new IotAccessInactivityRule();
+        rule.setId(1L);
+        rule.setEnabled(1);
+        rule.setInactiveDays(7);
+        rule.setApplyScope(IotAccessInactivityRule.SCOPE_ALL);
+        when(ruleMapper.selectById(1L)).thenReturn(rule);
+        when(artemis.resolveConfig()).thenReturn(new HikvisionArtemisClient.ResolvedConfig(false, "none", "", "", "", "wss", ""));
+
+        IotAccessGrant stale = new IotAccessGrant();
+        stale.setId(101L);
+        stale.setPersonId("p-stale");
+        stale.setPersonName("赵零工");
+        stale.setStatus(IotAccessGrant.ST_ACTIVE);
+        stale.setWorkerType(IotAccessGrant.WORKER_TEMP);
+        stale.setInactivityExempt(0);
+        stale.setDoorCodesJson(om.writeValueAsString(List.of(new ResourceRef("door-1", "1F大堂", "1", null, null, null))));
+        stale.setFloorCodesJson("[]");
+        stale.setLastPassTime(LocalDateTime.now().minusDays(9));
+
+        IotAccessGrant activeRecent = new IotAccessGrant();
+        activeRecent.setId(102L);
+        activeRecent.setPersonId("p-recent");
+        activeRecent.setPersonName("钱在岗");
+        activeRecent.setStatus(IotAccessGrant.ST_ACTIVE);
+        activeRecent.setWorkerType(IotAccessGrant.WORKER_TEMP);
+        activeRecent.setInactivityExempt(0);
+        activeRecent.setLastPassTime(LocalDateTime.now().minusDays(2));
+
+        when(grantMapper.selectList(any())).thenReturn(List.of(stale, activeRecent));
+        when(orgMapper.selectList(any())).thenReturn(List.of());
+        when(artemis.postArtemisData(eq("/api/acps/v1/auth_config/delete"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"del-1\"}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"dl-2\"}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/data/addition"), anyMap())).thenReturn(om.readTree("{}"));
+        when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/task/start"), anyMap())).thenReturn(om.readTree("{}"));
+
+        Map<String, Object> scanRes = svc.scanAndExpireInactiveGrants(true);
+        assertEquals(2, scanRes.get("scannedCount"));
+        assertEquals(1, scanRes.get("expiredCount"));
+        assertEquals(IotAccessGrant.ST_AUTO_EXPIRED, stale.getStatus());
+        assertEquals(IotAccessGrant.ST_ACTIVE, activeRecent.getStatus());
+
+        // 系统点击恢复后，状态回到 ACTIVE 且重置 lastPassTime
+        when(grantMapper.selectOne(any())).thenReturn(stale);
+        when(artemis.postArtemisData(eq("/api/acps/v1/auth_config/add"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"add-2\"}"));
+        permSvc.restoreFrozen("p-stale");
+        assertEquals(IotAccessGrant.ST_ACTIVE, stale.getStatus());
+        assertNull(stale.getAutoExpiredAt());
+        assertTrue(stale.getLastPassTime().isAfter(LocalDateTime.now().minusMinutes(1)));
+    }
+}

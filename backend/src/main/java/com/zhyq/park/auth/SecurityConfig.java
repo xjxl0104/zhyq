@@ -79,6 +79,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/open/invoice-upload/{token}").permitAll()
                 .requestMatchers(
                         "/auth/login",
+                        "/tenant-portal/auth/login",
                         "/mp/v1/auth/**",
                         "/wh/v1/auth/**",
                         "/pk/v1/auth/**",

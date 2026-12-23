@@ -16,7 +16,11 @@ public class IotAccessGrant extends BaseEntity {
 
     public static final String ST_ACTIVE = "ACTIVE";
     public static final String ST_FROZEN = "FROZEN";
+    public static final String ST_AUTO_EXPIRED = "AUTO_EXPIRED";
     public static final String ST_REVOKED = "REVOKED";
+
+    public static final String WORKER_REGULAR = "REGULAR";
+    public static final String WORKER_TEMP = "TEMP";
 
     public static final String SYNC_SYNCED = "SYNCED";
     public static final String SYNC_CONFIGURED = "CONFIGURED";
@@ -30,9 +34,15 @@ public class IotAccessGrant extends BaseEntity {
     private String orgName;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long orgRefId;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long tenantRefId;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String tenantName;
+
+    private String workerType;
+    private Integer inactivityExempt;
 
     private String doorCodesJson;
     private String doorNames;
@@ -43,6 +53,13 @@ public class IotAccessGrant extends BaseEntity {
     private LocalDateTime startTime;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime endTime;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime lastPassTime;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime autoExpiredAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String autoExpireReason;
 
     private String status;
     private String lastSyncStatus;

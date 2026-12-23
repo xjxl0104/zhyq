@@ -31,13 +31,24 @@ public class JwtAccountService {
     private final com.zhyq.park.marketing.mapper.MktWarehouseContactMapper warehouseContacts;
     private final com.zhyq.park.tenant.mapper.BizTenantMapper tenants;
     private final com.zhyq.park.tenant.mapper.TenantStaffMapper tenantStaff;
+    private final com.zhyq.park.iot.mapper.IotAccessTenantAccountMapper accessTenantAccounts;
 
     /** 只涉及后台/营销身份的旧调用方（含单元测试）沿用的构造方式；园区身份不可用。 */
     public JwtAccountService(SysUserMapper users, AuthQueryMapper permissions, MktPromoterMapper promoters,
                              MktWarehouseMapper warehouses, MktCredentialMapper credentials,
                              com.zhyq.park.marketing.admin.MktAccountControl accountControl,
                              com.zhyq.park.marketing.mapper.MktWarehouseContactMapper warehouseContacts) {
-        this(users, permissions, promoters, warehouses, credentials, accountControl, warehouseContacts, null, null);
+        this(users, permissions, promoters, warehouses, credentials, accountControl, warehouseContacts, null, null, null);
+    }
+
+    /** 兼容 9 参测试构造器 */
+    public JwtAccountService(SysUserMapper users, AuthQueryMapper permissions, MktPromoterMapper promoters,
+                             MktWarehouseMapper warehouses, MktCredentialMapper credentials,
+                             com.zhyq.park.marketing.admin.MktAccountControl accountControl,
+                             com.zhyq.park.marketing.mapper.MktWarehouseContactMapper warehouseContacts,
+                             com.zhyq.park.tenant.mapper.BizTenantMapper tenants,
+                             com.zhyq.park.tenant.mapper.TenantStaffMapper tenantStaff) {
+        this(users, permissions, promoters, warehouses, credentials, accountControl, warehouseContacts, tenants, tenantStaff, null);
     }
 
     public record Account(String type, Long id, String subject, List<String> authorities, String credentialState) {
@@ -63,6 +74,13 @@ public class JwtAccountService {
                     + ":" + contact.getPhone() + ":" + contact.getOpenid() + ":" + contact.getAuthRevision();
             return new Account(type, id, subject, List.of("ROLE_WH",
                     "owner".equals(contact.getRole()) ? "ROLE_WH_OWNER" : "ROLE_WH_MEMBER"), state);
+        }
+        if ("tenant_access".equals(type)) {
+            if (accessTenantAccounts == null) throw unavailable();
+            var acct = accessTenantAccounts.selectById(id);
+            if (acct == null || !Integer.valueOf(1).equals(acct.getStatus())) throw unavailable();
+            String state = "tenant_access:" + id + ":" + acct.getUsername() + ":" + acct.getPasswordHash() + ":" + acct.getOrgRefId();
+            return new Account(type, id, "tenant_access:" + id, List.of("ROLE_TENANT_ACCESS"), state);
         }
         if (type != null && type.startsWith("pk_")) return loadPark(type, id);
         if ("admin".equals(type)) {

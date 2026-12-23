@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.iot.entity.Device;
 import com.zhyq.park.iot.entity.IotAccessGrantLog;
+import com.zhyq.park.iot.entity.IotAccessInactivityRule;
+import com.zhyq.park.iot.hikvision.HikvisionAccessOrgAndPortalService;
+import com.zhyq.park.iot.hikvision.HikvisionAccessOrgAndPortalService.*;
 import com.zhyq.park.iot.hikvision.HikvisionAccessPermissionService;
 import com.zhyq.park.iot.hikvision.HikvisionAccessPermissionService.*;
 import com.zhyq.park.iot.hikvision.HikvisionAccessService;
@@ -40,6 +43,7 @@ public class HikvisionAccessController {
     private final HikvisionArtemisClient artemisClient;
     private final HikvisionAccessService accessService;
     private final HikvisionAccessPermissionService permissionService;
+    private final HikvisionAccessOrgAndPortalService orgAndPortalService;
     private final DeviceMapper deviceMapper;
 
     @Operation(summary = "门禁梯控概览与平台状态")
@@ -250,8 +254,16 @@ public class HikvisionAccessController {
     public Result<List<Map<String, Object>>> grants(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) Long tenantRefId) {
-        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId));
+            @RequestParam(required = false) Long tenantRefId,
+            @RequestParam(required = false) Long orgRefId) {
+        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, orgRefId));
+    }
+
+    @Operation(summary = "调整人员类型（正式/临时工）与未打卡免检开关")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/policy")
+    public Result<Map<String, Object>> updateGrantPolicy(@RequestBody GrantPolicyRequest req) {
+        return Result.ok(permissionService.updateGrantPolicy(req.getPersonId(), req.getWorkerType(), req.getInactivityExempt()));
     }
 
     @Operation(summary = "查询入驻企业推荐梯控楼层与合同到期日预设")
@@ -315,6 +327,125 @@ public class HikvisionAccessController {
         return Result.ok(permissionService.listLogs(personId, limit));
     }
 
+    // =========================================================================
+    // 门禁组织管理（按组织配置权限 + 录人自动继承权限）、未打卡自动失效、租户账号与待审确认
+    // =========================================================================
+
+    @Operation(summary = "查询门禁梯控组织列表（含默认门禁/梯控权限与成员统计）")
+    @GetMapping("/managed-orgs")
+    public Result<List<Map<String, Object>>> managedOrgs(@RequestParam(required = false) String keyword) {
+        return Result.ok(orgAndPortalService.listManagedOrgs(keyword));
+    }
+
+    @Operation(summary = "新建或编辑门禁梯控组织及默认权限模板")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/managed-orgs")
+    public Result<Map<String, Object>> saveManagedOrg(@RequestBody OrgSaveReq req) {
+        return Result.ok(orgAndPortalService.saveManagedOrg(req));
+    }
+
+    @Operation(summary = "从海康平台一键导入已有组织目录")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/managed-orgs/import-hik")
+    public Result<Map<String, Object>> importHikOrgs() {
+        return Result.ok(orgAndPortalService.importHikOrgs());
+    }
+
+    @Operation(summary = "删除门禁组织")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @DeleteMapping("/managed-orgs/{id}")
+    public Result<Void> deleteManagedOrg(@PathVariable Long id) {
+        orgAndPortalService.deleteManagedOrg(id);
+        return Result.ok();
+    }
+
+    @Operation(summary = "按组织录入门禁人员（自动继承组织权限并下发设备）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/managed-orgs/enroll")
+    public Result<Map<String, Object>> enrollToOrg(@RequestBody OrgEnrollReq req) {
+        return Result.ok(orgAndPortalService.enrollPersonToOrg(req));
+    }
+
+    @Operation(summary = "将组织最新权限模板一键同步给组织内全部在权人员")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/managed-orgs/{id}/sync-members")
+    public Result<Map<String, Object>> syncOrgMembers(@PathVariable Long id) {
+        return Result.ok(orgAndPortalService.syncOrgPermissionsToMembers(id));
+    }
+
+    @Operation(summary = "获取连续未打卡自动失效规则")
+    @GetMapping("/inactivity-rule")
+    public Result<IotAccessInactivityRule> getInactivityRule() {
+        return Result.ok(orgAndPortalService.getInactivityRule());
+    }
+
+    @Operation(summary = "保存连续未打卡自动失效规则（可自定义天数/范围/开关）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/inactivity-rule")
+    public Result<IotAccessInactivityRule> saveInactivityRule(@RequestBody RuleSaveReq req) {
+        return Result.ok(orgAndPortalService.saveInactivityRule(req));
+    }
+
+    @Operation(summary = "立即巡检连续未打卡人员并自动失效权限")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/inactivity-scan")
+    public Result<Map<String, Object>> scanInactivity() {
+        return Result.ok(orgAndPortalService.scanAndExpireInactiveGrants(true));
+    }
+
+    @Operation(summary = "查询租户门禁自助账号列表")
+    @GetMapping("/tenant-accounts")
+    public Result<List<Map<String, Object>>> tenantAccounts() {
+        return Result.ok(orgAndPortalService.listTenantAccounts());
+    }
+
+    @Operation(summary = "开通或编辑租户门禁自助账号")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/tenant-accounts")
+    public Result<Map<String, Object>> saveTenantAccount(@RequestBody TenantAccountSaveReq req) {
+        return Result.ok(orgAndPortalService.saveTenantAccount(req));
+    }
+
+    @Operation(summary = "启用或停用租户门禁自助账号")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/tenant-accounts/{id}/status")
+    public Result<Void> toggleTenantAccount(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
+        int st = body != null && body.get("status") != null ? body.get("status") : 1;
+        orgAndPortalService.toggleTenantAccountStatus(id, st);
+        return Result.ok();
+    }
+
+    @Operation(summary = "查询租户提交的员工门禁申报待审核队列")
+    @GetMapping("/enroll-requests")
+    public Result<List<Map<String, Object>>> enrollRequests(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long tenantRefId) {
+        return Result.ok(orgAndPortalService.listEnrollRequests(status, tenantRefId));
+    }
+
+    @Operation(summary = "园区确认通过租户员工门禁申报并自动赋权下发")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/enroll-requests/{id}/approve")
+    public Result<Map<String, Object>> approveEnrollRequest(@PathVariable Long id,
+                                                            @RequestBody(required = false) Map<String, String> body) {
+        return Result.ok(orgAndPortalService.approveEnrollRequest(id, body == null ? null : body.get("reviewRemark")));
+    }
+
+    @Operation(summary = "批量确认通过租户员工门禁申报")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/enroll-requests/batch-approve")
+    public Result<Map<String, Object>> batchApproveEnrollRequests(@RequestBody BatchReviewRequest req) {
+        return Result.ok(orgAndPortalService.batchApproveEnrollRequests(req.getIds(), req.getReviewRemark()));
+    }
+
+    @Operation(summary = "驳回租户员工门禁申报")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/enroll-requests/{id}/reject")
+    public Result<Map<String, Object>> rejectEnrollRequest(@PathVariable Long id,
+                                                           @RequestBody(required = false) Map<String, String> body) {
+        return Result.ok(orgAndPortalService.rejectEnrollRequest(id, body == null ? null : body.get("reviewRemark")));
+    }
+
     @Data
     public static class DoorControlRequest {
         private String doorIndexCode;
@@ -324,5 +455,18 @@ public class HikvisionAccessController {
     @Data
     public static class SyncRequest {
         private Long projectId;
+    }
+
+    @Data
+    public static class GrantPolicyRequest {
+        private String personId;
+        private String workerType;
+        private Integer inactivityExempt;
+    }
+
+    @Data
+    public static class BatchReviewRequest {
+        private List<Long> ids;
+        private String reviewRemark;
     }
 }

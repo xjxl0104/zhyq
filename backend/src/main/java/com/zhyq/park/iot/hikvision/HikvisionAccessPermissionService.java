@@ -372,6 +372,11 @@ public class HikvisionAccessPermissionService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> grantPermissions(GrantReq req) {
+        return grantPermissionsWithMeta(req, null, null, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> grantPermissionsWithMeta(GrantReq req, Long orgRefId, String workerType, Integer inactivityExempt) {
         if (req == null || req.persons() == null || req.persons().isEmpty()) {
             throw new BizException("请至少选择一名授权人员");
         }
@@ -411,11 +416,26 @@ public class HikvisionAccessPermissionService {
             if (isNew) {
                 g = new IotAccessGrant();
                 g.setPersonId(pid);
+                g.setLastPassTime(LocalDateTime.now());
             }
             g.setPersonName(firstNonBlank(p.personName(), g.getPersonName(), pid));
             g.setPhoneNo(firstNonBlank(p.phoneNo(), g.getPhoneNo()));
             g.setOrgIndexCode(firstNonBlank(p.orgIndexCode(), g.getOrgIndexCode()));
             g.setOrgName(firstNonBlank(p.orgName(), g.getOrgName()));
+            if (orgRefId != null) {
+                g.setOrgRefId(orgRefId);
+            }
+            if (StringUtils.hasText(workerType)) {
+                g.setWorkerType(IotAccessGrant.WORKER_TEMP.equalsIgnoreCase(workerType.trim())
+                        ? IotAccessGrant.WORKER_TEMP : IotAccessGrant.WORKER_REGULAR);
+            } else if (!StringUtils.hasText(g.getWorkerType())) {
+                g.setWorkerType(IotAccessGrant.WORKER_REGULAR);
+            }
+            if (inactivityExempt != null) {
+                g.setInactivityExempt(inactivityExempt == 1 ? 1 : 0);
+            } else if (g.getInactivityExempt() == null) {
+                g.setInactivityExempt(0);
+            }
             g.setTenantRefId(req.tenantRefId());
             g.setTenantName(trimOrNull(req.tenantName()));
             g.setDoorCodesJson(doorsJson);
@@ -425,6 +445,11 @@ public class HikvisionAccessPermissionService {
             g.setStartTime(startDt);
             g.setEndTime(endDt);
             g.setStatus(IotAccessGrant.ST_ACTIVE);
+            g.setAutoExpiredAt(null);
+            g.setAutoExpireReason(null);
+            if (g.getLastPassTime() == null) {
+                g.setLastPassTime(LocalDateTime.now());
+            }
             g.setLastSyncStatus(pushRes.syncStatus());
             g.setLastSyncMessage(pushRes.message());
             g.setLastConfigTaskId(pushRes.configTaskId());
@@ -524,6 +549,9 @@ public class HikvisionAccessPermissionService {
         g.setStatus(IotAccessGrant.ST_ACTIVE);
         g.setStartTime(start);
         g.setEndTime(end);
+        g.setLastPassTime(LocalDateTime.now());
+        g.setAutoExpiredAt(null);
+        g.setAutoExpireReason(null);
         g.setLastSyncStatus(pushRes.syncStatus());
         g.setLastSyncMessage(pushRes.message());
         g.setLastConfigTaskId(pushRes.configTaskId());
@@ -532,7 +560,7 @@ public class HikvisionAccessPermissionService {
         grantMapper.updateById(g);
 
         writeLog(pid, g.getPersonName(), "RESTORE",
-                "恢复门禁(" + doors.size() + "个) + 梯控(" + floors.size() + "通道)权限",
+                "恢复门禁(" + doors.size() + "个) + 梯控(" + floors.size() + "通道)权限（重新计息未打卡天数）",
                 pushRes.syncStatus(), pushRes.message(), pushRes.configTaskId(), pushRes.downloadTaskId());
 
         return Map.of(
@@ -542,6 +570,50 @@ public class HikvisionAccessPermissionService {
                 "message", pushRes.message(),
                 "downloadTaskId", pushRes.downloadTaskId() == null ? "" : pushRes.downloadTaskId()
         );
+    }
+
+    /** 连续 N 天未打卡自动失效：从海康移除通行权限并置为 AUTO_EXPIRED（保留原配置可一键恢复） */
+    @Transactional(rollbackFor = Exception.class)
+    public void autoExpireInactiveGrant(IotAccessGrant g, int thresholdDays) {
+        if (g == null || !StringUtils.hasText(g.getPersonId())) return;
+        List<ResourceRef> doors = readResources(g.getDoorCodesJson());
+        List<ResourceRef> floors = readResources(g.getFloorCodesJson());
+        List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
+
+        HikPushResult pushRes = resourceInfos.isEmpty()
+                ? new HikPushResult(IotAccessGrant.SYNC_SYNCED, "无已授权通道，已标记失效", null, null)
+                : pushAuthConfigToHikvision(false, List.of(g.getPersonId()), resourceInfos, g.getStartTime(), g.getEndTime(), true);
+
+        String reason = "连续 " + thresholdDays + " 天未打卡自动失效（需在系统点击恢复后继续通行）";
+        g.setStatus(IotAccessGrant.ST_AUTO_EXPIRED);
+        g.setAutoExpiredAt(LocalDateTime.now());
+        g.setAutoExpireReason(reason);
+        g.setLastSyncStatus(pushRes.syncStatus());
+        g.setLastSyncMessage(pushRes.message());
+        g.setLastConfigTaskId(pushRes.configTaskId());
+        g.setLastDownloadTaskId(pushRes.downloadTaskId());
+        g.setLastSyncTime(LocalDateTime.now());
+        grantMapper.updateById(g);
+
+        writeLog(g.getPersonId(), g.getPersonName(), "AUTO_EXPIRE", reason,
+                pushRes.syncStatus(), pushRes.message(), pushRes.configTaskId(), pushRes.downloadTaskId());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateGrantPolicy(String personId, String workerType, Integer inactivityExempt) {
+        if (!StringUtils.hasText(personId)) throw new BizException("缺少人员ID");
+        IotAccessGrant g = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(IotAccessGrant::getPersonId, personId.trim()).last("LIMIT 1"));
+        if (g == null) throw new BizException("未找到该人员授权记录");
+        if (StringUtils.hasText(workerType)) {
+            g.setWorkerType(IotAccessGrant.WORKER_TEMP.equalsIgnoreCase(workerType.trim())
+                    ? IotAccessGrant.WORKER_TEMP : IotAccessGrant.WORKER_REGULAR);
+        }
+        if (inactivityExempt != null) {
+            g.setInactivityExempt(inactivityExempt == 1 ? 1 : 0);
+        }
+        grantMapper.updateById(g);
+        return Map.of("personId", g.getPersonId(), "workerType", g.getWorkerType(), "inactivityExempt", g.getInactivityExempt());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -613,9 +685,14 @@ public class HikvisionAccessPermissionService {
     // =========================================================================
 
     public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId) {
+        return listGrants(keyword, status, tenantRefId, null);
+    }
+
+    public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId, Long orgRefId) {
         LambdaQueryWrapper<IotAccessGrant> qw = new LambdaQueryWrapper<IotAccessGrant>()
                 .eq(StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status), IotAccessGrant::getStatus, status)
                 .eq(tenantRefId != null, IotAccessGrant::getTenantRefId, tenantRefId)
+                .eq(orgRefId != null, IotAccessGrant::getOrgRefId, orgRefId)
                 .orderByDesc(IotAccessGrant::getLastSyncTime)
                 .orderByDesc(IotAccessGrant::getId);
         List<IotAccessGrant> rows = grantMapper.selectList(qw);
@@ -636,8 +713,11 @@ public class HikvisionAccessPermissionService {
             m.put("phoneNo", safe(g.getPhoneNo()));
             m.put("orgIndexCode", safe(g.getOrgIndexCode()));
             m.put("orgName", safe(g.getOrgName()));
+            m.put("orgRefId", g.getOrgRefId());
             m.put("tenantRefId", g.getTenantRefId());
             m.put("tenantName", safe(g.getTenantName()));
+            m.put("workerType", StringUtils.hasText(g.getWorkerType()) ? g.getWorkerType() : IotAccessGrant.WORKER_REGULAR);
+            m.put("inactivityExempt", Integer.valueOf(1).equals(g.getInactivityExempt()) ? 1 : 0);
             m.put("doors", doors);
             m.put("doorCount", doors.size());
             m.put("doorNames", safe(g.getDoorNames()));
@@ -646,6 +726,9 @@ public class HikvisionAccessPermissionService {
             m.put("floorNames", safe(g.getFloorNames()));
             m.put("startTime", g.getStartTime() != null ? g.getStartTime().format(LOCAL_DT) : "");
             m.put("endTime", g.getEndTime() != null ? g.getEndTime().format(LOCAL_DT) : "");
+            m.put("lastPassTime", g.getLastPassTime() != null ? g.getLastPassTime().format(LOCAL_DT) : "");
+            m.put("autoExpiredAt", g.getAutoExpiredAt() != null ? g.getAutoExpiredAt().format(LOCAL_DT) : "");
+            m.put("autoExpireReason", safe(g.getAutoExpireReason()));
             m.put("status", g.getStatus());
             m.put("lastSyncStatus", g.getLastSyncStatus());
             m.put("lastSyncMessage", safe(g.getLastSyncMessage()));
@@ -799,7 +882,7 @@ public class HikvisionAccessPermissionService {
         }
     }
 
-    private List<ResourceRef> readResources(String json) {
+    public List<ResourceRef> readResources(String json) {
         if (!StringUtils.hasText(json)) return List.of();
         try {
             return objectMapper.readValue(json, new TypeReference<>() {});
@@ -808,7 +891,7 @@ public class HikvisionAccessPermissionService {
         }
     }
 
-    private String writeJson(Object obj) {
+    public String writeJson(Object obj) {
         try {
             return objectMapper.writeValueAsString(obj);
         } catch (Exception e) {
@@ -816,7 +899,7 @@ public class HikvisionAccessPermissionService {
         }
     }
 
-    private static String summarizeResources(List<ResourceRef> list, boolean isFloor) {
+    public static String summarizeResources(List<ResourceRef> list, boolean isFloor) {
         if (list == null || list.isEmpty()) return "";
         if (isFloor) {
             Set<String> labels = new LinkedHashSet<>();

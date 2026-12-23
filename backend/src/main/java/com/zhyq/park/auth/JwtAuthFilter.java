@@ -44,6 +44,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 boolean mpPath = path.equals("/mp/v1") || path.startsWith("/mp/v1/");
                 boolean whPath = path.equals("/wh/v1") || path.startsWith("/wh/v1/");
                 boolean pkPath = path.equals("/pk/v1") || path.startsWith("/pk/v1/");
+                boolean tenantPortalPath = path.equals("/tenant-portal") || path.startsWith("/tenant-portal/");
                 boolean allowed = switch (account.type()) {
                     case "mp" -> mpPath;
                     // Old tokens represented only a warehouse, so a former member could
@@ -52,7 +53,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     case "wh" -> false;
                     // 园区服务小程序身份只能访问 /pk/v1，后台管理接口一律不放行。
                     case "pk_staff", "pk_tenant", "pk_tstaff" -> pkPath;
-                    case "admin" -> !mpPath && !whPath && !pkPath;
+                    // 园区租户门禁自助账号仅可访问 /tenant-portal/**，严格隔离后台管理接口。
+                    case "tenant_access" -> tenantPortalPath;
+                    case "admin" -> !mpPath && !whPath && !pkPath && !tenantPortalPath;
                     default -> false;
                 };
                 if (allowed) {
