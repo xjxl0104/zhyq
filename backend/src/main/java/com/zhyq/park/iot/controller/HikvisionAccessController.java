@@ -256,7 +256,8 @@ public class HikvisionAccessController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long tenantRefId,
             @RequestParam(required = false) Long orgRefId) {
-        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, orgRefId));
+        String hikOrgCode = orgRefId == null ? null : orgAndPortalService.findHikOrgCodeByOrgId(orgRefId);
+        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, orgRefId, hikOrgCode));
     }
 
     @Operation(summary = "调整人员类型（正式/临时工）与未打卡免检开关")
@@ -266,12 +267,18 @@ public class HikvisionAccessController {
         return Result.ok(permissionService.updateGrantPolicy(req.getPersonId(), req.getWorkerType(), req.getInactivityExempt()));
     }
 
-    @Operation(summary = "一键从海康存量人员与卡库迁入全部门禁梯控台账（不改动现场硬件）")
+    @Operation(summary = "一键从海康存量人员与卡库迁入全部门禁梯控台账（并自动按海康组织归队）")
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/import-hik")
     public Result<Map<String, Object>> importFromHik(@RequestBody(required = false) Map<String, Object> req) {
         boolean overwrite = req != null && Boolean.TRUE.equals(req.get("overwriteExisting"));
-        return Result.ok(permissionService.importExistingFromHikvision(overwrite));
+        Map<String, Object> res = new LinkedHashMap<>(permissionService.importExistingFromHikvision(overwrite));
+        try {
+            res.put("orgSync", orgAndPortalService.importHikOrgs());
+        } catch (Exception e) {
+            log.debug("迁入存量后自动对齐海康组织降级跳过: {}", e.getMessage());
+        }
+        return Result.ok(res);
     }
 
     @Operation(summary = "查询入驻企业推荐梯控楼层与合同到期日预设")

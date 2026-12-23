@@ -78,19 +78,20 @@
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <!-- Tab 1: 组织管理与按组织录人 -->
-      <el-tab-pane label="组织管理与按组织录人" name="orgs">
+      <!-- Tab 1: 海康组织与按组织录人 -->
+      <el-tab-pane label="海康组织与按组织录人" name="orgs">
         <div class="filter-bar">
-          <el-button type="primary" @click="openOrgDialog()">+ 新建组织（配置门禁/梯控权限）</el-button>
-          <el-button plain :loading="importingOrgs" :disabled="!overview.configured" @click="handleImportHikOrgs()">
-            从海康导入已有组织
+          <el-button type="primary" :loading="importingOrgs" :disabled="!overview.configured" @click="handleImportHikOrgs()">
+            同步海康组织与人员归属
           </el-button>
+          <el-button plain @click="openOrgDialog()">+ 新建海康子组织</el-button>
+          <el-checkbox v-model="onlyNonEmptyOrgs" style="margin-left: 4px">仅看有人员组织</el-checkbox>
           <div class="filter-spacer" />
           <el-input
             v-model="orgKeyword"
-            placeholder="搜索组织名称 / 关联企业 / 楼层"
+            placeholder="搜索海康组织名称 / 路径 / 关联企业 / 楼层"
             clearable
-            style="width: 250px"
+            style="width: 260px"
             @keyup.enter="loadManagedOrgs()"
             @clear="loadManagedOrgs()"
           />
@@ -98,13 +99,14 @@
         </div>
 
         <div v-loading="loadingManagedOrgs" class="org-grid">
-          <div v-if="!managedOrgs.length" class="empty-tip">
-            暂无门禁组织，点击上方「+ 新建组织」配置门禁与梯控权限，后续录入到该组织的人员将自动获得全部权限
+          <div v-if="!filteredManagedOrgs.length" class="empty-tip">
+            {{ managedOrgs.length ? '当前筛选下无匹配组织，可取消「仅看有人员组织」查看全部海康组织' : '请点击上方「同步海康组织与人员归属」直接按海康现有组织 1:1 对应过来' }}
           </div>
-          <div v-for="org in managedOrgs" :key="org.id" class="org-card">
+          <div v-for="org in filteredManagedOrgs" :key="org.id" class="org-card">
             <div class="org-card__head">
               <div class="org-card__title-wrap">
                 <span class="org-card__name">{{ org.orgName }}</span>
+                <el-tag v-if="org.hikOrgIndexCode" type="info" size="small" effect="plain">海康组织</el-tag>
                 <el-tag v-if="org.defaultWorkerType === 'TEMP'" type="warning" size="small" effect="plain">默认临时工</el-tag>
                 <el-tag v-if="org.tenantName" type="primary" size="small" effect="light">{{ org.tenantName }}</el-tag>
               </div>
@@ -113,6 +115,9 @@
                 <el-tag v-if="org.autoExpiredCount > 0" size="small" type="danger" effect="plain">失效 {{ org.autoExpiredCount }}</el-tag>
                 <el-tag v-if="org.frozenCount > 0" size="small" type="warning" effect="plain">冻结 {{ org.frozenCount }}</el-tag>
               </div>
+            </div>
+            <div v-if="org.orgPathName && org.orgPathName !== org.orgName" class="org-path-line" :title="org.orgPathName">
+              {{ org.orgPathName }}
             </div>
 
             <div class="org-card__body">
@@ -612,13 +617,12 @@
                 type="primary"
                 size="small"
                 :loading="controllingCode === door.indexCode"
-                :disabled="door.online === 0"
                 @click="confirmControl(door, 2, '远程开门')"
               >
                 一键开门
               </el-button>
               <el-dropdown trigger="click" @command="(cmd) => onDoorMenuCmd(door, cmd)">
-                <el-button size="small" plain :disabled="door.online === 0">更多控制</el-button>
+                <el-button size="small" plain>更多控制</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item :command="0">设为常开</el-dropdown-item>
@@ -886,11 +890,22 @@
             </el-button>
           </div>
         </el-form-item>
+        <el-form-item v-if="!orgDialog.id" label="海康上级组织">
+          <el-select
+            v-model="orgDialog.parentHikOrgCode"
+            placeholder="选择在海康哪个上级组织下新建（默认海康根组织）"
+            clearable
+            filterable
+            style="width: 100%"
+          >
+            <el-option v-for="o in orgList" :key="o.orgIndexCode" :label="o.orgPathName || o.orgName" :value="o.orgIndexCode" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="绑定海康组织">
           <div class="preset-row">
             <el-select
               v-model="orgDialog.hikOrgIndexCode"
-              placeholder="选填：选择已有海康组织，或留空自动在海康同步新建"
+              placeholder="若海康已有该组织直接选择绑定；留空则自动同步在海康新建"
               clearable
               filterable
               style="flex: 1"
@@ -1458,9 +1473,14 @@ const capabilityPanel = reactive({ visible: false, checks: [] })
 
 // 门禁组织管理
 const orgKeyword = ref('')
+const onlyNonEmptyOrgs = ref(false)
 const loadingManagedOrgs = ref(false)
 const importingOrgs = ref(false)
 const managedOrgs = ref([])
+const filteredManagedOrgs = computed(() => {
+  const list = managedOrgs.value || []
+  return onlyNonEmptyOrgs.value ? list.filter((o) => Number(o.memberTotal || 0) > 0) : list
+})
 
 // 未打卡自动失效规则
 const inactivityRule = reactive({ enabled: 1, inactiveDays: 7, applyScope: 'ALL', lastScanTime: '', lastScanSummary: '' })
@@ -1559,6 +1579,7 @@ const orgDialog = reactive({
   id: null,
   orgName: '',
   hikOrgIndexCode: '',
+  parentHikOrgCode: '',
   tenantRefId: undefined,
   doorCodes: [],
   floorCodes: [],
@@ -1962,7 +1983,7 @@ async function handleImportFromHik() {
   try {
     const res = await accessApi.importGrantsFromHik({ overwriteExisting: false })
     ElMessage.success(res?.message || '存量人员迁入完成')
-    await loadGrants()
+    await Promise.all([loadGrants(), loadManagedOrgs()])
   } finally {
     importingFromHik.value = false
   }
@@ -2063,6 +2084,7 @@ async function openOrgDialog(org = null) {
       id: org.id,
       orgName: org.orgName,
       hikOrgIndexCode: org.hikOrgIndexCode || '',
+      parentHikOrgCode: org.parentHikOrgCode || '',
       tenantRefId: org.tenantRefId || undefined,
       doorCodes: (org.doors || []).map((d) => d.indexCode),
       floorCodes: (org.floors || []).map((f) => f.indexCode),
@@ -2081,6 +2103,7 @@ async function openOrgDialog(org = null) {
       id: null,
       orgName: '',
       hikOrgIndexCode: '',
+      parentHikOrgCode: orgList.value[0]?.orgIndexCode || '',
       tenantRefId: undefined,
       doorCodes: [],
       floorCodes: [],
@@ -2139,6 +2162,7 @@ async function submitSaveOrg() {
       id: orgDialog.id,
       orgName: orgDialog.orgName.trim(),
       hikOrgIndexCode: orgDialog.hikOrgIndexCode || null,
+      parentHikOrgCode: orgDialog.parentHikOrgCode || null,
       tenantRefId: orgDialog.tenantRefId || null,
       tenantName: orgSelectedTenantPreset.value?.tenantName || null,
       doors,
@@ -2162,8 +2186,8 @@ async function handleImportHikOrgs() {
   importingOrgs.value = true
   try {
     const res = await accessApi.importHikOrgs()
-    ElMessage.success(res?.message || '已从海康导入组织')
-    await loadManagedOrgs()
+    ElMessage.success(res?.message || '已按海康组织同步并完成人员归属')
+    await Promise.all([loadManagedOrgs(), loadGrants()])
   } finally {
     importingOrgs.value = false
   }
@@ -3054,6 +3078,14 @@ onUnmounted(revokePicUrl)
   font-size: 15px;
   font-weight: 600;
   color: #0f172a;
+}
+.org-path-line {
+  font-size: 12px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: -4px;
 }
 .org-card__counts {
   display: flex;

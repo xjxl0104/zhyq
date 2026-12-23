@@ -152,9 +152,10 @@ public class HikvisionAccessPermissionService {
     public List<OrgItem> listOrgs() {
         List<OrgItem> out = new ArrayList<>();
         try {
-            JsonNode data = artemisClient.postArtemisData("/api/resource/v1/org/orgList", Map.of("pageNo", 1, "pageSize", 200));
-            JsonNode list = data == null ? null : data.get("list");
-            if (list != null && list.isArray()) {
+            for (int pageNo = 1; pageNo <= 10; pageNo++) {
+                JsonNode data = artemisClient.postArtemisData("/api/resource/v1/org/orgList", Map.of("pageNo", pageNo, "pageSize", 200));
+                JsonNode list = data == null ? null : data.get("list");
+                if (list == null || !list.isArray() || list.isEmpty()) break;
                 for (JsonNode n : list) {
                     String code = text(n, "orgIndexCode");
                     if (!StringUtils.hasText(code)) continue;
@@ -165,6 +166,8 @@ public class HikvisionAccessPermissionService {
                             formatPath(firstNonBlank(text(n, "orgPathName"), text(n, "orgPath"), text(n, "orgName")))
                     ));
                 }
+                long total = data.path("total").asLong(0L);
+                if ((long) pageNo * 200 >= total || list.size() < 200) break;
             }
         } catch (Exception e) {
             log.warn("拉取海康组织列表失败，尝试根组织兜底: {}", e.getMessage());
@@ -709,16 +712,27 @@ public class HikvisionAccessPermissionService {
     // =========================================================================
 
     public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId) {
-        return listGrants(keyword, status, tenantRefId, null);
+        return listGrants(keyword, status, tenantRefId, null, null);
     }
 
     public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId, Long orgRefId) {
+        return listGrants(keyword, status, tenantRefId, orgRefId, null);
+    }
+
+    public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId, Long orgRefId, String hikOrgIndexCode) {
         LambdaQueryWrapper<IotAccessGrant> qw = new LambdaQueryWrapper<IotAccessGrant>()
                 .eq(StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status), IotAccessGrant::getStatus, status)
                 .eq(tenantRefId != null, IotAccessGrant::getTenantRefId, tenantRefId)
-                .eq(orgRefId != null, IotAccessGrant::getOrgRefId, orgRefId)
                 .orderByDesc(IotAccessGrant::getLastSyncTime)
                 .orderByDesc(IotAccessGrant::getId);
+        if (orgRefId != null && StringUtils.hasText(hikOrgIndexCode)) {
+            String hikCode = hikOrgIndexCode.trim();
+            qw.and(w -> w.eq(IotAccessGrant::getOrgRefId, orgRefId).or().eq(IotAccessGrant::getOrgIndexCode, hikCode));
+        } else if (orgRefId != null) {
+            qw.eq(IotAccessGrant::getOrgRefId, orgRefId);
+        } else if (StringUtils.hasText(hikOrgIndexCode)) {
+            qw.eq(IotAccessGrant::getOrgIndexCode, hikOrgIndexCode.trim());
+        }
         List<IotAccessGrant> rows = grantMapper.selectList(qw);
         String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
         List<Map<String, Object>> out = new ArrayList<>();
@@ -1088,7 +1102,7 @@ public class HikvisionAccessPermissionService {
         return out;
     }
 
-    private static Map<String, Object> matchTenantPreset(String orgPath, List<Map<String, Object>> presets) {
+    static Map<String, Object> matchTenantPreset(String orgPath, List<Map<String, Object>> presets) {
         if (!StringUtils.hasText(orgPath) || presets == null || presets.isEmpty()) return null;
         String normOrg = orgPath.replaceAll("\\s+", "");
         for (Map<String, Object> t : presets) {

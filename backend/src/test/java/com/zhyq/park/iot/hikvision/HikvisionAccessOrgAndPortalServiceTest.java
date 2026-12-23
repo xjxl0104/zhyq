@@ -141,4 +141,48 @@ class HikvisionAccessOrgAndPortalServiceTest {
         assertNull(stale.getAutoExpiredAt());
         assertTrue(stale.getLastPassTime().isAfter(LocalDateTime.now().minusMinutes(1)));
     }
+
+    @Test
+    void doorOnlineUsesLiveStatesAndRecentPassActivityWhenNmsIsStale() throws Exception {
+        HikvisionArtemisClient artemis = mock(HikvisionArtemisClient.class);
+        ObjectMapper om = new ObjectMapper();
+        when(artemis.postArtemisData(eq("/api/resource/v2/door/search"), anyMap())).thenReturn(om.readTree("""
+                {
+                  "total": 2,
+                  "list": [
+                    {"indexCode": "door-e1", "name": "电梯1_门_1", "parentIndexCode": "dev-e1", "channelNo": "1"},
+                    {"indexCode": "door-e2", "name": "电梯2_门_1", "parentIndexCode": "dev-e2", "channelNo": "1"}
+                  ]
+                }
+                """));
+        // NMS 回报 online=0（或未监控），但 door-e1 有实时关门态(2)，door-e2 有近 24h 真实刷脸事件
+        when(artemis.postArtemisData(eq("/api/nms/v1/online/acs_device/get"), anyMap())).thenReturn(om.readTree("""
+                {
+                  "list": [
+                    {"indexCode": "dev-e1", "online": 0, "ip": "192.168.10.11", "deviceType": "DS-K1T770M"},
+                    {"indexCode": "dev-e2", "online": 0, "ip": "192.168.10.12", "deviceType": "DS-K1T770M"}
+                  ]
+                }
+                """));
+        when(artemis.postArtemisData(eq("/api/acs/v1/door/states"), anyMap())).thenReturn(om.readTree("""
+                {
+                  "authDoorList": [
+                    {"doorIndexCode": "door-e1", "doorState": 2}
+                  ]
+                }
+                """));
+        when(artemis.postArtemisData(eq("/api/acs/v2/door/events"), anyMap())).thenReturn(om.readTree("""
+                {
+                  "list": [
+                    {"doorIndexCode": "door-e2", "eventTime": "2026-12-23T10:00:00+08:00"}
+                  ]
+                }
+                """));
+
+        HikvisionAccessService svc = new HikvisionAccessService(artemis);
+        HikvisionAccessService.DoorPageResult res = svc.listDoors(null, 1, 50);
+        assertEquals(2, res.onlineCount());
+        assertEquals(0, res.offlineCount());
+        assertTrue(res.list().stream().allMatch(d -> Integer.valueOf(1).equals(d.online())));
+    }
 }

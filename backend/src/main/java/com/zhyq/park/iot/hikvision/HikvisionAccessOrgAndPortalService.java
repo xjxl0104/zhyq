@@ -123,22 +123,61 @@ public class HikvisionAccessOrgAndPortalService {
     public List<Map<String, Object>> listManagedOrgs(String keyword) {
         List<IotAccessOrg> orgs = orgMapper.selectList(new LambdaQueryWrapper<IotAccessOrg>()
                 .orderByAsc(IotAccessOrg::getId));
-        List<IotAccessGrant> allGrants = grantMapper.selectList(new LambdaQueryWrapper<>());
-        Map<Long, List<IotAccessGrant>> grantsByOrg = new HashMap<>();
-        for (IotAccessGrant g : allGrants) {
-            if (g.getOrgRefId() != null) {
-                grantsByOrg.computeIfAbsent(g.getOrgRefId(), k -> new ArrayList<>()).add(g);
+        // 首次打开页面若本地尚无组织且海康已配置，自动按海康已有组织树 1:1 对应过来并归队人员，避免另起一套组织
+        if (orgs.isEmpty() && artemisClient.resolveConfig().configured()) {
+            try {
+                importHikOrgs();
+                orgs = orgMapper.selectList(new LambdaQueryWrapper<IotAccessOrg>().orderByAsc(IotAccessOrg::getId));
+            } catch (Exception e) {
+                log.debug("首次自动对齐海康组织跳过: {}", e.getMessage());
             }
         }
+
+        // 构建海康组织路径索引（优先用海康实时路径，缺失时按父子关系拼接）
+        Map<String, String> hikPathByCode = new HashMap<>();
+        Map<String, IotAccessOrg> orgByHikCode = new HashMap<>();
+        for (IotAccessOrg o : orgs) {
+            if (StringUtils.hasText(o.getHikOrgIndexCode())) {
+                orgByHikCode.put(o.getHikOrgIndexCode().trim(), o);
+            }
+        }
+        if (artemisClient.resolveConfig().configured()) {
+            try {
+                for (OrgItem item : permissionService.listOrgs()) {
+                    if (StringUtils.hasText(item.orgIndexCode())) {
+                        hikPathByCode.put(item.orgIndexCode().trim(), firstNonBlank(item.orgPathName(), item.orgName()));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 同时按 org_ref_id 与海康 org_index_code 精确归属成员（按 personId 去重，确保海康存量人员不错乱）
+        List<IotAccessGrant> allGrants = grantMapper.selectList(new LambdaQueryWrapper<>());
+        Map<Long, Map<String, IotAccessGrant>> grantsByOrg = new HashMap<>();
+        for (IotAccessGrant g : allGrants) {
+            if (g.getOrgRefId() != null) {
+                grantsByOrg.computeIfAbsent(g.getOrgRefId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
+            }
+            if (StringUtils.hasText(g.getOrgIndexCode())) {
+                IotAccessOrg matched = orgByHikCode.get(g.getOrgIndexCode().trim());
+                if (matched != null) {
+                    grantsByOrg.computeIfAbsent(matched.getId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
+                }
+            }
+        }
+
         String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
         List<Map<String, Object>> out = new ArrayList<>();
         for (IotAccessOrg o : orgs) {
+            String hikCode = safe(o.getHikOrgIndexCode()).trim();
+            String orgPathName = hikPathByCode.getOrDefault(hikCode, buildLocalOrgPath(o, orgByHikCode));
             if (!kw.isEmpty()) {
-                String hay = (safe(o.getOrgName()) + " " + safe(o.getTenantName()) + " "
+                String hay = (safe(o.getOrgName()) + " " + orgPathName + " " + safe(o.getTenantName()) + " "
                         + safe(o.getDoorNames()) + " " + safe(o.getFloorNames())).toLowerCase(Locale.ROOT);
                 if (!hay.contains(kw)) continue;
             }
-            List<IotAccessGrant> members = grantsByOrg.getOrDefault(o.getId(), List.of());
+            Collection<IotAccessGrant> members = grantsByOrg.getOrDefault(o.getId(), Map.of()).values();
             long activeCount = members.stream().filter(g -> IotAccessGrant.ST_ACTIVE.equals(g.getStatus())).count();
             long autoExpiredCount = members.stream().filter(g -> IotAccessGrant.ST_AUTO_EXPIRED.equals(g.getStatus())).count();
             long frozenCount = members.stream().filter(g -> IotAccessGrant.ST_FROZEN.equals(g.getStatus())).count();
@@ -148,7 +187,8 @@ public class HikvisionAccessOrgAndPortalService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", o.getId());
             m.put("orgName", o.getOrgName());
-            m.put("hikOrgIndexCode", safe(o.getHikOrgIndexCode()));
+            m.put("orgPathName", orgPathName);
+            m.put("hikOrgIndexCode", hikCode);
             m.put("parentHikOrgCode", safe(o.getParentHikOrgCode()));
             m.put("tenantRefId", o.getTenantRefId());
             m.put("tenantName", safe(o.getTenantName()));
@@ -170,7 +210,33 @@ public class HikvisionAccessOrgAndPortalService {
             m.put("frozenCount", frozenCount);
             out.add(m);
         }
+        // 有人员的组织排前面，其次按海康组织路径排序，方便快速管理
+        out.sort((a, b) -> {
+            int ca = ((Number) a.get("memberTotal")).intValue();
+            int cb = ((Number) b.get("memberTotal")).intValue();
+            if (ca != cb) return Integer.compare(cb, ca);
+            return safe(String.valueOf(a.get("orgPathName"))).compareTo(safe(String.valueOf(b.get("orgPathName"))));
+        });
         return out;
+    }
+
+    private String buildLocalOrgPath(IotAccessOrg org, Map<String, IotAccessOrg> orgByHikCode) {
+        LinkedList<String> parts = new LinkedList<>();
+        Set<String> visited = new HashSet<>();
+        IotAccessOrg cur = org;
+        while (cur != null) {
+            parts.addFirst(cur.getOrgName());
+            String parent = safe(cur.getParentHikOrgCode()).trim();
+            if (parent.isEmpty() || !visited.add(parent)) break;
+            cur = orgByHikCode.get(parent);
+        }
+        return String.join(" / ", parts);
+    }
+
+    public String findHikOrgCodeByOrgId(Long orgId) {
+        if (orgId == null) return null;
+        IotAccessOrg o = orgMapper.selectById(orgId);
+        return o == null ? null : trimOrNull(o.getHikOrgIndexCode());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -255,33 +321,154 @@ public class HikvisionAccessOrgAndPortalService {
         return out;
     }
 
+    /**
+     * 按海康已有组织树 1:1 对齐本地门禁组织：
+     * 1. 全量同步海康组织（新增/更新名称与父级编码）；
+     * 2. 自动为尚未配权的组织从已有存量成员、海康组织路径（如二楼/六楼/物业）及入驻企业房源智能补齐默认门禁点、电梯楼层与关联企业；
+     * 3. 自动将所有本地人员台账（iot_access_grant）按海康 org_index_code 精准归队到对应组织（回填 org_ref_id），确保人员与海康组织一一对应不乱套。
+     */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importHikOrgs() {
         List<OrgItem> hikOrgs = permissionService.listOrgs();
-        int created = 0;
-        int skipped = 0;
-        for (OrgItem item : hikOrgs) {
-            IotAccessOrg exists = orgMapper.selectOne(new LambdaQueryWrapper<IotAccessOrg>()
-                    .eq(IotAccessOrg::getHikOrgIndexCode, item.orgIndexCode()).last("LIMIT 1"));
-            if (exists != null) {
-                skipped++;
-                continue;
+
+        // 拉取园区门禁点、梯控楼层与入驻企业预设，用于智能识别每个海康组织的默认门禁/梯控权限
+        List<ResourceRef> gateDoors = new ArrayList<>();
+        List<ResourceRef> officeDoors = new ArrayList<>();
+        try {
+            HikvisionAccessService.DoorPageResult doorPage = accessService.listDoors(null, 1, 200);
+            for (HikvisionAccessService.DoorItem d : doorPage.list()) {
+                if (d.name() != null && d.name().matches(".*电梯\\s*\\d+.*")) continue;
+                ResourceRef ref = new ResourceRef(d.indexCode(), d.name(), firstNonBlank(d.channelNo(), "1"), null, d.parentIndexCode(), null);
+                if (d.name() != null && d.name().contains("物业")) officeDoors.add(ref);
+                else gateDoors.add(ref);
             }
-            IotAccessOrg o = new IotAccessOrg();
-            o.setOrgName(item.orgName());
-            o.setHikOrgIndexCode(item.orgIndexCode());
-            o.setParentHikOrgCode(item.parentOrgIndexCode());
-            o.setDoorCodesJson("[]");
-            o.setFloorCodesJson("[]");
-            o.setDefaultValidDays(365);
-            o.setFollowContractEnd(1);
-            o.setDefaultWorkerType(IotAccessGrant.WORKER_REGULAR);
-            o.setStatus(1);
-            orgMapper.insert(o);
-            created++;
+        } catch (Exception e) {
+            log.debug("同步海康组织时读取门禁点降级跳过: {}", e.getMessage());
         }
-        return Map.of("created", created, "skipped", skipped, "total", hikOrgs.size(),
-                "message", "已从海康导入 " + created + " 个新组织（已存在 " + skipped + " 个）");
+        List<ResourceRef> allDoors = new ArrayList<>(gateDoors);
+        allDoors.addAll(officeDoors);
+
+        Map<Integer, List<ResourceRef>> floorRefsByNo = new TreeMap<>();
+        try {
+            HikvisionAccessService.ElevatorOverviewResult elev = accessService.listElevators(null);
+            for (HikvisionAccessService.ElevatorControllerItem c : elev.list()) {
+                for (HikvisionAccessService.FloorItem fl : c.floors()) {
+                    Integer fno = fl.floorNo();
+                    if (fno == null) continue;
+                    floorRefsByNo.computeIfAbsent(fno, k -> new ArrayList<>()).add(new ResourceRef(
+                            fl.indexCode(), fl.name(), firstNonBlank(fl.channelNo(), String.valueOf(fno)),
+                            fno, c.indexCode(), c.name()));
+                }
+            }
+        } catch (Exception e) {
+            log.debug("同步海康组织时读取梯控楼层降级跳过: {}", e.getMessage());
+        }
+        List<Integer> allFloorNos = new ArrayList<>(floorRefsByNo.keySet());
+        List<Map<String, Object>> tenantPresets = permissionService.listTenantPresets();
+
+        // 读取已有本地组织与人员台账，用于精准复用与人员归队
+        Map<String, IotAccessOrg> existingByHikCode = new HashMap<>();
+        for (IotAccessOrg o : orgMapper.selectList(new LambdaQueryWrapper<>())) {
+            if (StringUtils.hasText(o.getHikOrgIndexCode())) {
+                existingByHikCode.put(o.getHikOrgIndexCode().trim(), o);
+            }
+        }
+        List<IotAccessGrant> allGrants = grantMapper.selectList(new LambdaQueryWrapper<>());
+        Map<String, IotAccessGrant> sampleGrantByHikOrg = new HashMap<>();
+        for (IotAccessGrant g : allGrants) {
+            if (StringUtils.hasText(g.getOrgIndexCode())) {
+                sampleGrantByHikOrg.putIfAbsent(g.getOrgIndexCode().trim(), g);
+            }
+        }
+
+        int created = 0;
+        int updated = 0;
+        for (OrgItem item : hikOrgs) {
+            String code = item.orgIndexCode().trim();
+            String orgPath = firstNonBlank(item.orgPathName(), item.orgName());
+            IotAccessOrg o = existingByHikCode.get(code);
+            boolean isNew = (o == null);
+            if (isNew) {
+                o = new IotAccessOrg();
+                o.setHikOrgIndexCode(code);
+                o.setDefaultValidDays(365);
+                o.setFollowContractEnd(1);
+                o.setDefaultWorkerType(IotAccessGrant.WORKER_REGULAR);
+                o.setStatus(1);
+            }
+            o.setOrgName(item.orgName());
+            o.setParentHikOrgCode(trimOrNull(item.parentOrgIndexCode()));
+
+            // 若组织尚未关联入驻企业，按海康路径智能匹配
+            Map<String, Object> matchedTenant = HikvisionAccessPermissionService.matchTenantPreset(orgPath, tenantPresets);
+            if (o.getTenantRefId() == null && matchedTenant != null && matchedTenant.get("tenantId") != null) {
+                o.setTenantRefId(((Number) matchedTenant.get("tenantId")).longValue());
+                o.setTenantName(String.valueOf(matchedTenant.get("tenantName")));
+            }
+
+            // 若该组织尚未配置默认门禁/梯控权限，优先继承本组织已有存量成员的权限，其次按海康组织路径/企业房源自动推断
+            boolean noDoors = !StringUtils.hasText(o.getDoorCodesJson()) || "[]".equals(o.getDoorCodesJson().trim());
+            boolean noFloors = !StringUtils.hasText(o.getFloorCodesJson()) || "[]".equals(o.getFloorCodesJson().trim());
+            IotAccessGrant sample = sampleGrantByHikOrg.get(code);
+            if (noDoors) {
+                if (sample != null && StringUtils.hasText(sample.getDoorCodesJson()) && !"[]".equals(sample.getDoorCodesJson().trim())) {
+                    o.setDoorCodesJson(sample.getDoorCodesJson());
+                    o.setDoorNames(sample.getDoorNames());
+                } else {
+                    boolean isProp = orgPath.contains("物业") || orgPath.contains("管理层");
+                    List<ResourceRef> inferredDoors = isProp ? allDoors : gateDoors;
+                    o.setDoorCodesJson(permissionService.writeJson(inferredDoors));
+                    o.setDoorNames(HikvisionAccessPermissionService.summarizeResources(inferredDoors, false));
+                }
+            }
+            if (noFloors) {
+                if (sample != null && StringUtils.hasText(sample.getFloorCodesJson()) && !"[]".equals(sample.getFloorCodesJson().trim())) {
+                    o.setFloorCodesJson(sample.getFloorCodesJson());
+                    o.setFloorNames(sample.getFloorNames());
+                } else {
+                    List<Integer> floorNos = HikvisionAccessPermissionService.inferFloorsFromOrgPath(orgPath, allFloorNos);
+                    if (floorNos.isEmpty() && matchedTenant != null && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
+                        floorNos = rec.stream().map(v -> ((Number) v).intValue()).distinct().sorted().toList();
+                    }
+                    List<ResourceRef> inferredFloors = new ArrayList<>();
+                    for (Integer fno : floorNos) {
+                        List<ResourceRef> refs = floorRefsByNo.get(fno);
+                        if (refs != null) inferredFloors.addAll(refs);
+                    }
+                    o.setFloorCodesJson(permissionService.writeJson(inferredFloors));
+                    o.setFloorNames(HikvisionAccessPermissionService.summarizeResources(inferredFloors, true));
+                }
+            }
+
+            if (isNew) {
+                orgMapper.insert(o);
+                existingByHikCode.put(code, o);
+                created++;
+            } else {
+                orgMapper.updateById(o);
+                updated++;
+            }
+        }
+
+        // 将全部存量人员按海康 org_index_code 自动归队到对应组织（回填 org_ref_id）
+        int linkedMembers = 0;
+        for (IotAccessGrant g : allGrants) {
+            if (!StringUtils.hasText(g.getOrgIndexCode())) continue;
+            IotAccessOrg org = existingByHikCode.get(g.getOrgIndexCode().trim());
+            if (org != null && !Objects.equals(g.getOrgRefId(), org.getId())) {
+                g.setOrgRefId(org.getId());
+                grantMapper.updateById(g);
+                linkedMembers++;
+            }
+        }
+
+        return Map.of(
+                "created", created,
+                "updated", updated,
+                "linkedMembers", linkedMembers,
+                "total", hikOrgs.size(),
+                "message", "已按海康组织 1:1 同步：共 " + hikOrgs.size() + " 个海康组织（新增 " + created + "，更新 " + updated + "），自动归队 " + linkedMembers + " 名人员"
+        );
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -394,8 +581,13 @@ public class HikvisionAccessOrgAndPortalService {
             throw new BizException("组织尚未配置门禁点或梯控楼层，无法同步");
         }
         List<IotAccessGrant> members = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
-                .eq(IotAccessGrant::getOrgRefId, orgId)
-                .eq(IotAccessGrant::getStatus, IotAccessGrant.ST_ACTIVE));
+                .eq(IotAccessGrant::getStatus, IotAccessGrant.ST_ACTIVE)
+                .and(w -> {
+                    w.eq(IotAccessGrant::getOrgRefId, orgId);
+                    if (StringUtils.hasText(org.getHikOrgIndexCode())) {
+                        w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                    }
+                }));
         if (members.isEmpty()) {
             return Map.of("count", 0, "message", "该组织当前没有生效中的成员");
         }
@@ -831,7 +1023,12 @@ public class HikvisionAccessOrgAndPortalService {
         IotAccessInactivityRule rule = getInactivityRule();
 
         List<IotAccessGrant> members = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
-                .eq(IotAccessGrant::getOrgRefId, acct.getOrgRefId()));
+                .and(w -> {
+                    w.eq(IotAccessGrant::getOrgRefId, acct.getOrgRefId());
+                    if (org != null && StringUtils.hasText(org.getHikOrgIndexCode())) {
+                        w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                    }
+                }));
         long pendingCount = enrollRequestMapper.selectCount(new LambdaQueryWrapper<IotAccessEnrollRequest>()
                 .eq(IotAccessEnrollRequest::getTenantAccountId, acct.getId())
                 .eq(IotAccessEnrollRequest::getStatus, IotAccessEnrollRequest.ST_PENDING));
@@ -857,7 +1054,9 @@ public class HikvisionAccessOrgAndPortalService {
 
     public List<Map<String, Object>> listTenantPortalMembers(Long accountId) {
         IotAccessTenantAccount acct = requireTenantAccount(accountId);
-        return permissionService.listGrants(null, "ALL", null, acct.getOrgRefId());
+        IotAccessOrg org = orgMapper.selectById(acct.getOrgRefId());
+        String hikOrgCode = org == null ? null : trimOrNull(org.getHikOrgIndexCode());
+        return permissionService.listGrants(null, "ALL", null, acct.getOrgRefId(), hikOrgCode);
     }
 
     public List<Map<String, Object>> listTenantPortalRequests(Long accountId) {
@@ -895,7 +1094,12 @@ public class HikvisionAccessOrgAndPortalService {
             if (!StringUtils.hasText(req.personId())) throw new BizException("请选择要操作的员工");
             IotAccessGrant member = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
                     .eq(IotAccessGrant::getPersonId, req.personId().trim())
-                    .eq(IotAccessGrant::getOrgRefId, org.getId())
+                    .and(w -> {
+                        w.eq(IotAccessGrant::getOrgRefId, org.getId());
+                        if (StringUtils.hasText(org.getHikOrgIndexCode())) {
+                            w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                        }
+                    })
                     .last("LIMIT 1"));
             if (member == null) throw new BizException("仅可操作本企业组织内的员工");
             entity.setPersonId(member.getPersonId());
