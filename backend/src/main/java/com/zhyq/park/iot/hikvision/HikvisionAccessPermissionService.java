@@ -1,0 +1,917 @@
+package com.zhyq.park.iot.hikvision;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhyq.park.common.exception.BizException;
+import com.zhyq.park.iot.entity.IotAccessGrant;
+import com.zhyq.park.iot.entity.IotAccessGrantLog;
+import com.zhyq.park.iot.mapper.IotAccessGrantLogMapper;
+import com.zhyq.park.iot.mapper.IotAccessGrantMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * 门禁与梯控权限控制引擎（海康 iSecure Center ACPS / 人员 / 人脸 / 卡片 OpenAPI 全流程对接）：
+ * 1. 组织机构、人员建档、人脸下发、门禁卡绑定/解绑；
+ * 2. 门禁点(door) + 电梯受控楼层通道(floor) 统一授权配置(/api/acps/v1/auth_config/add|delete)与硬件设备实时下发(/api/acps/v1/authDownload/task/*)；
+ * 3. 与园区入驻企业/房源楼层/合同到期日联动：按企业一键推荐对应楼层梯控与租期截止日；
+ * 4. 支持按人/按企业一键冻结停权、一键恢复权限、彻底回收，以及全链路审计日志与 OpenAPI 写权限探测。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class HikvisionAccessPermissionService {
+
+    private static final ZoneId CN_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter HIK_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
+    private static final DateTimeFormatter LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Pattern ROOM_FLOOR_PATTERN = Pattern.compile("\\b([1-9])0[1-9]\\b");
+    private static final Pattern CN_FLOOR_PATTERN = Pattern.compile("([1-9])\\s*[层楼Ff]");
+
+    private final HikvisionArtemisClient artemisClient;
+    private final IotAccessGrantMapper grantMapper;
+    private final IotAccessGrantLogMapper logMapper;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
+
+    public record OrgItem(String orgIndexCode, String orgName, String parentOrgIndexCode, String orgPathName) {}
+
+    public record ResourceRef(
+            String indexCode,
+            String name,
+            String channelNo,
+            Integer floorNo,
+            String parentIndexCode,
+            String elevatorName
+    ) {}
+
+    public record PersonBrief(
+            String personId,
+            String personName,
+            String phoneNo,
+            String orgIndexCode,
+            String orgName
+    ) {}
+
+    public record CreatePersonReq(
+            String personName,
+            String orgIndexCode,
+            String gender,
+            String phoneNo,
+            String jobNo,
+            String certificateNo,
+            String faceDataBase64,
+            String cardNo
+    ) {}
+
+    public record FaceUploadReq(String personId, String personName, String faceDataBase64) {}
+
+    public record CardBindReq(String personId, String personName, String orgIndexCode, String cardNo, String startDate, String endDate) {}
+
+    public record CardUnbindReq(String personId, String personName, String cardNo) {}
+
+    public record GrantReq(
+            List<PersonBrief> persons,
+            Long tenantRefId,
+            String tenantName,
+            List<ResourceRef> doors,
+            List<ResourceRef> floors,
+            String startTime,
+            String endTime,
+            String remark,
+            boolean pushImmediately
+    ) {}
+
+    public record FreezeRevokeReq(String personId, boolean permanentRevoke, String reason) {}
+
+    public record TenantActionReq(Long tenantRefId, String reason) {}
+
+    // =========================================================================
+    // 1. OpenAPI 能力探测 & 组织树查询
+    // =========================================================================
+
+    public Map<String, Object> probeCapabilities() {
+        HikvisionArtemisClient.ResolvedConfig cfg = artemisClient.resolveConfig();
+        List<Map<String, Object>> checks = new ArrayList<>();
+        if (!cfg.configured()) {
+            return Map.of("configured", false, "checks", checks, "allReadReady", false);
+        }
+
+        checks.add(probeOne("门禁点资源查询", "/api/resource/v2/door/search", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("梯控主机与楼层查询", "/api/resource/v2/floor/search", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("组织机构目录查询", "/api/resource/v1/org/orgList", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("园区人员库查询", "/api/resource/v2/person/personList", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("出入权限配置查询(ACPS)", "/api/acps/v1/auth_item/list/search", Map.of("pageNo", 1, "pageSize", 1)));
+
+        boolean allReadReady = checks.stream().allMatch(c -> Boolean.TRUE.equals(c.get("ok")));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("configured", true);
+        out.put("apiUrl", cfg.baseUrl());
+        out.put("allReadReady", allReadReady);
+        out.put("checks", checks);
+        return out;
+    }
+
+    private Map<String, Object> probeOne(String label, String api, Map<String, Object> body) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("label", label);
+        item.put("api", api);
+        try {
+            artemisClient.postArtemisData(api, body);
+            item.put("ok", true);
+            item.put("message", "已开通");
+        } catch (Exception e) {
+            item.put("ok", false);
+            item.put("message", friendlyHikError(e.getMessage()));
+        }
+        return item;
+    }
+
+    public List<OrgItem> listOrgs() {
+        List<OrgItem> out = new ArrayList<>();
+        try {
+            JsonNode data = artemisClient.postArtemisData("/api/resource/v1/org/orgList", Map.of("pageNo", 1, "pageSize", 200));
+            JsonNode list = data == null ? null : data.get("list");
+            if (list != null && list.isArray()) {
+                for (JsonNode n : list) {
+                    String code = text(n, "orgIndexCode");
+                    if (!StringUtils.hasText(code)) continue;
+                    out.add(new OrgItem(
+                            code,
+                            firstNonBlank(text(n, "orgName"), code),
+                            text(n, "parentOrgIndexCode"),
+                            formatPath(text(n, "orgPathName"))
+                    ));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("拉取海康组织列表失败，尝试根组织兜底: {}", e.getMessage());
+            try {
+                JsonNode root = artemisClient.postArtemisData("/api/resource/v1/org/rootOrg", Map.of());
+                if (root != null && StringUtils.hasText(text(root, "orgIndexCode"))) {
+                    out.add(new OrgItem(
+                            text(root, "orgIndexCode"),
+                            firstNonBlank(text(root, "orgName"), "默认根组织"),
+                            "",
+                            firstNonBlank(text(root, "orgName"), "默认根组织")
+                    ));
+                }
+            } catch (Exception ex) {
+                throw new BizException("查询海康组织目录失败：" + friendlyHikError(ex.getMessage()));
+            }
+        }
+        return out;
+    }
+
+    // =========================================================================
+    // 2. 人员建档、人脸上传、门禁卡绑定/解绑
+    // =========================================================================
+
+    public Map<String, Object> createPerson(CreatePersonReq req) {
+        if (req == null || !StringUtils.hasText(req.personName())) {
+            throw new BizException("请输入人员姓名");
+        }
+        String orgCode = req.orgIndexCode();
+        if (!StringUtils.hasText(orgCode)) {
+            List<OrgItem> orgs = listOrgs();
+            if (orgs.isEmpty()) throw new BizException("海康平台未查询到可用组织，请先选择所属组织");
+            orgCode = orgs.get(0).orgIndexCode();
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("personName", req.personName().trim());
+        body.put("orgIndexCode", orgCode.trim());
+        body.put("gender", StringUtils.hasText(req.gender()) ? req.gender().trim() : "0");
+        if (StringUtils.hasText(req.phoneNo())) body.put("phoneNo", req.phoneNo().trim());
+        if (StringUtils.hasText(req.jobNo())) body.put("jobNo", req.jobNo().trim());
+        if (StringUtils.hasText(req.certificateNo())) {
+            body.put("certificateType", "111");
+            body.put("certificateNo", req.certificateNo().trim());
+        }
+        String cleanFace = stripBase64Prefix(req.faceDataBase64());
+        if (StringUtils.hasText(cleanFace)) {
+            body.put("faces", List.of(Map.of("faceData", cleanFace)));
+        }
+
+        JsonNode data;
+        try {
+            data = artemisClient.postArtemisData("/api/resource/v2/person/single/add", body);
+        } catch (Exception e) {
+            writeLog(null, req.personName(), "PERSON_ADD", "新建海康人员失败", "FAILED", friendlyHikError(e.getMessage()), null, null);
+            throw new BizException("新建海康人员失败：" + friendlyHikError(e.getMessage()));
+        }
+
+        String personId = data == null ? "" : (data.isTextual() ? data.asText() : text(data, "personId"));
+        if (!StringUtils.hasText(personId)) {
+            throw new BizException("海康平台未返回人员编号(personId)");
+        }
+
+        String faceNote = StringUtils.hasText(cleanFace) ? "已随人员建档写入人脸" : "未上传人脸";
+        String cardNote = "";
+        if (StringUtils.hasText(req.cardNo())) {
+            try {
+                bindCard(new CardBindReq(personId, req.personName().trim(), orgCode, req.cardNo().trim(), null, null));
+                cardNote = "已绑定卡号 " + req.cardNo().trim();
+            } catch (Exception ce) {
+                cardNote = "人员已建档，但绑卡失败：" + ce.getMessage();
+            }
+        }
+
+        writeLog(personId, req.personName().trim(), "PERSON_ADD",
+                "新建海康人员（" + faceNote + (StringUtils.hasText(cardNote) ? "，" + cardNote : "") + "）",
+                "SUCCESS", "OK", null, null);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("personId", personId);
+        out.put("personName", req.personName().trim());
+        out.put("orgIndexCode", orgCode);
+        out.put("faceNote", faceNote);
+        out.put("cardNote", cardNote);
+        return out;
+    }
+
+    public Map<String, Object> uploadFace(FaceUploadReq req) {
+        if (req == null || !StringUtils.hasText(req.personId())) throw new BizException("缺少人员ID");
+        String cleanFace = stripBase64Prefix(req.faceDataBase64());
+        if (!StringUtils.hasText(cleanFace)) throw new BizException("请先上传人脸照片");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("personId", req.personId().trim());
+        body.put("faceData", cleanFace);
+
+        try {
+            JsonNode res = artemisClient.postArtemisData("/api/resource/v1/face/single/add", body);
+            writeLog(req.personId(), req.personName(), "FACE_UPLOAD", "上传/更新人员人脸照片", "SUCCESS", "已同步至海康人脸库", null, null);
+            return Map.of("personId", req.personId(), "faceId", res != null ? text(res, "faceId") : "", "message", "人脸已上传至海康平台，请重新下发权限使设备生效");
+        } catch (Exception e) {
+            writeLog(req.personId(), req.personName(), "FACE_UPLOAD", "上传人脸失败", "FAILED", friendlyHikError(e.getMessage()), null, null);
+            throw new BizException("上传人脸失败：" + friendlyHikError(e.getMessage()));
+        }
+    }
+
+    public List<Map<String, Object>> listPersonCards(String personId) {
+        if (!StringUtils.hasText(personId)) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            JsonNode data = artemisClient.postArtemisData("/api/irds/v1/card/advance/cardList",
+                    Map.of("pageNo", 1, "pageSize", 50, "personIds", personId.trim()));
+            JsonNode list = data == null ? null : data.get("list");
+            if (list != null && list.isArray()) {
+                for (JsonNode n : list) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("cardId", text(n, "cardId"));
+                    m.put("cardNo", text(n, "cardNo"));
+                    m.put("cardType", n.path("cardType").asInt(1));
+                    m.put("useStatus", n.path("useStatus").asInt(1));
+                    m.put("startDate", text(n, "startDate"));
+                    m.put("endDate", text(n, "endDate"));
+                    out.add(m);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("查询人员门禁卡列表失败: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    public Map<String, Object> bindCard(CardBindReq req) {
+        if (req == null || !StringUtils.hasText(req.personId()) || !StringUtils.hasText(req.cardNo())) {
+            throw new BizException("请填写人员与门禁卡号");
+        }
+        String start = StringUtils.hasText(req.startDate()) ? req.startDate().trim() : LocalDate.now().toString();
+        String end = StringUtils.hasText(req.endDate()) ? req.endDate().trim() : LocalDate.now().plusYears(10).toString();
+        Map<String, Object> cardObj = new LinkedHashMap<>();
+        cardObj.put("cardNo", req.cardNo().trim());
+        cardObj.put("personId", req.personId().trim());
+        if (StringUtils.hasText(req.orgIndexCode())) cardObj.put("orgIndexCode", req.orgIndexCode().trim());
+        cardObj.put("cardType", 1);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("startDate", start);
+        body.put("endDate", end);
+        body.put("cardList", List.of(cardObj));
+
+        try {
+            artemisClient.postArtemisData("/api/cis/v1/card/bindings", body);
+            writeLog(req.personId(), req.personName(), "CARD_BIND", "绑定门禁卡 " + req.cardNo().trim(), "SUCCESS", "已绑定", null, null);
+            return Map.of("cardNo", req.cardNo().trim(), "message", "门禁卡绑定成功");
+        } catch (Exception e) {
+            writeLog(req.personId(), req.personName(), "CARD_BIND", "绑定门禁卡 " + req.cardNo().trim() + " 失败", "FAILED", friendlyHikError(e.getMessage()), null, null);
+            throw new BizException("绑定门禁卡失败：" + friendlyHikError(e.getMessage()));
+        }
+    }
+
+    public Map<String, Object> unbindCard(CardUnbindReq req) {
+        if (req == null || !StringUtils.hasText(req.personId()) || !StringUtils.hasText(req.cardNo())) {
+            throw new BizException("缺少人员或卡号");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cardNumber", req.cardNo().trim());
+        body.put("personId", req.personId().trim());
+        try {
+            artemisClient.postArtemisData("/api/cis/v1/card/deletion", body);
+            writeLog(req.personId(), req.personName(), "CARD_UNBIND", "退卡/解绑门禁卡 " + req.cardNo().trim(), "SUCCESS", "已解绑", null, null);
+            return Map.of("cardNo", req.cardNo().trim(), "message", "门禁卡已退卡解绑");
+        } catch (Exception e) {
+            writeLog(req.personId(), req.personName(), "CARD_UNBIND", "解绑门禁卡失败", "FAILED", friendlyHikError(e.getMessage()), null, null);
+            throw new BizException("解绑门禁卡失败：" + friendlyHikError(e.getMessage()));
+        }
+    }
+
+    // =========================================================================
+    // 3. 门禁点 + 电梯楼层权限授权、下发、冻结、恢复、回收
+    // =========================================================================
+
+    /** 构建海康 ACPS 统一的 resourceInfos 载荷（同时覆盖门禁点 door 与梯控楼层通道 floor） */
+    public static List<Map<String, Object>> buildResourceInfos(List<ResourceRef> doors, List<ResourceRef> floors) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (doors != null) {
+            for (ResourceRef d : doors) {
+                if (d == null || !StringUtils.hasText(d.indexCode())) continue;
+                String key = "door:" + d.indexCode().trim();
+                if (!seen.add(key)) continue;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("resourceIndexCode", d.indexCode().trim());
+                m.put("resourceType", "door");
+                m.put("channelNos", List.of(parseChannelNo(d.channelNo())));
+                list.add(m);
+            }
+        }
+        if (floors != null) {
+            for (ResourceRef f : floors) {
+                if (f == null || !StringUtils.hasText(f.indexCode())) continue;
+                String key = "floor:" + f.indexCode().trim();
+                if (!seen.add(key)) continue;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("resourceIndexCode", f.indexCode().trim());
+                m.put("resourceType", "floor");
+                m.put("channelNos", List.of(parseChannelNo(f.channelNo())));
+                list.add(m);
+            }
+        }
+        return list;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> grantPermissions(GrantReq req) {
+        if (req == null || req.persons() == null || req.persons().isEmpty()) {
+            throw new BizException("请至少选择一名授权人员");
+        }
+        List<ResourceRef> doors = req.doors() == null ? List.of() : req.doors().stream()
+                .filter(d -> d != null && StringUtils.hasText(d.indexCode())).toList();
+        List<ResourceRef> floors = req.floors() == null ? List.of() : req.floors().stream()
+                .filter(f -> f != null && StringUtils.hasText(f.indexCode())).toList();
+        if (doors.isEmpty() && floors.isEmpty()) {
+            throw new BizException("请至少勾选一个门禁点或电梯受控楼层");
+        }
+
+        LocalDateTime startDt = parseLocalDateTime(req.startTime(), LocalDate.now().atStartOfDay());
+        LocalDateTime endDt = parseLocalDateTime(req.endTime(), LocalDate.now().plusYears(1).atTime(23, 59, 59));
+        if (!endDt.isAfter(startDt)) {
+            throw new BizException("权限截止时间必须晚于生效时间");
+        }
+
+        List<String> personIds = req.persons().stream()
+                .map(PersonBrief::personId).filter(StringUtils::hasText).map(String::trim).distinct().toList();
+        if (personIds.isEmpty()) throw new BizException("所选人员缺少有效海康 personId");
+
+        List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
+        HikPushResult pushRes = pushAuthConfigToHikvision(true, personIds, resourceInfos, startDt, endDt, req.pushImmediately());
+
+        String doorsJson = writeJson(doors);
+        String floorsJson = writeJson(floors);
+        String doorNames = summarizeResources(doors, false);
+        String floorNames = summarizeResources(floors, true);
+
+        List<IotAccessGrant> saved = new ArrayList<>();
+        for (PersonBrief p : req.persons()) {
+            if (p == null || !StringUtils.hasText(p.personId())) continue;
+            String pid = p.personId().trim();
+            IotAccessGrant g = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
+                    .eq(IotAccessGrant::getPersonId, pid).last("LIMIT 1"));
+            boolean isNew = (g == null);
+            if (isNew) {
+                g = new IotAccessGrant();
+                g.setPersonId(pid);
+            }
+            g.setPersonName(firstNonBlank(p.personName(), g.getPersonName(), pid));
+            g.setPhoneNo(firstNonBlank(p.phoneNo(), g.getPhoneNo()));
+            g.setOrgIndexCode(firstNonBlank(p.orgIndexCode(), g.getOrgIndexCode()));
+            g.setOrgName(firstNonBlank(p.orgName(), g.getOrgName()));
+            g.setTenantRefId(req.tenantRefId());
+            g.setTenantName(trimOrNull(req.tenantName()));
+            g.setDoorCodesJson(doorsJson);
+            g.setDoorNames(doorNames);
+            g.setFloorCodesJson(floorsJson);
+            g.setFloorNames(floorNames);
+            g.setStartTime(startDt);
+            g.setEndTime(endDt);
+            g.setStatus(IotAccessGrant.ST_ACTIVE);
+            g.setLastSyncStatus(pushRes.syncStatus());
+            g.setLastSyncMessage(pushRes.message());
+            g.setLastConfigTaskId(pushRes.configTaskId());
+            g.setLastDownloadTaskId(pushRes.downloadTaskId());
+            g.setLastSyncTime(LocalDateTime.now());
+            if (req.remark() != null) g.setRemark(req.remark().trim());
+
+            if (isNew) grantMapper.insert(g);
+            else grantMapper.updateById(g);
+            saved.add(g);
+
+            writeLog(pid, g.getPersonName(), isNew ? "GRANT" : "UPDATE",
+                    "授权门禁(" + doors.size() + "个) + 梯控楼层(" + floors.size() + "通道)，有效期至 " + endDt.toLocalDate(),
+                    pushRes.syncStatus(), pushRes.message(), pushRes.configTaskId(), pushRes.downloadTaskId());
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("count", saved.size());
+        out.put("syncStatus", pushRes.syncStatus());
+        out.put("message", pushRes.message());
+        out.put("configTaskId", pushRes.configTaskId());
+        out.put("downloadTaskId", pushRes.downloadTaskId());
+        out.put("grants", saved);
+        return out;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> freezeOrRevoke(FreezeRevokeReq req) {
+        if (req == null || !StringUtils.hasText(req.personId())) {
+            throw new BizException("缺少人员ID");
+        }
+        String pid = req.personId().trim();
+        IotAccessGrant g = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(IotAccessGrant::getPersonId, pid).last("LIMIT 1"));
+        if (g == null) {
+            throw new BizException("未找到该人员的门禁梯控授权记录");
+        }
+
+        List<ResourceRef> doors = readResources(g.getDoorCodesJson());
+        List<ResourceRef> floors = readResources(g.getFloorCodesJson());
+        List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
+
+        HikPushResult pushRes = resourceInfos.isEmpty()
+                ? new HikPushResult(IotAccessGrant.SYNC_SYNCED, "无已授权通道，已直接更新状态", null, null)
+                : pushAuthConfigToHikvision(false, List.of(pid), resourceInfos, g.getStartTime(), g.getEndTime(), true);
+
+        g.setStatus(req.permanentRevoke() ? IotAccessGrant.ST_REVOKED : IotAccessGrant.ST_FROZEN);
+        if (req.permanentRevoke()) {
+            g.setDoorCodesJson("[]");
+            g.setDoorNames("");
+            g.setFloorCodesJson("[]");
+            g.setFloorNames("");
+        }
+        g.setLastSyncStatus(pushRes.syncStatus());
+        g.setLastSyncMessage(pushRes.message());
+        g.setLastConfigTaskId(pushRes.configTaskId());
+        g.setLastDownloadTaskId(pushRes.downloadTaskId());
+        g.setLastSyncTime(LocalDateTime.now());
+        if (StringUtils.hasText(req.reason())) g.setRemark(req.reason().trim());
+        grantMapper.updateById(g);
+
+        String action = req.permanentRevoke() ? "REVOKE" : "FREEZE";
+        String summary = (req.permanentRevoke() ? "回收全部门禁与梯控权限" : "冻结停用门禁与梯控权限（保留配置可一键恢复）")
+                + (StringUtils.hasText(req.reason()) ? "；原因：" + req.reason().trim() : "");
+        writeLog(pid, g.getPersonName(), action, summary, pushRes.syncStatus(), pushRes.message(),
+                pushRes.configTaskId(), pushRes.downloadTaskId());
+
+        return Map.of(
+                "personId", pid,
+                "status", g.getStatus(),
+                "syncStatus", pushRes.syncStatus(),
+                "message", pushRes.message(),
+                "downloadTaskId", pushRes.downloadTaskId() == null ? "" : pushRes.downloadTaskId()
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> restoreFrozen(String personId) {
+        if (!StringUtils.hasText(personId)) throw new BizException("缺少人员ID");
+        String pid = personId.trim();
+        IotAccessGrant g = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(IotAccessGrant::getPersonId, pid).last("LIMIT 1"));
+        if (g == null) throw new BizException("未找到授权记录");
+
+        List<ResourceRef> doors = readResources(g.getDoorCodesJson());
+        List<ResourceRef> floors = readResources(g.getFloorCodesJson());
+        List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
+        if (resourceInfos.isEmpty()) {
+            throw new BizException("该记录无可恢复的门禁/梯控通道，请重新配置权限");
+        }
+
+        LocalDateTime start = g.getStartTime() != null ? g.getStartTime() : LocalDate.now().atStartOfDay();
+        LocalDateTime end = g.getEndTime() != null && g.getEndTime().isAfter(LocalDateTime.now())
+                ? g.getEndTime() : LocalDate.now().plusYears(1).atTime(23, 59, 59);
+        HikPushResult pushRes = pushAuthConfigToHikvision(true, List.of(pid), resourceInfos, start, end, true);
+
+        g.setStatus(IotAccessGrant.ST_ACTIVE);
+        g.setStartTime(start);
+        g.setEndTime(end);
+        g.setLastSyncStatus(pushRes.syncStatus());
+        g.setLastSyncMessage(pushRes.message());
+        g.setLastConfigTaskId(pushRes.configTaskId());
+        g.setLastDownloadTaskId(pushRes.downloadTaskId());
+        g.setLastSyncTime(LocalDateTime.now());
+        grantMapper.updateById(g);
+
+        writeLog(pid, g.getPersonName(), "RESTORE",
+                "恢复门禁(" + doors.size() + "个) + 梯控(" + floors.size() + "通道)权限",
+                pushRes.syncStatus(), pushRes.message(), pushRes.configTaskId(), pushRes.downloadTaskId());
+
+        return Map.of(
+                "personId", pid,
+                "status", g.getStatus(),
+                "syncStatus", pushRes.syncStatus(),
+                "message", pushRes.message(),
+                "downloadTaskId", pushRes.downloadTaskId() == null ? "" : pushRes.downloadTaskId()
+        );
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> batchTenantAction(TenantActionReq req, boolean freeze) {
+        if (req == null || req.tenantRefId() == null) throw new BizException("请选择入驻企业");
+        String targetStatus = freeze ? IotAccessGrant.ST_ACTIVE : IotAccessGrant.ST_FROZEN;
+        List<IotAccessGrant> rows = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(IotAccessGrant::getTenantRefId, req.tenantRefId())
+                .eq(IotAccessGrant::getStatus, targetStatus));
+        if (rows.isEmpty()) {
+            throw new BizException(freeze ? "该企业当前没有生效中的门禁/梯控授权人员" : "该企业当前没有已冻结的授权人员");
+        }
+        int ok = 0;
+        String lastMsg = "";
+        for (IotAccessGrant g : rows) {
+            Map<String, Object> r = freeze
+                    ? freezeOrRevoke(new FreezeRevokeReq(g.getPersonId(), false, req.reason()))
+                    : restoreFrozen(g.getPersonId());
+            ok++;
+            lastMsg = String.valueOf(r.getOrDefault("message", ""));
+        }
+        return Map.of("count", ok, "message", (freeze ? "已批量冻结 " : "已批量恢复 ") + ok + " 名企业人员权限。" + lastMsg);
+    }
+
+    public Map<String, Object> queryDownloadProgress(String taskId) {
+        if (!StringUtils.hasText(taskId)) throw new BizException("缺少下发任务ID");
+        try {
+            JsonNode data = artemisClient.postArtemisData("/api/acps/v1/authDownload/task/progress",
+                    Map.of("taskId", taskId.trim()));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("taskId", taskId.trim());
+            out.put("isDownloadFinished", data != null && data.path("isDownloadFinished").asBoolean(false));
+            out.put("totalPercent", data != null ? data.path("totalPercent").asInt(0) : 0);
+            out.put("leftTime", data != null ? data.path("leftTime").asInt(0) : 0);
+            out.put("raw", data);
+            return out;
+        } catch (Exception e) {
+            throw new BizException("查询海康设备下发进度失败：" + friendlyHikError(e.getMessage()));
+        }
+    }
+
+    public List<Map<String, Object>> queryPersonHikAuthItems(String personId) {
+        if (!StringUtils.hasText(personId)) return List.of();
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            JsonNode data = artemisClient.postArtemisData("/api/acps/v1/auth_item/list/search",
+                    Map.of("pageNo", 1, "pageSize", 200, "personIds", List.of(personId.trim())));
+            JsonNode list = data == null ? null : data.get("list");
+            if (list != null && list.isArray()) {
+                for (JsonNode n : list) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("resourceIndexCode", text(n, "resourceIndexCode"));
+                    item.put("resourceName", text(n, "resourceName"));
+                    item.put("resourceType", text(n, "resourceType"));
+                    item.put("channelNo", text(n, "channelNo"));
+                    item.put("startTime", text(n, "startTime"));
+                    item.put("endTime", text(n, "endTime"));
+                    out.add(item);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("查询海康人员实时权限项失败: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    // =========================================================================
+    // 4. 台账查询、入驻企业楼层快捷预设、审计日志
+    // =========================================================================
+
+    public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId) {
+        LambdaQueryWrapper<IotAccessGrant> qw = new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status), IotAccessGrant::getStatus, status)
+                .eq(tenantRefId != null, IotAccessGrant::getTenantRefId, tenantRefId)
+                .orderByDesc(IotAccessGrant::getLastSyncTime)
+                .orderByDesc(IotAccessGrant::getId);
+        List<IotAccessGrant> rows = grantMapper.selectList(qw);
+        String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (IotAccessGrant g : rows) {
+            if (!kw.isEmpty()) {
+                String hay = (safe(g.getPersonName()) + " " + safe(g.getPhoneNo()) + " " + safe(g.getTenantName())
+                        + " " + safe(g.getOrgName()) + " " + safe(g.getDoorNames()) + " " + safe(g.getFloorNames())).toLowerCase(Locale.ROOT);
+                if (!hay.contains(kw)) continue;
+            }
+            List<ResourceRef> doors = readResources(g.getDoorCodesJson());
+            List<ResourceRef> floors = readResources(g.getFloorCodesJson());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", g.getId());
+            m.put("personId", g.getPersonId());
+            m.put("personName", g.getPersonName());
+            m.put("phoneNo", safe(g.getPhoneNo()));
+            m.put("orgIndexCode", safe(g.getOrgIndexCode()));
+            m.put("orgName", safe(g.getOrgName()));
+            m.put("tenantRefId", g.getTenantRefId());
+            m.put("tenantName", safe(g.getTenantName()));
+            m.put("doors", doors);
+            m.put("doorCount", doors.size());
+            m.put("doorNames", safe(g.getDoorNames()));
+            m.put("floors", floors);
+            m.put("floorCount", floors.size());
+            m.put("floorNames", safe(g.getFloorNames()));
+            m.put("startTime", g.getStartTime() != null ? g.getStartTime().format(LOCAL_DT) : "");
+            m.put("endTime", g.getEndTime() != null ? g.getEndTime().format(LOCAL_DT) : "");
+            m.put("status", g.getStatus());
+            m.put("lastSyncStatus", g.getLastSyncStatus());
+            m.put("lastSyncMessage", safe(g.getLastSyncMessage()));
+            m.put("lastConfigTaskId", safe(g.getLastConfigTaskId()));
+            m.put("lastDownloadTaskId", safe(g.getLastDownloadTaskId()));
+            m.put("lastSyncTime", g.getLastSyncTime() != null ? g.getLastSyncTime().format(LOCAL_DT) : "");
+            m.put("remark", safe(g.getRemark()));
+            out.add(m);
+        }
+        return out;
+    }
+
+    public List<IotAccessGrantLog> listLogs(String personId, int limit) {
+        int safeLimit = Math.min(Math.max(10, limit), 200);
+        return logMapper.selectList(new LambdaQueryWrapper<IotAccessGrantLog>()
+                .eq(StringUtils.hasText(personId), IotAccessGrantLog::getPersonId, personId)
+                .orderByDesc(IotAccessGrantLog::getId)
+                .last("LIMIT " + safeLimit));
+    }
+
+    /** 园区入驻企业 -> 推荐受控楼层 + 合同到期日（用于门禁梯控按企业一键授权） */
+    public List<Map<String, Object>> listTenantPresets() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            List<Map<String, Object>> tenants = jdbc.queryForList("""
+                    SELECT t.id, t.name, t.room_names,
+                           (SELECT MAX(c.end_date) FROM biz_contract c
+                            WHERE c.tenant_ref_id = t.id AND c.deleted = 0 AND c.status = 5) AS contract_end_date
+                    FROM biz_tenant t
+                    WHERE t.deleted = 0
+                    ORDER BY t.id ASC
+                    """);
+            for (Map<String, Object> t : tenants) {
+                Long id = t.get("id") == null ? null : ((Number) t.get("id")).longValue();
+                String name = t.get("name") == null ? "" : String.valueOf(t.get("name"));
+                String roomNames = t.get("room_names") == null ? "" : String.valueOf(t.get("room_names"));
+                List<Integer> floors = extractFloorsFromRoomNames(roomNames);
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("tenantId", id);
+                m.put("tenantName", name);
+                m.put("roomNames", roomNames);
+                m.put("recommendedFloors", floors);
+                m.put("contractEndDate", t.get("contract_end_date") != null ? String.valueOf(t.get("contract_end_date")) : "");
+                out.add(m);
+            }
+        } catch (Exception e) {
+            log.debug("加载企业楼层预设失败: {}", e.getMessage());
+        }
+        return out;
+    }
+
+    public static List<Integer> extractFloorsFromRoomNames(String roomNames) {
+        Set<Integer> floors = new TreeSet<>();
+        floors.add(1); // 1楼大堂/出入口默认必通
+        if (StringUtils.hasText(roomNames)) {
+            Matcher m1 = ROOM_FLOOR_PATTERN.matcher(roomNames);
+            while (m1.find()) {
+                floors.add(Integer.parseInt(m1.group(1)));
+            }
+            Matcher m2 = CN_FLOOR_PATTERN.matcher(roomNames);
+            while (m2.find()) {
+                floors.add(Integer.parseInt(m2.group(1)));
+            }
+        }
+        return new ArrayList<>(floors);
+    }
+
+    // =========================================================================
+    // 5. 海康 ACPS 配置写入与硬件下发核心执行器
+    // =========================================================================
+
+    private record HikPushResult(String syncStatus, String message, String configTaskId, String downloadTaskId) {}
+
+    private HikPushResult pushAuthConfigToHikvision(
+            boolean isAdd,
+            List<String> personIds,
+            List<Map<String, Object>> resourceInfos,
+            LocalDateTime startDt,
+            LocalDateTime endDt,
+            boolean pushImmediately
+    ) {
+        String configApi = isAdd ? "/api/acps/v1/auth_config/add" : "/api/acps/v1/auth_config/delete";
+        Map<String, Object> cfgBody = new LinkedHashMap<>();
+        cfgBody.put("personDatas", List.of(Map.of(
+                "indexCodes", personIds,
+                "personDataType", "person"
+        )));
+        cfgBody.put("resourceInfos", resourceInfos);
+        if (isAdd) {
+            if (startDt != null) cfgBody.put("startTime", formatHikIso(startDt));
+            if (endDt != null) cfgBody.put("endTime", formatHikIso(endDt));
+        }
+
+        String configTaskId = null;
+        try {
+            JsonNode cfgData = artemisClient.postArtemisData(configApi, cfgBody);
+            if (cfgData != null) {
+                configTaskId = cfgData.isTextual() ? cfgData.asText() : text(cfgData, "taskId");
+            }
+        } catch (Exception e) {
+            String msg = friendlyHikError(e.getMessage());
+            String st = isPermissionError(e.getMessage()) ? IotAccessGrant.SYNC_PENDING_HIK_PERM : IotAccessGrant.SYNC_FAILED;
+            return new HikPushResult(st, msg, null, null);
+        }
+
+        if (!pushImmediately) {
+            return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED, "已写入海康平台权限配置（待下发至设备）", configTaskId, null);
+        }
+
+        // 触发海康设备实时下发任务（步骤：创建任务 -> 写入资源 -> 启动下发）
+        String downloadTaskId = null;
+        try {
+            JsonNode taskNode = artemisClient.postArtemisData("/api/acps/v1/authDownload/task/addition", Map.of("taskType", 5));
+            downloadTaskId = taskNode == null ? "" : (taskNode.isTextual() ? taskNode.asText() : text(taskNode, "taskId"));
+            if (!StringUtils.hasText(downloadTaskId)) {
+                return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED,
+                        "海康平台权限已配置成功，但未返回设备下发任务ID，请在海康平台核对下发状态", configTaskId, null);
+            }
+            artemisClient.postArtemisData("/api/acps/v1/authDownload/data/addition", Map.of(
+                    "taskId", downloadTaskId,
+                    "resourceInfos", resourceInfos
+            ));
+            artemisClient.postArtemisData("/api/acps/v1/authDownload/task/start", Map.of("taskId", downloadTaskId));
+            return new HikPushResult(IotAccessGrant.SYNC_SYNCED,
+                    isAdd ? "已写入海康平台并触发硬件设备下发" : "已从海康平台移除权限并触发硬件设备同步",
+                    configTaskId, downloadTaskId);
+        } catch (Exception e) {
+            log.warn("海康权限配置成功但自动下发设备失败: {}", e.getMessage());
+            return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED,
+                    "权限配置已写入海康平台，自动下发设备提示：" + friendlyHikError(e.getMessage()),
+                    configTaskId, downloadTaskId);
+        }
+    }
+
+    private void writeLog(String personId, String personName, String action, String summary,
+                          String hikStatus, String hikMessage, String configTaskId, String downloadTaskId) {
+        try {
+            IotAccessGrantLog l = new IotAccessGrantLog();
+            l.setPersonId(personId);
+            l.setPersonName(personName);
+            l.setAction(action);
+            l.setOperatorName(currentOperator());
+            l.setSummary(truncate(summary, 480));
+            l.setHikStatus(hikStatus);
+            l.setHikMessage(truncate(hikMessage, 480));
+            l.setConfigTaskId(configTaskId);
+            l.setDownloadTaskId(downloadTaskId);
+            logMapper.insert(l);
+        } catch (Exception e) {
+            log.debug("写入门禁授权日志失败: {}", e.getMessage());
+        }
+    }
+
+    private List<ResourceRef> readResources(String json) {
+        if (!StringUtils.hasText(json)) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private String writeJson(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private static String summarizeResources(List<ResourceRef> list, boolean isFloor) {
+        if (list == null || list.isEmpty()) return "";
+        if (isFloor) {
+            Set<String> labels = new LinkedHashSet<>();
+            for (ResourceRef r : list) {
+                String lbl = r.floorNo() != null ? (r.floorNo() + "F") : firstNonBlank(r.name(), r.indexCode());
+                labels.add(lbl);
+            }
+            return truncate(String.join("、", labels) + "（共" + list.size() + "通道）", 950);
+        }
+        return truncate(list.stream().map(r -> firstNonBlank(r.name(), r.indexCode())).distinct().collect(Collectors.joining("、")), 950);
+    }
+
+    private static int parseChannelNo(String ch) {
+        if (!StringUtils.hasText(ch)) return 1;
+        try {
+            return Math.max(1, Integer.parseInt(ch.trim()));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    private static LocalDateTime parseLocalDateTime(String s, LocalDateTime def) {
+        if (!StringUtils.hasText(s)) return def;
+        String t = s.trim();
+        try {
+            if (t.length() == 10) return LocalDate.parse(t).atStartOfDay();
+            return LocalDateTime.parse(t.replace('T', ' ').substring(0, Math.min(19, t.length())), LOCAL_DT);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private static String formatHikIso(LocalDateTime dt) {
+        return dt.atZone(CN_ZONE).format(HIK_ISO);
+    }
+
+    private static String stripBase64Prefix(String raw) {
+        if (!StringUtils.hasText(raw)) return "";
+        String s = raw.trim();
+        int idx = s.indexOf("base64,");
+        return idx >= 0 ? s.substring(idx + 7).trim() : s;
+    }
+
+    private static boolean isPermissionError(String msg) {
+        if (!StringUtils.hasText(msg)) return false;
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("403") || lower.contains("permission") || lower.contains("无权")
+                || lower.contains("未授权") || lower.contains("0x024") || lower.contains("unauthorized")
+                || lower.contains("not subscribe") || lower.contains("未订阅");
+    }
+
+    private static String friendlyHikError(String raw) {
+        if (!StringUtils.hasText(raw)) return "海康平台调用失败";
+        if (isPermissionError(raw)) {
+            return "海康 OpenAPI 合作方暂未开通此接口权限，请在海康平台「开放能力 → 合作方管理」为当前 AppKey 勾选【人员/人脸/卡片管理】与【出入控制权限配置与下发(ACPS)】后重试（原信息：" + truncate(raw, 120) + "）";
+        }
+        return truncate(raw, 240);
+    }
+
+    private static String currentOperator() {
+        try {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && StringUtils.hasText(auth.getName())) return auth.getName();
+        } catch (Exception ignored) {
+        }
+        return "admin";
+    }
+
+    private static String formatPath(String raw) {
+        if (!StringUtils.hasText(raw)) return "";
+        return raw.replace("@", " / ").replaceAll("^\\s*/\\s*|\\s*/\\s*$", "");
+    }
+
+    private static String text(JsonNode node, String field) {
+        return (node != null && node.hasNonNull(field)) ? node.get(field).asText("") : "";
+    }
+
+    private static String firstNonBlank(String... vals) {
+        if (vals == null) return "";
+        for (String v : vals) {
+            if (StringUtils.hasText(v)) return v.trim();
+        }
+        return "";
+    }
+
+    private static String safe(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String trimOrNull(String s) {
+        return StringUtils.hasText(s) ? s.trim() : null;
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+}

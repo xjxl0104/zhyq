@@ -58,7 +58,7 @@ export const cameraApi = {
   ptz: (data) => request.post('/iot/camera/ptz', data)
 }
 
-// 门禁梯控（海康 iSecure Center ACS）
+// 门禁梯控（海康 iSecure Center ACS / ACPS）
 export const accessApi = {
   overview: () => request.get('/iot/access/overview'),
   doors: (params) => request.get('/iot/access/doors', { params }),
@@ -67,7 +67,26 @@ export const accessApi = {
   events: (params) => request.get('/iot/access/events', { params }),
   eventPictureBlob: (params) => request.get('/iot/access/event-picture', { params, responseType: 'blob' }),
   persons: (params) => request.get('/iot/access/persons', { params }),
-  sync: (data = {}) => request.post('/iot/access/sync', data)
+  sync: (data = {}) => request.post('/iot/access/sync', data),
+
+  // 门禁与梯控权限控制
+  capabilities: () => request.get('/iot/access/capabilities'),
+  orgs: () => request.get('/iot/access/orgs'),
+  createPerson: (data) => request.post('/iot/access/persons', data),
+  uploadFace: (data) => request.post('/iot/access/persons/face', data),
+  personCards: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/cards`),
+  bindCard: (data) => request.post('/iot/access/cards/bind', data),
+  unbindCard: (data) => request.post('/iot/access/cards/unbind', data),
+  grants: (params) => request.get('/iot/access/grants', { params }),
+  tenantPresets: () => request.get('/iot/access/tenant-presets'),
+  personAuthItems: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/auth-items`),
+  saveGrant: (data) => request.post('/iot/access/grants', data),
+  freezeOrRevoke: (data) => request.post('/iot/access/grants/freeze', data),
+  restoreGrant: (personId) => request.post('/iot/access/grants/restore', { personId }),
+  freezeTenant: (data) => request.post('/iot/access/grants/tenant/freeze', data),
+  restoreTenant: (data) => request.post('/iot/access/grants/tenant/restore', data),
+  downloadProgress: (taskId) => request.get('/iot/access/download-progress', { params: { taskId } }),
+  grantLogs: (params) => request.get('/iot/access/grant-logs', { params })
 }
 
 // 智慧停车场（海康 iSecure Center PMS）

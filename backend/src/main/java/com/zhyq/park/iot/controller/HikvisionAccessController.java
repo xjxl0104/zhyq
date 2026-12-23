@@ -3,6 +3,9 @@ package com.zhyq.park.iot.controller;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.iot.entity.Device;
+import com.zhyq.park.iot.entity.IotAccessGrantLog;
+import com.zhyq.park.iot.hikvision.HikvisionAccessPermissionService;
+import com.zhyq.park.iot.hikvision.HikvisionAccessPermissionService.*;
 import com.zhyq.park.iot.hikvision.HikvisionAccessService;
 import com.zhyq.park.iot.hikvision.HikvisionArtemisClient;
 import com.zhyq.park.iot.mapper.DeviceMapper;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -35,6 +39,7 @@ public class HikvisionAccessController {
 
     private final HikvisionArtemisClient artemisClient;
     private final HikvisionAccessService accessService;
+    private final HikvisionAccessPermissionService permissionService;
     private final DeviceMapper deviceMapper;
 
     @Operation(summary = "门禁梯控概览与平台状态")
@@ -188,6 +193,126 @@ public class HikvisionAccessController {
         summary.put("updated", updated);
         summary.put("total", created + updated);
         return Result.ok(summary);
+    }
+
+    // =========================================================================
+    // 门禁与梯控权限控制（组织/人员/人脸/门禁卡/门禁点+梯控楼层授权与一键冻结回收）
+    // =========================================================================
+
+    @Operation(summary = "探测海康 OpenAPI 门禁梯控读写接口开通状态")
+    @GetMapping("/capabilities")
+    public Result<Map<String, Object>> capabilities() {
+        return Result.ok(permissionService.probeCapabilities());
+    }
+
+    @Operation(summary = "查询海康组织机构目录")
+    @GetMapping("/orgs")
+    public Result<List<OrgItem>> orgs() {
+        return Result.ok(permissionService.listOrgs());
+    }
+
+    @Operation(summary = "在海康人员库新建人员（可选同步上传人脸与绑卡）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/persons")
+    public Result<Map<String, Object>> createPerson(@RequestBody CreatePersonReq req) {
+        return Result.ok(permissionService.createPerson(req));
+    }
+
+    @Operation(summary = "为海康人员上传或更新人脸照片")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/persons/face")
+    public Result<Map<String, Object>> uploadFace(@RequestBody FaceUploadReq req) {
+        return Result.ok(permissionService.uploadFace(req));
+    }
+
+    @Operation(summary = "查询指定人员已绑定的门禁卡列表")
+    @GetMapping("/persons/{personId}/cards")
+    public Result<List<Map<String, Object>>> personCards(@PathVariable String personId) {
+        return Result.ok(permissionService.listPersonCards(personId));
+    }
+
+    @Operation(summary = "为人员绑定门禁卡")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/cards/bind")
+    public Result<Map<String, Object>> bindCard(@RequestBody CardBindReq req) {
+        return Result.ok(permissionService.bindCard(req));
+    }
+
+    @Operation(summary = "退卡/解绑门禁卡")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/cards/unbind")
+    public Result<Map<String, Object>> unbindCard(@RequestBody CardUnbindReq req) {
+        return Result.ok(permissionService.unbindCard(req));
+    }
+
+    @Operation(summary = "查询门禁梯控授权台账")
+    @GetMapping("/grants")
+    public Result<List<Map<String, Object>>> grants(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long tenantRefId) {
+        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId));
+    }
+
+    @Operation(summary = "查询入驻企业推荐梯控楼层与合同到期日预设")
+    @GetMapping("/tenant-presets")
+    public Result<List<Map<String, Object>>> tenantPresets() {
+        return Result.ok(permissionService.listTenantPresets());
+    }
+
+    @Operation(summary = "查询指定人员在海康平台上的实时权限项")
+    @GetMapping("/persons/{personId}/auth-items")
+    public Result<List<Map<String, Object>>> personAuthItems(@PathVariable String personId) {
+        return Result.ok(permissionService.queryPersonHikAuthItems(personId));
+    }
+
+    @Operation(summary = "配置并下发人员门禁点与电梯楼层权限（支持批量）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants")
+    public Result<Map<String, Object>> grant(@RequestBody GrantReq req) {
+        return Result.ok(permissionService.grantPermissions(req));
+    }
+
+    @Operation(summary = "一键冻结停权或彻底回收人员门禁/梯控权限")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/freeze")
+    public Result<Map<String, Object>> freezeOrRevoke(@RequestBody FreezeRevokeReq req) {
+        return Result.ok(permissionService.freezeOrRevoke(req));
+    }
+
+    @Operation(summary = "一键恢复已冻结人员的门禁/梯控权限")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/restore")
+    public Result<Map<String, Object>> restore(@RequestBody Map<String, String> req) {
+        return Result.ok(permissionService.restoreFrozen(req == null ? null : req.get("personId")));
+    }
+
+    @Operation(summary = "按入驻企业一键冻结全部人员门禁/梯控权限（欠费/退租联动）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/tenant/freeze")
+    public Result<Map<String, Object>> freezeByTenant(@RequestBody TenantActionReq req) {
+        return Result.ok(permissionService.batchTenantAction(req, true));
+    }
+
+    @Operation(summary = "按入驻企业一键恢复已冻结人员的门禁/梯控权限")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/tenant/restore")
+    public Result<Map<String, Object>> restoreByTenant(@RequestBody TenantActionReq req) {
+        return Result.ok(permissionService.batchTenantAction(req, false));
+    }
+
+    @Operation(summary = "查询海康权限设备下发任务实时进度")
+    @GetMapping("/download-progress")
+    public Result<Map<String, Object>> downloadProgress(@RequestParam String taskId) {
+        return Result.ok(permissionService.queryDownloadProgress(taskId));
+    }
+
+    @Operation(summary = "查询门禁与梯控权限操作审计日志")
+    @GetMapping("/grant-logs")
+    public Result<List<IotAccessGrantLog>> grantLogs(
+            @RequestParam(required = false) String personId,
+            @RequestParam(defaultValue = "60") int limit) {
+        return Result.ok(permissionService.listLogs(personId, limit));
     }
 
     @Data

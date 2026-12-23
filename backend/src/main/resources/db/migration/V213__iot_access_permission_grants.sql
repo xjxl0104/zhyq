@@ -1,0 +1,58 @@
+-- V213: 智慧物联 -> 门禁梯控权限控制（人员门禁/电梯楼层授权台账、一键冻结/恢复/回收与下发审计日志）
+-- 完全幂等，不影响存量设备、门禁与人员数据。
+
+CREATE TABLE IF NOT EXISTS iot_access_grant (
+    id                    BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    person_id             VARCHAR(128)  NOT NULL COMMENT '海康人员ID',
+    person_name           VARCHAR(128)  NOT NULL COMMENT '人员姓名',
+    phone_no              VARCHAR(64)   NULL     COMMENT '手机号',
+    org_index_code        VARCHAR(128)  NULL     COMMENT '海康组织编码',
+    org_name              VARCHAR(255)  NULL     COMMENT '所属组织/企业',
+    tenant_ref_id         BIGINT        NULL     COMMENT '关联园区入驻企业ID(biz_tenant.id)',
+    tenant_name           VARCHAR(128)  NULL     COMMENT '关联入驻企业名称',
+    door_codes_json       TEXT          NULL     COMMENT '授权门禁点JSON数组[{indexCode,name,channelNo}]',
+    door_names            VARCHAR(1000) NULL     COMMENT '授权门禁点名称汇总',
+    floor_codes_json      TEXT          NULL     COMMENT '授权电梯楼层通道JSON数组[{indexCode,name,floorNo,channelNo,parentIndexCode,elevatorName}]',
+    floor_names           VARCHAR(1000) NULL     COMMENT '授权电梯楼层汇总',
+    start_time            DATETIME      NULL     COMMENT '权限生效时间',
+    end_time              DATETIME      NULL     COMMENT '权限截止时间',
+    status                VARCHAR(24)   NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE=已授权 | FROZEN=已冻结停权 | REVOKED=已回收',
+    last_sync_status      VARCHAR(32)   NOT NULL DEFAULT 'SYNCED' COMMENT 'SYNCED=已下发设备 | CONFIGURED=已写入海康平台 | PENDING_HIK_PERM=需开通海康写权限 | FAILED=失败',
+    last_sync_message     VARCHAR(500)  NULL     COMMENT '最近一次海康下发回执说明',
+    last_config_task_id   VARCHAR(128)  NULL     COMMENT '海康权限配置任务ID(auth_config)',
+    last_download_task_id VARCHAR(128)  NULL     COMMENT '海康设备下发任务ID(authDownload)',
+    last_sync_time        DATETIME      NULL     COMMENT '最近下发时间',
+    remark                VARCHAR(255)  NULL,
+    tenant_id             BIGINT        NOT NULL DEFAULT 1,
+    create_by             VARCHAR(64)   NULL,
+    create_time           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_by             VARCHAR(64)   NULL,
+    update_time           DATETIME      NULL ON UPDATE CURRENT_TIMESTAMP,
+    version               INT           NOT NULL DEFAULT 1,
+    deleted               TINYINT       NOT NULL DEFAULT 0,
+    UNIQUE KEY uk_iot_access_grant_person (person_id),
+    KEY idx_iot_access_grant_tenant (tenant_ref_id),
+    KEY idx_iot_access_grant_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='门禁与梯控人员权限授权台账';
+
+CREATE TABLE IF NOT EXISTS iot_access_grant_log (
+    id               BIGINT        NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    person_id        VARCHAR(128)  NULL,
+    person_name      VARCHAR(128)  NULL,
+    action           VARCHAR(32)   NOT NULL COMMENT 'GRANT|UPDATE|FREEZE|RESTORE|REVOKE|PERSON_ADD|FACE_UPLOAD|CARD_BIND|CARD_UNBIND|DOWNLOAD',
+    operator_name    VARCHAR(64)   NULL,
+    summary          VARCHAR(500)  NULL,
+    hik_status       VARCHAR(32)   NULL,
+    hik_message      VARCHAR(500)  NULL,
+    config_task_id   VARCHAR(128)  NULL,
+    download_task_id VARCHAR(128)  NULL,
+    tenant_id        BIGINT        NOT NULL DEFAULT 1,
+    create_by        VARCHAR(64)   NULL,
+    create_time      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_by        VARCHAR(64)   NULL,
+    update_time      DATETIME      NULL ON UPDATE CURRENT_TIMESTAMP,
+    version          INT           NOT NULL DEFAULT 1,
+    deleted          TINYINT       NOT NULL DEFAULT 0,
+    KEY idx_iot_access_log_person (person_id),
+    KEY idx_iot_access_log_time (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='门禁与梯控权限下发与操作审计日志';
