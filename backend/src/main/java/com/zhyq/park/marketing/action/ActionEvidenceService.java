@@ -83,19 +83,75 @@ public class ActionEvidenceService {
         return view;
     }
 
-    public record EvidenceFileResource(java.nio.file.Path path, String contentType, String originalName) {}
+    public record EvidenceFileResource(java.nio.file.Path path, String contentType, String originalName) {
+        public String safeFilename(Long fileId) {
+            String ext = FileStorageService.extOf(originalName);
+            if (ext == null || ext.isBlank()) {
+                ext = switch (contentType == null ? "" : contentType.toLowerCase(java.util.Locale.ROOT)) {
+                    case "audio/mpeg" -> "mp3";
+                    case "audio/mp4", "audio/x-m4a" -> "m4a";
+                    case "audio/aac" -> "aac";
+                    case "audio/amr" -> "amr";
+                    case "audio/wav" -> "wav";
+                    case "image/png" -> "png";
+                    case "image/jpeg" -> "jpg";
+                    default -> "";
+                };
+            }
+            String safeExt = ext.replaceAll("[^a-z0-9]", "");
+            return "evidence_" + (fileId == null ? "0" : fileId) + (safeExt.isEmpty() ? "" : "." + safeExt);
+        }
+    }
 
     /** 按编号读取已上传的动作证据文件（录音或图片），供后台在线播放与预览。 */
     public EvidenceFileResource loadEvidenceFile(Long fileId) {
+        SysFile file = requireEvidenceFileRecord(fileId);
+        return toEvidenceResource(file);
+    }
+
+    /** 小程序端按编号读取动作证据文件：仅允许上传本人、其直属上级经理 M 或指派审核经理读取。 */
+    public EvidenceFileResource loadEvidenceFileForPromoter(Long fileId, Long requesterId) {
+        if (requesterId == null || requesterId <= 0) throw new BizException(403, "请先登录后再查看证据");
+        SysFile file = requireEvidenceFileRecord(fileId);
+        Long ownerId = file.getBizId();
+        boolean allowed = requesterId.equals(ownerId);
+        if (!allowed && ownerId != null) {
+            Integer directSub = jdbc.queryForObject("""
+                    SELECT COUNT(1) FROM crm_promoter p
+                      JOIN crm_promoter m ON m.id=?
+                     WHERE p.id=? AND p.parent_id=m.id
+                       AND (p.tenant_id IS NULL OR m.tenant_id IS NULL OR p.tenant_id=m.tenant_id)
+                    """, Integer.class, requesterId, ownerId);
+            allowed = directSub != null && directSub > 0;
+        }
+        if (!allowed && ownerId != null) {
+            Integer assignedMgr = jdbc.queryForObject(
+                    "SELECT COUNT(1) FROM crm_action_record WHERE promoter_id=? AND manager_id=?",
+                    Integer.class, ownerId, requesterId);
+            allowed = assignedMgr != null && assignedMgr > 0;
+        }
+        if (!allowed) {
+            throw new BizException(403, "无权查看该动作证据文件");
+        }
+        return toEvidenceResource(file);
+    }
+
+    private SysFile requireEvidenceFileRecord(Long fileId) {
         if (fileId == null || fileId <= 0) throw new BizException(400, "无效的证据文件编号");
         SysFile file = files.selectById(fileId);
         if (file == null || !BIZ_TYPE.equals(file.getBizType())) {
             throw new BizException(404, "证据文件不存在");
         }
+        return file;
+    }
+
+    private EvidenceFileResource toEvidenceResource(SysFile file) {
         java.nio.file.Path physical = storage.resolveExisting(file.getStorePath());
+        String ext = file.getExt() == null ? "" : file.getExt().trim().toLowerCase(java.util.Locale.ROOT);
         String ct = file.getContentType();
-        if (ct == null || ct.isBlank()) {
-            String ext = file.getExt() == null ? "" : file.getExt().toLowerCase();
+        if (ct == null || ct.isBlank()
+                || "audio/x-m4a".equalsIgnoreCase(ct.trim())
+                || "application/octet-stream".equalsIgnoreCase(ct.trim())) {
             ct = switch (ext) {
                 case "mp3" -> "audio/mpeg";
                 case "m4a" -> "audio/mp4";
@@ -107,7 +163,9 @@ public class ActionEvidenceService {
                 default -> "application/octet-stream";
             };
         }
-        return new EvidenceFileResource(physical, ct, file.getOriginalName());
+        String name = (file.getOriginalName() != null && !file.getOriginalName().isBlank())
+                ? file.getOriginalName() : (ext.isEmpty() ? "evidence" : "evidence." + ext);
+        return new EvidenceFileResource(physical, ct, name);
     }
 
     /**

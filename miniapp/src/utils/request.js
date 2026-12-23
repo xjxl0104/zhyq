@@ -154,7 +154,42 @@ export async function downloadMpEvidenceFile(fileRef) {
     success: r => {
       const authError = sessionError(token, sentToken, '/pages/login/index', r.statusCode)
       if (authError) return reject(authError)
-      r.statusCode === 200 ? resolve(r.tempFilePath) : reject(new Error('证据文件读取失败或无权访问'))
+      if (r.statusCode !== 200 || !r.tempFilePath) {
+        return reject(new Error('证据文件读取失败或无权访问'))
+      }
+      const headers = r.header || {}
+      const ctKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-type')
+      const contentType = String(ctKey ? headers[ctKey] : '').toLowerCase()
+      if (contentType.includes('application/json') || contentType.includes('text/html') || contentType.includes('text/plain')) {
+        return reject(new Error('证据文件读取失败或服务正在更新，请稍后重试'))
+      }
+      const cdKey = Object.keys(headers).find(k => k.toLowerCase() === 'content-disposition')
+      const disposition = String(cdKey ? headers[cdKey] : '')
+      const extFromCd = disposition.match(/filename="?[^";]*\.([a-z0-9]{2,5})"?/i)?.[1]?.toLowerCase() || ''
+      const extFromCt = contentType.includes('audio/mp4') || contentType.includes('m4a') ? 'm4a'
+        : contentType.includes('audio/mpeg') ? 'mp3'
+        : contentType.includes('audio/aac') ? 'aac'
+        : contentType.includes('audio/amr') ? 'amr'
+        : contentType.includes('audio/wav') ? 'wav'
+        : contentType.includes('image/png') ? 'png'
+        : contentType.includes('image/jpeg') ? 'jpg' : ''
+      const ext = extFromCd || extFromCt
+      const hasExt = /\.[a-z0-9]{2,5}$/i.test(r.tempFilePath)
+      if (ext && !hasExt && typeof wx !== 'undefined' && wx.env?.USER_DATA_PATH && typeof wx.getFileSystemManager === 'function') {
+        const targetPath = `${wx.env.USER_DATA_PATH}/ev_${fileId}_${Date.now()}.${ext}`
+        try {
+          wx.getFileSystemManager().copyFile({
+            srcPath: r.tempFilePath,
+            destPath: targetPath,
+            success: () => resolve(targetPath),
+            fail: () => resolve(r.tempFilePath)
+          })
+          return
+        } catch (_) {
+          // 回退到临时路径
+        }
+      }
+      resolve(r.tempFilePath)
     },
     fail: e => reject(createNetworkError(e))
   }))

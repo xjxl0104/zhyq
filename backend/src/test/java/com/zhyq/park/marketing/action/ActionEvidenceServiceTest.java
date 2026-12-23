@@ -45,12 +45,17 @@ class ActionEvidenceServiceTest {
         jdbc = new JdbcTemplate(ds);
         jdbc.execute("CREATE TABLE crm_customer (id BIGINT PRIMARY KEY, name VARCHAR(80), deleted INT DEFAULT 0,"
                 + " version INT DEFAULT 1, update_time TIMESTAMP NULL, longitude DECIMAL(10,6) NULL, latitude DECIMAL(9,6) NULL)");
+        jdbc.execute("CREATE TABLE crm_promoter (id BIGINT PRIMARY KEY, tenant_id BIGINT, parent_id BIGINT NULL)");
+        jdbc.execute("CREATE TABLE crm_action_record (id BIGINT PRIMARY KEY, promoter_id BIGINT, manager_id BIGINT NULL)");
     }
 
     @BeforeEach
     void setUp() {
         jdbc.update("DELETE FROM crm_customer");
+        jdbc.update("DELETE FROM crm_promoter");
+        jdbc.update("DELETE FROM crm_action_record");
         jdbc.update("INSERT INTO crm_customer (id, name, longitude, latitude) VALUES (1,'广州客户',113.264385,23.129110),(2,'未登记坐标客户',NULL,NULL)");
+        jdbc.update("INSERT INTO crm_promoter (id, tenant_id, parent_id) VALUES (43, 1, NULL), (44, 1, 43), (55, 1, NULL)");
         files = mock(SysFileMapper.class);
         storage = mock(FileStorageService.class);
         evidence = new ActionEvidenceService(files, storage, jdbc);
@@ -210,5 +215,31 @@ class ActionEvidenceServiceTest {
         assertThrows(BizException.class, () -> evidence.saveCustomerLocation(2L, new BigDecimal("190"), BigDecimal.ONE, "ops"));
         assertThrows(BizException.class, () -> evidence.saveCustomerLocation(2L, null, BigDecimal.ONE, "ops"));
         assertThrows(BizException.class, () -> evidence.saveCustomerLocation(999L, BigDecimal.ONE, BigDecimal.ONE, "ops"));
+    }
+
+    @Test
+    @DisplayName("小程序证据文件下载：本人及直属上级经理可读，无关人员拒绝，m4a 规范为 audio/mp4 并附安全文件名")
+    void loadEvidenceFileForPromoterChecksTeamAccessAndNormalizesM4a() {
+        SysFile audio = new SysFile();
+        audio.setId(4906L);
+        audio.setBizType(ActionEvidenceService.BIZ_TYPE);
+        audio.setBizId(44L);
+        audio.setExt("m4a");
+        audio.setContentType("audio/x-m4a");
+        audio.setOriginalName("客户沟通录音.m4a");
+        audio.setStorePath("2026/12/4906.m4a");
+        when(files.selectById(4906L)).thenReturn(audio);
+        java.nio.file.Path fakePath = java.nio.file.Path.of("uploads/2026/12/4906.m4a");
+        when(storage.resolveExisting("2026/12/4906.m4a")).thenReturn(fakePath);
+
+        var selfRes = evidence.loadEvidenceFileForPromoter(4906L, 44L);
+        assertEquals("audio/mp4", selfRes.contentType());
+        assertEquals("evidence_4906.m4a", selfRes.safeFilename(4906L));
+
+        var mgrRes = evidence.loadEvidenceFileForPromoter(4906L, 43L);
+        assertEquals(fakePath, mgrRes.path());
+
+        BizException denied = assertThrows(BizException.class, () -> evidence.loadEvidenceFileForPromoter(4906L, 55L));
+        assertEquals(403, denied.getCode());
     }
 }

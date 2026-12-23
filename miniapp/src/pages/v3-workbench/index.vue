@@ -589,9 +589,10 @@ function togglePlayAudio(actionId, fileRef) {
     playingAudioId.value = actionId
     ctx.src = localSrc
     ctx.onEnded(() => { if (audioCtx === ctx) stopAudio() })
-    ctx.onError(() => {
+    ctx.onError(err => {
       if (audioCtx === ctx) stopAudio()
-      uni.showToast({ title: '录音播放失败，请稍后重试', icon: 'none' })
+      const suffix = err?.errCode ? `(${err.errCode})` : ''
+      uni.showToast({ title: `录音播放失败${suffix}，请稍后重试`, icon: 'none' })
     })
     ctx.play()
   })

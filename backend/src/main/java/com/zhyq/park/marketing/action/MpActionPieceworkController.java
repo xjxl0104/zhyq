@@ -62,6 +62,21 @@ public class MpActionPieceworkController {
         return Result.ok(evidenceService.upload(file, me, kind));
     }
 
+    @Operation(summary = "在线预览/播放动作计件证据文件（录音与图片流，仅限本人或直属上级 M 访问）")
+    @GetMapping("/evidence/file/{fileId}")
+    public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> previewEvidenceFile(
+            @PathVariable Long fileId) {
+        Long me = MpAuthService.currentPromoterId();
+        actionService.requireActiveDirectStaff(me);
+        var res = evidenceService.loadEvidenceFileForPromoter(fileId, me);
+        var resource = new org.springframework.core.io.FileSystemResource(res.path());
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(res.contentType()))
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"" + res.safeFilename(fileId) + "\"")
+                .body(resource);
+    }
+
     @Operation(summary = "查询本人可见客户的地址坐标；未登记时现场动作不能提交")
     @GetMapping("/customer-location/{customerId}")
     public Result<Map<String, Object>> customerLocation(@PathVariable Long customerId) {

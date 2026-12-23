@@ -129,7 +129,8 @@ public class ActionPieceworkController {
         var resource = new org.springframework.core.io.FileSystemResource(res.path());
         return org.springframework.http.ResponseEntity.ok()
                 .contentType(org.springframework.http.MediaType.parseMediaType(res.contentType()))
-                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"" + res.safeFilename(fileId) + "\"")
                 .body(resource);
     }
 
