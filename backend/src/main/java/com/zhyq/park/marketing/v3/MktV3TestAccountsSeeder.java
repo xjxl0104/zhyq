@@ -56,47 +56,47 @@ public class MktV3TestAccountsSeeder implements ApplicationRunner {
         String bcryptHash = passwordEncoder.encode(testPassword);
 
         // 1. 测试直营经理 M（主组）与跨组直营经理 M2（用于跨组 48h 审核拦截与离职交接）
-        MktPromoter testM = ensurePromoter("test_m", "测试直营经理M", "TDBFF9GJ", "M2", null, "p:test_m_001", bcryptHash, 1);
+        MktPromoter testM = ensurePromoter("m", "测试直营经理M", "TDBFF9GJ", "M2", null, "p:test_m_001", bcryptHash, 1);
         ensureTrack(testM.getId(), "INT_M", "M2", null, "ZR-TEST-M01");
 
-        MktPromoter testM2 = ensurePromoter("test_m2", "测试跨组直营经理M2", "JLT74XNX", "M2", null, "13900001002", bcryptHash, 1);
+        MktPromoter testM2 = ensurePromoter("m2", "测试跨组直营经理M2", "JLT74XNX", "M2", null, "13900001002", bcryptHash, 1);
         ensureTrack(testM2.getId(), "INT_M", "M2", null, "ZR-TEST-M02");
 
         // 2. 测试直营专员 D (D2) 与资深直营 D3（上级均挂测试直营经理 M）
-        MktPromoter testD = ensurePromoter("test_d", "测试直营专员D", "X2U7Y76J", "D2", testM, "p:test_d_001", bcryptHash, 1);
+        MktPromoter testD = ensurePromoter("d", "测试直营专员D", "X2U7Y76J", "D2", testM, "p:test_d_001", bcryptHash, 1);
         ensureTrack(testD.getId(), "INT_D", "D2", null, "ZR-TEST-D01");
 
-        MktPromoter testD3 = ensurePromoter("test_d3", "测试资深直营D3", "3EYXXYUH", "D3", testM, "13900001003", bcryptHash, 1);
+        MktPromoter testD3 = ensurePromoter("d3", "测试资深直营D3", "3EYXXYUH", "D3", testM, "13900001003", bcryptHash, 1);
         ensureTrack(testD3.getId(), "INT_D", "D3", null, "ZR-TEST-D03");
 
         // 3. 测试外部 P4（归口直营 M）
-        MktPromoter testP4 = ensurePromoter("test_p4", "测试P4事业部总监", "CV4WKHMW", "P4", null, "p:test_p4_001", bcryptHash, 0);
+        MktPromoter testP4 = ensurePromoter("p4", "测试P4事业部总监", "CV4WKHMW", "P4", null, "p:test_p4_001", bcryptHash, 0);
         ensureTrack(testP4.getId(), "EXT_P", null, testM.getId(), null);
 
         // 4. 测试外部 P3（上级 P4，归口直营 D）
-        MktPromoter testP3 = ensurePromoter("test_p3", "测试P3资深招商经理", "DR9NU5JG", "P3", testP4, "p:test_p3_001", bcryptHash, 0);
+        MktPromoter testP3 = ensurePromoter("p3", "测试P3资深招商经理", "DR9NU5JG", "P3", testP4, "p:test_p3_001", bcryptHash, 0);
         ensureTrack(testP3.getId(), "EXT_P", null, testD.getId(), null);
 
         // 5. 测试外部 P2（上级 P3，归口直营 D）
-        MktPromoter testP2 = ensurePromoter("test_p2", "测试P2高级招商主管", "45ECHMKN", "P2", testP3, "p:test_p2_001", bcryptHash, 0);
+        MktPromoter testP2 = ensurePromoter("p2", "测试P2高级招商主管", "45ECHMKN", "P2", testP3, "p:test_p2_001", bcryptHash, 0);
         ensureTrack(testP2.getId(), "EXT_P", null, testD.getId(), null);
 
         // 6. 测试外部 P1（上级 P2，归口直营 D）
-        MktPromoter testP1 = ensurePromoter("test_p1", "测试P1招商专员", "DNE5ZQAU", "P1", testP2, "p:test_p1_001", bcryptHash, 0);
+        MktPromoter testP1 = ensurePromoter("p1", "测试P1招商专员", "DNE5ZQAU", "P1", testP2, "p:test_p1_001", bcryptHash, 0);
         ensureTrack(testP1.getId(), "EXT_P", null, testD.getId(), null);
 
         // 7. 测试散客 P1（由直营 D 邀请注册的散客 P1，可用于实测拉新/晋升自动跃迁虚拟 P4 池）
-        MktPromoter testScatterP1 = ensurePromoter("test_scatter_p1", "测试散客P1", "JNC4NVS5", "P1", testD, "p:test_sp1_001", bcryptHash, 0);
+        MktPromoter testScatterP1 = ensurePromoter("sp1", "测试散客P1", "JNC4NVS5", "P1", testD, "p:test_sp1_001", bcryptHash, 0);
         ensureTrack(testScatterP1.getId(), "EXT_SCATTER_P1", null, testD.getId(), null);
 
         // 8. 测试加盟云仓群（S 级主仓 + A 级备选扩仓/迁入仓 + B 级整改/反私接靶子仓；驻仓 P0 统一在云仓模块维护）
-        MktWarehouse testWh = ensureWarehouse("WH-TEST-01", "测试示范云仓(S级)", "test_wh", "华东区", "13900009999", bcryptHash);
+        MktWarehouse testWh = ensureWarehouse("WH-TEST-01", "测试示范云仓(S级)", "wh", "华东区", "13900009999", bcryptHash);
         ensureWarehouseDispatchExt(testWh.getId(), "S", new BigDecimal("96.50"), new BigDecimal("1.50"), new BigDecimal("50000.00"), 0);
 
-        MktWarehouse testWh2 = ensureWarehouse("WH-TEST-02", "测试华南备选云仓(A级)", "test_wh2", "华南区", "13900008802", bcryptHash);
+        MktWarehouse testWh2 = ensureWarehouse("WH-TEST-02", "测试华南备选云仓(A级)", "wh2", "华南区", "13900008802", bcryptHash);
         ensureWarehouseDispatchExt(testWh2.getId(), "A", new BigDecimal("88.00"), new BigDecimal("1.00"), new BigDecimal("50000.00"), 0);
 
-        MktWarehouse testWhB = ensureWarehouse("WH-TEST-B", "测试整改云仓(B级)", "test_wh_b", "华中区", "13900008804", bcryptHash);
+        MktWarehouse testWhB = ensureWarehouse("WH-TEST-B", "测试整改云仓(B级)", "whb", "华中区", "13900008804", bcryptHash);
         ensureWarehouseDispatchExt(testWhB.getId(), "B", new BigDecimal("72.00"), new BigDecimal("0.50"), new BigDecimal("30000.00"), 1);
 
         log.info("[mkt-v3-seed] V3.1 全角色测试账号群就绪 (M={}, M2={}, D={}, D3={}, P4={}, P3={}, P2={}, P1={}, ScatterP1={}, WH_S={}, WH_A={}, WH_B={})",
