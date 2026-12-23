@@ -142,63 +142,167 @@
             <el-table-column label="关联入驻企业" min-width="165" show-overflow-tooltip>
               <template #default="{ row }">{{ row.tenantName || '-' }}</template>
             </el-table-column>
-            <el-table-column label="已授权门禁点" min-width="180">
+            <el-table-column label="已授权大门 / 门禁" min-width="235">
               <template #default="{ row }">
-                <template v-if="row.doorCount > 0">
-                  <el-tooltip :content="row.doorNames" placement="top">
-                    <div class="resource-summary">
-                      <el-tag size="small" type="primary" effect="plain">{{ row.doorCount }} 个门禁</el-tag>
-                      <span class="resource-text">{{ row.doorNames }}</span>
-                    </div>
-                  </el-tooltip>
-                </template>
-                <span v-else class="muted">未配置</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="已授权电梯楼层" min-width="190">
-              <template #default="{ row }">
-                <template v-if="row.floorCount > 0">
-                  <el-tooltip :content="row.floorNames" placement="top">
-                    <div class="resource-summary">
-                      <el-tag size="small" type="success" effect="plain">{{ row.floorCount }} 通道</el-tag>
-                      <span class="resource-text">{{ row.floorNames }}</span>
-                    </div>
-                  </el-tooltip>
-                </template>
-                <span v-else class="muted">未配置</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="权限有效期" width="185">
-              <template #default="{ row }">
-                <span>{{ shortDate(row.startTime) }} ~ {{ shortDate(row.endTime) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="权限状态" width="95" align="center">
-              <template #default="{ row }">
-                <el-tag :type="grantStatusType(row.status)" size="small">{{ grantStatusLabel(row.status) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="海康下发状态" min-width="165">
-              <template #default="{ row }">
-                <div class="sync-cell">
-                  <el-tooltip :content="row.lastSyncMessage || '已同步'" placement="top">
-                    <el-tag :type="syncStatusType(row.lastSyncStatus)" size="small" effect="light">
-                      {{ syncStatusLabel(row.lastSyncStatus) }}
-                    </el-tag>
-                  </el-tooltip>
-                  <el-button
-                    v-if="row.lastDownloadTaskId"
-                    link
-                    type="primary"
-                    size="small"
-                    @click="openProgressDialog(row.lastDownloadTaskId, row.personName)"
+                <template v-if="row._doorPills.length > 0">
+                  <el-popover
+                    v-if="row._doorPills.length > 3"
+                    placement="top-start"
+                    :width="320"
+                    trigger="hover"
+                    popper-class="access-pill-popover"
                   >
-                    查进度
-                  </el-button>
-                </div>
+                    <template #reference>
+                      <div class="pill-group is-interactive">
+                        <span
+                          v-for="pill in row._doorPills.slice(0, 3)"
+                          :key="pill.key"
+                          class="access-pill"
+                          :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                        >
+                          <span class="pill-dot" />
+                          <span class="pill-label">{{ pill.label }}</span>
+                        </span>
+                        <span class="access-pill pill-more">+{{ row._doorPills.length - 3 }}</span>
+                      </div>
+                    </template>
+                    <div class="pill-popover-head">
+                      <span>已授权大门 / 门禁</span>
+                      <span class="pill-popover-count">共 {{ row._doorPills.length }} 个</span>
+                    </div>
+                    <div class="pill-group">
+                      <span
+                        v-for="pill in row._doorPills"
+                        :key="pill.key"
+                        class="access-pill"
+                        :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                        :title="pill.rawName"
+                      >
+                        <span class="pill-dot" />
+                        <span class="pill-label">{{ pill.label }}</span>
+                      </span>
+                    </div>
+                  </el-popover>
+                  <div v-else class="pill-group">
+                    <span
+                      v-for="pill in row._doorPills"
+                      :key="pill.key"
+                      class="access-pill"
+                      :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                      :title="pill.rawName"
+                    >
+                      <span class="pill-dot" />
+                      <span class="pill-label">{{ pill.label }}</span>
+                    </span>
+                  </div>
+                </template>
+                <span v-else class="access-pill pill-empty">未配置</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="230" fixed="right">
+            <el-table-column label="已授权电梯 / 楼层" min-width="265">
+              <template #default="{ row }">
+                <template v-if="row._elev.floorGroups.length > 0">
+                  <el-popover
+                    v-if="row._elev.elevatorCount > 0 || row._elev.floorGroups.length > 6"
+                    placement="top-start"
+                    :width="350"
+                    trigger="hover"
+                    popper-class="access-pill-popover"
+                  >
+                    <template #reference>
+                      <div class="pill-group is-interactive">
+                        <span
+                          v-for="fg in row._elev.floorGroups.slice(0, 6)"
+                          :key="fg.label"
+                          class="access-pill pill-floor"
+                        >
+                          {{ fg.label }}
+                        </span>
+                        <span v-if="row._elev.floorGroups.length > 6" class="access-pill pill-more">
+                          +{{ row._elev.floorGroups.length - 6 }}
+                        </span>
+                        <template v-if="row._elev.elevatorCount > 0 && row._elev.elevatorCount <= 2">
+                          <span
+                            v-for="ev in row._elev.elevators"
+                            :key="ev"
+                            class="access-pill pill-elevator"
+                          >
+                            <svg class="pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                              <rect x="2.5" y="2" width="11" height="12" rx="2" stroke="currentColor" stroke-width="1.4" />
+                              <path d="M6.2 6.8L8 4.8L9.8 6.8M6.2 9.4L8 11.4L9.8 9.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span>{{ ev }}</span>
+                          </span>
+                        </template>
+                        <span v-else-if="row._elev.elevatorCount > 2" class="access-pill pill-elevator">
+                          <svg class="pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <rect x="2.5" y="2" width="11" height="12" rx="2" stroke="currentColor" stroke-width="1.4" />
+                            <path d="M6.2 6.8L8 4.8L9.8 6.8M6.2 9.4L8 11.4L9.8 9.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                          <span>{{ row._elev.isAllElevators ? `全梯 · ${row._elev.elevatorCount}台` : `${row._elev.elevatorCount}台电梯` }}</span>
+                        </span>
+                      </div>
+                    </template>
+                    <div class="pill-popover-head">
+                      <span>已授权电梯与楼层</span>
+                      <span class="pill-popover-count">
+                        {{ row._elev.floorGroups.length }} 层<template v-if="row._elev.elevatorCount > 0"> · {{ row._elev.elevatorCount }} 台梯</template>
+                      </span>
+                    </div>
+                    <template v-if="row._elev.uniformElevators">
+                      <div class="pill-popover-sec">
+                        <div class="pill-popover-label">授权楼层</div>
+                        <div class="pill-group">
+                          <span v-for="fg in row._elev.floorGroups" :key="fg.label" class="access-pill pill-floor">
+                            {{ fg.label }}
+                          </span>
+                        </div>
+                      </div>
+                      <div class="pill-popover-sec">
+                        <div class="pill-popover-label">适用电梯（{{ row._elev.elevatorCount }} 台）</div>
+                        <div class="pill-group">
+                          <span v-for="ev in row._elev.elevators" :key="ev" class="access-pill pill-elevator">
+                            {{ ev }}
+                          </span>
+                        </div>
+                      </div>
+                    </template>
+                    <div v-else class="pill-popover-rows">
+                      <div v-for="fg in row._elev.floorGroups" :key="fg.label" class="pill-popover-row">
+                        <span class="access-pill pill-floor">{{ fg.label }}</span>
+                        <div class="pill-group">
+                          <span v-if="!fg.elevators.length" class="access-pill pill-empty">未标注电梯</span>
+                          <span v-for="ev in fg.elevators" :key="ev" class="access-pill pill-elevator">
+                            {{ ev }}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </el-popover>
+                  <div v-else class="pill-group">
+                    <span
+                      v-for="fg in row._elev.floorGroups"
+                      :key="fg.label"
+                      class="access-pill pill-floor"
+                    >
+                      {{ fg.label }}
+                    </span>
+                  </div>
+                </template>
+                <span v-else class="access-pill pill-empty">未配置</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="权限有效期" width="180">
+              <template #default="{ row }">
+                <span class="date-range-text">{{ shortDate(row.startTime) }} ~ {{ shortDate(row.endTime) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="权限状态" width="92" align="center">
+              <template #default="{ row }">
+                <el-tag :type="grantStatusType(row.status)" size="small" round>{{ grantStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="215" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openGrantDialog(row)">编辑权限</el-button>
                 <el-button
@@ -350,10 +454,10 @@
               <div>受控楼层（{{ el.floorCount }} 层）：</div>
             </div>
             <div class="floor-tags">
-              <el-tag v-for="fl in el.floors" :key="fl.indexCode" size="small" type="primary" effect="plain">
+              <span v-for="fl in el.floors" :key="fl.indexCode" class="access-pill pill-floor">
                 {{ fl.name }}
-              </el-tag>
-              <span v-if="!el.floors?.length" class="muted">暂无楼层通道</span>
+              </span>
+              <span v-if="!el.floors?.length" class="access-pill pill-empty">暂无楼层通道</span>
             </div>
           </div>
         </div>
@@ -627,6 +731,7 @@
                 v-for="fno in availableFloorNos"
                 :key="fno"
                 size="small"
+                round
                 :type="isFloorNoFullySelected(fno) ? 'primary' : 'default'"
                 :plain="!isFloorNoFullySelected(fno)"
                 @click="toggleFloorNoAcrossElevators(fno)"
@@ -806,30 +911,7 @@
       </el-table>
     </el-dialog>
 
-    <!-- 弹窗 6：海康硬件下发进度 -->
-    <el-dialog v-model="progressDialog.visible" :title="`硬件下发进度 · ${progressDialog.personName}`" width="460px">
-      <div v-loading="progressDialog.loading" class="progress-box">
-        <div class="progress-meta">任务编号：{{ progressDialog.taskId }}</div>
-        <el-progress
-          :percentage="progressDialog.totalPercent"
-          :status="progressDialog.isDownloadFinished ? 'success' : undefined"
-          :stroke-width="14"
-        />
-        <div class="progress-meta">
-          状态：
-          <el-tag :type="progressDialog.isDownloadFinished ? 'success' : 'primary'" size="small">
-            {{ progressDialog.isDownloadFinished ? '已下发完成' : '正在同步至现场设备' }}
-          </el-tag>
-          <span v-if="progressDialog.leftTime > 0" style="margin-left: 10px">预计剩余 {{ progressDialog.leftTime }} 秒</span>
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="progressDialog.visible = false">关闭</el-button>
-        <el-button type="primary" :loading="progressDialog.loading" @click="refreshProgress()">刷新进度</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 弹窗 7：权限操作审计日志 -->
+    <!-- 弹窗 6：权限操作审计日志 -->
     <el-dialog v-model="logDialog.visible" title="门禁与梯控权限操作审计日志" width="880px">
       <el-table :data="logDialog.list" v-loading="logDialog.loading" border stripe max-height="460">
         <el-table-column label="时间" width="165">
@@ -898,7 +980,11 @@ const importingFromHik = ref(false)
 const grantPage = reactive({ pageNo: 1, pageSize: 20 })
 const pagedGrantList = computed(() => {
   const start = (grantPage.pageNo - 1) * grantPage.pageSize
-  return (grantList.value || []).slice(start, start + grantPage.pageSize)
+  return (grantList.value || []).slice(start, start + grantPage.pageSize).map((row) => ({
+    ...row,
+    _doorPills: getDoorPills(row),
+    _elev: summarizeRowElevators(row)
+  }))
 })
 const tenantPresets = ref([])
 const grantQuery = reactive({ keyword: '', status: 'ALL', tenantRefId: undefined })
@@ -1021,17 +1107,6 @@ const cardDialog = reactive({
   cards: []
 })
 
-// 设备下发进度弹窗
-const progressDialog = reactive({
-  visible: false,
-  loading: false,
-  taskId: '',
-  personName: '',
-  totalPercent: 0,
-  isDownloadFinished: false,
-  leftTime: 0
-})
-
 // 审计日志弹窗
 const logDialog = reactive({ visible: false, loading: false, list: [] })
 
@@ -1064,6 +1139,113 @@ function extractFloorNumber(fl) {
   }
   const m = String(fl?.name || '').match(/(-?\d+)/)
   return m ? Number(m[1]) : null
+}
+
+function naturalCompare(a, b) {
+  return String(a || '').localeCompare(String(b || ''), 'zh-CN', { numeric: true })
+}
+
+function formatDoorLabel(name) {
+  const raw = String(name || '').trim()
+  if (!raw) return '未命名门禁'
+  return raw.replace(/_门_\d+$/, '').trim() || raw
+}
+
+function getDoorPills(row) {
+  const list = Array.isArray(row?.doors) && row.doors.length
+    ? row.doors
+    : String(row?.doorNames || '')
+        .split(/[、,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((name, idx) => ({ indexCode: `fallback-door-${idx}`, name }))
+
+  const rawItems = []
+  const seenKey = new Set()
+  for (const d of list) {
+    const rawName = String(d?.name || d?.indexCode || '').trim()
+    if (!rawName) continue
+    const key = d?.indexCode || rawName
+    if (seenKey.has(key)) continue
+    seenKey.add(key)
+    rawItems.push({ key, rawName, shortName: formatDoorLabel(rawName) })
+  }
+
+  const shortCounts = new Map()
+  for (const it of rawItems) {
+    shortCounts.set(it.shortName, (shortCounts.get(it.shortName) || 0) + 1)
+  }
+
+  return rawItems.map((it) => {
+    const label = shortCounts.get(it.shortName) > 1
+      ? it.rawName.replace(/_门_(\d+)$/, ' #$1')
+      : it.shortName
+    const isOffice = /物业|办公|机房|财务|管理处/.test(it.rawName)
+    return {
+      key: it.key,
+      label,
+      rawName: it.rawName,
+      variant: isOffice ? 'office' : 'gate'
+    }
+  })
+}
+
+function summarizeRowElevators(row) {
+  const floors = Array.isArray(row?.floors) ? row.floors : []
+  const floorMap = new Map()
+  const allElevators = new Set()
+
+  for (const fl of floors) {
+    const fno = extractFloorNumber(fl)
+    const label = fno !== null ? `${fno}F` : String(fl?.name || fl?.indexCode || '').trim()
+    if (!label) continue
+    const sortKey = fno !== null ? fno : 9999
+    if (!floorMap.has(label)) {
+      floorMap.set(label, { label, floorNo: fno, sortKey, elevators: new Set() })
+    }
+    const elevName = String(fl?.elevatorName || '').trim()
+    if (elevName) {
+      floorMap.get(label).elevators.add(elevName)
+      allElevators.add(elevName)
+    }
+  }
+
+  if (!floorMap.size && row?.floorNames) {
+    const clean = String(row.floorNames).replace(/（共\d+通道）|\(共\d+通道\)/g, '')
+    for (const part of clean.split(/[、,，]/)) {
+      const lbl = part.trim()
+      if (!lbl) continue
+      const m = lbl.match(/(-?\d+)/)
+      const fno = m ? Number(m[1]) : null
+      floorMap.set(lbl, { label: lbl, floorNo: fno, sortKey: fno ?? 9999, elevators: new Set() })
+    }
+  }
+
+  const floorGroups = Array.from(floorMap.values())
+    .sort((a, b) => (a.sortKey !== b.sortKey ? a.sortKey - b.sortKey : naturalCompare(a.label, b.label)))
+    .map((g) => ({
+      label: g.label,
+      floorNo: g.floorNo,
+      elevators: Array.from(g.elevators).sort(naturalCompare)
+    }))
+
+  const elevators = Array.from(allElevators).sort(naturalCompare)
+  const totalParkElevators = elevatorList.value.length
+  const isAllElevators = totalParkElevators > 0 && elevators.length >= totalParkElevators
+
+  let uniformElevators = floorGroups.length > 0 && elevators.length > 0
+  if (uniformElevators) {
+    const firstKey = floorGroups[0].elevators.join('|')
+    uniformElevators = floorGroups.every((g) => g.elevators.join('|') === firstKey)
+  }
+
+  return {
+    floorGroups,
+    elevators,
+    elevatorCount: elevators.length,
+    isAllElevators,
+    uniformElevators
+  }
 }
 
 function pad(n) {
@@ -1763,26 +1945,6 @@ async function submitUnbindCard(cardRow) {
   cardDialog.cards = await accessApi.personCards(cardDialog.personId)
 }
 
-async function openProgressDialog(taskId, personName) {
-  progressDialog.taskId = taskId
-  progressDialog.personName = personName || ''
-  progressDialog.visible = true
-  await refreshProgress()
-}
-
-async function refreshProgress() {
-  if (!progressDialog.taskId) return
-  progressDialog.loading = true
-  try {
-    const res = await accessApi.downloadProgress(progressDialog.taskId)
-    progressDialog.totalPercent = Number(res?.totalPercent || 0)
-    progressDialog.isDownloadFinished = Boolean(res?.isDownloadFinished)
-    progressDialog.leftTime = Number(res?.leftTime || 0)
-  } finally {
-    progressDialog.loading = false
-  }
-}
-
 async function openLogDialog() {
   logDialog.visible = true
   await loadLogs()
@@ -2087,24 +2249,11 @@ onUnmounted(revokePicUrl)
   color: #64748b;
   margin-top: 2px;
 }
-.resource-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.resource-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
+.date-range-text {
+  font-size: 12.5px;
   color: #475569;
-}
-.sync-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .preset-row {
   display: flex;
@@ -2207,23 +2356,11 @@ onUnmounted(revokePicUrl)
   width: 160px;
   height: 160px;
 }
-.progress-box {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 8px 0;
-}
-.progress-meta {
-  font-size: 13px;
-  color: #334155;
-  display: flex;
-  align-items: center;
-}
 .floor-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--el-border-color-extra-light, #f1f5f9);
 }
 .door-grid {
@@ -2329,5 +2466,178 @@ onUnmounted(revokePicUrl)
   .check-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+</style>
+
+<style>
+/* 授权大门 / 电梯楼层胶囊标签（同时作用于表格与 teleport 的 el-popover） */
+.access-center .pill-group,
+.access-pill-popover .pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.access-center .pill-group.is-interactive {
+  cursor: pointer;
+}
+
+.access-center .access-pill,
+.access-pill-popover .access-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.access-center .pill-dot,
+.access-pill-popover .pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.access-center .pill-icon,
+.access-pill-popover .pill-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.access-center .pill-label,
+.access-pill-popover .pill-label {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 大门 / 普通门禁：科技钴蓝胶囊 */
+.access-center .pill-door,
+.access-pill-popover .pill-door {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.access-center .pill-door .pill-dot,
+.access-pill-popover .pill-door .pill-dot {
+  background: #2563eb;
+}
+
+/* 物业 / 办公类门禁：靛紫胶囊 */
+.access-center .pill-office,
+.access-pill-popover .pill-office {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+}
+.access-center .pill-office .pill-dot,
+.access-pill-popover .pill-office .pill-dot {
+  background: #6366f1;
+}
+
+/* 楼层胶囊：翡翠绿，等宽数字 */
+.access-center .pill-floor,
+.access-pill-popover .pill-floor {
+  min-width: 34px;
+  justify-content: center;
+  padding: 0 8px;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 电梯范围胶囊：量子青 */
+.access-center .pill-elevator,
+.access-pill-popover .pill-elevator {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 超出折叠 +N 胶囊 */
+.access-center .pill-more,
+.access-pill-popover .pill-more {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.access-center .pill-group.is-interactive:hover .pill-more {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+/* 空状态胶囊 */
+.access-center .pill-empty,
+.access-pill-popover .pill-empty {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+/* Popover 详情布局 */
+.access-pill-popover {
+  padding: 12px 14px !important;
+  border-radius: 12px !important;
+}
+
+.access-pill-popover .pill-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.access-pill-popover .pill-popover-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.access-pill-popover .pill-popover-sec + .pill-popover-sec {
+  margin-top: 10px;
+}
+
+.access-pill-popover .pill-popover-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.access-pill-popover .pill-popover-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.access-pill-popover .pill-popover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
 }
 </style>
