@@ -14,11 +14,19 @@ let jsConfigCache = null
 async function fetchAmapJsConfig() {
   if (jsConfigCache) return jsConfigCache
   try {
-    jsConfigCache = (await request.get('/crm/geo/js-config')) || {}
+    jsConfigCache = (await request.get('/crm/geo/js-config', { silent: true })) || {}
   } catch {
     jsConfigCache = {}
   }
   return jsConfigCache
+}
+
+export async function getAmapSearchConfig() {
+  const cfg = await fetchAmapJsConfig()
+  return {
+    hasClientSearch: Boolean(cfg?.securityJsCode),
+    hasWebServiceKey: Boolean(cfg?.hasWebServiceKey)
+  }
 }
 
 export async function loadAMap() {
@@ -74,7 +82,8 @@ export async function searchAddressTips(AMap, keyword, city = '广州市') {
   try {
     const serverTips = await request.get('/crm/geo/tips', {
       params: { keyword: kw, city: city || '广州市' },
-      timeout: 8000
+      timeout: 5000,
+      silent: true
     })
     if (Array.isArray(serverTips) && serverTips.length) {
       return serverTips
@@ -201,7 +210,7 @@ export async function reverseGeocode(AMap, lng, lat) {
   if (clientRes?.address) return clientRes
 
   try {
-    const serverRes = await request.get('/crm/geo/regeo', { params: { lng, lat }, timeout: 6000 })
+    const serverRes = await request.get('/crm/geo/regeo', { params: { lng, lat }, timeout: 4000, silent: true })
     if (serverRes && (serverRes.address || serverRes.region)) {
       return {
         address: serverRes.address || '',

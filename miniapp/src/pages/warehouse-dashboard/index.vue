@@ -12,9 +12,9 @@
       </view>
       <view v-if="pendingShowingCode" class="wh-showing-confirm">
         <view class="wh-note">待核销带看码：<text class="wh-code">{{ pendingShowingCode }}</text></view>
-        <view class="wh-confirm-check" @click="toggleP0RealConfirmed">
+        <view class="wh-confirm-check">
           <switch :checked="p0RealConfirmed" color="#2b55e6" @change="onP0RealChange" />
-          <text class="wh-confirm-label">我已现场核实到场客户为真实决策人（非凑数）</text>
+          <text class="wh-confirm-label" @click="toggleP0RealConfirmed">我已现场核实到场客户为真实决策人（非凑数）</text>
         </view>
         <view class="wh-showing-btns">
           <button size="mini" :disabled="confirmingShowing" @click="cancelPendingShowing">取消</button>

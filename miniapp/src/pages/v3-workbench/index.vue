@@ -83,11 +83,15 @@
           </template>
 
           <template v-else-if="pa.stageCode === 'S3'">
-            <view class="ev-line">服务端定位测距：{{ pa.gpsDistanceM != null ? pa.gpsDistanceM + ' 米（要求 ≤ 500 米）' : '待核验' }}</view>
+            <view v-if="pa.gpsDistanceM != null" class="ev-line">服务端定位测距：{{ pa.gpsDistanceM }} 米（要求 ≤ 500 米）</view>
+            <view v-else class="ev-line ev-warn">首次拜访（客户尚无基线坐标）：请对照水印门头照/执照地址与打卡地图位置核验，审核通过后自动沉淀客户坐标</view>
             <view v-if="evidenceOf(pa)?.deviceLocation" class="ev-line">
               打卡坐标：{{ evidenceOf(pa).deviceLocation.longitude }}, {{ evidenceOf(pa).deviceLocation.latitude }}（{{ evidenceOf(pa).deviceLocation.recordedAt || '' }}）
             </view>
             <view class="ev-actions">
+              <button v-if="evidenceOf(pa)?.deviceLocation" class="btn ghost" size="mini" :disabled="busy" @click="openAuditLocationMap(evidenceOf(pa).deviceLocation, pa.customerName)">
+                地图查看打卡位置
+              </button>
               <button v-if="evidenceOf(pa)?.watermarkPhotos?.length" class="btn ghost" size="mini" :disabled="busy" @click="previewEvidenceImages(evidenceOf(pa).watermarkPhotos)">
                 预览水印照（{{ evidenceOf(pa).watermarkPhotos.length }}张）
               </button>
@@ -352,7 +356,11 @@ const customerName = computed(() => customerNames.value[customers.value.findInde
 const customerLocation = ref(null)
 const locationHint = computed(() => {
   if (customerLocation.value === null) return '请先选择客户'
-  if (!customerLocation.value.registered) return '该客户尚未登记地址坐标，运营登记后才能提交现场动作'
+  if (!customerLocation.value.registered) {
+    return form.deviceLocation
+      ? '该客户尚无基线坐标，本次首次拜访定位将随水印照提交经理 48h 核验，审核通过后自动沉淀为客户基线坐标'
+      : '该客户尚无基线坐标，获取实时定位并拍齐水印照可直接提交首次拜访，经理核验通过后自动沉淀客户坐标'
+  }
   if (!form.deviceLocation) return '提交前请到客户地址附近获取实时定位'
   const distance = Math.round(haversineMeters(form.deviceLocation.latitude, form.deviceLocation.longitude,
     Number(customerLocation.value.latitude), Number(customerLocation.value.longitude)))
@@ -544,6 +552,16 @@ function openCustomerLocationMap() {
     scale: 17
   })
 }
+function openAuditLocationMap(loc, name) {
+  if (!loc || loc.latitude == null || loc.longitude == null) return
+  uni.openLocation({
+    latitude: Number(loc.latitude),
+    longitude: Number(loc.longitude),
+    name: name ? `${name}（业务员打卡位置）` : '业务员打卡位置',
+    address: loc.recordedAt ? `定位时间 ${loc.recordedAt}` : '',
+    scale: 17
+  })
+}
 function locate() {
   return run(async () => {
     const result = await new Promise((resolve, reject) => uni.getLocation({
@@ -677,6 +695,7 @@ function submit() {
 .audit-title { font-size:28rpx; font-weight:650; color:var(--park-ink) }
 .audit-evidence { margin-top:14rpx; padding:16rpx 18rpx; border-radius:14rpx; background:#f6f9ff; border:1rpx solid #e2ecff }
 .ev-line { font-size:24rpx; color:#334155; line-height:1.65; word-break:break-all }
+.ev-warn { color:#b45309; font-weight:600 }
 .ev-profile { margin-bottom:10rpx }
 .ev-actions { display:flex; flex-wrap:wrap; gap:10rpx; margin-top:10rpx }
 .audit-note-input { margin:12rpx 0 0; font-size:25rpx }

@@ -61,8 +61,12 @@ public final class ActionEvidenceGuard {
             }
             case "S3" -> {
                 ActionEvidenceService.requireDeviceLocation(ev);
-                if (gpsDistanceM == null) throw new BizException(400, "S3 校验未通过：须上传实时定位，未定位不计费");
-                if (gpsDistanceM < 0 || gpsDistanceM > LBS_MAX_METERS) {
+                boolean firstVisitBaseline = Boolean.TRUE.equals(ev.get("firstVisitBaseline"));
+                if (gpsDistanceM == null) {
+                    if (!firstVisitBaseline) {
+                        throw new BizException(400, "S3 校验未通过：须上传实时定位，未定位不计费");
+                    }
+                } else if (gpsDistanceM < 0 || gpsDistanceM > LBS_MAX_METERS) {
                     throw new BizException(400, "S3 校验未通过：实时定位距客户地址超过 " + LBS_MAX_METERS + " 米");
                 }
                 if (sizeOf(ev.get("watermarkPhotos")) < S3_MIN_WATERMARK_PHOTOS) {

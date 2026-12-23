@@ -173,12 +173,30 @@ class ActionEvidenceServiceTest {
                 "13800000000", "S3", 3, null, evidenceBody));
         assertEquals(0, record.getGpsDistanceM().intValue());
 
+        // 方案 A：客户 #2 尚无登记基线坐标时，允许提交首次现场拜访并打 firstVisitBaseline 标记，经理核验通过后自动沉淀客户坐标
+        var firstVisit = service.submitAction(new ActionPieceworkService.SubmitActionCommand(7L, 2L, "未登记坐标客户", null, null,
+                "13900000002", "S3", null, null, evidenceBody));
+        assertNull(firstVisit.getGpsDistanceM());
+        assertEquals("PENDING_M_AUDIT", firstVisit.getAuditStatus());
+        assertTrue(firstVisit.getEvidenceJson().contains("firstVisitBaseline"));
+        firstVisit.setId(88L);
+        when(recordMapper.selectById(88L)).thenReturn(firstVisit);
+        V3Mappers.PromoterTrackExtMapper trackMapper = (V3Mappers.PromoterTrackExtMapper) ReflectionTestUtils.getField(service, "trackExtMapper");
+        V3Entities.PromoterTrackExt directStaff = new V3Entities.PromoterTrackExt();
+        directStaff.setPromoterId(7L);
+        directStaff.setStaffTrack("INT_D");
+        directStaff.setEmploymentStatus("ACTIVE");
+        when(trackMapper.selectOne(any())).thenReturn(directStaff);
+        service.auditByManager(88L, null, true, "核对门头照与定位一致", true, "admin");
+        assertEquals(new BigDecimal("113.264385"), evidence.customerLocation(2L).get("longitude"));
+        assertEquals(new BigDecimal("23.129110"), evidence.customerLocation(2L).get("latitude"));
+
         Map<String, Object> farAway = Map.of("watermarkPhotos", List.of("file:31", "file:31"), "auxEvidenceFile", "file:31",
                 "deviceLocation", Map.of("latitude", 23.135, "longitude", 113.264385, "recordedAt", "2026-12-13 10:00:00"));
         var rejected = assertThrows(BizException.class, () -> service.submitAction(new ActionPieceworkService.SubmitActionCommand(
                 7L, 1L, "广州客户", null, null, "13800000000", "S3", 0, null, farAway)));
         assertTrue(rejected.getMessage().contains("500"));
-        verify(recordMapper, times(1)).insert(any(ActionPieceworkEntities.ActionRecord.class));
+        verify(recordMapper, times(2)).insert(any(ActionPieceworkEntities.ActionRecord.class));
     }
 
     @Test

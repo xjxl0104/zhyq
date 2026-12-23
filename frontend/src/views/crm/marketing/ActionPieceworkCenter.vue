@@ -88,6 +88,7 @@
           <el-table-column label="核验信息" width="145">
             <template #default="{ row }">
               <span v-if="row.gpsDistanceM != null">LBS {{ row.gpsDistanceM }}m</span>
+              <el-tag v-else-if="row.stageCode === 'S3'" size="small" type="warning">首次拜访·待核定位</el-tag>
               <span v-else-if="row.showingCode">码 {{ row.showingCode }}</span>
               <span v-else-if="row.trueupTier">定级 {{ row.trueupTier }}</span>
               <span v-else class="sub-note">—</span>
@@ -324,9 +325,19 @@
         <!-- S3 结构化展示（支持在线大图预览水印照与辅助照） -->
         <template v-if="evidenceDrawer.row.stageCode === 'S3' && parsedEvidence">
           <h4 class="ev-title">S3 现场拜访定位与水印照</h4>
+          <el-alert
+            v-if="evidenceDrawer.row.gpsDistanceM == null"
+            type="warning"
+            show-icon
+            :closable="false"
+            style="margin-bottom: 10px"
+            title="首次现场拜访（客户档案尚无基线坐标）：请对照下方水印门头照、营业执照/面单地址与打卡坐标核验，审核通过后自动沉淀为客户基线坐标。"
+          />
           <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
             <el-descriptions-item label="服务端核验距离">
-              <strong>{{ evidenceDrawer.row.gpsDistanceM != null ? `${evidenceDrawer.row.gpsDistanceM} 米` : '未计算' }}</strong>（要求 ≤ 500 米）
+              <strong v-if="evidenceDrawer.row.gpsDistanceM != null">{{ evidenceDrawer.row.gpsDistanceM }} 米</strong>
+              <strong v-else style="color:#d97706">首次拜访（无基线坐标，审过后沉淀）</strong>
+              <span v-if="evidenceDrawer.row.gpsDistanceM != null">（要求 ≤ 500 米）</span>
             </el-descriptions-item>
             <el-descriptions-item label="实时定位坐标">
               <span v-if="parsedEvidence.deviceLocation">
@@ -362,7 +373,7 @@
     <!-- 提报 S1~S5 过程动作弹窗（含 S1~S5 全量硬校验字段） -->
     <el-dialog v-model="submitDlg.visible" title="提报 S1~S5 过程动作（实时入库与防刷核验）" width="640px" :close-on-click-modal="false">
       <el-alert type="info" :closable="false" style="margin-bottom: 12px"
-                title="V3.1 证据硬校验已启用：S1 须通话≥90秒并上传录音；S2 须填齐十项画像并上传微信与店铺截图；S3 须选已登记坐标的客户+实时定位≤500米+≥2张水印照+名片/执照/面单照；S5 须 P0 核销码。" />
+                title="V3.1 证据硬校验已启用：S1 须通话≥90秒并上传录音；S2 须填齐九项画像（信用代码选填）并上传双截图；S3 须选已建档客户+实时定位（已有坐标客户≤500米，首次无基线坐标客户由经理核验后沉淀）+≥2张水印照+名片/执照/面单照；S4 信用代码必填；S5 须 P0 核销码。" />
       <el-form label-width="125px" size="small">
         <el-form-item label="提交人（直营）" required>
           <el-select v-model="submitDlg.form.promoterId" filterable style="width: 100%" placeholder="选择直营 D / M 人员">
@@ -371,7 +382,7 @@
         </el-form-item>
         <el-form-item label="关联直营客户">
           <el-select v-model="submitDlg.form.customerId" filterable clearable style="width: 100%"
-                     placeholder="选填（S3 现场拜访必选已建档且已登记坐标的客户）" @change="onSelectCustomer">
+                     placeholder="选填（S3 现场拜访必选已建档客户）" @change="onSelectCustomer">
             <el-option v-for="c in directCustomers" :key="c.id" :label="`#${c.id} ${c.name}（${c.phone || '无电话'}）`" :value="c.id" />
           </el-select>
         </el-form-item>

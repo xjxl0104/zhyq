@@ -204,10 +204,11 @@ test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱
   assert.match(home, /不限户数 · 不设封顶/)
   assert.match(home, /myActionProgress/)
 
-  // Gate 18: 仓端扫码须勾选真实决策人 p0RealConfirmed 才允许提交，支持脱敏询价报价
+  // Gate 18: 仓端扫码须勾选真实决策人 p0RealConfirmed 才允许提交，支持脱敏询价报价，且 switch 外层不得挂 @click 避免冒泡双击反转
   const whDash = read('pages/warehouse-dashboard/index.vue')
   const whApi = read('api/warehouse.js')
   assert.match(whDash, /我已现场核实到场客户为真实决策人（非凑数）/)
+  assert.doesNotMatch(whDash, /class="wh-confirm-check"[^>]*@click=/)
   assert.match(whDash, /warehouseApi\.confirmShowing\(pendingShowingCode\.value,\s*true\)/)
   assert.match(whApi, /p0RealConfirmed/)
   assert.match(whApi, /\/v3\/inquiries/)
@@ -228,8 +229,8 @@ test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const manifest = JSON.parse(read('manifest.json'))
-  assert.equal(pkg.version, '2.2.6')
+  assert.equal(pkg.version, '2.2.7')
   assert.doesNotMatch(pkg.description, /园区伙伴/)
-  assert.equal(manifest.versionName, '2.2.6')
-  assert.equal(manifest.versionCode, '236')
+  assert.equal(manifest.versionName, '2.2.7')
+  assert.equal(manifest.versionCode, '237')
 })

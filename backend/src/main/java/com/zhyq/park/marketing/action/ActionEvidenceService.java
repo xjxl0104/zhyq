@@ -155,8 +155,12 @@ public class ActionEvidenceService {
         return normalized;
     }
 
-    /** 设备实时定位到客户登记坐标的球面距离（米，四舍五入取整）；客户未登记坐标时拒绝，不估算。 */
-    public int distanceToCustomer(Long customerId, Map<String, Object> deviceLocation) {
+    /**
+     * 设备实时定位到客户登记坐标的球面距离（米，四舍五入取整）。
+     * 客户未登记地址坐标时返回 {@code null}（由 S3 首次拜访流程放行并进入经理 48h 核验，审核通过后自动沉淀基线坐标）；
+     * 客户未建档、不存在或已删除时仍拒绝。
+     */
+    public Integer distanceToCustomerOrNull(Long customerId, Map<String, Object> deviceLocation) {
         if (customerId == null || customerId <= 0) {
             throw new BizException(400, "提交现场动作须选择已建档的客户，不能只填写客户名称");
         }
@@ -166,10 +170,33 @@ public class ActionEvidenceService {
         BigDecimal latitude = (BigDecimal) rows.get(0).get("latitude");
         BigDecimal longitude = (BigDecimal) rows.get(0).get("longitude");
         if (latitude == null || longitude == null) {
-            throw new BizException(400, "该客户尚未登记地址坐标，请运营在客户档案用地图选点登记后再提交现场动作");
+            return null;
         }
         return (int) Math.round(haversineMeters(latitude.doubleValue(), longitude.doubleValue(),
                 (Double) deviceLocation.get("latitude"), (Double) deviceLocation.get("longitude")));
+    }
+
+    /** 设备实时定位到客户登记坐标的球面距离（米，四舍五入取整）；客户未登记坐标时拒绝，不估算。 */
+    public int distanceToCustomer(Long customerId, Map<String, Object> deviceLocation) {
+        Integer distance = distanceToCustomerOrNull(customerId, deviceLocation);
+        if (distance == null) {
+            throw new BizException(400, "该客户尚未登记地址坐标，请运营在客户档案用地图选点登记后再提交现场动作");
+        }
+        return distance;
+    }
+
+    /** 经理审核通过首次现场拜访（无基线坐标）后，自动将本次有效定位沉淀为客户基线坐标（不覆盖已有坐标）。 */
+    public boolean backfillCustomerLocationIfUnregistered(Long customerId, BigDecimal longitude, BigDecimal latitude) {
+        if (customerId == null || customerId <= 0 || longitude == null || latitude == null) return false;
+        if (longitude.abs().compareTo(BigDecimal.valueOf(180)) > 0 || latitude.abs().compareTo(BigDecimal.valueOf(90)) > 0) {
+            return false;
+        }
+        int changed = jdbc.update("""
+                UPDATE crm_customer SET longitude=?, latitude=?, version=version+1, update_time=NOW()
+                 WHERE id=? AND deleted=0 AND (longitude IS NULL OR latitude IS NULL)
+                """, longitude.setScale(6, java.math.RoundingMode.HALF_UP),
+                latitude.setScale(6, java.math.RoundingMode.HALF_UP), customerId);
+        return changed == 1;
     }
 
     /** 纯函数：两个坐标之间的球面距离（米）。 */

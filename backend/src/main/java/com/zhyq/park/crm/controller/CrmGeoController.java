@@ -47,8 +47,10 @@ public class CrmGeoController {
     @Autowired(required = false)
     private MktConnectorHubService connectorHub;
 
+    private static final long FALLBACK_BUDGET_MS = 3200L;
+
     private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(4))
+            .connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
@@ -89,21 +91,26 @@ public class CrmGeoController {
             }
         }
 
-        // 2. 降级 Nominatim（先限定城市，无结果再全国检索）
+        // 2. 降级 Nominatim / Photon（压缩超时与总预算 ≤ 3.2s，防止海外网络不通拖死前端 8s 超时）
+        long deadlineMs = System.currentTimeMillis() + FALLBACK_BUDGET_MS;
         List<Map<String, Object>> nom = List.of();
         if (StringUtils.hasText(effCity) && !kw.contains(effCity.replace("市", ""))) {
-            nom = queryNominatim(effCity + " " + kw);
+            nom = queryNominatim(effCity + " " + kw, remainingTimeoutMs(deadlineMs));
         }
-        if (nom.isEmpty()) {
-            nom = queryNominatim(kw);
+        if (nom.isEmpty() && remainingTimeoutMs(deadlineMs) >= 800) {
+            nom = queryNominatim(kw, remainingTimeoutMs(deadlineMs));
         }
         if (!nom.isEmpty()) {
             return Result.ok(nom);
         }
 
-        // 3. 兜底 Photon（偏向广州中心）
-        List<Map<String, Object>> photon = queryPhoton(StringUtils.hasText(effCity) ? (effCity + " " + kw) : kw);
-        return Result.ok(photon);
+        // 3. 兜底 Photon（仅当预算充足时发起）
+        if (remainingTimeoutMs(deadlineMs) >= 800) {
+            List<Map<String, Object>> photon = queryPhoton(
+                    StringUtils.hasText(effCity) ? (effCity + " " + kw) : kw, remainingTimeoutMs(deadlineMs));
+            return Result.ok(photon);
+        }
+        return Result.ok(List.of());
     }
 
     @Operation(summary = "逆地理编码（GCJ-02 坐标 -> 中文地址与行政区）")
@@ -118,7 +125,7 @@ public class CrmGeoController {
             }
         }
         double[] wgs = gcj02ToWgs84(lng, lat);
-        Map<String, Object> nom = queryNominatimReverse(wgs[0], wgs[1]);
+        Map<String, Object> nom = queryNominatimReverse(wgs[0], wgs[1], 2200L);
         if (nom != null) {
             return Result.ok(nom);
         }
@@ -211,11 +218,12 @@ public class CrmGeoController {
 
     // ---- 开放地理编码降级（Nominatim / Photon + WGS84->GCJ02 精准纠偏）----
 
-    private List<Map<String, Object>> queryNominatim(String q) {
+    private List<Map<String, Object>> queryNominatim(String q, long timeoutMs) {
+        if (timeoutMs < 500) return List.of();
         try {
             String url = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=cn&accept-language=zh-CN&q="
                     + enc(q);
-            JsonNode root = getJson(url);
+            JsonNode root = getJson(url, Math.min(timeoutMs, 2000L));
             if (root == null || !root.isArray()) return List.of();
             List<Map<String, Object>> out = new ArrayList<>();
             for (JsonNode item : root) {
@@ -248,10 +256,11 @@ public class CrmGeoController {
         }
     }
 
-    private List<Map<String, Object>> queryPhoton(String q) {
+    private List<Map<String, Object>> queryPhoton(String q, long timeoutMs) {
+        if (timeoutMs < 500) return List.of();
         try {
             String url = "https://photon.komoot.io/api/?limit=8&lat=23.1292&lon=113.2644&q=" + enc(q);
-            JsonNode root = getJson(url);
+            JsonNode root = getJson(url, Math.min(timeoutMs, 2000L));
             if (root == null || !root.path("features").isArray()) return List.of();
             List<Map<String, Object>> out = new ArrayList<>();
             for (JsonNode feat : root.path("features")) {
@@ -274,11 +283,12 @@ public class CrmGeoController {
         }
     }
 
-    private Map<String, Object> queryNominatimReverse(double wgsLon, double wgsLat) {
+    private Map<String, Object> queryNominatimReverse(double wgsLon, double wgsLat, long timeoutMs) {
+        if (timeoutMs < 500) return null;
         try {
             String url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&accept-language=zh-CN&lon="
                     + wgsLon + "&lat=" + wgsLat;
-            JsonNode root = getJson(url);
+            JsonNode root = getJson(url, Math.min(timeoutMs, 2200L));
             if (root == null) return null;
             JsonNode a = root.path("address");
             String prov = a.path("state").asText("").trim();
@@ -299,10 +309,18 @@ public class CrmGeoController {
         }
     }
 
+    private static long remainingTimeoutMs(long deadlineMs) {
+        return Math.max(0L, deadlineMs - System.currentTimeMillis());
+    }
+
     private JsonNode getJson(String url) throws Exception {
+        return getJson(url, 4000L);
+    }
+
+    private JsonNode getJson(String url, long timeoutMs) throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(6))
+                .timeout(Duration.ofMillis(Math.max(500L, timeoutMs)))
                 .header("User-Agent", "ZhyqSmartPark/1.0 (https://zhyq.aoleplat.com)")
                 .header("Accept", "application/json")
                 .GET()

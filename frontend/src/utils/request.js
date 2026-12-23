@@ -67,7 +67,7 @@ request.interceptors.response.use(
       expireSession(res.config)
       return Promise.reject(new Error('未登录'))
     }
-    ElMessage.error(data.message || '请求失败')
+    if (!res.config?.silent) ElMessage.error(data.message || '请求失败')
     return Promise.reject(new Error(data.message))
   },
   (err) => {
@@ -76,7 +76,7 @@ request.interceptors.response.use(
       expireSession(err.config || err.response.config)
       return Promise.reject(err)
     }
-    ElMessage.error(err.message || '网络异常')
+    if (!err.config?.silent) ElMessage.error(err.message || '网络异常')
     return Promise.reject(err)
   }
 )

@@ -254,22 +254,33 @@ public class ActionPieceworkService {
 
         // 防刷闸1：90天全平台三要素去重（统一信用代码 + 决策人手机 + 品牌/店铺名）
         LocalDateTime now = LocalDateTime.now();
+        boolean firstVisitBaseline = false;
         if (actionGuardEnabled) {
             // 证据不全的动作不进入审核；须定位的动作没有实时定位同样拒绝
-            Map<String, Object> verifiedEvidence = cmd.evidence();
+            Map<String, Object> sanitizedEvidence = new LinkedHashMap<>(cmd.evidence() == null ? Map.of() : cmd.evidence());
+            sanitizedEvidence.remove("firstVisitBaseline");
+            sanitizedEvidence.remove("locationAuditNotice");
+            Map<String, Object> verifiedEvidence = sanitizedEvidence;
             Integer distance = cmd.gpsDistanceM();
             if (actionEvidence != null) {
                 // 证据文件须为本人上传；S3 的距离由服务端按设备定位与客户登记坐标计算，不采信客户端上报的距离
-                verifiedEvidence = actionEvidence.verifyOwnership(stage, cmd.evidence(), cmd.promoterId());
+                verifiedEvidence = actionEvidence.verifyOwnership(stage, sanitizedEvidence, cmd.promoterId());
                 if ("S3".equals(stage)) {
-                    distance = actionEvidence.distanceToCustomer(cmd.customerId(),
-                            ActionEvidenceService.requireDeviceLocation(verifiedEvidence));
+                    Map<String, Object> devLoc = ActionEvidenceService.requireDeviceLocation(verifiedEvidence);
+                    distance = actionEvidence.distanceToCustomerOrNull(cmd.customerId(), devLoc);
+                    if (distance == null) {
+                        firstVisitBaseline = true;
+                        verifiedEvidence = new LinkedHashMap<>(verifiedEvidence);
+                        verifiedEvidence.put("firstVisitBaseline", true);
+                        verifiedEvidence.put("locationAuditNotice",
+                                "首次现场拜访（客户尚无登记坐标），请经理对照水印门头照/营业执照地址与打卡定位核验，审核通过后自动沉淀为客户基线坐标");
+                    }
                 }
             }
             ActionEvidenceGuard.requireEvidence(stage, distance, verifiedEvidence);
             cmd = new SubmitActionCommand(cmd.promoterId(), cmd.customerId(), cmd.customerName(), cmd.brandShopName(),
                     cmd.creditCode(), cmd.contactPhone(), cmd.stageCode(), distance, cmd.showingCode(), verifiedEvidence);
-            if (Integer.valueOf(1).equals(rule.getRequireLbs500m()) && cmd.gpsDistanceM() == null) {
+            if (Integer.valueOf(1).equals(rule.getRequireLbs500m()) && !firstVisitBaseline && cmd.gpsDistanceM() == null) {
                 throw new BizException(400, "该动作须上传实时定位，未定位不计件");
             }
             ActionPieceworkEntities.ActionDedup90d hit = findDedupHit(tenantId, stage, cmd.creditCode(), cmd.contactPhone(),
@@ -279,9 +290,12 @@ public class ActionPieceworkService {
             assertNotDedupBlocked(tenantId, stage, cmd.creditCode(), cmd.contactPhone(), cmd.brandShopName(), now);
         }
 
-        // 防刷闸2a：S3 现场拜访强制 LBS <= 500m
+        // 防刷闸2a：S3 现场拜访强制 LBS <= 500m（客户尚无基线坐标的首次拜访放行至 M 48h 核验，审过后回写基线坐标）
         if (Integer.valueOf(1).equals(rule.getRequireLbs500m())) {
-            if (cmd.gpsDistanceM() == null || cmd.gpsDistanceM() > 500) {
+            if (!firstVisitBaseline && cmd.gpsDistanceM() == null) {
+                throw new BizException(400, "S3有效现场拜访硬拦截：现场GPS定位距客户地址超过 500 米，无法计件");
+            }
+            if (cmd.gpsDistanceM() != null && cmd.gpsDistanceM() > 500) {
                 throw new BizException(400, "S3有效现场拜访硬拦截：现场GPS定位距客户地址超过 500 米，无法计件");
             }
         }
@@ -467,11 +481,32 @@ public class ActionPieceworkService {
         rec.setMAuditNote(note);
         rec.setMAuditedAt(LocalDateTime.now());
         recordMapper.updateById(rec);
+        if (approve && "S3".equalsIgnoreCase(rec.getStageCode()) && rec.getCustomerId() != null && actionEvidence != null) {
+            backfillCustomerLocationFromS3(rec);
+        }
         if (!approve && rec.getId() != null) {
             dedupMapper.delete(new LambdaQueryWrapper<ActionPieceworkEntities.ActionDedup90d>()
                     .eq(ActionPieceworkEntities.ActionDedup90d::getActionRecordId, rec.getId()));
         }
         return rec;
+    }
+
+    /** 经理核验通过 S3 后，若客户档案尚无基线坐标，则自动将本次有效实时定位沉淀为客户地址坐标（不覆盖已有坐标）。 */
+    private void backfillCustomerLocationFromS3(ActionPieceworkEntities.ActionRecord rec) {
+        if (!StringUtils.hasText(rec.getEvidenceJson())) return;
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(rec.getEvidenceJson());
+            com.fasterxml.jackson.databind.JsonNode loc = root.path("deviceLocation");
+            if (loc.isMissingNode() || !loc.isObject()) return;
+            String lngRaw = loc.path("longitude").asText("");
+            String latRaw = loc.path("latitude").asText("");
+            if (!StringUtils.hasText(lngRaw) || !StringUtils.hasText(latRaw)) return;
+            actionEvidence.backfillCustomerLocationIfUnregistered(
+                    rec.getCustomerId(), new BigDecimal(lngRaw.trim()), new BigDecimal(latRaw.trim()));
+        } catch (Exception ignored) {
+            // 坐标回写失败不阻断审核通过
+        }
     }
 
     /**

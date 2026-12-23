@@ -110,7 +110,7 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Aim, Location } from '@element-plus/icons-vue'
-import { GUANGZHOU_CENTER, loadAMap, locateCurrentPosition, reverseGeocode, searchAddressTips } from '@/utils/amap'
+import { GUANGZHOU_CENTER, getAmapSearchConfig, loadAMap, locateCurrentPosition, reverseGeocode, searchAddressTips } from '@/utils/amap'
 
 const props = defineProps({
   lng: { type: [Number, String], default: null },
@@ -235,6 +235,14 @@ async function doAutoLocate(silent = false) {
   }
 }
 
+async function emptySearchHint(kw) {
+  const cfg = await getAmapSearchConfig()
+  if (!cfg.hasClientSearch && !cfg.hasWebServiceKey) {
+    return '当前未配置高德搜索密钥（外部连接器 AMAP_LBS），地址联想暂不可用；请直接点击或拖动地图任意位置精准标点'
+  }
+  return `未搜到「${kw}」的匹配地点，可切换「全国」搜索、换更完整的关键词，或直接在地图上点击定位`
+}
+
 async function fetchPlaceSuggestions(queryString, cb) {
   const kw = String(queryString || '').trim()
   if (!kw) {
@@ -247,6 +255,12 @@ async function fetchPlaceSuggestions(queryString, cb) {
     const list = await searchAddressTips(amapLib, kw, searchCity.value)
     if (seq !== querySeq) return
     searchResults.value = list
+    if (!list.length) {
+      const cfg = await getAmapSearchConfig()
+      if (seq === querySeq && !cfg.hasClientSearch && !cfg.hasWebServiceKey) {
+        searchHint.value = '当前未配置高德搜索密钥（外部连接器 AMAP_LBS），地址联想暂不可用；请直接点击或拖动地图任意位置精准标点'
+      }
+    }
     cb(list)
   } catch {
     if (seq === querySeq) cb([])
@@ -271,7 +285,7 @@ async function searchPlace() {
       pickPoi(list[0], 0)
     } else {
       activePoiIndex.value = -1
-      searchHint.value = `未搜到「${kw}」的匹配地点，可切换「全国」搜索、换更完整的关键词，或直接在地图上点击定位`
+      searchHint.value = await emptySearchHint(kw)
     }
   } finally {
     searching.value = false

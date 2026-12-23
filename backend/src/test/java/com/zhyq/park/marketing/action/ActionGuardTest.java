@@ -128,6 +128,9 @@ class ActionGuardTest {
         assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S3", 500, s3Evidence()));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 501, s3Evidence()));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", null, s3Evidence()));
+        Map<String, Object> s3FirstVisit = new HashMap<>(s3Evidence());
+        s3FirstVisit.put("firstVisitBaseline", true);
+        assertDoesNotThrow(() -> ActionEvidenceGuard.requireEvidence("S3", null, s3FirstVisit));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 120,
                 Map.of("watermarkPhotos", List.of("a.jpg"), "auxEvidenceFile", "card.jpg")));
         assertThrows(BizException.class, () -> ActionEvidenceGuard.requireEvidence("S3", 120,
