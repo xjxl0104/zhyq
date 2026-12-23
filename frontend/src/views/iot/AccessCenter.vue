@@ -81,6 +81,15 @@
           <el-button type="primary" :disabled="!overview.configured" @click="openGrantDialog()">
             + 配置人员门禁/梯控权限
           </el-button>
+          <el-button
+            type="success"
+            plain
+            :loading="importingFromHik"
+            :disabled="!overview.configured"
+            @click="handleImportFromHik()"
+          >
+            一键迁入海康存量人员
+          </el-button>
           <el-button type="warning" plain :disabled="!overview.configured" @click="openTenantActionDialog()">
             按企业一键冻结/恢复
           </el-button>
@@ -121,7 +130,7 @@
         </div>
 
         <div class="table-card">
-          <el-table :data="grantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录，点击上方「配置人员门禁/梯控权限」即可开始">
+          <el-table :data="pagedGrantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录，可点击上方「一键迁入海康存量人员」把现有 1,400+ 人直接迁入台账">
             <el-table-column label="人员" min-width="150">
               <template #default="{ row }">
                 <div class="cell-strong">{{ row.personName }}</div>
@@ -231,6 +240,16 @@
               </template>
             </el-table-column>
           </el-table>
+          <el-pagination
+            v-if="grantList.length > grantPage.pageSize"
+            class="pager"
+            background
+            layout="total, prev, pager, next, sizes"
+            :total="grantList.length"
+            v-model:current-page="grantPage.pageNo"
+            v-model:page-size="grantPage.pageSize"
+            :page-sizes="[20, 50, 100]"
+          />
         </div>
       </el-tab-pane>
 
@@ -875,6 +894,12 @@ const capabilityPanel = reactive({ visible: false, checks: [] })
 // 门禁与梯控授权台账
 const loadingGrants = ref(false)
 const grantList = ref([])
+const importingFromHik = ref(false)
+const grantPage = reactive({ pageNo: 1, pageSize: 20 })
+const pagedGrantList = computed(() => {
+  const start = (grantPage.pageNo - 1) * grantPage.pageSize
+  return (grantList.value || []).slice(start, start + grantPage.pageSize)
+})
 const tenantPresets = ref([])
 const grantQuery = reactive({ keyword: '', status: 'ALL', tenantRefId: undefined })
 
@@ -1163,8 +1188,29 @@ async function loadGrants() {
       tenantRefId: grantQuery.tenantRefId || undefined
     })
     grantList.value = Array.isArray(res) ? res : []
+    grantPage.pageNo = 1
   } finally {
     loadingGrants.value = false
+  }
+}
+
+async function handleImportFromHik() {
+  try {
+    await ElMessageBox.confirm(
+      '将一次性从海康平台拉取全部存量人员档案、人脸状态、虚拟梯控卡有效期，并按组织路径（如二楼/六楼/7楼/物业）与入驻企业房源自动识别楼层写入本平台台账。该操作仅落库建台账，不会改动现场电梯/门禁硬件。是否立即开始？',
+      '一键迁入海康存量人员与权限',
+      { confirmButtonText: '立即迁入', cancelButtonText: '取消', type: 'info' }
+    )
+  } catch {
+    return
+  }
+  importingFromHik.value = true
+  try {
+    const res = await accessApi.importGrantsFromHik({ overwriteExisting: false })
+    ElMessage.success(res?.message || '存量人员迁入完成')
+    await loadGrants()
+  } finally {
+    importingFromHik.value = false
   }
 }
 

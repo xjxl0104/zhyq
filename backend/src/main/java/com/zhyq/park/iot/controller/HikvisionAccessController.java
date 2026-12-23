@@ -254,6 +254,14 @@ public class HikvisionAccessController {
         return Result.ok(permissionService.listGrants(keyword, status, tenantRefId));
     }
 
+    @Operation(summary = "一键从海康存量人员与卡库迁入全部门禁梯控台账（不改动现场硬件）")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/import-hik")
+    public Result<Map<String, Object>> importFromHik(@RequestBody(required = false) Map<String, Object> req) {
+        boolean overwrite = req != null && Boolean.TRUE.equals(req.get("overwriteExisting"));
+        return Result.ok(permissionService.importExistingFromHikvision(overwrite));
+    }
+
     @Operation(summary = "查询入驻企业推荐梯控楼层与合同到期日预设")
     @GetMapping("/tenant-presets")
     public Result<List<Map<String, Object>>> tenantPresets() {
