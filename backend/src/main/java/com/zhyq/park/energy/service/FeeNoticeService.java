@@ -93,7 +93,17 @@ public class FeeNoticeService {
     /** 垃圾费工作表的一行 = 一个单元 */
     public record GarbageRow(String unit, String floorKey, String tenantName, boolean sharePublic,
                              BigDecimal leaseArea, BigDecimal ratio, BigDecimal domesticFee,
-                             BigDecimal industrialFee, List<Long> meterIds) {}
+                             BigDecimal industrialFee, List<Long> meterIds, Boolean occupied) {
+        public GarbageRow {
+            occupied = occupied == null ? Boolean.TRUE : occupied;
+        }
+
+        public GarbageRow(String unit, String floorKey, String tenantName, boolean sharePublic,
+                          BigDecimal leaseArea, BigDecimal ratio, BigDecimal domesticFee,
+                          BigDecimal industrialFee, List<Long> meterIds) {
+            this(unit, floorKey, tenantName, sharePublic, leaseArea, ratio, domesticFee, industrialFee, meterIds, Boolean.TRUE);
+        }
+    }
 
     public record GarbageSheet(FeePeriod period, BigDecimal totalLeaseArea, List<GarbageRow> rows) {}
 
@@ -512,40 +522,49 @@ public class FeeNoticeService {
         return saved;
     }
 
-    /** 切换某账期某块表的「是否入住」状态：1=已入住正常计费，0=未入住仅抄表不计费 */
+    /** 切换某账期某块表（或某单元多块表）的「是否入住」状态：1=已入住正常计费，0=未入住仅抄表不计费 */
     @Transactional(rollbackFor = Exception.class)
-    public void updateReadingOccupied(Long periodId, Long meterId, Integer occupied) {
+    public void updateReadingOccupied(Long periodId, Long meterId, List<Long> meterIds, Integer occupied) {
         FeePeriod p = requireDraft(periodId);
-        if (meterId == null) {
+        List<Long> targets = new ArrayList<>();
+        if (meterIds != null) {
+            meterIds.stream().filter(java.util.Objects::nonNull).distinct().forEach(targets::add);
+        }
+        if (meterId != null && !targets.contains(meterId)) {
+            targets.add(meterId);
+        }
+        if (targets.isEmpty()) {
             throw new BizException("请指定表计");
         }
-        Meter meter = meterMapper.selectById(meterId);
-        if (meter == null) {
-            throw new BizException("表计不存在: " + meterId);
-        }
         int flag = (occupied != null && occupied == 0) ? 0 : 1;
-        BigDecimal price = FeeNoticeCalculator.TYPE_WATER.equals(meter.getEnergyType())
-                ? nz(p.getWaterPrice()) : nz(p.getElectricPrice());
-        Reading existed = readingMapper.selectOne(new LambdaQueryWrapper<Reading>()
-                .eq(Reading::getMeterId, meterId).eq(Reading::getPeriod, p.getPeriod()).last("LIMIT 1"));
-        if (existed != null) {
-            existed.setOccupied(flag);
-            existed.setFee(flag == 0 ? BigDecimal.ZERO : nz(existed.getUsageAmount()).multiply(price).setScale(2, RoundingMode.HALF_UP));
-            readingMapper.updateById(existed);
-        } else {
-            LocalDate end = p.getPeriodEnd() != null ? p.getPeriodEnd() : parse(p.getPeriod()).atEndOfMonth();
-            BigDecimal prev = lastReadingBefore(p, List.of(meter)).getOrDefault(meter.getId(), nz(meter.getLastReading()));
-            Reading r = new Reading();
-            r.setMeterId(meterId);
-            r.setPeriod(p.getPeriod());
-            r.setPrevReading(prev);
-            r.setCurrReading(null);
-            r.setUsageAmount(BigDecimal.ZERO);
-            r.setOccupied(flag);
-            r.setFee(BigDecimal.ZERO);
-            r.setReadSource("人工");
-            r.setReadTime(end.atTime(23, 59, 0));
-            readingMapper.insert(r);
+        LocalDate end = p.getPeriodEnd() != null ? p.getPeriodEnd() : parse(p.getPeriod()).atEndOfMonth();
+        for (Long mid : targets) {
+            Meter meter = meterMapper.selectById(mid);
+            if (meter == null) {
+                throw new BizException("表计不存在: " + mid);
+            }
+            BigDecimal price = FeeNoticeCalculator.TYPE_WATER.equals(meter.getEnergyType())
+                    ? nz(p.getWaterPrice()) : nz(p.getElectricPrice());
+            Reading existed = readingMapper.selectOne(new LambdaQueryWrapper<Reading>()
+                    .eq(Reading::getMeterId, mid).eq(Reading::getPeriod, p.getPeriod()).last("LIMIT 1"));
+            if (existed != null) {
+                existed.setOccupied(flag);
+                existed.setFee(flag == 0 ? BigDecimal.ZERO : nz(existed.getUsageAmount()).multiply(price).setScale(2, RoundingMode.HALF_UP));
+                readingMapper.updateById(existed);
+            } else {
+                BigDecimal prev = lastReadingBefore(p, List.of(meter)).getOrDefault(meter.getId(), nz(meter.getLastReading()));
+                Reading r = new Reading();
+                r.setMeterId(mid);
+                r.setPeriod(p.getPeriod());
+                r.setPrevReading(prev);
+                r.setCurrReading(null);
+                r.setUsageAmount(BigDecimal.ZERO);
+                r.setOccupied(flag);
+                r.setFee(BigDecimal.ZERO);
+                r.setReadSource("人工");
+                r.setReadTime(end.atTime(23, 59, 0));
+                readingMapper.insert(r);
+            }
         }
         touch(periodId);
     }
@@ -612,7 +631,7 @@ public class FeeNoticeService {
             out.add(new GarbageRow(us.unit(), FeeNoticeCalculator.floorKey(first.getArea()),
                     FeeNoticeCalculator.firstNonBlank(first.getTenantName(), first.getCustomerName(), "-"),
                     us.share(), us.area(), us.ratio(), us.domestic(), us.industrial(),
-                    unitRows.stream().map(SheetRow::getMeterId).distinct().toList()));
+                    unitRows.stream().map(SheetRow::getMeterId).distinct().toList(), us.occupied()));
         }
         return new GarbageSheet(p, split.totalArea(), out);
     }

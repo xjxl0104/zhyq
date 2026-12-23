@@ -37,7 +37,7 @@
         <div class="summary-item"><span>生活垃圾总额</span><strong>¥{{ money(period?.domesticGarbageAmount) }}</strong></div>
         <div class="summary-item"><span>工业垃圾总额</span><strong>¥{{ money(period?.industrialGarbageAmount) }}</strong></div>
         <div class="summary-item hl"><span>参与分摊计租面积</span><strong>{{ num(sheet.totalLeaseArea) }} ㎡</strong></div>
-        <div class="summary-item"><span>参与分摊单元</span><strong>{{ sheet.rows.filter(r => r.sharePublic).length }} / {{ sheet.rows.length }}</strong></div>
+        <div class="summary-item"><span>参与分摊单元</span><strong>{{ sheet.rows.filter(r => r.sharePublic && r.occupied !== false).length }} / {{ sheet.rows.length }}</strong></div>
         <div class="summary-item total"><span>已分摊合计</span><strong>¥{{ money(allocatedTotal) }}</strong></div>
       </div>
 
@@ -50,7 +50,7 @@
           检索结果 {{ viewRows.length }} / {{ allRows.length }} 个区域 · 垃圾费合计 ¥{{ money(viewRows.reduce((s, r) => s + Number(r.domesticFee || 0) + Number(r.industrialFee || 0), 0)) }}（表格底部合计行同步汇总）
         </FeeFilterBar>
         <el-table :data="viewRows" v-loading="loading || sheetLoading" border size="small"
-                  :row-class-name="({ row }) => bandClass(row)" show-summary :summary-method="summary">
+                  :row-class-name="rowClass" show-summary :summary-method="summary">
           <el-table-column type="index" label="序号" width="55" />
           <el-table-column prop="unit" label="区域 / 单元" width="120" />
           <el-table-column prop="tenantName" label="用户名 / 租户" min-width="160" show-overflow-tooltip />
@@ -60,27 +60,48 @@
                                :disabled="locked" style="width: 120px" @change="(v) => saveArea(row, v)" />
             </template>
           </el-table-column>
-          <!-- 计租/总计租面积 = 本单元面积 ÷ 参与分摊的面积合计 -->
+          <!-- 计租/总计租面积 = 本单元面积 ÷ 参与分摊的已入住面积合计 -->
           <el-table-column label="计租/总计租面积" width="140" align="right">
             <template #default="{ row }">
-              <span v-if="row.sharePublic && Number(row.leaseArea) > 0" class="ratio"
+              <span v-if="row.occupied === false" class="muted">未入住</span>
+              <span v-else-if="row.sharePublic && Number(row.leaseArea) > 0" class="ratio"
                     :title="`${row.leaseArea} ÷ ${sheet?.totalLeaseArea} = ${Number(row.ratio || 0).toFixed(6)}`">{{ (Number(row.ratio || 0) * 100).toFixed(2) }}%</span>
               <span v-else-if="row.sharePublic" class="warn">未填面积</span>
               <span v-else class="muted">不参与</span>
             </template>
           </el-table-column>
           <el-table-column label="生活垃圾清运费" width="130" align="right">
-            <template #default="{ row }">¥{{ money(row.domesticFee) }}</template>
+            <template #default="{ row }">
+              <span v-if="row.occupied === false" class="muted" title="未入住：不计算垃圾费">¥0.00</span>
+              <span v-else>¥{{ money(row.domesticFee) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="工业垃圾清运费" width="130" align="right">
-            <template #default="{ row }">¥{{ money(row.industrialFee) }}</template>
+            <template #default="{ row }">
+              <span v-if="row.occupied === false" class="muted" title="未入住：不计算垃圾费">¥0.00</span>
+              <span v-else>¥{{ money(row.industrialFee) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column label="合计/元" width="120" align="right">
-            <template #default="{ row }"><strong>¥{{ money(Number(row.domesticFee || 0) + Number(row.industrialFee || 0)) }}</strong></template>
+          <el-table-column label="合计/元" width="125" align="right">
+            <template #default="{ row }">
+              <div v-if="row.occupied === false" class="muted" title="未入住：不计算垃圾费">
+                ¥0.00 <span class="only-meter-tag">未入住</span>
+              </div>
+              <strong v-else>¥{{ money(Number(row.domesticFee || 0) + Number(row.industrialFee || 0)) }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="是否入住" width="96" align="center">
+            <template #default="{ row }">
+              <el-switch :model-value="row.occupied !== false" size="small" inline-prompt active-text="入住" inactive-text="未住"
+                         :disabled="locked || !row.meterIds?.length"
+                         @change="(v) => toggleOccupied(row, v)" />
+            </template>
           </el-table-column>
           <el-table-column label="参与分摊" width="90" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.sharePublic ? 'success' : 'info'" effect="plain">{{ row.sharePublic ? '是' : '否' }}</el-tag>
+              <el-tag size="small" :type="(row.sharePublic && row.occupied !== false) ? 'success' : 'info'" effect="plain">
+                {{ (row.sharePublic && row.occupied !== false) ? '是' : '否' }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="80" fixed="right">
@@ -146,6 +167,9 @@ const allRows = computed(() => sheet.value?.rows || [])
 const opts = computed(() => filterOptions(allRows.value, companyOf, unitOf))
 const viewRows = computed(() => applyFilter(allRows.value, filter, companyOf, unitOf))
 const bandClass = computed(() => floorBandClass(allRows.value, unitOf))
+function rowClass({ row }) {
+  return `${bandClass.value(row)} ${row.occupied === false ? 'row-unoccupied' : ''}`.trim()
+}
 
 async function loadSheet() {
   if (!period.value) return
@@ -188,6 +212,14 @@ async function saveArea(row, value) {
   await reload()
   await loadSheet()
 }
+async function toggleOccupied(row, value) {
+  if (!row.meterIds?.length) return
+  await feePeriodApi.setReadingOccupied(period.value.id, { meterIds: row.meterIds, occupied: value ? 1 : 0 })
+  row.occupied = value
+  ElMessage.success(value ? `「${row.unit}」已设为已入住（正常分摊垃圾费与水电费）` : `「${row.unit}」已设为未入住（不计算垃圾费与水电费）`)
+  await reload()
+  await loadSheet()
+}
 async function afterMeterChange() {
   await reload()
   await loadSheet()
@@ -217,9 +249,9 @@ function summary({ columns, data }) {
   columns.forEach((col, i) => {
     if (i === 0) { sums[i] = '合计'; return }
     switch (col.label) {
-      case '计租面积(㎡)': sums[i] = num(sum(r => r.sharePublic ? r.leaseArea : 0)); break
+      case '计租面积(㎡)': sums[i] = num(sum(r => (r.sharePublic && r.occupied !== false) ? r.leaseArea : 0)); break
       // 参与分摊单元的面积占比之和,正常就是 100.00%
-      case '计租/总计租面积': sums[i] = (sum(r => (r.sharePublic && Number(r.leaseArea) > 0 ? r.ratio : 0)) * 100).toFixed(2) + '%'; break
+      case '计租/总计租面积': sums[i] = (sum(r => (r.sharePublic && r.occupied !== false && Number(r.leaseArea) > 0 ? r.ratio : 0)) * 100).toFixed(2) + '%'; break
       case '生活垃圾清运费': sums[i] = '¥' + money(sum(r => r.domesticFee)); break
       case '工业垃圾清运费': sums[i] = '¥' + money(sum(r => r.industrialFee)); break
       case '合计/元': sums[i] = '¥' + money(sum(r => Number(r.domesticFee || 0) + Number(r.industrialFee || 0))); break
@@ -244,5 +276,15 @@ function summary({ columns, data }) {
 .ratio { font-weight: 600; color: var(--el-color-primary); font-variant-numeric: tabular-nums; }
 .warn { color: var(--el-color-warning); font-size: 12px; }
 .muted { color: var(--el-text-color-placeholder); font-size: 12px; }
+.only-meter-tag {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+}
+:deep(.row-unoccupied) td { color: var(--el-text-color-secondary); background: var(--el-fill-color-lighter) !important; }
 .empty-tip { text-align: center; color: var(--el-text-color-secondary); padding: 20px 0; font-size: 13px; }
 </style>
