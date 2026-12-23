@@ -107,4 +107,52 @@ class HikvisionAccessPermissionServiceTest {
         verify(grantMapper).insert(any(IotAccessGrant.class));
         verify(logMapper).insert(any(IotAccessGrantLog.class));
     }
+
+    @Test
+    void fallsBackToDirectAcpsHardwareDownloadWithAcsAndEcsSplitAndVirtualCard() throws Exception {
+        HikvisionArtemisClient client = mock(HikvisionArtemisClient.class);
+        IotAccessGrantMapper grantMapper = mock(IotAccessGrantMapper.class);
+        IotAccessGrantLogMapper logMapper = mock(IotAccessGrantLogMapper.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ObjectMapper om = new ObjectMapper();
+
+        // Simulate park iSC 3.6.9 returning 0x15400001 on auth_config/add
+        when(client.postArtemisData(eq("/api/acps/v1/auth_config/add"), anyMap()))
+                .thenThrow(new RuntimeException("海康平台返回错误 [0x15400001]：param convert error"));
+        // Existing card list empty -> triggers auto virtual card binding
+        when(client.postArtemisData(eq("/api/irds/v1/card/advance/cardList"), anyMap()))
+                .thenReturn(om.readTree("{\"list\":[]}"));
+        when(client.postArtemisData(eq("/api/cis/v1/card/bindings"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+        // Paired elevator face terminal lookup
+        when(client.postArtemisData(eq("/api/resource/v2/door/search"), anyMap()))
+                .thenReturn(om.readTree("{\"list\":[{\"name\":\"电梯9\",\"parentIndexCode\":\"acs-elev-9\"}]}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), eq(Map.of("taskType", 5))))
+                .thenReturn(om.readTree("{\"taskId\":\"acs-task-1\"}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), eq(Map.of("taskType", 1))))
+                .thenReturn(om.readTree("{\"taskId\":\"ecs-task-2\"}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/data/addition"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/start"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+
+        HikvisionAccessPermissionService svc = new HikvisionAccessPermissionService(client, grantMapper, logMapper, jdbc, om);
+        Map<String, Object> out = svc.grantPermissions(new GrantReq(
+                List.of(new PersonBrief("p-009", "王五", "13700137000", "org-1", "云山快仓")),
+                10L,
+                "云山快仓",
+                List.of(new ResourceRef("door-gate-1", "大门入口1_门_1", "1", null, "acs-gate-1", null)),
+                List.of(new ResourceRef("fl-9-6", "6F", "6", 6, "ecs-elev-9", "电梯9")),
+                "2026-12-23 00:00:00",
+                "2027-12-23 23:59:59",
+                "一键授权",
+                true
+        ));
+
+        assertEquals(IotAccessGrant.SYNC_SYNCED, out.get("syncStatus"));
+        assertEquals("ecs-task-2", out.get("downloadTaskId"));
+        verify(client).postArtemisData(eq("/api/cis/v1/card/bindings"), anyMap());
+        verify(client).postArtemisData(eq("/api/acps/v1/authDownload/task/start"), eq(Map.of("taskId", "acs-task-1")));
+        verify(client).postArtemisData(eq("/api/acps/v1/authDownload/task/start"), eq(Map.of("taskId", "ecs-task-2")));
+    }
 }

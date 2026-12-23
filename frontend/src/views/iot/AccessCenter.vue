@@ -741,7 +741,7 @@
           <el-input v-model="createPersonDialog.certificateNo" placeholder="选填" />
         </el-form-item>
         <el-form-item label="门禁卡号">
-          <el-input v-model="createPersonDialog.cardNo" placeholder="选填，填写后建档时自动绑卡" />
+          <el-input v-model="createPersonDialog.cardNo" placeholder="留空自动分配虚拟梯控卡（9995xxxxxx），支持刷脸乘梯" />
         </el-form-item>
         <el-form-item label="人脸照片">
           <div class="face-upload-box">
@@ -752,7 +752,8 @@
       </el-form>
       <template #footer>
         <el-button @click="createPersonDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="createPersonDialog.saving" @click="submitCreatePerson()">提交建档</el-button>
+        <el-button :loading="createPersonDialog.saving" @click="submitCreatePerson(false)">仅建档</el-button>
+        <el-button type="primary" :loading="createPersonDialog.saving" @click="submitCreatePerson(true)">建档并立即配楼层</el-button>
       </template>
     </el-dialog>
 
@@ -1404,7 +1405,8 @@ async function submitGrant() {
     .map((d) => ({
       indexCode: d.indexCode,
       name: d.name,
-      channelNo: d.channelNo || '1'
+      channelNo: d.channelNo || '1',
+      parentIndexCode: d.parentIndexCode || ''
     }))
 
   const floorSet = new Set(grantDialog.floorCodes)
@@ -1589,7 +1591,7 @@ async function onPickFaceFile(event, mode) {
   }
 }
 
-async function submitCreatePerson() {
+async function submitCreatePerson(openGrantNext = false) {
   if (!createPersonDialog.personName.trim()) {
     ElMessage.warning('请输入人员姓名')
     return
@@ -1606,9 +1608,20 @@ async function submitCreatePerson() {
       cardNo: createPersonDialog.cardNo.trim(),
       faceDataBase64: createPersonDialog.faceDataBase64 || null
     })
-    ElMessage.success(`建档成功：${res?.personName || createPersonDialog.personName}（${res?.faceNote || '已同步海康'}）`)
+    const notes = [res?.faceNote, res?.cardNote].filter(Boolean).join('，')
+    ElMessage.success(`建档成功：${res?.personName || createPersonDialog.personName}${notes ? `（${notes}）` : ''}`)
     createPersonDialog.visible = false
     await Promise.all([loadPersons(), searchPersonPicker('')])
+    if (openGrantNext && res?.personId) {
+      const orgObj = orgList.value.find((o) => o.orgIndexCode === createPersonDialog.orgIndexCode)
+      await openGrantForPerson({
+        personId: res.personId,
+        personName: res.personName || createPersonDialog.personName.trim(),
+        phoneNo: createPersonDialog.phoneNo.trim(),
+        orgIndexCode: createPersonDialog.orgIndexCode,
+        orgName: orgObj?.orgPathName || orgObj?.orgName || ''
+      })
+    }
   } finally {
     createPersonDialog.saving = false
   }
