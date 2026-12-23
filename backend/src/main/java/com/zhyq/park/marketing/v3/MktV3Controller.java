@@ -111,7 +111,7 @@ public class MktV3Controller {
                        AND s.tenant_id=w.tenant_id AND s.eval_month=?
                  WHERE w.tenant_id=? AND (w.project_id=? OR w.project_id IS NULL) AND w.deleted=0
                  ORDER BY dispatchWeight DESC, totalScore DESC, w.id
-                 LIMIT 20
+                 LIMIT 200
                 """, period, tenantId, projectId);
         List<Map<String, Object>> warehouses = new ArrayList<>();
         for (Map<String, Object> row : rows) {

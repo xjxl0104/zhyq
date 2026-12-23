@@ -3,7 +3,8 @@ import request from '@/utils/request'
 const base = '/crm/marketing/v3'
 
 export const marketingV3Api = {
-  overview: (month, projectId) => request.get(`${base}/overview`, { params: { month, projectId } }),
+  overview: (month, projectId, config = {}) => request.get(`${base}/overview`, { params: { month, projectId }, ...config }),
+  activateFourGates: (payload) => request.post(`${base}/warehouse/activate-four-gates`, payload),
   evaluateWarehouseScore: (payload) => request.post(`${base}/warehouse/evaluate-score`, payload),
   executePoachPenalty: (payload) => request.post(`${base}/warehouse/poach-penalty`, payload),
   simulateZhirenSync: (payload) => request.post('/open/v1/erp/zhiren/staff-sync', payload),

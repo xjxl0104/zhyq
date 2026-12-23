@@ -51,9 +51,24 @@
             <div v-if="canQueryYunshan && syncView(row).detail" class="erp-sub">{{ syncView(row).detail }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="结算周期" width="90"><template #default="{ row }">{{ CYCLE[row.settleCycle] }}</template></el-table-column>
-        <el-table-column label="操作" width="560" fixed="right">
+        <el-table-column label="V3准入" width="155">
           <template #default="{ row }">
+            <template v-if="dispatchView(row).admitted">
+              <el-tag :type="dispatchView(row).freeze ? 'warning' : 'success'" size="small">
+                {{ dispatchView(row).tier }}级 · {{ dispatchView(row).score }}分
+              </el-tag>
+              <div class="erp-sub" style="margin-left:0">
+                保证金 ¥{{ dispatchView(row).deposit }}<span v-if="dispatchView(row).freeze"> · 冻新客</span>
+              </div>
+            </template>
+            <el-tag v-else-if="dispatchLoaded" type="warning" size="small">未准入登记</el-tag>
+            <span v-else class="project-note">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="结算周期" width="90"><template #default="{ row }">{{ CYCLE[row.settleCycle] }}</template></el-table-column>
+        <el-table-column label="操作" width="630" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="canAuditAdmission && ![7,8].includes(row.joinStatus)" :disabled="acting" link type="warning" @click="openAdmission(row)">{{ dispatchView(row).admitted ? '准入/保证金' : '准入登记' }}</el-button>
             <el-button :disabled="acting" link type="success" @click="openFulfillmentWorkbook(row)">验仓/SLA/理赔</el-button>
             <el-button :disabled="acting" link type="primary" @click="openP0Drawer(row)">驻仓P0</el-button>
             <el-button :disabled="acting" link type="primary" @click="openSteps(row)">进度</el-button>
@@ -186,6 +201,35 @@
     <WarehouseMaintenance v-model="maintenanceVisible" />
     <WarehouseFulfillmentWorkbookDrawer v-model="wbDrawer.visible" :warehouse="wbDrawer.row" :project-id="projectStore.currentProjectId" />
     <WarehouseScaleBarriersDrawer v-model="scaleVisible" :project-id="projectStore.currentProjectId" />
+    <el-dialog v-model="admission.visible" title="云仓 V3.1 准入四关与履约保证金登记" width="min(92vw, 560px)"
+      :close-on-click-modal="false" :close-on-press-escape="!admission.busy" :show-close="!admission.busy">
+      <p style="margin:0 0 12px">云仓：<strong>{{ admission.row?.name }}</strong>（{{ admission.row?.code }}）</p>
+      <el-alert :closable="false" type="info" show-icon style="margin-bottom:14px"
+        title="完成准入四关核验并实缴履约保证金后，云仓立即进入全国调度池（新入池默认赋 A 级 85 分并开放选仓派单）。" />
+      <el-form label-width="130px" size="small">
+        <el-form-item label="实缴履约保证金" required>
+          <el-input-number v-model="admission.paidDepositAmount" :min="1" :precision="2" :step="10000" style="width: 220px" />
+          <span style="margin-left:8px;color:var(--el-text-color-secondary)">元</span>
+        </el-form-item>
+        <el-form-item label="沙箱测试单闭环" required>
+          <el-input-number v-model="admission.sandboxTestOrderCount" :min="0" :max="999" style="width: 140px" />
+          <span style="margin-left:8px;color:var(--el-text-color-secondary)">笔（要求 ≥ 3 笔）</span>
+        </el-form-item>
+        <el-form-item label="四关核验确认">
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <el-checkbox v-model="admission.qualAndStdRateFiled">已完成营业执照 / 消防资审与标准价卡备案</el-checkbox>
+            <el-checkbox v-model="admission.erpSignatureVerified">已完成接口验签（或云仓发货量同步通道核验）</el-checkbox>
+            <el-checkbox v-model="admission.heartbeat24hStable">连续 24 小时心跳稳定（或同步通道在线稳定）</el-checkbox>
+            <el-checkbox v-model="admission.sandboxDualSigned">双方已完成沙箱联调签字确认</el-checkbox>
+          </div>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="admission.error" :title="admission.error" type="error" :closable="false" style="margin-top:8px" />
+      <template #footer>
+        <el-button :disabled="admission.busy" @click="admission.visible = false">取消</el-button>
+        <el-button type="primary" :loading="admission.busy" @click="submitAdmission">确认准入登记</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="removal.visible" title="删除加盟云仓" width="min(92vw, 520px)"
       :close-on-click-modal="false" :close-on-press-escape="!removal.busy" :show-close="!removal.busy">
       <p>确认删除云仓「{{ removal.row?.name }}」（{{ removal.row?.code }}）？</p>
@@ -202,6 +246,7 @@ import { reactive, ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mktWarehouseApi, mktYunshanApi } from '@/api/marketing'
+import { marketingV3Api } from '@/api/marketingV3'
 import WarehouseAgreementUpload from '@/components/WarehouseAgreementUpload.vue'
 import WarehouseAttachments from '@/components/WarehouseAttachments.vue'
 import WarehouseMaintenance from './WarehouseMaintenance.vue'
@@ -242,6 +287,89 @@ async function loadSyncStatus() {
   } catch { syncMap.value = Object.fromEntries(ids.map(id => [String(id), { mappings: 0, activeMappings: 0 }])) }
 }
 
+// V3.1 准入登记状态（crm_warehouse_dispatch_ext）与四关/保证金登记弹窗
+const canAuditAdmission = computed(() => hasPermission('crm:marketing:warehouse:audit') || hasPermission('ROLE_admin'))
+const dispatchMap = ref({})
+const dispatchLoaded = ref(false)
+function dispatchView(row) {
+  const d = dispatchMap.value[String(row.id)]
+  const admitted = Boolean(d && Number(d.erpPassed) === 1 && Number(d.depositBalance) > 0)
+  return {
+    admitted,
+    tier: d?.tierGrade || 'A',
+    score: d?.totalScore != null ? Number(d.totalScore).toFixed(0) : '85',
+    deposit: d?.depositBalance != null ? Number(d.depositBalance).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '0',
+    rawDeposit: d?.depositBalance != null ? Number(d.depositBalance) : 0,
+    freeze: Boolean(d?.freezeNewLeads)
+  }
+}
+async function loadDispatchStatus() {
+  if (!marketingV3Api || typeof marketingV3Api.overview !== 'function') return
+  try {
+    const res = await marketingV3Api.overview(undefined, projectStore.currentProjectId, { silent: true })
+    const rows = Array.isArray(res?.warehouses) ? res.warehouses : []
+    dispatchMap.value = Object.fromEntries(rows.map(w => [String(w.warehouseId), w]))
+    dispatchLoaded.value = true
+  } catch {
+    dispatchLoaded.value = false
+  }
+}
+const admission = reactive({
+  visible: false,
+  row: null,
+  busy: false,
+  error: '',
+  paidDepositAmount: 50000,
+  sandboxTestOrderCount: 3,
+  qualAndStdRateFiled: true,
+  erpSignatureVerified: true,
+  heartbeat24hStable: true,
+  sandboxDualSigned: true
+})
+function openAdmission(row) {
+  if (!canAuditAdmission.value || acting.value || admission.busy) return
+  const current = dispatchView(row)
+  Object.assign(admission, {
+    visible: true,
+    row,
+    busy: false,
+    error: '',
+    paidDepositAmount: current.rawDeposit > 0 ? current.rawDeposit : 50000,
+    sandboxTestOrderCount: 3,
+    qualAndStdRateFiled: true,
+    erpSignatureVerified: true,
+    heartbeat24hStable: true,
+    sandboxDualSigned: true
+  })
+}
+async function submitAdmission() {
+  if (!canAuditAdmission.value || admission.busy || !admission.row) return
+  if (!(Number(admission.paidDepositAmount) > 0)) {
+    admission.error = '实缴履约保证金须大于 0 元'
+    return
+  }
+  admission.busy = true
+  admission.error = ''
+  try {
+    const res = await marketingV3Api.activateFourGates({
+      warehouseId: admission.row.id,
+      qualAndStdRateFiled: admission.qualAndStdRateFiled,
+      erpSignatureVerified: admission.erpSignatureVerified,
+      sandboxTestOrderCount: Number(admission.sandboxTestOrderCount || 0),
+      heartbeat24hStable: admission.heartbeat24hStable,
+      sandboxDualSigned: admission.sandboxDualSigned,
+      paidDepositAmount: Number(admission.paidDepositAmount)
+    })
+    ElMessage.success(`云仓准入登记已完成（${res?.tierGrade || 'A'}级 · 保证金 ¥${res?.depositBalance ?? admission.paidDepositAmount}）`)
+    admission.visible = false
+    await load()
+  } catch (e) {
+    admission.error = e?.message || '准入登记失败，请核对四关条件后重试'
+  } finally {
+    admission.busy = false
+  }
+}
+
 const loading = ref(false), saving = ref(false), acting = ref(false), error = ref('')
 const list = ref([])
 const total = ref(0)
@@ -273,6 +401,7 @@ async function load() {
     const res = await mktWarehouseApi.page(query)
     list.value = res.records; total.value = res.total
     loadSyncStatus()
+    loadDispatchStatus()
   } catch(e){error.value=e.message||'云仓读取失败，请重试'} finally { loading.value = false }
 }
 function search() { query.pageNo = 1; load() }
