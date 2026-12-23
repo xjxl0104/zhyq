@@ -199,6 +199,25 @@ class HikvisionArtemisTest {
     void decodesHttpChunkedBodyAndGo2rtcSpec() {
         assertEquals("{\"code\":\"0\"}", HikvisionArtemisClient.decodeChunkedBody("c\r\n{\"code\":\"0\"}\r\n0\r\n\r\n"));
 
+        // Multi-chunk UTF-8 Chinese payload (chunk size is in bytes, NOT UTF-16 chars!)
+        String part1 = "{\"code\":\"0\",\"data\":{\"list\":[{\"name\":\"物业办公室_门_1\",\"region\":\"Dl PARK数智云仓/梯控\"},";
+        String part2 = "{\"name\":\"电梯12\",\"floors\":[\"1F\",\"8F\"]}]}}";
+        byte[] b1 = part1.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] b2 = part2.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        try {
+            wire.write((Integer.toHexString(b1.length) + "\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            wire.write(b1);
+            wire.write("\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            wire.write((Integer.toHexString(b2.length) + "\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            wire.write(b2);
+            wire.write("\r\n0\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (Exception e) {
+            fail(e);
+        }
+        String decoded = new String(HikvisionArtemisClient.decodeChunkedBytes(wire.toByteArray()), java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(part1 + part2, decoded);
+
         HikvisionProperties props = new HikvisionProperties();
         props.setRelayApiUrl("http://zhyq-go2rtc:1984");
         props.setRelayTranscodeH264(true);

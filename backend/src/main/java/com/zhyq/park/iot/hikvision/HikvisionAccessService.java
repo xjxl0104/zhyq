@@ -98,6 +98,34 @@ public class HikvisionAccessService {
             List<PersonItem> list
     ) {}
 
+    public record FloorItem(
+            String indexCode,
+            String name,
+            Integer floorNo,
+            String channelNo,
+            String parentIndexCode
+    ) {}
+
+    public record ElevatorControllerItem(
+            String indexCode,
+            String name,
+            String deviceModel,
+            String ip,
+            String regionPathName,
+            Integer online,
+            String onlineLabel,
+            int floorCount,
+            List<FloorItem> floors
+    ) {}
+
+    public record ElevatorOverviewResult(
+            int controllerTotal,
+            int onlineCount,
+            int offlineCount,
+            int floorTotal,
+            List<ElevatorControllerItem> list
+    ) {}
+
     public DoorPageResult listDoors(String keyword, int pageNo, int pageSize) {
         int safePageNo = Math.max(1, pageNo);
         int safePageSize = Math.min(Math.max(1, pageSize), 200);
@@ -318,6 +346,131 @@ public class HikvisionAccessService {
         body.put("svrIndexCode", svrIndexCode.trim());
         body.put("picUri", picUri.trim());
         return artemisClient.fetchRedirectedPicture("/api/acs/v1/event/pictures", body);
+    }
+
+    /**
+     * 查询海康梯控主机（DS-K2210 等）及其下属楼层通道与在线状态。
+     */
+    public ElevatorOverviewResult listElevators(String keyword) {
+        Map<String, Object> devBody = new LinkedHashMap<>();
+        devBody.put("pageNo", 1);
+        devBody.put("pageSize", 200);
+        if (StringUtils.hasText(keyword)) {
+            devBody.put("name", keyword.trim());
+        }
+        JsonNode devData = artemisClient.postArtemisData("/api/resource/v2/ecsDevice/search", devBody);
+        JsonNode devList = devData == null ? null : devData.get("list");
+
+        Map<String, AcsDeviceOnlineInfo> ladderOnlineMap = fetchLadderControllerOnlineMap();
+        Map<String, List<FloorItem>> floorsByParent = fetchFloorsGroupedByController();
+
+        List<ElevatorControllerItem> controllers = new ArrayList<>();
+        int onlineCount = 0;
+        int offlineCount = 0;
+        int totalFloors = 0;
+        if (devList != null && devList.isArray()) {
+            for (JsonNode n : devList) {
+                String code = text(n, "indexCode");
+                if (!StringUtils.hasText(code)) continue;
+                AcsDeviceOnlineInfo onlineInfo = ladderOnlineMap.get(code);
+                Integer online = onlineInfo == null ? null : onlineInfo.online();
+                if (Integer.valueOf(1).equals(online)) {
+                    onlineCount++;
+                } else if (online != null) {
+                    offlineCount++;
+                }
+                List<FloorItem> floors = floorsByParent.getOrDefault(code, List.of());
+                totalFloors += floors.size();
+                controllers.add(new ElevatorControllerItem(
+                        code,
+                        firstNonBlank(text(n, "name"), code),
+                        firstNonBlank(text(n, "deviceModel"), onlineInfo == null ? "" : onlineInfo.deviceType()),
+                        onlineInfo == null ? "" : onlineInfo.ip(),
+                        formatRegionPath(text(n, "regionPathName")),
+                        online,
+                        onlineLabel(online),
+                        floors.size(),
+                        floors
+                ));
+            }
+        }
+        // 按电梯编号自然排序（电梯1、电梯2 ... 电梯13）
+        controllers.sort(Comparator.comparingInt(c -> extractNumberOrder(c.name())));
+        return new ElevatorOverviewResult(controllers.size(), onlineCount, offlineCount, totalFloors, controllers);
+    }
+
+    private Map<String, AcsDeviceOnlineInfo> fetchLadderControllerOnlineMap() {
+        Map<String, AcsDeviceOnlineInfo> map = new HashMap<>();
+        try {
+            JsonNode data = artemisClient.postArtemisData(
+                    "/api/nms/v1/online/ladder_controller/get",
+                    Map.of("pageNo", 1, "pageSize", 200)
+            );
+            JsonNode list = data == null ? null : data.get("list");
+            if (list != null && list.isArray()) {
+                for (JsonNode n : list) {
+                    String code = text(n, "indexCode");
+                    if (StringUtils.hasText(code)) {
+                        map.put(code, new AcsDeviceOnlineInfo(
+                                n.path("online").asInt(0),
+                                text(n, "deviceType"),
+                                text(n, "ip")
+                        ));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("拉取海康梯控主机在线状态失败（已降级忽略）: {}", e.getMessage());
+        }
+        return map;
+    }
+
+    private Map<String, List<FloorItem>> fetchFloorsGroupedByController() {
+        Map<String, List<FloorItem>> grouped = new HashMap<>();
+        try {
+            int pageNo = 1;
+            int pageSize = 200;
+            for (int guard = 0; guard < 10; guard++) {
+                JsonNode data = artemisClient.postArtemisData(
+                        "/api/resource/v2/floor/search",
+                        Map.of("pageNo", pageNo, "pageSize", pageSize)
+                );
+                JsonNode list = data == null ? null : data.get("list");
+                if (list == null || !list.isArray() || list.isEmpty()) break;
+                for (JsonNode n : list) {
+                    String parent = text(n, "parentIndexCode");
+                    if (!StringUtils.hasText(parent)) continue;
+                    Integer floorNo = n.hasNonNull("floorNo") ? n.get("floorNo").asInt() : null;
+                    grouped.computeIfAbsent(parent, k -> new ArrayList<>()).add(new FloorItem(
+                            text(n, "indexCode"),
+                            firstNonBlank(text(n, "name"), floorNo == null ? "楼层" : floorNo + "F"),
+                            floorNo,
+                            text(n, "channelNo"),
+                            parent
+                    ));
+                }
+                long total = data.path("total").asLong(0L);
+                if ((long) pageNo * pageSize >= total || list.size() < pageSize) break;
+                pageNo++;
+            }
+            for (List<FloorItem> floors : grouped.values()) {
+                floors.sort(Comparator.comparingInt(f -> f.floorNo() == null ? 999 : f.floorNo()));
+            }
+        } catch (Exception e) {
+            log.debug("拉取海康梯控楼层通道失败（已降级忽略）: {}", e.getMessage());
+        }
+        return grouped;
+    }
+
+    private static int extractNumberOrder(String name) {
+        if (name == null) return 9999;
+        String digits = name.replaceAll("\\D+", "");
+        if (digits.isEmpty()) return 9999;
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException e) {
+            return 9999;
+        }
     }
 
     private record AcsDeviceOnlineInfo(int online, String deviceType, String ip) {}

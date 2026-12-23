@@ -31,26 +31,30 @@
     <!-- 统计卡片 -->
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-label">门禁/梯控点数</div>
+        <div class="stat-label">门禁 / 梯控读卡点</div>
         <div class="stat-value">{{ overview.doorTotal }}</div>
+        <div class="stat-sub">在线 {{ overview.onlineCount }} · 离线 {{ overview.offlineCount }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">在线设备</div>
+        <div class="stat-label">梯控主机（DS-K2210）</div>
+        <div class="stat-value is-success">{{ overview.elevatorTotal }}</div>
+        <div class="stat-sub">受控楼层通道 {{ overview.floorTotal }} 个</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">在线门禁终端</div>
         <div class="stat-value is-success">{{ overview.onlineCount }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">离线设备</div>
-        <div class="stat-value is-danger">{{ overview.offlineCount }}</div>
+        <div class="stat-sub">离线 {{ overview.offlineCount }} 台</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">海康园区人员库</div>
         <div class="stat-value is-primary">{{ overview.personTotal }}</div>
+        <div class="stat-sub">已同步人脸/卡权限人员</div>
       </div>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
       <!-- Tab 1: 门禁与梯控点 -->
-      <el-tab-pane label="门禁与梯控" name="doors">
+      <el-tab-pane label="门禁与梯控点" name="doors">
         <div class="filter-bar">
           <el-input
             v-model="doorKeyword"
@@ -111,7 +115,51 @@
         </div>
       </el-tab-pane>
 
-      <!-- Tab 2: 实时通行记录 -->
+      <!-- Tab 2: 梯控主机与楼层 -->
+      <el-tab-pane label="梯控主机与楼层" name="elevators">
+        <div class="filter-bar">
+          <el-input
+            v-model="elevatorKeyword"
+            placeholder="搜索电梯名称（如：电梯1、电梯12）"
+            clearable
+            style="width: 260px"
+            @keyup.enter="loadElevators"
+            @clear="loadElevators"
+          />
+          <el-button type="primary" :loading="loadingElevators" @click="loadElevators">查询</el-button>
+          <span class="sub-tip">共 {{ elevatorList.length }} 台梯控主机，{{ elevatorFloorTotal }} 个受控楼层通道</span>
+        </div>
+
+        <div v-loading="loadingElevators" class="door-grid">
+          <div v-if="!elevatorList.length" class="empty-tip">
+            {{ overview.configured ? '暂无匹配的梯控主机' : '请先完成海康平台接入配置' }}
+          </div>
+          <div v-for="el in elevatorList" :key="el.indexCode" class="door-card">
+            <div class="door-card__top">
+              <div class="door-name-wrap">
+                <span class="status-dot" :class="el.online === 1 ? 'is-online' : 'is-offline'" />
+                <span class="door-name">{{ el.name }}</span>
+              </div>
+              <el-tag :type="el.online === 1 ? 'success' : 'info'" size="small" effect="light">
+                {{ el.onlineLabel }}
+              </el-tag>
+            </div>
+            <div class="door-meta">
+              <div>型号：{{ el.deviceModel || 'DS-K2210' }} <span v-if="el.ip">（{{ el.ip }}）</span></div>
+              <div>区域：{{ el.regionPathName || '梯控' }}</div>
+              <div>受控楼层（{{ el.floorCount }} 层）：</div>
+            </div>
+            <div class="floor-tags">
+              <el-tag v-for="fl in el.floors" :key="fl.indexCode" size="small" type="primary" effect="plain">
+                {{ fl.name }}
+              </el-tag>
+              <span v-if="!el.floors?.length" class="muted">暂无楼层通道</span>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 3: 实时通行记录 -->
       <el-tab-pane label="实时通行记录" name="events">
         <div class="filter-bar">
           <el-select
@@ -300,7 +348,9 @@ const overview = reactive({
   doorTotal: 0,
   onlineCount: 0,
   offlineCount: 0,
-  personTotal: 0
+  personTotal: 0,
+  elevatorTotal: 0,
+  floorTotal: 0
 })
 
 const doorKeyword = ref('')
@@ -308,6 +358,11 @@ const loadingDoors = ref(false)
 const doorList = ref([])
 const controllingCode = ref('')
 const syncing = ref(false)
+
+const elevatorKeyword = ref('')
+const loadingElevators = ref(false)
+const elevatorList = ref([])
+const elevatorFloorTotal = ref(0)
 
 const now = new Date()
 const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
@@ -386,6 +441,22 @@ async function loadDoors() {
     doorList.value = res?.list || []
   } finally {
     loadingDoors.value = false
+  }
+}
+
+async function loadElevators() {
+  if (!overview.configured) {
+    elevatorList.value = []
+    elevatorFloorTotal.value = 0
+    return
+  }
+  loadingElevators.value = true
+  try {
+    const res = await accessApi.elevators({ keyword: elevatorKeyword.value || undefined })
+    elevatorList.value = res?.list || []
+    elevatorFloorTotal.value = res?.floorTotal || 0
+  } finally {
+    loadingElevators.value = false
   }
 }
 
@@ -548,6 +619,7 @@ async function syncToLedger() {
 }
 
 function onTabChange(name) {
+  if (name === 'elevators' && !elevatorList.value.length && overview.configured) loadElevators()
   if (name === 'events' && !eventList.value.length && overview.configured) loadEvents()
   if (name === 'persons' && !personList.value.length && overview.configured) loadPersons()
   if (name === 'ledger') loadLedger()
@@ -557,6 +629,7 @@ async function reloadAll() {
   await loadOverview()
   if (overview.configured) {
     await loadDoors()
+    if (activeTab.value === 'elevators') await loadElevators()
     if (activeTab.value === 'events') await loadEvents()
     if (activeTab.value === 'persons') await loadPersons()
   }
@@ -623,6 +696,18 @@ onUnmounted(revokePicUrl)
 .stat-value.is-success { color: #16a34a; }
 .stat-value.is-danger { color: #dc2626; }
 .stat-value.is-primary { color: #2563eb; }
+.stat-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+.floor-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--el-border-color-extra-light, #f1f5f9);
+}
 
 .filter-bar {
   display: flex;

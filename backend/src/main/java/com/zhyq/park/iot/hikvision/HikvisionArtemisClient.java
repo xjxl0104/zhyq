@@ -715,46 +715,73 @@ public class HikvisionArtemisClient {
                 sockOut.write(bodyBytes);
                 sockOut.flush();
 
-                String rawResp = readAllToString(sslSocket.getInputStream());
-                int split = rawResp.indexOf("\r\n\r\n");
+                byte[] rawBytes = readAllBytes(sslSocket.getInputStream());
+                int split = indexOfCrlfCrlf(rawBytes);
                 if (split < 0) return null;
-                String respHeaders = rawResp.substring(0, split);
-                String respBody = rawResp.substring(split + 4);
+                String respHeaders = new String(rawBytes, 0, split, StandardCharsets.ISO_8859_1);
+                byte[] respBodyBytes = Arrays.copyOfRange(rawBytes, split + 4, rawBytes.length);
                 if (respHeaders.toLowerCase(Locale.ROOT).contains("transfer-encoding: chunked")) {
-                    respBody = decodeChunkedBody(respBody);
+                    respBodyBytes = decodeChunkedBytes(respBodyBytes);
                 }
+                String respBody = new String(respBodyBytes, StandardCharsets.UTF_8);
                 JsonNode root = objectMapper.readTree(respBody);
                 if ("0".equals(text(root, "code"))) {
                     return root.get("data");
                 }
-                log.debug("海康 BIC IP-Host 自动回退返回 code={} msg={}", text(root, "code"), text(root, "msg"));
+                log.warn("海康 BIC IP-Host 自动回退返回 path={} code={} msg={}", apiPath, text(root, "code"), text(root, "msg"));
                 return null;
             }
         } catch (Exception e) {
-            log.debug("海康 BIC IP-Host 自动回退失败: {}", e.getMessage());
+            log.warn("海康 BIC IP-Host 自动回退失败 path={}: {}", apiPath, e.getMessage());
             return null;
         }
     }
 
-    private static String readAllToString(InputStream in) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(4096);
-        byte[] buf = new byte[4096];
+    private static byte[] readAllBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[8192];
         int n;
         while ((n = in.read(buf)) != -1) {
             baos.write(buf, 0, n);
         }
-        return baos.toString(StandardCharsets.UTF_8);
+        return baos.toByteArray();
     }
 
-    static String decodeChunkedBody(String chunked) {
-        StringBuilder out = new StringBuilder();
+    private static String readAllToString(InputStream in) throws IOException {
+        return new String(readAllBytes(in), StandardCharsets.UTF_8);
+    }
+
+    private static int indexOfCrlfCrlf(byte[] data) {
+        for (int i = 0; i <= data.length - 4; i++) {
+            if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int indexOfCrlf(byte[] data, int from) {
+        for (int i = from; i <= data.length - 2; i++) {
+            if (data[i] == '\r' && data[i + 1] == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static byte[] decodeChunkedBytes(byte[] chunked) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(chunked.length);
         int idx = 0;
-        while (idx < chunked.length()) {
-            int crlf = chunked.indexOf("\r\n", idx);
+        while (idx < chunked.length) {
+            int crlf = indexOfCrlf(chunked, idx);
             if (crlf < 0) break;
-            String hex = chunked.substring(idx, crlf).trim();
+            String hex = new String(chunked, idx, crlf - idx, StandardCharsets.US_ASCII).trim();
             int semi = hex.indexOf(';');
             if (semi >= 0) hex = hex.substring(0, semi).trim();
+            if (hex.isEmpty()) {
+                idx = crlf + 2;
+                continue;
+            }
             int size;
             try {
                 size = Integer.parseInt(hex, 16);
@@ -763,11 +790,18 @@ public class HikvisionArtemisClient {
             }
             if (size <= 0) break;
             int dataStart = crlf + 2;
-            int dataEnd = Math.min(dataStart + size, chunked.length());
-            out.append(chunked, dataStart, dataEnd);
-            idx = dataEnd + 2;
+            int available = Math.min(size, Math.max(0, chunked.length - dataStart));
+            out.write(chunked, dataStart, available);
+            idx = dataStart + available;
+            if (idx + 1 < chunked.length && chunked[idx] == '\r' && chunked[idx + 1] == '\n') {
+                idx += 2;
+            }
         }
-        return out.toString();
+        return out.toByteArray();
+    }
+
+    static String decodeChunkedBody(String chunked) {
+        return new String(decodeChunkedBytes(chunked.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
     }
 
     private static boolean isIpv4Literal(String host) {

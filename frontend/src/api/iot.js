@@ -62,6 +62,7 @@ export const cameraApi = {
 export const accessApi = {
   overview: () => request.get('/iot/access/overview'),
   doors: (params) => request.get('/iot/access/doors', { params }),
+  elevators: (params) => request.get('/iot/access/elevators', { params }),
   controlDoor: (data) => request.post('/iot/access/doors/control', data),
   events: (params) => request.get('/iot/access/events', { params }),
   eventPictureBlob: (params) => request.get('/iot/access/event-picture', { params, responseType: 'blob' }),

@@ -58,10 +58,21 @@ public class HikvisionAccessController {
         } catch (Exception e) {
             log.debug("获取海康人员总数失败: {}", e.getMessage());
         }
+        int elevatorTotal = 0;
+        int floorTotal = 0;
+        try {
+            HikvisionAccessService.ElevatorOverviewResult elevators = accessService.listElevators(null);
+            elevatorTotal = elevators.controllerTotal();
+            floorTotal = elevators.floorTotal();
+        } catch (Exception e) {
+            log.debug("获取海康梯控主机总数失败: {}", e.getMessage());
+        }
         res.put("doorTotal", doors.total());
         res.put("onlineCount", doors.onlineCount());
         res.put("offlineCount", doors.offlineCount());
         res.put("personTotal", personTotal);
+        res.put("elevatorTotal", elevatorTotal);
+        res.put("floorTotal", floorTotal);
         return Result.ok(res);
     }
 
@@ -72,6 +83,13 @@ public class HikvisionAccessController {
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "100") int pageSize) {
         return Result.ok(accessService.listDoors(keyword, pageNo, pageSize));
+    }
+
+    @Operation(summary = "查询海康梯控主机及受控楼层通道列表")
+    @GetMapping("/elevators")
+    public Result<HikvisionAccessService.ElevatorOverviewResult> elevators(
+            @RequestParam(required = false) String keyword) {
+        return Result.ok(accessService.listElevators(keyword));
     }
 
     @Operation(summary = "远程控制门禁（0常开、1关门、2瞬时开门、3常闭）")
