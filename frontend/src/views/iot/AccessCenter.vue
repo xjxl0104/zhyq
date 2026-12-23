@@ -324,6 +324,15 @@
           <el-button type="primary" :disabled="!overview.configured" @click="openGrantDialog()">
             + 手动配置人员权限
           </el-button>
+          <el-button
+            type="success"
+            plain
+            :loading="importingFromHik"
+            :disabled="!overview.configured"
+            @click="handleImportFromHik()"
+          >
+            一键迁入海康存量人员
+          </el-button>
           <el-button type="warning" plain :disabled="!overview.configured" @click="openTenantActionDialog()">
             按企业一键冻结/恢复
           </el-button>
@@ -370,7 +379,7 @@
         </div>
 
         <div class="table-card">
-          <el-table :data="grantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录">
+          <el-table :data="pagedGrantList" v-loading="loadingGrants" border stripe empty-text="暂无门禁梯控授权记录，可点击上方「一键迁入海康存量人员」或通过「组织管理」录人">
             <el-table-column label="人员" min-width="155">
               <template #default="{ row }">
                 <div class="person-name-row">
@@ -389,30 +398,111 @@
                 <div class="cell-sub" v-if="row.tenantName">{{ row.tenantName }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="门禁点" min-width="155">
+            <el-table-column label="已授权大门 / 门禁" min-width="210">
               <template #default="{ row }">
-                <template v-if="row.doorCount > 0">
-                  <el-tooltip :content="row.doorNames" placement="top">
-                    <div class="resource-summary">
-                      <el-tag size="small" type="primary" effect="plain">{{ row.doorCount }} 门</el-tag>
-                      <span class="resource-text">{{ row.doorNames }}</span>
+                <template v-if="row._doorPills.length > 0">
+                  <el-popover
+                    v-if="row._doorPills.length > 3"
+                    placement="top-start"
+                    :width="320"
+                    trigger="hover"
+                    popper-class="access-pill-popover"
+                  >
+                    <template #reference>
+                      <div class="pill-group is-interactive">
+                        <span
+                          v-for="pill in row._doorPills.slice(0, 3)"
+                          :key="pill.key"
+                          class="access-pill"
+                          :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                        >
+                          <span class="pill-dot" />
+                          <span class="pill-label">{{ pill.label }}</span>
+                        </span>
+                        <span class="access-pill pill-more">+{{ row._doorPills.length - 3 }}</span>
+                      </div>
+                    </template>
+                    <div class="pill-popover-head">
+                      <span>已授权大门 / 门禁</span>
+                      <span class="pill-popover-count">共 {{ row._doorPills.length }} 个</span>
                     </div>
-                  </el-tooltip>
+                    <div class="pill-group">
+                      <span
+                        v-for="pill in row._doorPills"
+                        :key="pill.key"
+                        class="access-pill"
+                        :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                        :title="pill.rawName"
+                      >
+                        <span class="pill-dot" />
+                        <span class="pill-label">{{ pill.label }}</span>
+                      </span>
+                    </div>
+                  </el-popover>
+                  <div v-else class="pill-group">
+                    <span
+                      v-for="pill in row._doorPills"
+                      :key="pill.key"
+                      class="access-pill"
+                      :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                      :title="pill.rawName"
+                    >
+                      <span class="pill-dot" />
+                      <span class="pill-label">{{ pill.label }}</span>
+                    </span>
+                  </div>
                 </template>
-                <span v-else class="muted">-</span>
+                <span v-else class="access-pill pill-empty">未配置</span>
               </template>
             </el-table-column>
-            <el-table-column label="电梯楼层" min-width="160">
+            <el-table-column label="已授权电梯 / 楼层" min-width="255">
               <template #default="{ row }">
-                <template v-if="row.floorCount > 0">
-                  <el-tooltip :content="row.floorNames" placement="top">
-                    <div class="resource-summary">
-                      <el-tag size="small" type="success" effect="plain">{{ row.floorCount }} 通道</el-tag>
-                      <span class="resource-text">{{ row.floorNames }}</span>
+                <template v-if="row._elev.floorGroups.length > 0">
+                  <el-popover
+                    v-if="row._elev.elevatorCount > 0 || row._elev.floorGroups.length > 6"
+                    placement="top-start"
+                    :width="350"
+                    trigger="hover"
+                    popper-class="access-pill-popover"
+                  >
+                    <template #reference>
+                      <div class="pill-group is-interactive">
+                        <span v-for="fg in row._elev.floorGroups.slice(0, 6)" :key="fg.label" class="access-pill pill-floor">
+                          {{ fg.label }}
+                        </span>
+                        <span v-if="row._elev.floorGroups.length > 6" class="access-pill pill-more">
+                          +{{ row._elev.floorGroups.length - 6 }}
+                        </span>
+                        <template v-if="row._elev.elevatorCount > 0 && row._elev.elevatorCount <= 2">
+                          <span v-for="ev in row._elev.elevators" :key="ev" class="access-pill pill-elevator">
+                            <span>{{ ev }}</span>
+                          </span>
+                        </template>
+                        <span v-else-if="row._elev.elevatorCount > 2" class="access-pill pill-elevator">
+                          <span>{{ row._elev.isAllElevators ? `全梯(${row._elev.elevatorCount})` : `${row._elev.elevatorCount}台梯` }}</span>
+                        </span>
+                      </div>
+                    </template>
+                    <div class="pill-popover-head">
+                      <span>已授权电梯 / 楼层明细</span>
+                      <span class="pill-popover-count">{{ row._elev.floorGroups.length }}层 · {{ row._elev.elevatorCount }}台梯</span>
                     </div>
-                  </el-tooltip>
+                    <div class="pill-popover-rows">
+                      <div v-for="fg in row._elev.floorGroups" :key="fg.label" class="pill-popover-row">
+                        <span class="access-pill pill-floor">{{ fg.label }}</span>
+                        <div class="pill-group">
+                          <span v-for="ev in fg.elevators" :key="ev" class="access-pill pill-elevator">{{ ev }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </el-popover>
+                  <div v-else class="pill-group">
+                    <span v-for="fg in row._elev.floorGroups" :key="fg.label" class="access-pill pill-floor">
+                      {{ fg.label }}
+                    </span>
+                  </div>
                 </template>
-                <span v-else class="muted">-</span>
+                <span v-else class="access-pill pill-empty">未配置</span>
               </template>
             </el-table-column>
             <el-table-column label="最后打卡" width="155">
@@ -425,27 +515,7 @@
                 </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="海康下发" min-width="145">
-              <template #default="{ row }">
-                <div class="sync-cell">
-                  <el-tooltip :content="row.lastSyncMessage || '已同步'" placement="top">
-                    <el-tag :type="syncStatusType(row.lastSyncStatus)" size="small" effect="light">
-                      {{ syncStatusLabel(row.lastSyncStatus) }}
-                    </el-tag>
-                  </el-tooltip>
-                  <el-button
-                    v-if="row.lastDownloadTaskId"
-                    link
-                    type="primary"
-                    size="small"
-                    @click="openProgressDialog(row.lastDownloadTaskId, row.personName)"
-                  >
-                    进度
-                  </el-button>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="235" fixed="right">
+            <el-table-column label="操作" width="215" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status === 'AUTO_EXPIRED' || row.status === 'FROZEN'"
@@ -484,6 +554,16 @@
               </template>
             </el-table-column>
           </el-table>
+          <el-pagination
+            v-if="grantList.length > grantPage.pageSize"
+            class="pager"
+            background
+            layout="total, prev, pager, next, sizes"
+            :total="grantList.length"
+            v-model:current-page="grantPage.pageNo"
+            v-model:page-size="grantPage.pageSize"
+            :page-sizes="[20, 50, 100]"
+          />
         </div>
       </el-tab-pane>
 
@@ -1401,6 +1481,16 @@ const pendingEnrollCount = ref(0)
 // 授权台账
 const loadingGrants = ref(false)
 const grantList = ref([])
+const importingFromHik = ref(false)
+const grantPage = reactive({ pageNo: 1, pageSize: 20 })
+const pagedGrantList = computed(() => {
+  const start = (grantPage.pageNo - 1) * grantPage.pageSize
+  return (grantList.value || []).slice(start, start + grantPage.pageSize).map((row) => ({
+    ...row,
+    _doorPills: getDoorPills(row),
+    _elev: summarizeRowElevators(row)
+  }))
+})
 const tenantPresets = ref([])
 const grantQuery = reactive({ keyword: '', status: 'ALL', tenantRefId: undefined, orgRefId: undefined })
 
@@ -1571,6 +1661,83 @@ function extractFloorNumber(fl) {
   }
   const m = String(fl?.name || '').match(/(-?\d+)/)
   return m ? Number(m[1]) : null
+}
+
+function naturalCompare(a, b) {
+  return String(a || '').localeCompare(String(b || ''), 'zh-CN', { numeric: true })
+}
+
+function formatDoorLabel(name) {
+  const raw = String(name || '').trim()
+  if (!raw) return '未命名门禁'
+  return raw.replace(/_门_\d+$/, '').trim() || raw
+}
+
+function getDoorPills(row) {
+  const list = Array.isArray(row?.doors) && row.doors.length
+    ? row.doors
+    : String(row?.doorNames || '')
+        .split(/[、,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((name, idx) => ({ indexCode: `fallback-door-${idx}`, name }))
+
+  const rawItems = []
+  const seenKey = new Set()
+  for (const d of list) {
+    const rawName = String(d?.name || d?.indexCode || '').trim()
+    if (!rawName) continue
+    const key = d?.indexCode || rawName
+    if (seenKey.has(key)) continue
+    seenKey.add(key)
+    rawItems.push({ key, rawName, shortName: formatDoorLabel(rawName) })
+  }
+  const shortCounts = new Map()
+  for (const it of rawItems) shortCounts.set(it.shortName, (shortCounts.get(it.shortName) || 0) + 1)
+  return rawItems.map((it) => {
+    const label = shortCounts.get(it.shortName) > 1 ? it.rawName.replace(/_门_(\d+)$/, ' #$1') : it.shortName
+    const isOffice = /物业|办公|机房|财务|管理处/.test(it.rawName)
+    return { key: it.key, label, rawName: it.rawName, variant: isOffice ? 'office' : 'gate' }
+  })
+}
+
+function summarizeRowElevators(row) {
+  const floors = Array.isArray(row?.floors) ? row.floors : []
+  const floorMap = new Map()
+  const allElevators = new Set()
+  for (const fl of floors) {
+    const fno = extractFloorNumber(fl)
+    const label = fno !== null ? `${fno}F` : String(fl?.name || fl?.indexCode || '').trim()
+    if (!label) continue
+    const sortKey = fno !== null ? fno : 9999
+    if (!floorMap.has(label)) floorMap.set(label, { label, floorNo: fno, sortKey, elevators: new Set() })
+    const elevName = String(fl?.elevatorName || '').trim()
+    if (elevName) {
+      floorMap.get(label).elevators.add(elevName)
+      allElevators.add(elevName)
+    }
+  }
+  if (!floorMap.size && row?.floorNames) {
+    const clean = String(row.floorNames).replace(/（共\d+通道）|\(共\d+通道\)/g, '')
+    for (const part of clean.split(/[、,，]/)) {
+      const lbl = part.trim()
+      if (!lbl) continue
+      const m = lbl.match(/(-?\d+)/)
+      const fno = m ? Number(m[1]) : null
+      floorMap.set(lbl, { label: lbl, floorNo: fno, sortKey: fno ?? 9999, elevators: new Set() })
+    }
+  }
+  const floorGroups = Array.from(floorMap.values())
+    .sort((a, b) => (a.sortKey !== b.sortKey ? a.sortKey - b.sortKey : naturalCompare(a.label, b.label)))
+    .map((g) => ({ label: g.label, floorNo: g.floorNo, elevators: Array.from(g.elevators).sort(naturalCompare) }))
+  const elevators = Array.from(allElevators).sort(naturalCompare)
+  const totalParkElevators = elevatorList.value.length
+  return {
+    floorGroups,
+    elevators,
+    elevatorCount: elevators.length,
+    isAllElevators: totalParkElevators > 0 && elevators.length >= totalParkElevators
+  }
 }
 
 function isFloorNoSelectedIn(codes, fno) {
@@ -1775,8 +1942,29 @@ async function loadGrants() {
       orgRefId: grantQuery.orgRefId || undefined
     })
     grantList.value = Array.isArray(res) ? res : []
+    grantPage.pageNo = 1
   } finally {
     loadingGrants.value = false
+  }
+}
+
+async function handleImportFromHik() {
+  try {
+    await ElMessageBox.confirm(
+      '将一次性从海康平台拉取全部存量人员档案、人脸状态、虚拟梯控卡有效期，并按组织路径与入驻企业房源自动识别楼层写入本平台台账。该操作仅落库建台账，不会改动现场电梯/门禁硬件。是否立即开始？',
+      '一键迁入海康存量人员与权限',
+      { confirmButtonText: '立即迁入', cancelButtonText: '取消', type: 'info' }
+    )
+  } catch {
+    return
+  }
+  importingFromHik.value = true
+  try {
+    const res = await accessApi.importGrantsFromHik({ overwriteExisting: false })
+    ElMessage.success(res?.message || '存量人员迁入完成')
+    await loadGrants()
+  } finally {
+    importingFromHik.value = false
   }
 }
 
@@ -1925,7 +2113,7 @@ function applyTenantPresetToOrg(preset) {
 function buildResourcePayloads(doorCodes, floorCodes) {
   const doorSet = new Set(doorCodes || [])
   const doors = doorList.value.filter((d) => doorSet.has(d.indexCode)).map((d) => ({
-    indexCode: d.indexCode, name: d.name, channelNo: d.channelNo || '1'
+    indexCode: d.indexCode, name: d.name, channelNo: d.channelNo || '1', parentIndexCode: d.parentIndexCode || ''
   }))
   const floorSet = new Set(floorCodes || [])
   const floors = allFloorItems.value.filter((f) => floorSet.has(f.indexCode)).map((f) => ({
@@ -3233,4 +3421,76 @@ onUnmounted(revokePicUrl)
   .two-col-row { grid-template-columns: 1fr; }
   .check-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+</style>
+
+<style>
+.access-center .pill-group,
+.access-pill-popover .pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.access-center .pill-group.is-interactive { cursor: pointer; }
+.access-center .access-pill,
+.access-pill-popover .access-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.access-center .pill-dot,
+.access-pill-popover .pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.access-center .pill-label,
+.access-pill-popover .pill-label {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.access-center .pill-door,
+.access-pill-popover .pill-door { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.access-center .pill-door .pill-dot,
+.access-pill-popover .pill-door .pill-dot { background: #2563eb; }
+.access-center .pill-office,
+.access-pill-popover .pill-office { background: #eef2ff; border-color: #c7d2fe; color: #4338ca; }
+.access-center .pill-office .pill-dot,
+.access-pill-popover .pill-office .pill-dot { background: #6366f1; }
+.access-center .pill-floor,
+.access-pill-popover .pill-floor {
+  min-width: 34px;
+  justify-content: center;
+  padding: 0 8px;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.access-center .pill-elevator,
+.access-pill-popover .pill-elevator { background: #f0fdfa; border-color: #99f6e4; color: #0f766e; }
+.access-center .pill-more,
+.access-pill-popover .pill-more { background: #f1f5f9; border-color: #cbd5e1; color: #475569; font-weight: 600; }
+.access-center .pill-empty,
+.access-pill-popover .pill-empty { background: #f8fafc; border: 1px dashed #cbd5e1; color: #94a3b8; font-weight: 400; }
+.access-pill-popover { padding: 12px 14px !important; border-radius: 12px !important; }
+.access-pill-popover .pill-popover-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 13px; font-weight: 600; color: #0f172a;
+  padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid #f1f5f9;
+}
+.access-pill-popover .pill-popover-count { font-size: 12px; font-weight: 500; color: #64748b; }
+.access-pill-popover .pill-popover-rows { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+.access-pill-popover .pill-popover-row { display: flex; align-items: flex-start; gap: 8px; }
 </style>

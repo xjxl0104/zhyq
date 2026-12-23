@@ -96,6 +96,8 @@ public final class FeeNoticeCalculator {
         private String energyType;
         private String meterRole;
         private boolean sharePublic = true;
+        /** 是否入住:true=已入住(正常计费) false=未入住(仅抄表不计费,不参与公摊) */
+        private boolean occupied = true;
         private BigDecimal leaseArea;
         private BigDecimal ratio = BigDecimal.ONE;
         private Long readingId;
@@ -120,7 +122,7 @@ public final class FeeNoticeCalculator {
         }
 
         public boolean isSharing() {
-            return isTenant() && sharePublic;
+            return isTenant() && sharePublic && occupied;
         }
     }
 
@@ -266,6 +268,16 @@ public final class FeeNoticeCalculator {
         BigDecimal totalFee = BigDecimal.ZERO;
         for (SheetRow r : rows) {
             BigDecimal usage = nz(r.getUsage());
+            if (!r.isOccupied()) {
+                // 未入住：仅保留抄表读数与用量记录，不参与公摊、不计自身费用与公摊费
+                r.setCoefficient(BigDecimal.ZERO);
+                r.setPublicUsage(BigDecimal.ZERO);
+                r.setTotalUsage(usage);
+                r.setFee(BigDecimal.ZERO);
+                r.setPublicFee(BigDecimal.ZERO);
+                r.setTotalFee(BigDecimal.ZERO);
+                continue;
+            }
             BigDecimal coef = BigDecimal.ZERO;
             BigDecimal pub = BigDecimal.ZERO;
             if (r.isSharing()) {
@@ -297,8 +309,8 @@ public final class FeeNoticeCalculator {
         // 1. 按租户分组:一个租户一张通知单,名下所有区域(单元)的水电垃圾费都在这张单上,明细按区域分行
         Map<String, List<SheetRow>> groups = new LinkedHashMap<>();
         List<SheetRow> tenantRows = new ArrayList<>();
-        water.rows().stream().filter(SheetRow::isTenant).forEach(tenantRows::add);
-        electric.rows().stream().filter(SheetRow::isTenant).forEach(tenantRows::add);
+        water.rows().stream().filter(r -> r.isTenant() && r.isOccupied()).forEach(tenantRows::add);
+        electric.rows().stream().filter(r -> r.isTenant() && r.isOccupied()).forEach(tenantRows::add);
         tenantRows.sort(Comparator.comparing((SheetRow r) -> floorOrder(floorKey(r.getArea())))
                 .thenComparing(r -> unitKey(r), String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(r -> r.getMeterId() == null ? 0L : r.getMeterId()));
@@ -547,27 +559,34 @@ public final class FeeNoticeCalculator {
     }
 
     /** 一个单元的垃圾费分摊结果 */
-    public record UnitShare(String unit, BigDecimal area, boolean share, BigDecimal ratio,
-                            BigDecimal domestic, BigDecimal industrial) {}
+    public record UnitShare(String unit, BigDecimal area, boolean share, boolean occupied, BigDecimal ratio,
+                            BigDecimal domestic, BigDecimal industrial) {
+        public UnitShare(String unit, BigDecimal area, boolean share, BigDecimal ratio,
+                         BigDecimal domestic, BigDecimal industrial) {
+            this(unit, area, share, true, ratio, domestic, industrial);
+        }
+    }
 
     public record UnitTenant(String unit, String tenant) {}
 
     public record GarbageSplit(Map<UnitTenant, UnitShare> units, BigDecimal totalArea) {}
 
     /**
-     * 垃圾费分摊:生活 / 工业两笔总额按各单元计租面积占比摊,只有参与分摊(share_public=1)且填了面积的单元参与。
+     * 垃圾费分摊:生活 / 工业两笔总额按各单元计租面积占比摊,只有参与分摊(share_public=1)、已入住(occupied=1)且填了面积的单元参与。
      * 单元 = 表计「区域」;同一区域多块表(水表、30倍/80倍电表)面积取其中最大值。
      * 通知单与垃圾处理费页面都调用这里,保证两边金额逐分一致。
      */
     public static GarbageSplit splitGarbage(FeePeriod period, List<SheetRow> tenantRows) {
         Map<UnitTenant, BigDecimal> area = new LinkedHashMap<>();
         Map<UnitTenant, Boolean> share = new LinkedHashMap<>();
+        Map<UnitTenant, Boolean> occupied = new LinkedHashMap<>();
         for (SheetRow r : tenantRows) {
             if (!r.isTenant()) {
                 continue;
             }
             UnitTenant unit = new UnitTenant(unitKey(r), tenantKey(r));
             share.merge(unit, r.isSharePublic(), Boolean::logicalOr);
+            occupied.merge(unit, r.isOccupied(), Boolean::logicalOr);
             BigDecimal a = r.getLeaseArea() != null && r.getLeaseArea().signum() > 0 ? r.getLeaseArea() : BigDecimal.ZERO;
             area.merge(unit, a, BigDecimal::max);
         }
@@ -579,7 +598,7 @@ public final class FeeNoticeCalculator {
         List<BigDecimal> weights = new ArrayList<>();
         BigDecimal totalArea = BigDecimal.ZERO;
         for (UnitTenant u : units) {
-            if (Boolean.TRUE.equals(share.get(u)) && area.get(u).signum() > 0) {
+            if (Boolean.TRUE.equals(share.get(u)) && Boolean.TRUE.equals(occupied.get(u)) && area.get(u).signum() > 0) {
                 sharing.add(u);
                 weights.add(area.get(u));
                 totalArea = totalArea.add(area.get(u));
@@ -593,7 +612,8 @@ public final class FeeNoticeCalculator {
             boolean sharesGarbage = idx >= 0;
             BigDecimal ratio = sharesGarbage && totalArea.signum() > 0
                     ? area.get(u).divide(totalArea, COEF_SCALE, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-            out.put(u, new UnitShare(u.unit(), area.get(u), Boolean.TRUE.equals(share.get(u)), ratio,
+            out.put(u, new UnitShare(u.unit(), area.get(u), Boolean.TRUE.equals(share.get(u)),
+                    Boolean.TRUE.equals(occupied.get(u)), ratio,
                     sharesGarbage ? domestic.get(idx) : money(BigDecimal.ZERO),
                     sharesGarbage ? industrial.get(idx) : money(BigDecimal.ZERO)));
         }

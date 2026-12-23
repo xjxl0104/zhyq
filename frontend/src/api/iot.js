@@ -80,6 +80,7 @@ export const accessApi = {
   bindCard: (data) => request.post('/iot/access/cards/bind', data),
   unbindCard: (data) => request.post('/iot/access/cards/unbind', data),
   grants: (params) => request.get('/iot/access/grants', { params }),
+  importGrantsFromHik: (data = {}) => request.post('/iot/access/grants/import-hik', data, { timeout: 120000 }),
   tenantPresets: () => request.get('/iot/access/tenant-presets'),
   personAuthItems: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/auth-items`),
   saveGrant: (data) => request.post('/iot/access/grants', data),

@@ -1,4 +1,4 @@
--- V214: 门禁梯控组织管理（按组织配置权限/录人自动赋权）、连续未打卡自动失效规则、租户门禁自助账号与入员审核队列
+-- V218: 门禁梯控组织管理（按组织配置权限/录人自动赋权）、连续未打卡自动失效规则、租户门禁自助账号与入员审核队列
 -- 完全幂等，不影响存量数据。
 
 CREATE TABLE IF NOT EXISTS iot_access_org (
@@ -109,9 +109,9 @@ CREATE TABLE IF NOT EXISTS iot_access_enroll_request (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='租户自助门禁录入/恢复/停权审核队列';
 
 -- 幂等扩展 iot_access_grant 字段（组织归属、正式/临时工、免检开关、最近打卡时间、自动失效信息）
-DROP PROCEDURE IF EXISTS sp_v214_alter_iot_access_grant;
+DROP PROCEDURE IF EXISTS sp_v218_alter_iot_access_grant;
 DELIMITER $$
-CREATE PROCEDURE sp_v214_alter_iot_access_grant()
+CREATE PROCEDURE sp_v218_alter_iot_access_grant()
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'iot_access_grant' AND COLUMN_NAME = 'org_ref_id') THEN
         ALTER TABLE iot_access_grant ADD COLUMN org_ref_id BIGINT NULL COMMENT '所属门禁组织ID(iot_access_org.id)' AFTER org_name;
@@ -134,5 +134,5 @@ BEGIN
     END IF;
 END$$
 DELIMITER ;
-CALL sp_v214_alter_iot_access_grant();
-DROP PROCEDURE IF EXISTS sp_v214_alter_iot_access_grant;
+CALL sp_v218_alter_iot_access_grant();
+DROP PROCEDURE IF EXISTS sp_v218_alter_iot_access_grant;

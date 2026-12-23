@@ -18,6 +18,8 @@ public class Reading extends BaseEntity {
     private BigDecimal prevReading;
     private BigDecimal currReading;
     private BigDecimal usageAmount;
+    /** 是否入住:1=已入住(正常计费) 0=未入住(仅抄表不计费),空按已入住处理 */
+    private Integer occupied;
     private String readSource;
     private LocalDateTime readTime;
     private BigDecimal fee;

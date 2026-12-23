@@ -12,6 +12,7 @@ export const feePeriodApi = {
   remove: (id) => request.delete(`/energy/fee-period/${id}`),
   sheet: (id, energyType) => request.get(`/energy/fee-period/${id}/sheet`, { params: { energyType } }),
   saveReadings: (id, rows) => request.post(`/energy/fee-period/${id}/readings`, rows),
+  setReadingOccupied: (id, data) => request.put(`/energy/fee-period/${id}/reading-occupied`, data),
   meterFlags: (data) => request.put('/energy/fee-period/meter-flags', data),
   garbageSheet: (id) => request.get(`/energy/fee-period/${id}/garbage-sheet`),
   // 增减区域/用户:一块租户分表 = 一个区域下的一个用户;带 id 即修改

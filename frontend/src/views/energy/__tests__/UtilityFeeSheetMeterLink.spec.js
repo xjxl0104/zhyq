@@ -16,6 +16,7 @@ vi.mock('@/api/energy', () => ({
     update: vi.fn(),
     sheet: vi.fn(),
     saveReadings: vi.fn(),
+    setReadingOccupied: vi.fn(),
     meterFlags: vi.fn(),
     deleteMeters: vi.fn(),
     meterLinks: vi.fn(),
@@ -125,6 +126,30 @@ describe('UtilityFeeSheet 上期读数全面锁定与一楼三家共用表关联
       { meterId: 3, currReading: 511 },
       { meterId: 4, currReading: 300 }
     ])
+    wrapper.unmount()
+  })
+
+  it('支持按月切换「是否入住」，未入住行标记仅抄表不计费并调用后端接口', async () => {
+    feePeriodApi.setReadingOccupied.mockResolvedValue(null)
+    const wrapper = mount(UtilityFeeSheet, {
+      props: { embedded: true, embeddedMonth: '2026-08', embeddedEnergyType: '电' },
+      global: {
+        plugins: [ElementPlus],
+        stubs: {
+          FeeMonthPicker: true,
+          FeeCharts: true,
+          FeeMeterDialog: true,
+          MeterLinkDialog: true,
+          MeterReadingSheetDialog: true
+        }
+      }
+    })
+    await flushPromises()
+
+    await wrapper.vm.toggleOccupied(wrapper.vm.rows[0], false)
+    await flushPromises()
+
+    expect(feePeriodApi.setReadingOccupied).toHaveBeenCalledWith(21, { meterId: 1, occupied: 0 })
     wrapper.unmount()
   })
 })

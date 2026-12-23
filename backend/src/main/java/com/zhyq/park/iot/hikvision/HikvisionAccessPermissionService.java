@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -44,6 +45,9 @@ public class HikvisionAccessPermissionService {
     private static final DateTimeFormatter LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final Pattern ROOM_FLOOR_PATTERN = Pattern.compile("\\b([1-9])0[1-9]\\b");
     private static final Pattern CN_FLOOR_PATTERN = Pattern.compile("([1-9])\\s*[层楼Ff]");
+    private static final Pattern CN_CHAR_FLOOR_PATTERN = Pattern.compile("([一二三四五六七八九])\\s*[层楼]");
+    private static final Pattern ELEVATOR_NUM_PATTERN = Pattern.compile("电梯\\s*(\\d+)");
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final HikvisionArtemisClient artemisClient;
     private final IotAccessGrantMapper grantMapper;
@@ -118,7 +122,8 @@ public class HikvisionAccessPermissionService {
         checks.add(probeOne("梯控主机与楼层查询", "/api/resource/v2/floor/search", Map.of("pageNo", 1, "pageSize", 1)));
         checks.add(probeOne("组织机构目录查询", "/api/resource/v1/org/orgList", Map.of("pageNo", 1, "pageSize", 1)));
         checks.add(probeOne("园区人员库查询", "/api/resource/v2/person/personList", Map.of("pageNo", 1, "pageSize", 1)));
-        checks.add(probeOne("出入权限配置查询(ACPS)", "/api/acps/v1/auth_item/list/search", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("门禁卡资源查询", "/api/resource/v1/card/cardList", Map.of("pageNo", 1, "pageSize", 1)));
+        checks.add(probeOne("权限下发服务(ACPS)", "/api/acps/v1/download_record/channel/list/search", Map.of("pageNo", 1, "pageSize", 1)));
 
         boolean allReadReady = checks.stream().allMatch(c -> Boolean.TRUE.equals(c.get("ok")));
         Map<String, Object> out = new LinkedHashMap<>();
@@ -157,7 +162,7 @@ public class HikvisionAccessPermissionService {
                             code,
                             firstNonBlank(text(n, "orgName"), code),
                             text(n, "parentOrgIndexCode"),
-                            formatPath(text(n, "orgPathName"))
+                            formatPath(firstNonBlank(text(n, "orgPathName"), text(n, "orgPath"), text(n, "orgName")))
                     ));
                 }
             }
@@ -225,12 +230,20 @@ public class HikvisionAccessPermissionService {
 
         String faceNote = StringUtils.hasText(cleanFace) ? "已随人员建档写入人脸" : "未上传人脸";
         String cardNote = "";
+        String boundCardNo = "";
         if (StringUtils.hasText(req.cardNo())) {
             try {
                 bindCard(new CardBindReq(personId, req.personName().trim(), orgCode, req.cardNo().trim(), null, null));
-                cardNote = "已绑定卡号 " + req.cardNo().trim();
+                boundCardNo = req.cardNo().trim();
+                cardNote = "已绑定卡号 " + boundCardNo;
             } catch (Exception ce) {
                 cardNote = "人员已建档，但绑卡失败：" + ce.getMessage();
+            }
+        } else {
+            // DS-K1T770M 人脸机联动 DS-K2210 梯控主机需要人员名下有一张虚拟梯控卡号（如 9995xxxxxx）
+            boundCardNo = autoBindVirtualCardIfMissing(personId, req.personName().trim(), orgCode, null, null);
+            if (StringUtils.hasText(boundCardNo)) {
+                cardNote = "已自动分配虚拟梯控卡 " + boundCardNo;
             }
         }
 
@@ -242,6 +255,7 @@ public class HikvisionAccessPermissionService {
         out.put("personId", personId);
         out.put("personName", req.personName().trim());
         out.put("orgIndexCode", orgCode);
+        out.put("cardNo", boundCardNo);
         out.put("faceNote", faceNote);
         out.put("cardNote", cardNote);
         return out;
@@ -398,8 +412,18 @@ public class HikvisionAccessPermissionService {
                 .map(PersonBrief::personId).filter(StringUtils::hasText).map(String::trim).distinct().toList();
         if (personIds.isEmpty()) throw new BizException("所选人员缺少有效海康 personId");
 
+        // 授权电梯楼层时，确保每位人员名下至少绑定一张虚拟梯控卡（DS-K1T770M 刷脸后需凭卡号联动 DS-K2210 梯控继电器）
+        if (!floors.isEmpty()) {
+            for (PersonBrief p : req.persons()) {
+                if (p != null && StringUtils.hasText(p.personId())) {
+                    autoBindVirtualCardIfMissing(p.personId().trim(), firstNonBlank(p.personName(), p.personId()),
+                            p.orgIndexCode(), startDt.toLocalDate().toString(), endDt.toLocalDate().toString());
+                }
+            }
+        }
+
         List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
-        HikPushResult pushRes = pushAuthConfigToHikvision(true, personIds, resourceInfos, startDt, endDt, req.pushImmediately());
+        HikPushResult pushRes = pushAuthConfigToHikvision(true, personIds, doors, floors, resourceInfos, startDt, endDt, req.pushImmediately());
 
         String doorsJson = writeJson(doors);
         String floorsJson = writeJson(floors);
@@ -494,7 +518,7 @@ public class HikvisionAccessPermissionService {
 
         HikPushResult pushRes = resourceInfos.isEmpty()
                 ? new HikPushResult(IotAccessGrant.SYNC_SYNCED, "无已授权通道，已直接更新状态", null, null)
-                : pushAuthConfigToHikvision(false, List.of(pid), resourceInfos, g.getStartTime(), g.getEndTime(), true);
+                : pushAuthConfigToHikvision(false, List.of(pid), doors, floors, resourceInfos, g.getStartTime(), g.getEndTime(), true);
 
         g.setStatus(req.permanentRevoke() ? IotAccessGrant.ST_REVOKED : IotAccessGrant.ST_FROZEN);
         if (req.permanentRevoke()) {
@@ -544,7 +568,7 @@ public class HikvisionAccessPermissionService {
         LocalDateTime start = g.getStartTime() != null ? g.getStartTime() : LocalDate.now().atStartOfDay();
         LocalDateTime end = g.getEndTime() != null && g.getEndTime().isAfter(LocalDateTime.now())
                 ? g.getEndTime() : LocalDate.now().plusYears(1).atTime(23, 59, 59);
-        HikPushResult pushRes = pushAuthConfigToHikvision(true, List.of(pid), resourceInfos, start, end, true);
+        HikPushResult pushRes = pushAuthConfigToHikvision(true, List.of(pid), doors, floors, resourceInfos, start, end, true);
 
         g.setStatus(IotAccessGrant.ST_ACTIVE);
         g.setStartTime(start);
@@ -582,7 +606,7 @@ public class HikvisionAccessPermissionService {
 
         HikPushResult pushRes = resourceInfos.isEmpty()
                 ? new HikPushResult(IotAccessGrant.SYNC_SYNCED, "无已授权通道，已标记失效", null, null)
-                : pushAuthConfigToHikvision(false, List.of(g.getPersonId()), resourceInfos, g.getStartTime(), g.getEndTime(), true);
+                : pushAuthConfigToHikvision(false, List.of(g.getPersonId()), doors, floors, resourceInfos, g.getStartTime(), g.getEndTime(), true);
 
         String reason = "连续 " + thresholdDays + " 天未打卡自动失效（需在系统点击恢复后继续通行）";
         g.setStatus(IotAccessGrant.ST_AUTO_EXPIRED);
@@ -792,8 +816,291 @@ public class HikvisionAccessPermissionService {
             while (m2.find()) {
                 floors.add(Integer.parseInt(m2.group(1)));
             }
+            Matcher m3 = CN_CHAR_FLOOR_PATTERN.matcher(roomNames);
+            while (m3.find()) {
+                int f = chineseDigitToFloor(m3.group(1));
+                if (f > 0) floors.add(f);
+            }
         }
         return new ArrayList<>(floors);
+    }
+
+    static List<Integer> inferFloorsFromOrgPath(String orgPath, List<Integer> allFloors) {
+        if (!StringUtils.hasText(orgPath)) return List.of();
+        if (orgPath.contains("物业") || orgPath.contains("管理层")) {
+            return allFloors.isEmpty() ? List.of(1, 2, 3, 4, 5, 6, 7, 8) : allFloors;
+        }
+        Set<Integer> found = new TreeSet<>();
+        Matcher mDigit = CN_FLOOR_PATTERN.matcher(orgPath);
+        while (mDigit.find()) {
+            found.add(Integer.parseInt(mDigit.group(1)));
+        }
+        Matcher mCn = CN_CHAR_FLOOR_PATTERN.matcher(orgPath);
+        while (mCn.find()) {
+            int f = chineseDigitToFloor(mCn.group(1));
+            if (f > 0) found.add(f);
+        }
+        if (found.isEmpty()) return List.of();
+        found.add(1); // 1楼大堂必通
+        return new ArrayList<>(found);
+    }
+
+    private static int chineseDigitToFloor(String ch) {
+        return switch (ch) {
+            case "一" -> 1;
+            case "二" -> 2;
+            case "三" -> 3;
+            case "四" -> 4;
+            case "五" -> 5;
+            case "六" -> 6;
+            case "七" -> 7;
+            case "八" -> 8;
+            case "九" -> 9;
+            default -> 0;
+        };
+    }
+
+    /**
+     * 一键从海康存量库迁入全部人员档案、虚拟卡有效期、人脸状态与智能识别的门禁/梯控楼层台账（仅落库建台账，不改动现场硬件）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importExistingFromHikvision(boolean overwriteExisting) {
+        // 1. 拉取组织、门禁点、梯控主机与楼层通道
+        Map<String, OrgItem> orgMap = new HashMap<>();
+        for (OrgItem o : listOrgs()) {
+            orgMap.put(o.orgIndexCode(), o);
+        }
+
+        List<ResourceRef> gateDoors = new ArrayList<>();
+        List<ResourceRef> officeDoors = new ArrayList<>();
+        try {
+            JsonNode doorData = artemisClient.postArtemisData("/api/resource/v2/door/search", Map.of("pageNo", 1, "pageSize", 200));
+            JsonNode doorList = doorData == null ? null : doorData.get("list");
+            if (doorList != null && doorList.isArray()) {
+                for (JsonNode n : doorList) {
+                    String name = text(n, "name");
+                    if (extractElevatorNumber(name) != null) continue;
+                    ResourceRef ref = new ResourceRef(
+                            text(n, "indexCode"),
+                            name,
+                            firstNonBlank(text(n, "channelNo"), "1"),
+                            null,
+                            text(n, "parentIndexCode"),
+                            null
+                    );
+                    if (name.contains("物业")) officeDoors.add(ref);
+                    else gateDoors.add(ref);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("迁入存量时拉取门禁点失败: {}", e.getMessage());
+        }
+        List<ResourceRef> allGateAndOfficeDoors = new ArrayList<>(gateDoors);
+        allGateAndOfficeDoors.addAll(officeDoors);
+
+        Map<String, String> elevatorNameMap = new HashMap<>();
+        try {
+            JsonNode ecsData = artemisClient.postArtemisData("/api/resource/v2/ecsDevice/search", Map.of("pageNo", 1, "pageSize", 200));
+            JsonNode ecsList = ecsData == null ? null : ecsData.get("list");
+            if (ecsList != null && ecsList.isArray()) {
+                for (JsonNode n : ecsList) {
+                    elevatorNameMap.put(text(n, "indexCode"), text(n, "name"));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("迁入存量时拉取梯控主机失败: {}", e.getMessage());
+        }
+
+        Map<Integer, List<ResourceRef>> floorRefsByNo = new TreeMap<>();
+        try {
+            for (int p = 1; p <= 5; p++) {
+                JsonNode flData = artemisClient.postArtemisData("/api/resource/v2/floor/search", Map.of("pageNo", p, "pageSize", 200));
+                JsonNode flList = flData == null ? null : flData.get("list");
+                if (flList == null || !flList.isArray() || flList.isEmpty()) break;
+                for (JsonNode n : flList) {
+                    int fno = n.hasNonNull("floorNo") ? n.get("floorNo").asInt() : parseChannelNo(text(n, "channelNo"));
+                    String parent = text(n, "parentIndexCode");
+                    floorRefsByNo.computeIfAbsent(fno, k -> new ArrayList<>()).add(new ResourceRef(
+                            text(n, "indexCode"),
+                            firstNonBlank(text(n, "name"), fno + "F"),
+                            firstNonBlank(text(n, "channelNo"), String.valueOf(fno)),
+                            fno,
+                            parent,
+                            elevatorNameMap.getOrDefault(parent, "")
+                    ));
+                }
+                long total = flData.path("total").asLong(0L);
+                if ((long) p * 200 >= total || flList.size() < 200) break;
+            }
+        } catch (Exception e) {
+            log.warn("迁入存量时拉取楼层通道失败: {}", e.getMessage());
+        }
+        List<Integer> allFloorNos = new ArrayList<>(floorRefsByNo.keySet());
+
+        // 2. 全量拉取海康卡表（获取每人虚拟梯控卡号与有效起止日期）
+        Map<String, JsonNode> activeCardByPerson = new HashMap<>();
+        try {
+            for (int p = 1; p <= 20; p++) {
+                JsonNode cData = artemisClient.postArtemisData("/api/resource/v1/card/cardList", Map.of("pageNo", p, "pageSize", 500));
+                JsonNode cList = cData == null ? null : cData.get("list");
+                if (cList == null || !cList.isArray() || cList.isEmpty()) break;
+                for (JsonNode c : cList) {
+                    String pid = text(c, "personId");
+                    if (StringUtils.hasText(pid) && c.path("useStatus").asInt(1) == 1) {
+                        activeCardByPerson.putIfAbsent(pid, c);
+                    }
+                }
+                long total = cData.path("total").asLong(0L);
+                if ((long) p * 500 >= total || cList.size() < 500) break;
+            }
+        } catch (Exception e) {
+            log.warn("迁入存量时拉取卡表失败（已降级忽略）: {}", e.getMessage());
+        }
+
+        // 3. 园区租户楼层预设
+        List<Map<String, Object>> tenantPresets = listTenantPresets();
+
+        // 4. 一次性加载本地现有台账，避免 N+1 查询
+        Map<String, IotAccessGrant> existingByPersonId = new HashMap<>();
+        for (IotAccessGrant g : grantMapper.selectList(null)) {
+            if (StringUtils.hasText(g.getPersonId())) {
+                existingByPersonId.put(g.getPersonId(), g);
+            }
+        }
+
+        // 5. 全量分页拉取海康人员库并入库
+        int totalHikPersons = 0;
+        int imported = 0;
+        int updated = 0;
+        int skipped = 0;
+        int withFaceCount = 0;
+        int withCardCount = 0;
+        int withFloorCount = 0;
+
+        LocalDateTime now = LocalDateTime.now();
+        for (int p = 1; p <= 20; p++) {
+            JsonNode pData = artemisClient.postArtemisData("/api/resource/v2/person/personList", Map.of("pageNo", p, "pageSize", 500));
+            JsonNode pList = pData == null ? null : pData.get("list");
+            if (pList == null || !pList.isArray() || pList.isEmpty()) break;
+
+            for (JsonNode n : pList) {
+                String pid = text(n, "personId");
+                if (!StringUtils.hasText(pid)) continue;
+                totalHikPersons++;
+
+                int faceNum = n.path("faceNum").asInt(0);
+                if (faceNum > 0) withFaceCount++;
+                JsonNode card = activeCardByPerson.get(pid);
+                String cardNo = card == null ? "" : text(card, "cardNo");
+                if (StringUtils.hasText(cardNo)) withCardCount++;
+
+                IotAccessGrant existing = existingByPersonId.get(pid);
+                if (existing != null && !overwriteExisting) {
+                    skipped++;
+                    continue;
+                }
+
+                String personName = firstNonBlank(text(n, "personName"), text(n, "jobNo"), pid);
+                String phoneNo = text(n, "phoneNo");
+                String orgCode = text(n, "orgIndexCode");
+                OrgItem org = orgMap.get(orgCode);
+                String orgPath = org != null ? firstNonBlank(org.orgPathName(), org.orgName()) : text(n, "orgName");
+
+                // 匹配入驻企业预设
+                Map<String, Object> matchedTenant = matchTenantPreset(orgPath, tenantPresets);
+                Long tenantRefId = matchedTenant == null || matchedTenant.get("tenantId") == null
+                        ? null : ((Number) matchedTenant.get("tenantId")).longValue();
+                String tenantName = matchedTenant == null ? null : String.valueOf(matchedTenant.get("tenantName"));
+
+                // 推断大门与楼层权限
+                boolean isProperty = orgPath != null && (orgPath.contains("物业") || orgPath.contains("管理层"));
+                List<ResourceRef> inferredDoors = isProperty ? allGateAndOfficeDoors : gateDoors;
+                List<Integer> floorNos = inferFloorsFromOrgPath(orgPath, allFloorNos);
+                String floorNote;
+                if (!floorNos.isEmpty()) {
+                    floorNote = isProperty ? "海康存量迁入（物业/管理层全楼层）" : "海康存量迁入（按组织自动识别楼层）";
+                } else if (matchedTenant != null && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
+                    floorNos = rec.stream().map(o -> ((Number) o).intValue()).distinct().sorted().toList();
+                    floorNote = "海康存量迁入（按企业房源识别楼层）";
+                } else {
+                    floorNote = "海康存量迁入（默认园区大门，可点击编辑补充楼层）";
+                }
+
+                List<ResourceRef> inferredFloors = new ArrayList<>();
+                for (Integer fno : floorNos) {
+                    List<ResourceRef> refs = floorRefsByNo.get(fno);
+                    if (refs != null) inferredFloors.addAll(refs);
+                }
+                if (!inferredFloors.isEmpty()) withFloorCount++;
+
+                LocalDateTime startDt = parseLocalDateTime(card == null ? "" : text(card, "startDate"), now.withHour(0).withMinute(0).withSecond(0));
+                LocalDateTime endDt = parseLocalDateTime(card == null ? "" : text(card, "endDate"), LocalDate.of(2037, 12, 31).atTime(23, 59, 59));
+
+                IotAccessGrant g = existing != null ? existing : new IotAccessGrant();
+                g.setPersonId(pid);
+                g.setPersonName(personName);
+                g.setPhoneNo(trimOrNull(phoneNo));
+                g.setOrgIndexCode(trimOrNull(orgCode));
+                g.setOrgName(truncate(orgPath, 190));
+                g.setTenantRefId(tenantRefId);
+                g.setTenantName(trimOrNull(tenantName));
+                g.setDoorCodesJson(writeJson(inferredDoors));
+                g.setDoorNames(summarizeResources(inferredDoors, false));
+                g.setFloorCodesJson(writeJson(inferredFloors));
+                g.setFloorNames(summarizeResources(inferredFloors, true));
+                g.setStartTime(startDt);
+                g.setEndTime(endDt);
+                g.setStatus(IotAccessGrant.ST_ACTIVE);
+                g.setLastSyncStatus(IotAccessGrant.SYNC_SYNCED);
+                g.setLastSyncMessage("海康存量已同步（" + (faceNum > 0 ? "已录人脸" + faceNum + "张" : "未录人脸")
+                        + (StringUtils.hasText(cardNo) ? "，卡号 " + cardNo : "") + "）");
+                g.setLastSyncTime(now);
+                g.setRemark(floorNote);
+
+                if (existing == null) {
+                    grantMapper.insert(g);
+                    existingByPersonId.put(pid, g);
+                    imported++;
+                } else {
+                    grantMapper.updateById(g);
+                    updated++;
+                }
+            }
+            long total = pData.path("total").asLong(0L);
+            if ((long) p * 500 >= total || pList.size() < 500) break;
+        }
+
+        String msg = "已从海康存量库迁入完成：新增 " + imported + " 人"
+                + (updated > 0 ? "，更新 " + updated + " 人" : "")
+                + (skipped > 0 ? "，跳过已存在 " + skipped + " 人" : "")
+                + "（海康总计 " + totalHikPersons + " 人，含人脸 " + withFaceCount + " 人、梯控卡 " + withCardCount + " 张）";
+        writeLog("BATCH_IMPORT", "海康存量库", "HIK_IMPORT", msg, IotAccessGrant.SYNC_SYNCED, "仅落库建台账，未改动现场硬件", null, null);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("totalHikPersons", totalHikPersons);
+        out.put("imported", imported);
+        out.put("updated", updated);
+        out.put("skipped", skipped);
+        out.put("withFaceCount", withFaceCount);
+        out.put("withCardCount", withCardCount);
+        out.put("withFloorCount", withFloorCount);
+        out.put("message", msg);
+        return out;
+    }
+
+    private static Map<String, Object> matchTenantPreset(String orgPath, List<Map<String, Object>> presets) {
+        if (!StringUtils.hasText(orgPath) || presets == null || presets.isEmpty()) return null;
+        String normOrg = orgPath.replaceAll("\\s+", "");
+        for (Map<String, Object> t : presets) {
+            String tName = t.get("tenantName") == null ? "" : String.valueOf(t.get("tenantName")).trim();
+            if (tName.length() < 2) continue;
+            // 去掉常见公司后缀提取核心简称（如“广东云山供应链科技有限公司”->“云山”）
+            String shortName = tName.replaceAll("(广东|广州|深圳|有限公司|有限责任公司|科技|供应链|物流|贸易|股份)", "");
+            if (normOrg.contains(tName) || (shortName.length() >= 2 && normOrg.contains(shortName))) {
+                return t;
+            }
+        }
+        return null;
     }
 
     // =========================================================================
@@ -805,6 +1112,8 @@ public class HikvisionAccessPermissionService {
     private HikPushResult pushAuthConfigToHikvision(
             boolean isAdd,
             List<String> personIds,
+            List<ResourceRef> doors,
+            List<ResourceRef> floors,
             List<Map<String, Object>> resourceInfos,
             LocalDateTime startDt,
             LocalDateTime endDt,
@@ -823,44 +1132,242 @@ public class HikvisionAccessPermissionService {
         }
 
         String configTaskId = null;
+        boolean configFallbackToDirectDownload = false;
         try {
             JsonNode cfgData = artemisClient.postArtemisData(configApi, cfgBody);
             if (cfgData != null) {
                 configTaskId = cfgData.isTextual() ? cfgData.asText() : text(cfgData, "taskId");
             }
         } catch (Exception e) {
-            String msg = friendlyHikError(e.getMessage());
-            String st = isPermissionError(e.getMessage()) ? IotAccessGrant.SYNC_PENDING_HIK_PERM : IotAccessGrant.SYNC_FAILED;
-            return new HikPushResult(st, msg, null, null);
+            String rawMsg = e.getMessage() == null ? "" : e.getMessage();
+            if (isPermissionError(rawMsg)) {
+                return new HikPushResult(IotAccessGrant.SYNC_PENDING_HIK_PERM, friendlyHikError(rawMsg), null, null);
+            }
+            // 部分海康版本（如园区当前 iSC 3.6.9）auth_config/add 报 0x15400001 参数转换限制，自动直走已实测通过的 ACPS authDownload 硬件下发链路
+            if (rawMsg.contains("0x15400001") || rawMsg.toLowerCase(Locale.ROOT).contains("param convert error")) {
+                log.info("海康 {} 返回参数限制({})，自动切换 ACPS authDownload 直发硬件链路", configApi, rawMsg);
+                configFallbackToDirectDownload = true;
+            } else {
+                return new HikPushResult(IotAccessGrant.SYNC_FAILED, friendlyHikError(rawMsg), null, null);
+            }
         }
 
-        if (!pushImmediately) {
+        if (!pushImmediately && !configFallbackToDirectDownload) {
             return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED, "已写入海康平台权限配置（待下发至设备）", configTaskId, null);
         }
 
-        // 触发海康设备实时下发任务（步骤：创建任务 -> 写入资源 -> 启动下发）
-        String downloadTaskId = null;
-        try {
-            JsonNode taskNode = artemisClient.postArtemisData("/api/acps/v1/authDownload/task/addition", Map.of("taskType", 5));
-            downloadTaskId = taskNode == null ? "" : (taskNode.isTextual() ? taskNode.asText() : text(taskNode, "taskId"));
-            if (!StringUtils.hasText(downloadTaskId)) {
-                return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED,
-                        "海康平台权限已配置成功，但未返回设备下发任务ID，请在海康平台核对下发状态", configTaskId, null);
-            }
-            artemisClient.postArtemisData("/api/acps/v1/authDownload/data/addition", Map.of(
-                    "taskId", downloadTaskId,
-                    "resourceInfos", resourceInfos
-            ));
-            artemisClient.postArtemisData("/api/acps/v1/authDownload/task/start", Map.of("taskId", downloadTaskId));
-            return new HikPushResult(IotAccessGrant.SYNC_SYNCED,
-                    isAdd ? "已写入海康平台并触发硬件设备下发" : "已从海康平台移除权限并触发硬件设备同步",
-                    configTaskId, downloadTaskId);
-        } catch (Exception e) {
-            log.warn("海康权限配置成功但自动下发设备失败: {}", e.getMessage());
-            return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED,
-                    "权限配置已写入海康平台，自动下发设备提示：" + friendlyHikError(e.getMessage()),
-                    configTaskId, downloadTaskId);
+        // 触发海康设备实时下发任务：
+        // - 门禁与电梯人脸终端(acsDevice)：taskType=5（卡+人脸），自动把已选电梯楼层对应的 DS-K1T770M 人脸终端一并纳入
+        // - 梯控主机(ecsDevice, DS-K2210)：taskType=1（卡/楼层继电器），按梯控主机聚合所选楼层 channelNos
+        LocalDateTime safeStart = startDt != null ? startDt : LocalDateTime.now(CN_ZONE);
+        LocalDateTime safeEnd = endDt != null && endDt.isAfter(safeStart) ? endDt : safeStart.plusYears(1);
+        String startIso = formatHikIso(safeStart);
+        String endIso = formatHikIso(safeEnd);
+        int operatorType = isAdd ? 0 : 2; // 0=新增/覆盖，2=删除回收
+
+        List<Map<String, Object>> personInfos = new ArrayList<>();
+        for (String pid : personIds) {
+            Map<String, Object> pi = new LinkedHashMap<>();
+            pi.put("personId", pid);
+            pi.put("operatorType", operatorType);
+            pi.put("startTime", startIso);
+            pi.put("endTime", endIso);
+            personInfos.add(pi);
         }
+
+        HardwareDownloadSplit split = buildHardwareDownloadResources(doors, floors, resourceInfos);
+        String acsTaskId = null;
+        String ecsTaskId = null;
+        try {
+            if (!split.acsResources().isEmpty()) {
+                acsTaskId = submitAcpsDownloadTask(5, split.acsResources(), personInfos);
+            }
+            if (!split.ecsResources().isEmpty()) {
+                ecsTaskId = submitAcpsDownloadTask(1, split.ecsResources(), personInfos);
+            }
+            String primaryTaskId = firstNonBlank(ecsTaskId, acsTaskId);
+            if (!StringUtils.hasText(primaryTaskId)) {
+                return new HikPushResult(IotAccessGrant.SYNC_CONFIGURED,
+                        "海康平台未返回设备下发任务ID，请在海康平台核对下发状态", configTaskId, null);
+            }
+            String detailMsg;
+            if (isAdd) {
+                detailMsg = "已触发硬件设备下发（人脸/门禁终端 " + split.acsResources().size()
+                        + " 台，梯控楼层主机 " + split.ecsResources().size() + " 台）";
+            } else {
+                detailMsg = "已触发权限回收同步（人脸/门禁终端 " + split.acsResources().size()
+                        + " 台，梯控楼层主机 " + split.ecsResources().size() + " 台）";
+            }
+            return new HikPushResult(IotAccessGrant.SYNC_SYNCED, detailMsg, configTaskId, primaryTaskId);
+        } catch (Exception e) {
+            log.warn("海康自动下发硬件设备失败: {}", e.getMessage());
+            String st = configFallbackToDirectDownload ? IotAccessGrant.SYNC_FAILED : IotAccessGrant.SYNC_CONFIGURED;
+            return new HikPushResult(st,
+                    "设备下发失败：" + friendlyHikError(e.getMessage()),
+                    configTaskId, firstNonBlank(ecsTaskId, acsTaskId));
+        }
+    }
+
+    private record HardwareDownloadSplit(
+            List<Map<String, Object>> acsResources,
+            List<Map<String, Object>> ecsResources
+    ) {}
+
+    HardwareDownloadSplit buildHardwareDownloadResources(List<ResourceRef> doors,
+                                                         List<ResourceRef> floors,
+                                                         List<Map<String, Object>> fallbackResourceInfos) {
+        Set<String> acsDeviceCodes = new LinkedHashSet<>();
+        Map<String, Set<Integer>> ecsChannelsByDev = new LinkedHashMap<>();
+        Set<Integer> selectedElevatorNos = new LinkedHashSet<>();
+
+        if (doors != null) {
+            for (ResourceRef d : doors) {
+                if (d == null) continue;
+                if (StringUtils.hasText(d.parentIndexCode())) {
+                    acsDeviceCodes.add(d.parentIndexCode().trim());
+                }
+            }
+        }
+        if (floors != null) {
+            for (ResourceRef f : floors) {
+                if (f == null) continue;
+                int ch = f.floorNo() != null && f.floorNo() > 0 ? f.floorNo() : parseChannelNo(f.channelNo());
+                if (StringUtils.hasText(f.parentIndexCode())) {
+                    ecsChannelsByDev.computeIfAbsent(f.parentIndexCode().trim(), k -> new TreeSet<>()).add(ch);
+                }
+                Integer elevNo = extractElevatorNumber(f.elevatorName());
+                if (elevNo != null) {
+                    selectedElevatorNos.add(elevNo);
+                }
+            }
+        }
+
+        // 若勾选了电梯楼层，自动补齐对应电梯轿厢的 DS-K1T770M 人脸终端(acsDevice)，确保刷脸后能联动梯控按钮
+        if (!selectedElevatorNos.isEmpty()) {
+            try {
+                JsonNode doorSearch = artemisClient.postArtemisData(
+                        "/api/resource/v2/door/search",
+                        Map.of("pageNo", 1, "pageSize", 200)
+                );
+                JsonNode list = doorSearch == null ? null : doorSearch.get("list");
+                if (list != null && list.isArray()) {
+                    for (JsonNode n : list) {
+                        Integer elevNo = extractElevatorNumber(text(n, "name"));
+                        String parent = text(n, "parentIndexCode");
+                        if (elevNo != null && selectedElevatorNos.contains(elevNo) && StringUtils.hasText(parent)) {
+                            acsDeviceCodes.add(parent);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("自动配对电梯人脸终端失败（已降级忽略）: {}", e.getMessage());
+            }
+        }
+
+        List<Map<String, Object>> acsResources = new ArrayList<>();
+        for (String code : acsDeviceCodes) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("resourceIndexCode", code);
+            m.put("resourceType", "acsDevice");
+            m.put("channelNos", List.of(1));
+            acsResources.add(m);
+        }
+
+        List<Map<String, Object>> ecsResources = new ArrayList<>();
+        for (Map.Entry<String, Set<Integer>> entry : ecsChannelsByDev.entrySet()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("resourceIndexCode", entry.getKey());
+            m.put("resourceType", "ecsDevice");
+            m.put("channelNos", new ArrayList<>(entry.getValue()));
+            ecsResources.add(m);
+        }
+
+        // 兼容旧调用或未携带 parentIndexCode 的场景，兜底使用原始 resourceInfos
+        if (acsResources.isEmpty() && ecsResources.isEmpty() && fallbackResourceInfos != null && !fallbackResourceInfos.isEmpty()) {
+            return new HardwareDownloadSplit(fallbackResourceInfos, List.of());
+        }
+        return new HardwareDownloadSplit(acsResources, ecsResources);
+    }
+
+    private String submitAcpsDownloadTask(int taskType,
+                                          List<Map<String, Object>> resourceInfos,
+                                          List<Map<String, Object>> personInfos) {
+        JsonNode taskNode = artemisClient.postArtemisData("/api/acps/v1/authDownload/task/addition", Map.of("taskType", taskType));
+        String downloadTaskId = taskNode == null ? "" : (taskNode.isTextual() ? taskNode.asText() : text(taskNode, "taskId"));
+        if (!StringUtils.hasText(downloadTaskId)) {
+            return "";
+        }
+        try {
+            Map<String, Object> dataReq = new LinkedHashMap<>();
+            dataReq.put("taskId", downloadTaskId);
+            dataReq.put("resourceInfos", resourceInfos);
+            dataReq.put("personInfos", personInfos);
+            artemisClient.postArtemisData("/api/acps/v1/authDownload/data/addition", dataReq);
+            artemisClient.postArtemisData("/api/acps/v1/authDownload/task/start", Map.of("taskId", downloadTaskId));
+            return downloadTaskId;
+        } catch (Exception e) {
+            try {
+                artemisClient.postArtemisData("/api/acps/v1/authDownload/task/deletion", Map.of("taskId", downloadTaskId));
+            } catch (Exception ignored) {
+            }
+            throw e;
+        }
+    }
+
+    private String autoBindVirtualCardIfMissing(String personId,
+                                                String personName,
+                                                String orgIndexCode,
+                                                String startDate,
+                                                String endDate) {
+        try {
+            List<Map<String, Object>> cards = listPersonCards(personId);
+            for (Map<String, Object> c : cards) {
+                Object st = c.get("useStatus");
+                String no = c.get("cardNo") == null ? "" : String.valueOf(c.get("cardNo"));
+                if ((st == null || Integer.valueOf(1).equals(st)) && StringUtils.hasText(no)) {
+                    return no;
+                }
+            }
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String virtualCardNo = generateVirtualCardNo();
+                try {
+                    String start = StringUtils.hasText(startDate) ? startDate.trim() : LocalDate.now().toString();
+                    String end = StringUtils.hasText(endDate) ? endDate.trim() : LocalDate.now().plusYears(10).toString();
+                    Map<String, Object> cardObj = new LinkedHashMap<>();
+                    cardObj.put("cardNo", virtualCardNo);
+                    cardObj.put("personId", personId);
+                    if (StringUtils.hasText(orgIndexCode)) cardObj.put("orgIndexCode", orgIndexCode.trim());
+                    cardObj.put("cardType", 1);
+                    artemisClient.postArtemisData("/api/cis/v1/card/bindings", Map.of(
+                            "startDate", start,
+                            "endDate", end,
+                            "cardList", List.of(cardObj)
+                    ));
+                    return virtualCardNo;
+                } catch (Exception e) {
+                    log.debug("自动分配虚拟梯控卡 attempt={} 失败: {}", attempt + 1, e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("自动校验/绑定虚拟梯控卡失败（已降级忽略）: {}", e.getMessage());
+        }
+        return "";
+    }
+
+    static Integer extractElevatorNumber(String name) {
+        if (!StringUtils.hasText(name)) return null;
+        Matcher m = ELEVATOR_NUM_PATTERN.matcher(name);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return null;
+    }
+
+    static String generateVirtualCardNo() {
+        return "9995" + (100_000 + RANDOM.nextInt(900_000));
     }
 
     private void writeLog(String personId, String personName, String action, String summary,
