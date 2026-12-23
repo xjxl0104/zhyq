@@ -260,10 +260,13 @@ public class MktV3PersistenceService {
         boolean depOk = whExt.getDepositBalance() != null && whExt.getDepositBalance().signum() > 0;
         boolean notFrozen = !Integer.valueOf(1).equals(whExt.getFreezeNewLeads());
         boolean tierOk = "S".equalsIgnoreCase(whExt.getTierGrade()) || "A".equalsIgnoreCase(whExt.getTierGrade());
-        if (!Integer.valueOf(5).equals(warehouse.getJoinStatus()) || !erpOk || !depOk || !notFrozen || !tierOk
-                || !erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
+        if (!Integer.valueOf(5).equals(warehouse.getJoinStatus()) || !erpOk || !depOk || !notFrozen || !tierOk) {
             throw new BizException(400, "派单过滤拦截：云仓 #" + warehouseId
                     + " 未同时满足 ERP四关/保证金>0/未限流/S或A级（当前评级 " + whExt.getTierGrade() + "），暂停分配新客户询价");
+        }
+        if (!erpConnections.canDispatch(warehouse, LocalDateTime.now())) {
+            throw new BizException(409, "派单过滤拦截：云仓 #" + warehouseId
+                    + " 正式 ERP 心跳已失效（超 6 小时未上报或未连通正式环境），暂停分配新客户询价");
         }
         var source = publicSea.selectById(customerId);
         if (source != null && source.getSeaSource() != null && Set.of("SYSTEM_LEAD", "FEIYU_AD", "PUBLIC_SEA_AD")
@@ -599,9 +602,12 @@ public class MktV3PersistenceService {
                 || !Integer.valueOf(5).equals(w.getJoinStatus()) || !Integer.valueOf(1).equals(ext.getErpPassed4gates())
                 || ext.getDepositBalance() == null || ext.getDepositBalance().signum() <= 0
                 || Integer.valueOf(1).equals(ext.getFreezeNewLeads())
-                || !("S".equalsIgnoreCase(ext.getTierGrade()) || "A".equalsIgnoreCase(ext.getTierGrade()))
-                || !erpConnections.canDispatch(w, LocalDateTime.now()))
+                || !("S".equalsIgnoreCase(ext.getTierGrade()) || "A".equalsIgnoreCase(ext.getTierGrade()))) {
             throw new BizException(409, "该分仓未满足当前园区、评级、保证金或 ERP 准入要求");
+        }
+        if (!erpConnections.canDispatch(w, LocalDateTime.now())) {
+            throw new BizException(409, "分仓 #" + warehouseId + " 正式 ERP 心跳已失效（超 6 小时未上报或未连通正式环境），暂不可追加为分仓");
+        }
     }
 
     public List<V3Entities.ContractSubWarehouse> pendingWarehouseExpansions() {

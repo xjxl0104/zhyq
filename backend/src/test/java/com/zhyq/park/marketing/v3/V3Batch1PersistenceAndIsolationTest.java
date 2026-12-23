@@ -500,4 +500,57 @@ class V3Batch1PersistenceAndIsolationTest {
         assertThrows(BizException.class, () ->
                 accrual.recordCrossMonthReversalInDb(orig.getId(), "2026-12", "重复冲红测试"));
     }
+
+    @Test
+    void inquirySplitsErpHeartbeatErrorFromAdmissionGates() {
+        MktV3PersistenceService svc = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var custs = mock(com.zhyq.park.crm.mapper.CustomerMapper.class);
+        var staff = mock(MktPromoterMapper.class);
+        var health = mock(com.zhyq.park.marketing.open.ErpConnectionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "customers", custs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "promoters", staff);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "erpConnections", health);
+
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setId(24L); wh.setTenantId(1L); wh.setProjectId(3L); wh.setJoinStatus(5);
+        var ext = new V3Entities.WarehouseDispatchExt();
+        ext.setWarehouseId(24L); ext.setTenantId(1L); ext.setTierGrade("S");
+        ext.setDepositBalance(new BigDecimal("50000.00")); ext.setErpPassed4gates(1); ext.setFreezeNewLeads(0);
+        var cust = new com.zhyq.park.crm.entity.Customer();
+        cust.setId(901L); cust.setTenantId(1L); cust.setProjectId(3L); cust.setReferrerId(44L);
+        cust.setCreditCode("91440101MA59TEST01");
+        var promoter = new MktPromoter();
+        promoter.setId(44L); promoter.setTenantId(1L); promoter.setProjectId(3L); promoter.setStatus(1);
+
+        when(whExtMapper.selectById(24L)).thenReturn(ext);
+        when(whs.selectById(24L)).thenReturn(wh);
+        when(custs.selectForUpdate(901L)).thenReturn(cust);
+        when(staff.selectById(44L)).thenReturn(promoter);
+        when(health.canDispatch(eq(wh), any())).thenReturn(false);
+
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    com.zhyq.park.marketing.mp.MpAuthService.SUBJECT_PREFIX + "44", "",
+                    org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_MP_PROMOTER")));
+
+            BizException heartbeatEx = assertThrows(BizException.class, () ->
+                    svc.createMaskedInquiryInDb(Map.of("warehouseId", 24L, "customerId", 901L)));
+            assertEquals(409, heartbeatEx.getCode());
+            assertTrue(heartbeatEx.getMessage().contains("正式 ERP 心跳已失效"));
+            assertFalse(heartbeatEx.getMessage().contains("ERP四关"));
+
+            ext.setTierGrade("B");
+            BizException gateEx = assertThrows(BizException.class, () ->
+                    svc.createMaskedInquiryInDb(Map.of("warehouseId", 24L, "customerId", 901L)));
+            assertEquals(400, gateEx.getCode());
+            assertTrue(gateEx.getMessage().contains("ERP四关/保证金>0/未限流/S或A级"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }
