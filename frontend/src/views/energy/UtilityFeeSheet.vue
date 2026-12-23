@@ -154,10 +154,11 @@
               </div>
             </template>
           </el-table-column>
-          <!-- 公摊比例 = 本户用量 ÷ 参与公摊租户用量合计;不参与公摊的写「不参与」 -->
+          <!-- 公摊比例 = 本户用量 ÷ 参与公摊租户用量合计;不参与公摊的写「不参与」,未入住写「未入住」 -->
           <el-table-column label="公摊比例" width="95" align="right">
             <template #default="{ row }">
-              <span v-if="row.sharePublic && row.meterRole === 'TENANT'" class="ratio" :title="`本户用量 ÷ 参与公摊租户用量 = ${Number(row.coefficient || 0).toFixed(6)}`">{{ ratioText(row.coefficient) }}</span>
+              <span v-if="row.occupied === false" class="muted">未入住</span>
+              <span v-else-if="row.sharePublic && row.meterRole === 'TENANT'" class="ratio" :title="`本户用量 ÷ 参与公摊租户用量 = ${Number(row.coefficient || 0).toFixed(6)}`">{{ ratioText(row.coefficient) }}</span>
               <span v-else class="muted">不参与</span>
             </template>
           </el-table-column>
@@ -168,17 +169,35 @@
             <template #default="{ row }">{{ num(row.totalUsage) }}</template>
           </el-table-column>
           <el-table-column :label="isElectric ? '电费' : '水费'" width="100" align="right">
-            <template #default="{ row }">¥{{ money(row.fee) }}</template>
+            <template #default="{ row }">
+              <span v-if="row.occupied === false" class="muted" title="未入住：仅抄表，不计算费用">¥0.00</span>
+              <span v-else>¥{{ money(row.fee) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="公摊费" width="100" align="right">
-            <template #default="{ row }">¥{{ money(row.publicFee) }}</template>
+            <template #default="{ row }">
+              <span v-if="row.occupied === false" class="muted">¥0.00</span>
+              <span v-else>¥{{ money(row.publicFee) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column label="合计/元" width="110" align="right">
-            <template #default="{ row }"><strong>¥{{ money(row.totalFee) }}</strong></template>
+          <el-table-column label="合计/元" width="115" align="right">
+            <template #default="{ row }">
+              <div v-if="row.occupied === false" class="muted" title="未入住：仅抄表，不计算费用">
+                ¥0.00 <span class="only-meter-tag">仅抄表</span>
+              </div>
+              <strong v-else>¥{{ money(row.totalFee) }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="是否入住" width="96" align="center">
+            <template #default="{ row }">
+              <el-switch :model-value="row.occupied !== false" size="small" inline-prompt active-text="入住" inactive-text="未住"
+                         :disabled="locked || row.meterRole !== 'TENANT'"
+                         @change="(v) => toggleOccupied(row, v)" />
+            </template>
           </el-table-column>
           <el-table-column label="参与公摊" width="85" align="center">
             <template #default="{ row }">
-              <el-switch :model-value="row.sharePublic" size="small" :disabled="locked || row.meterRole !== 'TENANT'"
+              <el-switch :model-value="row.sharePublic" size="small" :disabled="locked || row.meterRole !== 'TENANT' || row.occupied === false"
                          @change="(v) => toggleShare(row, v)" />
             </template>
           </el-table-column>
@@ -433,7 +452,9 @@ const opts = computed(() => filterOptions(rows.value, companyOf, unitOf))
 const viewRows = computed(() => applyFilter(rows.value, filter, companyOf, unitOf))
 const bandClass = computed(() => floorBandClass(rows.value, unitOf))
 function rowClass({ row }) {
-  const state = dirty.has(row.meterId) ? 'row-dirty' : (row.sharePublic ? '' : 'row-nonshare')
+  const state = dirty.has(row.meterId)
+    ? 'row-dirty'
+    : (row.occupied === false ? 'row-unoccupied' : (row.sharePublic ? '' : 'row-nonshare'))
   return `${bandClass.value(row)} ${state}`.trim()
 }
 
@@ -476,6 +497,14 @@ async function saveReadings() {
   } finally {
     savingReadings.value = false
   }
+}
+
+async function toggleOccupied(row, value) {
+  await feePeriodApi.setReadingOccupied(period.value.id, { meterId: row.meterId, occupied: value ? 1 : 0 })
+  row.occupied = value
+  ElMessage.success(value ? '已设为已入住（正常计费并参与公摊）' : '已设为未入住（仅抄表记录读数，不计算费用）')
+  await reload()
+  await loadSheet()
 }
 
 async function toggleShare(row, value) {
@@ -586,6 +615,16 @@ function summary({ columns, data }) {
   font-variant-numeric: tabular-nums;
   user-select: all;
 }
+.only-meter-tag {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+}
 :deep(.row-dirty) td { background: var(--el-color-warning-light-9) !important; }
 :deep(.row-nonshare) td { color: var(--el-text-color-secondary); }
+:deep(.row-unoccupied) td { color: var(--el-text-color-secondary); background: var(--el-fill-color-lighter) !important; }
 </style>

@@ -361,10 +361,13 @@ public class FeeNoticeService {
                 r.setPrevReading((BigDecimal) rd.get("prev_reading"));
                 r.setCurrReading((BigDecimal) rd.get("curr_reading"));
                 r.setUsage(nz((BigDecimal) rd.get("usage_amount")));
+                Object occ = rd.get("occupied");
+                r.setOccupied(occ == null || ((Number) occ).intValue() != 0);
             } else {
                 BigDecimal prev = prevByMeter.get(m.getId());
                 r.setPrevReading(prev != null ? prev : m.getLastReading());
                 r.setUsage(BigDecimal.ZERO);
+                r.setOccupied(true);
             }
             rows.add(r);
         }
@@ -376,7 +379,7 @@ public class FeeNoticeService {
         String ids = meters.stream().map(m -> String.valueOf(m.getId())).collect(Collectors.joining(","));
         Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
         for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT e.id, e.meter_id, e.prev_reading, e.curr_reading, e.usage_amount FROM eng_reading e JOIN ("
+                "SELECT e.id, e.meter_id, e.prev_reading, e.curr_reading, e.usage_amount, e.occupied FROM eng_reading e JOIN ("
                         + " SELECT meter_id, MAX(id) AS max_id FROM eng_reading"
                         + " WHERE deleted = 0 AND meter_id IN (" + ids + ")"
                         + "   AND (period = ? OR (period IS NULL AND DATE_FORMAT(read_time, '%Y-%m') = ?))"
@@ -395,7 +398,7 @@ public class FeeNoticeService {
                 "SELECT meter_id, curr_reading FROM ("
                         + " SELECT meter_id, curr_reading,"
                         + "   ROW_NUMBER() OVER (PARTITION BY meter_id ORDER BY read_time DESC, id DESC) AS rn"
-                        + " FROM eng_reading WHERE deleted = 0 AND meter_id IN (" + ids + ") AND read_time < ?"
+                        + " FROM eng_reading WHERE deleted = 0 AND curr_reading IS NOT NULL AND meter_id IN (" + ids + ") AND read_time < ?"
                         + "   AND (period IS NULL OR period < ?)) t WHERE rn = 1",
                 Timestamp.valueOf(start.atStartOfDay()), p.getPeriod())) {
             out.put(((Number) row.get("meter_id")).longValue(), (BigDecimal) row.get("curr_reading"));
@@ -479,12 +482,14 @@ public class FeeNoticeService {
             BigDecimal usage = in.currReading().subtract(prev).max(BigDecimal.ZERO)
                     .multiply(ratio).setScale(2, RoundingMode.HALF_UP);
             Reading r = existed != null ? existed : new Reading();
+            int occupiedFlag = (existed != null && existed.getOccupied() != null) ? existed.getOccupied() : 1;
             r.setMeterId(meter.getId());
             r.setPeriod(p.getPeriod());
             r.setPrevReading(prev);
             r.setCurrReading(in.currReading());
             r.setUsageAmount(usage);
-            r.setFee(usage.multiply(price).setScale(2, RoundingMode.HALF_UP));
+            r.setOccupied(occupiedFlag);
+            r.setFee(occupiedFlag == 0 ? BigDecimal.ZERO : usage.multiply(price).setScale(2, RoundingMode.HALF_UP));
             if (existed == null) {
                 r.setReadSource("人工");
                 r.setReadTime(readTime);
@@ -505,6 +510,44 @@ public class FeeNoticeService {
         }
         touch(periodId);
         return saved;
+    }
+
+    /** 切换某账期某块表的「是否入住」状态：1=已入住正常计费，0=未入住仅抄表不计费 */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateReadingOccupied(Long periodId, Long meterId, Integer occupied) {
+        FeePeriod p = requireDraft(periodId);
+        if (meterId == null) {
+            throw new BizException("请指定表计");
+        }
+        Meter meter = meterMapper.selectById(meterId);
+        if (meter == null) {
+            throw new BizException("表计不存在: " + meterId);
+        }
+        int flag = (occupied != null && occupied == 0) ? 0 : 1;
+        BigDecimal price = FeeNoticeCalculator.TYPE_WATER.equals(meter.getEnergyType())
+                ? nz(p.getWaterPrice()) : nz(p.getElectricPrice());
+        Reading existed = readingMapper.selectOne(new LambdaQueryWrapper<Reading>()
+                .eq(Reading::getMeterId, meterId).eq(Reading::getPeriod, p.getPeriod()).last("LIMIT 1"));
+        if (existed != null) {
+            existed.setOccupied(flag);
+            existed.setFee(flag == 0 ? BigDecimal.ZERO : nz(existed.getUsageAmount()).multiply(price).setScale(2, RoundingMode.HALF_UP));
+            readingMapper.updateById(existed);
+        } else {
+            LocalDate end = p.getPeriodEnd() != null ? p.getPeriodEnd() : parse(p.getPeriod()).atEndOfMonth();
+            BigDecimal prev = lastReadingBefore(p, List.of(meter)).getOrDefault(meter.getId(), nz(meter.getLastReading()));
+            Reading r = new Reading();
+            r.setMeterId(meterId);
+            r.setPeriod(p.getPeriod());
+            r.setPrevReading(prev);
+            r.setCurrReading(null);
+            r.setUsageAmount(BigDecimal.ZERO);
+            r.setOccupied(flag);
+            r.setFee(BigDecimal.ZERO);
+            r.setReadSource("人工");
+            r.setReadTime(end.atTime(23, 59, 0));
+            readingMapper.insert(r);
+        }
+        touch(periodId);
     }
 
     /** 改表计的「参与公摊」与「计租面积」(同区域的表一起改面积) */

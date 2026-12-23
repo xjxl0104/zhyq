@@ -125,6 +125,19 @@ public class FeePeriodController {
         return Result.ok(Map.of("saved", saved));
     }
 
+    @Operation(summary = "切换某账期表计的是否入住状态(1=已入住正常计费 0=未入住仅抄表不计费)")
+    @OperationLog(module = "缴费账期", action = "修改表计入住状态")
+    @PutMapping("/{id}/reading-occupied")
+    public Result<Void> setReadingOccupied(@PathVariable Long id, @RequestBody ReadingOccupiedRequest req) {
+        if (req == null || req.meterId() == null) {
+            throw new BizException(400, "请指定表计");
+        }
+        service.updateReadingOccupied(id, req.meterId(), req.occupied());
+        return Result.ok();
+    }
+
+    public record ReadingOccupiedRequest(Long meterId, Integer occupied) {}
+
     @Operation(summary = "改表计的参与公摊 / 计租面积")
     @OperationLog(module = "缴费账期", action = "修改表计分摊设置")
     @PutMapping("/meter-flags")

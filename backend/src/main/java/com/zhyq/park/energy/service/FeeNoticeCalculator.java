@@ -96,6 +96,8 @@ public final class FeeNoticeCalculator {
         private String energyType;
         private String meterRole;
         private boolean sharePublic = true;
+        /** 是否入住:true=已入住(正常计费) false=未入住(仅抄表不计费,不参与公摊) */
+        private boolean occupied = true;
         private BigDecimal leaseArea;
         private BigDecimal ratio = BigDecimal.ONE;
         private Long readingId;
@@ -120,7 +122,7 @@ public final class FeeNoticeCalculator {
         }
 
         public boolean isSharing() {
-            return isTenant() && sharePublic;
+            return isTenant() && sharePublic && occupied;
         }
     }
 
@@ -266,6 +268,16 @@ public final class FeeNoticeCalculator {
         BigDecimal totalFee = BigDecimal.ZERO;
         for (SheetRow r : rows) {
             BigDecimal usage = nz(r.getUsage());
+            if (!r.isOccupied()) {
+                // 未入住：仅保留抄表读数与用量记录，不参与公摊、不计自身费用与公摊费
+                r.setCoefficient(BigDecimal.ZERO);
+                r.setPublicUsage(BigDecimal.ZERO);
+                r.setTotalUsage(usage);
+                r.setFee(BigDecimal.ZERO);
+                r.setPublicFee(BigDecimal.ZERO);
+                r.setTotalFee(BigDecimal.ZERO);
+                continue;
+            }
             BigDecimal coef = BigDecimal.ZERO;
             BigDecimal pub = BigDecimal.ZERO;
             if (r.isSharing()) {
@@ -297,8 +309,8 @@ public final class FeeNoticeCalculator {
         // 1. 按租户分组:一个租户一张通知单,名下所有区域(单元)的水电垃圾费都在这张单上,明细按区域分行
         Map<String, List<SheetRow>> groups = new LinkedHashMap<>();
         List<SheetRow> tenantRows = new ArrayList<>();
-        water.rows().stream().filter(SheetRow::isTenant).forEach(tenantRows::add);
-        electric.rows().stream().filter(SheetRow::isTenant).forEach(tenantRows::add);
+        water.rows().stream().filter(r -> r.isTenant() && r.isOccupied()).forEach(tenantRows::add);
+        electric.rows().stream().filter(r -> r.isTenant() && r.isOccupied()).forEach(tenantRows::add);
         tenantRows.sort(Comparator.comparing((SheetRow r) -> floorOrder(floorKey(r.getArea())))
                 .thenComparing(r -> unitKey(r), String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(r -> r.getMeterId() == null ? 0L : r.getMeterId()));
