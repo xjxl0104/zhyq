@@ -192,7 +192,7 @@
                 range-separator="至"
                 start-placeholder="开始时间"
                 end-placeholder="结束时间"
-                style="width: 340px"
+                style="width: 380px"
               />
             </el-form-item>
             <el-form-item label="存储位置">
@@ -202,7 +202,7 @@
               </el-select>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" :loading="loadingPlayback" @click="startPlayback">查询并回放</el-button>
+              <el-button type="primary" :loading="loadingPlayback" @click="startPlayback()">查询并回放</el-button>
               <el-button @click="playbackGridRef?.stopAll()">停止</el-button>
             </el-form-item>
           </el-form>
@@ -553,7 +553,7 @@ async function startPlayback(customRange) {
     ElMessage.warning('请先选择需要回放的摄像头')
     return
   }
-  const range = customRange || playbackForm.timeRange
+  const range = Array.isArray(customRange) ? customRange : playbackForm.timeRange
   if (!range || range.length !== 2) {
     ElMessage.warning('请选择回放时间范围')
     return
