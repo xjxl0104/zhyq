@@ -1,58 +1,58 @@
 /* =====================================================================
-   DIPARK 智慧园区 · 光学空间科技设计系统 (Quantum Cobalt × Optical Porcelain)
-   思路:前沿深空钴蓝 × 量子青微光 + 冰瓷白光学卡片 + 精细微描边 + 建筑级数据排版
-   所有业务模块通过 CSS 变量与 Element Plus 原子层统一升级
+   DIPARK 智慧园区 · 曜夜蓝紫微光设计系统 (Midnight Sapphire Velvet)
+   思路:星海宝蓝 × 曜夜深靛 × 鸢尾蓝紫极光 + 通透毛玻璃内容纸 + 精细微描边
+   所有业务模块通过 CSS 变量与 Element Plus 原子层统一生效
    ===================================================================== */
 
 :root {
-  /* —— 主色:前沿科技钴蓝 × 量子青光感 —— */
-  --brand: #1d4ed8;
-  --brand-hover: #0284c7;
-  --brand-active: #1e40af;
-  --brand-cyan: #06b6d4;
-  --brand-gradient: linear-gradient(135deg, #2563eb 0%, #0284c7 100%);
-  --brand-gradient-hover: linear-gradient(135deg, #1d4ed8 0%, #0891b2 100%);
+  /* —— 主色:曜夜靛蓝 × 鸢尾蓝紫 —— */
+  --brand: #4346e5;
+  --brand-hover: #3730a3;
+  --brand-active: #312e81;
+  --brand-cyan: #635bff;
+  --brand-gradient: linear-gradient(135deg, #4346e5 0%, #635bff 100%);
+  --brand-gradient-hover: linear-gradient(135deg, #3730a3 0%, #4f46e5 100%);
 
   /* —— 光学中性色阶 —— */
-  --bg-body: #eef3fa;
+  --bg-body: #f0f2f8;
   --bg-card: #ffffff;
-  --bg-subtle: #f5f8fd;
-  --bg-hover: #ebf3ff;
+  --bg-subtle: #f6f7fc;
+  --bg-hover: #eef0ff;
   --border: rgba(15, 23, 42, 0.08);
   --border-strong: rgba(15, 23, 42, 0.14);
-  --text-title: #0a1629;
-  --text-body: #253652;
-  --text-secondary: #5a6d87;
-  --text-muted: #8b9bb4;
+  --text-title: #0d1329;
+  --text-body: #27324f;
+  --text-secondary: #5c6882;
+  --text-muted: #8c96b0;
 
-  /* 列表层级：冷调冰钛灰表头 / 纯白常规行 / 冰霜交替行 / 光学蓝悬停 / 钴蓝高亮选中 */
-  --list-header: #eff4fb;
-  --list-header-text: #273b58;
-  --list-secondary: #556884;
+  /* 列表层级：冷调云灰表头 / 纯白常规行 / 柔雾交替行 / 淡靛悬停 / 靛蓝高亮选中 */
+  --list-header: #f2f4fb;
+  --list-header-text: #36415c;
+  --list-secondary: #5c6882;
   --list-surface: #ffffff;
-  --list-stripe: #f8fbff;
-  --list-hover: #eaf3ff;
-  --list-selected: #dfeeff;
-  --list-selected-hover: #d4e8ff;
-  --list-border: #e2eaf4;
-  --list-outline: #38bdf8;
+  --list-stripe: #f9faff;
+  --list-hover: #eef1ff;
+  --list-selected: #e4e8ff;
+  --list-selected-hover: #dae0ff;
+  --list-border: #e4e7f2;
+  --list-outline: #818cf8;
 
   /* —— 建筑级圆角 / 多层光学阴影 —— */
   --radius-lg: 16px;
   --radius: 12px;
   --radius-sm: 8px;
-  --shadow-card: 0 1px 2px rgba(10, 22, 41, 0.03), 0 8px 24px -8px rgba(15, 38, 84, 0.06);
-  --shadow-card-hover: 0 4px 12px rgba(10, 22, 41, 0.05), 0 14px 32px -8px rgba(2, 132, 199, 0.12);
-  --shadow-pop: 0 20px 56px -12px rgba(4, 15, 38, 0.24), 0 0 0 1px rgba(148, 210, 255, 0.18);
+  --shadow-card: 0 1px 2px rgba(13, 19, 41, 0.03), 0 8px 24px -8px rgba(24, 30, 74, 0.06);
+  --shadow-card-hover: 0 4px 12px rgba(13, 19, 41, 0.05), 0 14px 32px -8px rgba(67, 70, 229, 0.12);
+  --shadow-pop: 0 20px 56px -12px rgba(10, 14, 42, 0.24), 0 0 0 1px rgba(184, 184, 255, 0.20);
 
-  /* —— Element Plus 主色覆盖(全套科技钴蓝 ramp)—— */
-  --el-color-primary: #1d4ed8;
-  --el-color-primary-light-3: #3b82f6;
-  --el-color-primary-light-5: #60a5fa;
-  --el-color-primary-light-7: #93c5fd;
-  --el-color-primary-light-8: #bfdbfe;
-  --el-color-primary-light-9: #eff6ff;
-  --el-color-primary-dark-2: #1e40af;
+  /* —— Element Plus 主色覆盖(全套曜夜靛蓝 ramp)—— */
+  --el-color-primary: #4346e5;
+  --el-color-primary-light-3: #7577ed;
+  --el-color-primary-light-5: #9c9ef3;
+  --el-color-primary-light-7: #c3c4f8;
+  --el-color-primary-light-8: #d7d8fa;
+  --el-color-primary-light-9: #eef0ff;
+  --el-color-primary-dark-2: #3730a3;
 
   --el-color-success: #059669;
   --el-color-warning: #d97706;
@@ -102,30 +102,30 @@ body {
    前沿空间数据页骨架：首页 / 数据中心 / 经营驾驶舱共用
    ===================================================================== */
 .commerce-page {
-  --brand: #1d4ed8;
-  --brand-hover: #0284c7;
-  --brand-active: #1e40af;
+  --brand: #4346e5;
+  --brand-hover: #3730a3;
+  --brand-active: #312e81;
   --bg-card: #ffffff;
-  --bg-subtle: #f4f8fd;
-  --bg-hover: #eaf4ff;
+  --bg-subtle: #f6f7fc;
+  --bg-hover: #eef0ff;
   --border: rgba(15, 23, 42, 0.08);
   --border-strong: rgba(15, 23, 42, 0.15);
-  --text-title: #071326;
-  --text-body: #243754;
-  --text-secondary: #586c87;
-  --text-muted: #8a9cb5;
+  --text-title: #0d1329;
+  --text-body: #27324f;
+  --text-secondary: #5c6882;
+  --text-muted: #8c96b0;
   --radius-lg: 20px;
   --radius: 16px;
   --radius-sm: 12px;
-  --shadow-card: 0 1px 2px rgba(7, 19, 38, 0.025), 0 10px 28px -8px rgba(14, 42, 92, 0.065);
-  --shadow-pop: 0 22px 54px -12px rgba(7, 19, 38, 0.18);
-  --el-color-primary: #1d4ed8;
-  --el-color-primary-light-3: #3b82f6;
-  --el-color-primary-light-5: #60a5fa;
-  --el-color-primary-light-7: #93c5fd;
-  --el-color-primary-light-8: #bfdbfe;
-  --el-color-primary-light-9: #eff6ff;
-  --el-color-primary-dark-2: #1e40af;
+  --shadow-card: 0 1px 2px rgba(13, 19, 41, 0.025), 0 10px 28px -8px rgba(24, 30, 74, 0.065);
+  --shadow-pop: 0 22px 54px -12px rgba(13, 19, 41, 0.18);
+  --el-color-primary: #4346e5;
+  --el-color-primary-light-3: #7577ed;
+  --el-color-primary-light-5: #9c9ef3;
+  --el-color-primary-light-7: #c3c4f8;
+  --el-color-primary-light-8: #d7d8fa;
+  --el-color-primary-light-9: #eef0ff;
+  --el-color-primary-dark-2: #3730a3;
   --el-color-success: #059669;
   --el-text-color-primary: #071326;
   --el-text-color-regular: #243754;
@@ -152,7 +152,7 @@ body {
   align-items: center;
   gap: 7px;
   margin-bottom: 7px;
-  color: #0284c7;
+  color: #4346e5;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   font-weight: 700;
@@ -165,8 +165,8 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #06b6d4, #2563eb);
-  box-shadow: 0 0 0 4px rgba(6, 182, 212, .16), 0 0 10px rgba(6, 182, 212, .5);
+  background: linear-gradient(135deg, #635bff, #4346e5);
+  box-shadow: 0 0 0 4px rgba(99, 91, 255, .15);
 }
 
 .commerce-page__title {
@@ -215,12 +215,12 @@ body {
   border-radius: 11px !important;
   background: var(--brand-gradient) !important;
   border: none !important;
-  box-shadow: 0 8px 20px rgba(2, 132, 199, .26), inset 0 1px 0 rgba(255, 255, 255, .25);
+  box-shadow: 0 8px 20px rgba(67, 70, 229, .26), inset 0 1px 0 rgba(255, 255, 255, .25);
   transition: transform .16s ease, box-shadow .16s ease !important;
 }
 .commerce-action:hover {
   transform: translateY(-1px);
-  box-shadow: 0 12px 26px rgba(2, 132, 199, .34), inset 0 1px 0 rgba(255, 255, 255, .3) !important;
+  box-shadow: 0 12px 26px rgba(67, 70, 229, .34), inset 0 1px 0 rgba(255, 255, 255, .3) !important;
 }
 
 .commerce-card {
@@ -321,10 +321,10 @@ body {
   content: "";
   position: absolute; left: 0; top: 0; bottom: 0;
   width: 3px;
-  background: linear-gradient(180deg, #06b6d4 0%, #2563eb 100%);
+  background: linear-gradient(180deg, #635bff 0%, #4346e5 100%);
 }
 .stat-card:hover {
-  border-color: rgba(14, 165, 233, .32);
+  border-color: rgba(99, 91, 255, .32);
   box-shadow: var(--shadow-card-hover);
   transform: translateY(-2px);
 }
@@ -378,11 +378,11 @@ body {
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(.is-disabled) {
   background: var(--brand-gradient);
   border-color: transparent;
-  box-shadow: 0 3px 10px rgba(2, 132, 199, 0.24), inset 0 1px 0 rgba(255, 255, 255, .22);
+  box-shadow: 0 3px 10px rgba(67, 70, 229, 0.24), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(.is-disabled):hover {
   background: var(--brand-gradient-hover);
-  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.32), inset 0 1px 0 rgba(255, 255, 255, .28);
+  box-shadow: 0 6px 18px rgba(67, 70, 229, 0.32), inset 0 1px 0 rgba(255, 255, 255, .28);
   transform: translateY(-1px);
 }
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text):not(.is-disabled):active {
@@ -397,8 +397,8 @@ body {
 }
 .el-button--default:not(.is-link):hover {
   color: var(--brand);
-  border-color: rgba(29, 78, 216, .42);
-  background: #eff6ff;
+  border-color: rgba(67, 70, 229, .42);
+  background: #eef0ff;
 }
 
 /* 顶部 Radio 分段切换器 —— Apple / Linear 级分段光学胶囊 */
@@ -410,10 +410,10 @@ body {
 .el-radio-button__original-radio:checked + .el-radio-button__inner {
   background: var(--brand-gradient) !important;
   border-color: transparent !important;
-  box-shadow: 0 3px 10px rgba(2, 132, 199, .24) !important;
+  box-shadow: 0 3px 10px rgba(67, 70, 229, .24) !important;
 }
 
-/* 输入 / 选择 —— 极细描边 + 量子青光学聚焦光晕 */
+/* 输入 / 选择 —— 极细描边 + 靛蓝光学聚焦光晕 */
 .el-input__wrapper,
 .el-textarea__inner,
 .el-select__wrapper {
@@ -424,12 +424,12 @@ body {
 .el-input__wrapper:hover,
 .el-textarea__inner:hover,
 .el-select__wrapper:hover {
-  box-shadow: 0 0 0 1px rgba(2, 132, 199, .55) inset !important;
+  box-shadow: 0 0 0 1px rgba(67, 70, 229, .50) inset !important;
 }
 .el-input__wrapper.is-focus,
 .el-textarea__inner:focus,
 .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1.5px #0284c7 inset, 0 0 0 3.5px rgba(14, 165, 233, .14) !important;
+  box-shadow: 0 0 0 1.5px #4346e5 inset, 0 0 0 3.5px rgba(99, 91, 255, .14) !important;
 }
 
 /* 表格 —— 所有业务表共享底色与反馈，包括无 stripe 的明细/树表。 */
