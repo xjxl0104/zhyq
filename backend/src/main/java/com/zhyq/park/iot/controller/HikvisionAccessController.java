@@ -321,6 +321,21 @@ public class HikvisionAccessController {
         return Result.ok(permissionService.restoreAllAutoExpired());
     }
 
+    @Operation(summary = "单台电梯一键重发全员楼层与轿厢人脸终端权限")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/elevators/{elevatorIndexCode}/resync-all")
+    public Result<Map<String, Object>> resyncSingleElevator(@PathVariable String elevatorIndexCode) {
+        return Result.ok(permissionService.resyncSingleElevator(elevatorIndexCode));
+    }
+
+    @Operation(summary = "一键诊断指定人员或电梯为什么无法刷脸/按梯")
+    @GetMapping("/diagnose")
+    public Result<Map<String, Object>> diagnose(
+            @RequestParam(required = false) String personName,
+            @RequestParam(required = false) String elevatorIndexCode) {
+        return Result.ok(permissionService.diagnose(personName, elevatorIndexCode));
+    }
+
     @Operation(summary = "按入驻企业一键冻结全部人员门禁/梯控权限（欠费/退租联动）")
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/tenant/freeze")

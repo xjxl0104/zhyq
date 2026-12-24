@@ -11,6 +11,9 @@
         </div>
       </div>
       <div class="header-actions">
+        <el-button type="warning" plain :disabled="!overview.configured" @click="openDiagnoseDialog()">
+          人员/电梯诊断
+        </el-button>
         <el-button :loading="probingCapabilities" :disabled="!overview.configured" @click="runCapabilityProbe()">
           检测海康接口权限
         </el-button>
@@ -567,6 +570,7 @@
                   <el-button link size="small">更多</el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
+                      <el-dropdown-item command="diagnose">诊断该员工权限</el-dropdown-item>
                       <el-dropdown-item command="toggleWorkerType">
                         切换为{{ row.workerType === 'TEMP' ? '正式员工' : '临时工' }}
                       </el-dropdown-item>
@@ -699,6 +703,20 @@
                 {{ fl.name }}
               </el-tag>
               <span v-if="!el.floors?.length" class="muted">暂无楼层通道</span>
+            </div>
+            <div class="door-actions">
+              <el-button
+                type="primary"
+                plain
+                size="small"
+                :loading="resyncingElevatorCode === el.indexCode"
+                @click="handleResyncElevator(el)"
+              >
+                重发本梯全员权限
+              </el-button>
+              <el-button size="small" @click="openDiagnoseDialog({ elevatorIndexCode: el.indexCode })">
+                诊断本梯
+              </el-button>
             </div>
           </div>
         </div>
@@ -1460,6 +1478,189 @@
       </template>
     </el-dialog>
 
+    <!-- 弹窗 8：人员 / 电梯故障一键诊断 -->
+    <el-dialog v-model="diagnoseDialog.visible" title="人员 / 电梯权限故障诊断" width="880px" destroy-on-close>
+      <div class="diag-search-bar">
+        <el-input
+          v-model="diagnoseDialog.personName"
+          placeholder="输入员工姓名，如：王木宗"
+          clearable
+          style="width: 240px"
+          @keyup.enter="runDiagnose()"
+        />
+        <el-select
+          v-model="diagnoseDialog.elevatorIndexCode"
+          placeholder="选择梯控主机（选填）"
+          clearable
+          filterable
+          style="width: 260px"
+        >
+          <el-option v-for="el in elevatorList" :key="el.indexCode" :label="el.name" :value="el.indexCode" />
+        </el-select>
+        <el-button type="primary" :loading="diagnoseDialog.loading" @click="runDiagnose()">立即诊断</el-button>
+      </div>
+
+      <div v-loading="diagnoseDialog.loading" class="diag-body">
+        <template v-if="diagnoseDialog.result">
+          <div class="diag-findings">
+            <div class="diag-section-title">诊断结论</div>
+            <el-alert
+              v-for="(msg, idx) in diagnoseDialog.result.findings || []"
+              :key="idx"
+              :title="msg"
+              :type="msg.includes('均正常') ? 'success' : 'warning'"
+              show-icon
+              :closable="false"
+              style="margin-bottom: 8px"
+            />
+          </div>
+
+          <div v-if="(diagnoseDialog.result.persons || []).length" class="diag-section">
+            <div class="diag-section-title">人员档案与海康下发排查</div>
+            <div v-for="p in diagnoseDialog.result.persons" :key="p.personId" class="diag-card">
+              <div class="diag-card__head">
+                <div class="diag-card__who">
+                  <strong>{{ p.personName }}</strong>
+                  <span v-if="p.phoneNo" class="muted">{{ p.phoneNo }}</span>
+                  <span v-if="p.orgName" class="muted">· {{ p.orgName }}</span>
+                </div>
+                <div class="diag-card__actions">
+                  <el-button type="primary" size="small" @click="editPersonFromDiagnose(p)">
+                    去编辑补配楼层并下发
+                  </el-button>
+                  <el-button
+                    v-if="p.grantStatus && p.grantStatus !== 'NO_GRANT'"
+                    type="success"
+                    plain
+                    size="small"
+                    :loading="diagnoseDialog.resyncingPersonId === p.personId"
+                    @click="resyncPersonFromDiagnose(p)"
+                  >
+                    立即重发该人员
+                  </el-button>
+                </div>
+              </div>
+
+              <div class="diag-kv-grid">
+                <div>
+                  <span class="diag-k">人脸照片：</span>
+                  <el-tag :type="p.faceNum > 0 ? 'success' : 'danger'" size="small">
+                    {{ p.faceNum > 0 ? `已录 ${p.faceNum} 张` : '未录入人脸' }}
+                  </el-tag>
+                </div>
+                <div>
+                  <span class="diag-k">虚拟/门禁卡：</span>
+                  <el-tag :type="(p.cards || []).length ? 'success' : 'danger'" size="small">
+                    {{ (p.cards || []).length ? p.cards.map((c) => c.cardNo).join('、') : '未绑卡（需重发自动补卡）' }}
+                  </el-tag>
+                </div>
+                <div>
+                  <span class="diag-k">台账状态：</span>
+                  <el-tag :type="grantStatusType(p.grantStatus)" size="small">
+                    {{ p.grantStatus === 'NO_GRANT' ? '台账无记录' : grantStatusLabel(p.grantStatus) }}
+                  </el-tag>
+                </div>
+                <div>
+                  <span class="diag-k">有效期至：</span>
+                  <span>{{ p.endTime || '-' }}</span>
+                </div>
+                <div class="diag-kv-full">
+                  <span class="diag-k">已配大门：</span>
+                  <span>{{ p.doorNames || '未配置' }}</span>
+                </div>
+                <div class="diag-kv-full">
+                  <span class="diag-k">已配梯控楼层：</span>
+                  <span :class="!p.floorCount ? 'diag-danger-text' : ''">
+                    {{ p.floorCount > 0 ? `${p.floorNames}（共 ${p.floorCount} 通道）` : '未配置任何电梯楼层' }}
+                  </span>
+                </div>
+                <div v-if="p.lastSyncMessage" class="diag-kv-full">
+                  <span class="diag-k">最近同步：</span>
+                  <span>{{ p.lastSyncMessage }}</span>
+                </div>
+              </div>
+
+              <div v-if="(p.hikDownloadRecords || []).length" class="diag-table-wrap">
+                <div class="diag-sub-title">海康 ACPS 最近设备下发记录（前 {{ p.hikDownloadRecords.length }} 条）</div>
+                <el-table :data="p.hikDownloadRecords" border size="small" max-height="200">
+                  <el-table-column prop="resourceName" label="设备 / 通道" min-width="180" show-overflow-tooltip />
+                  <el-table-column prop="resourceType" label="类型" width="95" />
+                  <el-table-column label="下发结果" width="90" align="center">
+                    <template #default="{ row }">
+                      <el-tag :type="row.ok ? 'success' : 'danger'" size="small">
+                        {{ row.ok ? '正常' : `异常(${row.status})` }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="errorCode" label="错误码" width="120" show-overflow-tooltip />
+                  <el-table-column prop="downloadTime" label="下发时间" width="165" />
+                </el-table>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="diagnoseDialog.result.elevator" class="diag-section">
+            <div class="diag-section-title">梯控主机与轿厢人脸机配对排查</div>
+            <div class="diag-card">
+              <div class="diag-card__head">
+                <div class="diag-card__who">
+                  <strong>{{ diagnoseDialog.result.elevator.elevatorName }}</strong>
+                  <el-tag size="small" effect="plain">
+                    识别编号：{{ diagnoseDialog.result.elevator.parsedElevatorNo ?? '未识别' }}
+                  </el-tag>
+                  <el-tag size="small" type="info" effect="plain">
+                    台账在权：{{ diagnoseDialog.result.elevator.activeGrantedPersonCount ?? 0 }} 人
+                  </el-tag>
+                </div>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="resyncingElevatorCode === diagnoseDialog.result.elevator.elevatorIndexCode"
+                  @click="handleResyncElevator({ indexCode: diagnoseDialog.result.elevator.elevatorIndexCode, name: diagnoseDialog.result.elevator.elevatorName })"
+                >
+                  重发本梯全员权限
+                </el-button>
+              </div>
+
+              <div class="diag-kv-grid">
+                <div class="diag-kv-full">
+                  <span class="diag-k">配对轿厢人脸机（DS-K1T770M）：</span>
+                  <template v-if="(diagnoseDialog.result.elevator.pairedFaceTerminals || []).length">
+                    <el-tag
+                      v-for="t in diagnoseDialog.result.elevator.pairedFaceTerminals"
+                      :key="t.doorIndexCode"
+                      type="success"
+                      size="small"
+                      style="margin-right: 6px"
+                    >
+                      {{ t.doorName }}
+                    </el-tag>
+                  </template>
+                  <el-tag v-else type="danger" size="small">未匹配到对应轿厢人脸机</el-tag>
+                </div>
+              </div>
+
+              <div v-if="(diagnoseDialog.result.elevator.channelRecords || []).length" class="diag-table-wrap">
+                <div class="diag-sub-title">海康梯控通道下发记录</div>
+                <el-table :data="diagnoseDialog.result.elevator.channelRecords" border size="small" max-height="200">
+                  <el-table-column prop="resourceName" label="主机 / 通道" min-width="180" show-overflow-tooltip />
+                  <el-table-column prop="channelNo" label="楼层通道" width="90" align="center" />
+                  <el-table-column prop="downloadResult" label="结果码" width="90" align="center" />
+                  <el-table-column prop="errorCode" label="错误码" width="120" show-overflow-tooltip />
+                  <el-table-column prop="downloadTime" label="下发时间" width="165" />
+                </el-table>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div v-else class="diag-empty">请输入员工姓名或选择一台梯控主机，点击「立即诊断」实时排查海康档案、人脸、虚拟卡与设备下发状态。</div>
+      </div>
+
+      <template #footer>
+        <el-button @click="diagnoseDialog.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 抓拍图 / 人脸大图预览弹窗 -->
     <el-dialog v-model="picDialog.visible" :title="picDialog.title" width="440px" @closed="revokePicUrl">
       <div v-loading="picDialog.loading" class="pic-box">
@@ -1561,6 +1762,16 @@ const elevatorKeyword = ref('')
 const loadingElevators = ref(false)
 const elevatorList = ref([])
 const elevatorFloorTotal = ref(0)
+const resyncingElevatorCode = ref('')
+
+const diagnoseDialog = reactive({
+  visible: false,
+  loading: false,
+  personName: '',
+  elevatorIndexCode: '',
+  resyncingPersonId: '',
+  result: null
+})
 
 // 实时通行记录
 const now = new Date()
@@ -2625,7 +2836,9 @@ async function handleRestore(row) {
 }
 
 async function onGrantRowCmd(row, cmd) {
-  if (cmd === 'toggleWorkerType') {
+  if (cmd === 'diagnose') {
+    await openDiagnoseDialog({ personName: row.personName })
+  } else if (cmd === 'toggleWorkerType') {
     const next = row.workerType === 'TEMP' ? 'REGULAR' : 'TEMP'
     await accessApi.updateGrantPolicy({ personId: row.personId, workerType: next })
     ElMessage.success(`已调整为${next === 'TEMP' ? '临时工' : '正式员工'}`)
@@ -2641,6 +2854,78 @@ async function onGrantRowCmd(row, cmd) {
     await loadGrants()
   } else if (cmd === 'revoke') {
     await handleFreezeOrRevoke(row, true)
+  }
+}
+
+async function handleResyncElevator(el) {
+  if (!el?.indexCode) return
+  try {
+    await ElMessageBox.confirm(
+      `确认向「${el.name || el.indexCode}」及其配对的轿厢人脸机分批重发全部在权人员权限？（约需 5~20 秒）`,
+      '单梯全员权限重发',
+      { confirmButtonText: '立即重发', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return }
+  resyncingElevatorCode.value = el.indexCode
+  try {
+    const res = await accessApi.resyncSingleElevator(el.indexCode)
+    ElMessage.success(res?.message || '已触发该梯全员权限重发')
+    if (diagnoseDialog.visible && diagnoseDialog.elevatorIndexCode === el.indexCode) {
+      await runDiagnose()
+    }
+  } finally {
+    resyncingElevatorCode.value = ''
+  }
+}
+
+async function openDiagnoseDialog(opts = {}) {
+  await ensureResourcesReady()
+  diagnoseDialog.visible = true
+  diagnoseDialog.personName = opts.personName || ''
+  diagnoseDialog.elevatorIndexCode = opts.elevatorIndexCode || ''
+  diagnoseDialog.result = null
+  if (diagnoseDialog.personName || diagnoseDialog.elevatorIndexCode) {
+    await runDiagnose()
+  }
+}
+
+async function runDiagnose() {
+  const personName = (diagnoseDialog.personName || '').trim()
+  const elevatorIndexCode = (diagnoseDialog.elevatorIndexCode || '').trim()
+  if (!personName && !elevatorIndexCode) {
+    ElMessage.warning('请输入员工姓名或选择一台梯控主机')
+    return
+  }
+  diagnoseDialog.loading = true
+  try {
+    diagnoseDialog.result = await accessApi.diagnose({
+      personName: personName || undefined,
+      elevatorIndexCode: elevatorIndexCode || undefined
+    })
+  } finally {
+    diagnoseDialog.loading = false
+  }
+}
+
+async function editPersonFromDiagnose(p) {
+  diagnoseDialog.visible = false
+  await openGrantForPerson({
+    personId: p.personId,
+    personName: p.personName,
+    phoneNo: p.phoneNo,
+    orgName: p.orgName
+  })
+}
+
+async function resyncPersonFromDiagnose(p) {
+  if (!p?.personId) return
+  diagnoseDialog.resyncingPersonId = p.personId
+  try {
+    const res = await accessApi.restoreGrant(p.personId)
+    ElMessage.success(res?.message || '已重新下发该人员权限')
+    await Promise.all([loadGrants(), runDiagnose()])
+  } finally {
+    diagnoseDialog.resyncingPersonId = ''
   }
 }
 
@@ -3514,6 +3799,83 @@ onUnmounted(revokePicUrl)
   text-align: center;
   line-height: 1.6;
   padding: 16px;
+}
+.diag-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.diag-body {
+  min-height: 120px;
+}
+.diag-empty {
+  padding: 36px 12px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 13px;
+}
+.diag-section {
+  margin-top: 14px;
+}
+.diag-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 8px;
+}
+.diag-card {
+  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: #f8fafc;
+}
+.diag-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.diag-card__who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.diag-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.diag-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  font-size: 13px;
+  color: #334155;
+}
+.diag-kv-full {
+  grid-column: 1 / -1;
+}
+.diag-k {
+  color: #64748b;
+}
+.diag-danger-text {
+  color: #dc2626;
+  font-weight: 600;
+}
+.diag-table-wrap {
+  margin-top: 10px;
+}
+.diag-sub-title {
+  font-size: 12px;
+  color: #64748b;
+  margin-bottom: 6px;
 }
 
 @media (max-width: 768px) {

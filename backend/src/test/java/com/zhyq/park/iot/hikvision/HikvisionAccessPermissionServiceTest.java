@@ -193,4 +193,54 @@ class HikvisionAccessPermissionServiceTest {
         verify(grantMapper).insert(any(IotAccessGrant.class));
         verify(logMapper).insert(any(IotAccessGrantLog.class));
     }
+
+    @Test
+    void extractsElevatorNumbersAcrossNamingVariantsAndResyncsSingleElevator() throws Exception {
+        assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("电梯12"));
+        assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("12号电梯"));
+        assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("12#电梯"));
+        assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("12梯_门_1"));
+        assertEquals(9, HikvisionAccessPermissionService.extractElevatorNumber("9号梯"));
+
+        HikvisionArtemisClient client = mock(HikvisionArtemisClient.class);
+        IotAccessGrantMapper grantMapper = mock(IotAccessGrantMapper.class);
+        IotAccessGrantLogMapper logMapper = mock(IotAccessGrantLogMapper.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ObjectMapper om = new ObjectMapper();
+
+        IotAccessGrant g = new IotAccessGrant();
+        g.setId(1L);
+        g.setPersonId("p-12");
+        g.setPersonName("王木宗");
+        g.setStatus(IotAccessGrant.ST_ACTIVE);
+        g.setFloorCodesJson(om.writeValueAsString(List.of(
+                new ResourceRef("fl-12-1", "1F", "1", 1, "ecs-12", "12号电梯"),
+                new ResourceRef("fl-12-6", "6F", "6", 6, "ecs-12", "12号电梯"),
+                new ResourceRef("fl-9-6", "6F", "6", 6, "ecs-9", "9号电梯")
+        )));
+        when(grantMapper.selectList(any())).thenReturn(List.of(g));
+        when(client.postArtemisData(eq("/api/resource/v2/ecsDevice/search"), anyMap()))
+                .thenReturn(om.readTree("{\"list\":[{\"indexCode\":\"ecs-12\",\"name\":\"12号电梯\"}]}"));
+        when(client.postArtemisData(eq("/api/acps/v1/auth_config/add"), anyMap()))
+                .thenThrow(new RuntimeException("0x15400001 param convert error"));
+        when(client.postArtemisData(eq("/api/resource/v2/door/search"), anyMap()))
+                .thenReturn(om.readTree("{\"list\":[{\"name\":\"12号电梯\",\"parentIndexCode\":\"acs-12\"}]}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), eq(Map.of("taskType", 5))))
+                .thenReturn(om.readTree("{\"taskId\":\"acs-12-task\"}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), eq(Map.of("taskType", 1))))
+                .thenReturn(om.readTree("{\"taskId\":\"ecs-12-task\"}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/data/addition"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+        when(client.postArtemisData(eq("/api/acps/v1/authDownload/task/start"), anyMap()))
+                .thenReturn(om.readTree("{}"));
+
+        HikvisionAccessPermissionService svc = new HikvisionAccessPermissionService(client, grantMapper, logMapper, jdbc, om);
+        Map<String, Object> out = svc.resyncSingleElevator("ecs-12");
+
+        assertEquals("12号电梯", out.get("elevatorName"));
+        assertEquals(1, out.get("personCount"));
+        assertEquals(1, out.get("batchCount"));
+        verify(client).postArtemisData(eq("/api/acps/v1/authDownload/task/start"), eq(Map.of("taskId", "acs-12-task")));
+        verify(client).postArtemisData(eq("/api/acps/v1/authDownload/task/start"), eq(Map.of("taskId", "ecs-12-task")));
+    }
 }
