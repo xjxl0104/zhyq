@@ -274,17 +274,17 @@ function onClick(c) {
   overflow: hidden;
   background: var(--bg-body);
 }
-/* chrome:澄雾蓝紫极光(澄蓝紫霞×雾灰暮蓝融合)铺满整个画框,通透毛玻璃内容纸悬浮嵌入 */
+/* chrome:碧海晴空极光(明快宝蓝×澄澈蔚蓝×清透薄荷高光)铺满画框,通透毛玻璃内容纸嵌入 */
 .body-row {
   position: relative;
   height: 100%;
-  background: linear-gradient(156deg, #2b3882 0%, #3d48a8 49%, #655ed6 100%);
+  background: linear-gradient(155deg, #1d5ce6 0%, #1890d8 54%, #2cc5a3 100%);
   /* 画框几何:内容纸留缝 / 圆角,纸与玻璃层共用同一组数;侧栏宽 --aside-w 由模板按收起状态写在本元素上 */
   --paper-gap: 12px;
   --paper-radius: 22px;
   /* 毛玻璃配方:选中舌头与内容纸同一材质,拼接处无缝通气 */
-  --glass-bg: rgba(252, 253, 255, .89);
-  --glass-filter: blur(23px) saturate(1.36);
+  --glass-bg: rgba(255, 255, 255, .90);
+  --glass-filter: blur(22px) saturate(1.35);
 }
 /* 内容纸的玻璃层:独立于 .el-main 铺在其正下方。
    不直接把 backdrop-filter 放在 .el-main 上:它是滚动容器,滤镜会让
@@ -303,15 +303,15 @@ function onClick(c) {
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .90),
-    0 15px 38px rgba(28, 35, 86, .21);
+    inset 0 1px 0 rgba(255, 255, 255, .92),
+    0 14px 36px rgba(16, 66, 132, .18);
   pointer-events: none;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .body-row { --glass-bg: rgba(252, 253, 255, .96); }
+  .body-row { --glass-bg: rgba(255, 255, 255, .96); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .body-row { --glass-bg: rgba(252, 253, 255, .97); }
+  .body-row { --glass-bg: rgba(255, 255, 255, .97); }
 }
 /* 极光只铺 chrome:垫在最底层,白色内容纸不透明,自然只透出侧栏与外框区域 */
 .chrome-aurora {
@@ -319,14 +319,14 @@ function onClick(c) {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  opacity: .88;
+  opacity: .92;
 }
-/* 轻量澄雾纱罩:既保留澄蓝紫霞的立体透亮感,又不压黑 */
+/* 极轻晴空纱罩:仅在上下边缘微压对比,保持中段通透明快、绝不发沉 */
 .chrome-aurora::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(28, 35, 86, .14), rgba(34, 40, 96, .04) 48%, rgba(24, 31, 80, .18));
+  background: linear-gradient(180deg, rgba(15, 48, 110, .08), transparent 50%, rgba(12, 58, 84, .12));
 }
 
 /* —— 侧栏:唯一 chrome,自上而下 品牌/项目切换/菜单/用户 —— */
@@ -335,9 +335,9 @@ function onClick(c) {
   overflow: hidden;
   transition: width .2s ease;
   z-index: 1;
-  --line-text: #ebefff;
+  --line-text: #eff8ff;
   --menu-hover: #ffffff;   /* 悬停纯白高光 */
-  --menu-active: #dcd8ff;  /* 澄雾紫高光 */
+  --menu-active: #b8ffec;  /* 清透薄荷高光 */
   background: transparent;
   display: flex;
   flex-direction: column;
@@ -386,7 +386,7 @@ function onClick(c) {
   display: flex;
   flex-direction: column;
   padding: 10px 12px 4px;
-  border-top: 1px solid rgba(255, 255, 255, .14);
+  border-top: 1px solid rgba(255, 255, 255, .18);
 }
 .user {
   display: flex; align-items: center; gap: 10px;
@@ -394,14 +394,14 @@ function onClick(c) {
   cursor: pointer;
   padding: 8px 10px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, .08);
-  border: 1px solid rgba(255, 255, 255, .15);
+  background: rgba(255, 255, 255, .10);
+  border: 1px solid rgba(255, 255, 255, .20);
   transition: background .18s ease, border-color .18s ease;
 }
-.user:hover { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .26); }
+.user:hover { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .32); }
 .user-avatar {
-  background: linear-gradient(135deg, #736be8 0%, #466de0 100%);
-  box-shadow: 0 2px 8px rgba(32, 42, 98, .24);
+  background: linear-gradient(135deg, #2dd4bf 0%, #2563eb 100%);
+  box-shadow: 0 2px 8px rgba(16, 66, 132, .22);
   font-size: 14px; font-weight: 600;
   flex-shrink: 0;
 }
@@ -410,9 +410,9 @@ function onClick(c) {
 .build-version {
   display: block;
   flex-shrink: 0;
-  color: rgba(238, 241, 255, .84);
-  background: rgba(255, 255, 255, .10);
-  border: 1px solid rgba(255, 255, 255, .18);
+  color: rgba(255, 255, 255, .90);
+  background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .24);
   padding: 1px 6px;
   border-radius: 999px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -476,7 +476,7 @@ function onClick(c) {
   font-size: 11px;
   letter-spacing: .08em;
   color: inherit;
-  opacity: .56;
+  opacity: .62;
   margin-right: 8px;
 }
 .side-menu :deep(.el-menu-item:hover),
@@ -576,22 +576,22 @@ function onClick(c) {
   border: 0;
 }
 
-/* 项目切换器玻璃化(雾灰暮蓝柔光毛玻璃) */
+/* 项目切换器玻璃化(碧海晴空明快毛玻璃) */
 .switcher-zone :deep(.project-switcher .el-select__wrapper) {
-  background: rgba(255, 255, 255, .13);
+  background: rgba(255, 255, 255, .16);
   border-radius: 10px !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .24) inset !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .28) inset !important;
   transition: box-shadow .18s ease, background .18s ease;
 }
 .switcher-zone :deep(.project-switcher .el-select__wrapper.is-hovering:not(.is-focused)) {
-  background: rgba(255, 255, 255, .19);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .38) inset !important;
+  background: rgba(255, 255, 255, .22);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .42) inset !important;
 }
 .switcher-zone :deep(.project-switcher .el-select__selected-item),
 .switcher-zone :deep(.project-switcher .el-select__placeholder) { color: #ffffff; font-weight: 500; }
 .switcher-zone :deep(.project-switcher .el-select__caret),
-.switcher-zone :deep(.project-switcher .el-select__prefix) { color: #dfe4ff; }
-.switcher-zone :deep(.project-empty) { color: #dfe4ff; }
+.switcher-zone :deep(.project-switcher .el-select__prefix) { color: #e0f4ff; }
+.switcher-zone :deep(.project-empty) { color: #e0f4ff; }
 .switcher-zone :deep(.project-empty .el-icon) { font-size: 16px; }
 
 /* 内容"纸":毛玻璃(玻璃本体在 .body-row::after),上下右留缝,四角圆角,被 chrome 包裹;
@@ -624,9 +624,9 @@ function onClick(c) {
   display: flex; align-items: center; gap: 10px; flex-shrink: 0;
   padding: calc(10px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
   color: #fff;
-  background: linear-gradient(135deg, #2b3882 0%, #3d48a8 55%, #655ed6 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, .18);
-  box-shadow: 0 6px 20px rgba(28, 35, 86, .22);
+  background: linear-gradient(135deg, #1d5ce6 0%, #1890d8 55%, #2cc5a3 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, .22);
+  box-shadow: 0 6px 20px rgba(16, 66, 132, .20);
 }
 .mobile-menu-toggle {
   display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; padding: 0;
@@ -699,9 +699,9 @@ function onClick(c) {
 .mobile-tabbar__item .el-icon { font-size: 19px; }
 .mobile-tabbar__item:active { transform: scale(.94); background: #f1f5f9; }
 .mobile-tabbar__item.active {
-  color: #444fd1;
+  color: #1d4ed8;
   font-weight: 650;
-  background: linear-gradient(180deg, rgba(68, 79, 209, .10), rgba(104, 96, 232, .07));
+  background: linear-gradient(180deg, rgba(37, 99, 235, .10), rgba(14, 165, 233, .07));
 }
 .mobile-drawer-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mobile-drawer-logo { height: 20px; width: auto; filter: brightness(0) saturate(100%) invert(24%) sepia(79%) saturate(2675%) hue-rotate(234deg) brightness(93%) contrast(94%); flex-shrink: 0; }
@@ -710,7 +710,7 @@ function onClick(c) {
 .mobile-drawer-title span { font-size: 11px; color: var(--text-secondary); }
 .mobile-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .mobile-account__identity { min-width: 0; display: flex; align-items: center; gap: 9px; text-align: left; }
-.mobile-account__avatar { background: linear-gradient(135deg, #736be8, #466de0); color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
+.mobile-account__avatar { background: linear-gradient(135deg, #2dd4bf, #2563eb); color: #fff; font-size: 13px; font-weight: 600; flex-shrink: 0; }
 .mobile-account__meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .mobile-account__meta > span { font-size: 13.5px; font-weight: 600; color: var(--text-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-account > .el-button { flex-shrink: 0; }

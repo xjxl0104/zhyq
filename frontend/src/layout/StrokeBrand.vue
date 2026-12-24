@@ -8,8 +8,8 @@ import { gsap } from 'gsap'
 defineOptions({ name: 'StrokeBrand' })
 
 const TEXT = '智慧系统'
-const STROKE_COLOR = '#DCD8FF'
-const FILL_COLOR = '#F8FAFC'
+const STROKE_COLOR = '#B8FFEC'
+const FILL_COLOR = '#FFFFFF'
 const STROKE_WIDTH = 1.3   // 配合 non-scaling-stroke,小尺寸下仍保持参考实现的线条锐度
 const DRAW_DURATION = 2
 const FILL_DELAY = 0.2
