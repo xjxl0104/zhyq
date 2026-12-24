@@ -163,4 +163,106 @@ class OpsPeriodUsageControllerTest {
                 .andExpect(jsonPath("$.data.people[0].source_user_id").value("admin:6"))
                 .andExpect(jsonPath("$.data.people[0].observed_count").value(5));
     }
+
+    private static MultiValueMap<String, String> bizQuery(String start, String end) {
+        MultiValueMap<String, String> q = new LinkedMultiValueMap<>();
+        q.add("start", start); q.add("end", end); return q;
+    }
+
+    @Test void perfBizMetricsRequiresBearerAndValidatesQuarterWindow() {
+        assertEquals(503, new OpsDailyUsageController(jdbc, "", CLOCK).perfBizMetrics(AUTH, bizQuery("2026-10-01", "2026-12-31")).getStatusCode().value());
+        assertEquals(401, controller.perfBizMetrics(null, bizQuery("2026-10-01", "2026-12-31")).getStatusCode().value());
+        assertEquals(400, controller.perfBizMetrics(AUTH, bizQuery("2026-12-31", "2026-12-01")).getStatusCode().value());
+        assertEquals(400, controller.perfBizMetrics(AUTH, bizQuery("2026-09-01", "2026-12-31")).getStatusCode().value());
+        MultiValueMap<String, String> extra = bizQuery("2026-12-01", "2026-12-31"); extra.add("extra", "1");
+        assertEquals(400, controller.perfBizMetrics(AUTH, extra).getStatusCode().value());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test void perfBizMetricsAggregatesOccupancyCrmMarketingAndWorkOrderSla() throws Exception {
+        doAnswer(inv -> {
+            String sql = inv.getArgument(0, String.class);
+            if (sql.contains("FROM biz_room")) {
+                return List.of(Map.of("active_projects", 1, "total_rooms", 21, "rented_rooms", 21, "vacant_rooms", 0,
+                        "manage_area", new java.math.BigDecimal("91600"), "rented_area", new java.math.BigDecimal("91600"),
+                        "vacant_area", java.math.BigDecimal.ZERO));
+            }
+            if (sql.contains("FROM crm_inv_customer") && !sql.contains("UNION ALL")) {
+                return List.of(Map.of("total_cnt", 32, "period_cnt", 5, "nm_total", 2, "nm_period", 1, "visited_period", 2));
+            }
+            if (sql.contains("FROM crm_customer") && !sql.contains("UNION ALL")) {
+                return List.of(Map.of("total_cnt", 15, "period_cnt", 15));
+            }
+            if (sql.contains("UNION ALL")) {
+                return List.of(Map.of("period_distinct", 19));
+            }
+            if (sql.contains("FROM crm_lead")) {
+                return List.of(Map.of("period_cnt", 3, "nm_period", 1, "visited_period", 3));
+            }
+            if (sql.contains("FROM crm_follow")) {
+                return List.of(Map.of("total_cnt", 4, "visit_in_cnt", 2, "visit_out_cnt", 1));
+            }
+            if (sql.contains("FROM crm_visit_checkin")) {
+                return List.of(Map.of("cnt", 3));
+            }
+            if (sql.contains("FROM crm_action_record")) {
+                return List.of(Map.of("approved_cnt", 5, "s5_visit_in", 1, "s3_visit_out", 2));
+            }
+            if (sql.contains("FROM crm_promoter")) {
+                return List.of(Map.of("cnt", 42));
+            }
+            if (sql.contains("FROM crm_referral_order")) {
+                return List.of(Map.of("row_cnt", 36, "order_qty", 106));
+            }
+            if (sql.contains("FROM mkt_customer_referral_submission")) {
+                return List.of(Map.of("cnt", 2));
+            }
+            if (sql.contains("FROM crm_yunshan_daily_volume")) {
+                return List.of(Map.of("cnt", 130));
+            }
+            if (sql.contains("FROM pm_work_order")) {
+                Map<String, Object> wo1 = new LinkedHashMap<>();
+                wo1.put("id", 1L); wo1.put("order_type", "报修"); wo1.put("status", 5);
+                wo1.put("create_time", Timestamp.valueOf("2026-12-22 10:00:00"));
+                wo1.put("first_log_resp", Timestamp.valueOf("2026-12-22 10:05:00"));
+                wo1.put("finish_time", Timestamp.valueOf("2026-12-22 12:00:00"));
+                wo1.put("sla_resolve_min", 10080); wo1.put("score", 5);
+                Map<String, Object> wo2 = new LinkedHashMap<>();
+                wo2.put("id", 2L); wo2.put("order_type", "报修"); wo2.put("status", 5);
+                wo2.put("create_time", Timestamp.valueOf("2026-12-20 20:00:00"));
+                wo2.put("first_log_resp", Timestamp.valueOf("2026-12-21 09:00:00"));
+                wo2.put("finish_time", Timestamp.valueOf("2026-12-21 11:00:00"));
+                wo2.put("sla_resolve_min", 10080); wo2.put("score", 5);
+                Map<String, Object> wo3 = new LinkedHashMap<>();
+                wo3.put("id", 3L); wo3.put("order_type", "巡检"); wo3.put("status", 1);
+                wo3.put("create_time", Timestamp.valueOf("2026-12-17 10:00:00"));
+                return List.of(wo1, wo2, wo3);
+            }
+            return List.of();
+        }).when(jdbc).queryForList(anyString(), any(Object[].class));
+
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc.perform(post("/ops/perf-biz-metrics").header("Authorization", AUTH).params(bizQuery("2026-10-01", "2026-12-31")))
+                .andExpect(status().isMethodNotAllowed());
+        mvc.perform(get("/ops/perf-biz-metrics").header("Authorization", AUTH).params(bizQuery("2026-10-01", "2026-12-31")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source").value("dipark_biz_metrics"))
+                .andExpect(jsonPath("$.data.metrics.occupancy_rate").value(100.0))
+                .andExpect(jsonPath("$.data.metrics.crm_customers_entered_period").value(19))
+                .andExpect(jsonPath("$.data.metrics.crm_new_media_leads_period").value(2))
+                .andExpect(jsonPath("$.data.metrics.crm_visits_in_period").value(8))
+                .andExpect(jsonPath("$.data.metrics.crm_visits_out_period").value(6))
+                .andExpect(jsonPath("$.data.metrics.mkt_active_promoters").value(42))
+                .andExpect(jsonPath("$.data.metrics.wo_repair_total").value(2))
+                .andExpect(jsonPath("$.data.metrics.wo_repair_responded_15m").value(1))
+                .andExpect(jsonPath("$.data.metrics.wo_repair_respond_15m_rate").value(50.0))
+                .andExpect(jsonPath("$.data.metrics.wo_repair_resolve_sla_rate").value(100.0));
+    }
+
+    @Test void perfBizMetricsSqlFailureReturnsSafe502() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenThrow(new IllegalStateException("SECRET_DB_PWD"));
+        ResponseEntity<Result<Map<String, Object>>> resp = controller.perfBizMetrics(AUTH, bizQuery("2026-12-01", "2026-12-31"));
+        assertEquals(502, resp.getStatusCode().value());
+        assertFalse(resp.getBody().getMessage().contains("SECRET"));
+    }
 }
