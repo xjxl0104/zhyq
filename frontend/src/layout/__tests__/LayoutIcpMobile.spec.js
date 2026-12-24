@@ -24,12 +24,12 @@ describe('Layout ICP footer on mobile', () => {
           'el-menu': passthrough, 'el-icon': passthrough, 'el-drawer': passthrough, 'el-button': passthrough,
           'el-dropdown': passthrough, 'el-dropdown-menu': passthrough, 'el-dropdown-item': passthrough, 'el-avatar': passthrough,
           'router-view': passthrough, transition: passthrough, 'keep-alive': passthrough,
-          MenuItem: true, ProjectSwitcher: true, FeedbackFab: true, SectionTabs: true, GrainientBg: true,
+          MenuItem: true, ProjectSwitcher: true, FeedbackFab: true, SectionTabs: true,
         },
       },
     })
 
-    const bar = wrapper.get('.app-wrapper.is-mobile > .mobile-icp')
+    const bar = wrapper.get('.app-wrapper.is-mobile #main-content > .mobile-icp')
     expect(bar.get('a').attributes('href')).toBe('https://beian.miit.gov.cn/')
     expect(bar.text()).toBe('粤ICP备2026136948号-1')
     expect(wrapper.find('.sidebar').exists()).toBe(false)

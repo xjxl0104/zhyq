@@ -41,7 +41,6 @@
       </template>
     </el-drawer>
     <el-container class="body-row" :style="{ '--aside-w': asideWidth }">
-      <GrainientBg v-if="!isMobile" class="chrome-aurora" />
       <!-- 侧边栏可收起:财务几张宽表(所有账单、应收明细登记表 28 列)在 232px 侧边栏下
            右侧列会被挤出可视区,收起后表格独占整宽。
            用 v-show 整块摘出布局流,而不是把宽度动画到 0 —— el-aside 是 flex 项,
@@ -137,7 +136,6 @@ import { useProjectStore } from '@/stores/project'
 import { useAccessStore } from '@/stores/access'
 import { navigationGroup } from '@/utils/navigationAccess'
 import SectionTabs from './SectionTabs.vue'
-import GrainientBg from '@/components/GrainientBg.vue'
 import StrokeBrand from './StrokeBrand.vue'
 import MenuItem from './MenuItem.vue'
 import ProjectSwitcher from './ProjectSwitcher.vue'
@@ -267,18 +265,17 @@ function onClick(c) {
 </script>
 
 <style scoped>
-/* 底层氛围光:给透明玻璃侧栏/顶栏提供可透衬的内容 */
 .app-wrapper {
   position: relative;
   height: 100vh;
   overflow: hidden;
   background: var(--bg-body);
 }
-/* chrome:雾灰暮蓝莫兰迪极光铺满整个画框,通透毛玻璃内容纸悬浮嵌入 */
+/* 桌面侧栏和外框共用固定渐变，雾蓝与柔紫在高度中点等比混合。 */
 .body-row {
   position: relative;
   height: 100%;
-  background: linear-gradient(155deg, #3b4a8c 0%, #4a549e 50%, #6d66be 100%);
+  background: linear-gradient(to bottom, #4b65b8 25%, #755ac1 75%);
   /* 画框几何:内容纸留缝 / 圆角,纸与玻璃层共用同一组数;侧栏宽 --aside-w 由模板按收起状态写在本元素上 */
   --paper-gap: 12px;
   --paper-radius: 22px;
@@ -312,21 +309,6 @@ function onClick(c) {
 }
 @media (prefers-reduced-transparency: reduce) {
   .body-row { --glass-bg: rgba(252, 253, 255, .97); }
-}
-/* 极光只铺 chrome:垫在最底层,白色内容纸不透明,自然只透出侧栏与外框区域 */
-.chrome-aurora {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: .88;
-}
-/* 轻量雾面纱罩:极轻微收敛明度,避免压黑,保持侧栏明亮柔和与清晰对比 */
-.chrome-aurora::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(40, 48, 96, .12), rgba(48, 54, 108, .04) 50%, rgba(34, 42, 88, .16));
 }
 
 /* —— 侧栏:唯一 chrome,自上而下 品牌/项目切换/菜单/用户 —— */
