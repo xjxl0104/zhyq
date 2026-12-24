@@ -18,8 +18,8 @@ const routes = [
   { path: '/open/public-calc', name: 'PublicCalcOpen', meta: { title: '30秒云仓底价计算器', public: true }, component: () => import('@/views/open/PublicCalcOpen.vue') },
   // 零配置钉钉卡片一键传发票（HMAC 签名直达单张缴费通知单，免登录）
   { path: '/open/invoice-upload/:token', name: 'InvoiceUploadOpen', meta: { title: '上传电子发票', public: true }, component: () => import('@/views/open/InvoiceUploadOpen.vue') },
-  // 园区租户门禁自助申报端（独立租户账号登录，仅可给本企业组织录入员工，园区后台确认后自动下发）
-  { path: '/tenant-access', name: 'TenantAccessPortal', meta: { title: '企业员工门禁自助申报', public: true }, component: () => import('@/views/iot/TenantAccessPortal.vue') },
+  // 园区租户门禁自助申报端已临时下线（旧链接平滑跳转登录页）
+  { path: '/tenant-access', redirect: '/login' },
   {
     path: '/',
     component: Layout,
@@ -163,10 +163,10 @@ const routes = [
       { path: 'energy/summary', meta: { title: '缴费汇总' }, component: () => import('@/views/energy/FeeSummary.vue') },
       { path: 'energy/late-fee', meta: { title: '滞纳金管理' }, component: () => import('@/views/energy/LateFeeManage.vue') },
 
-      // 智慧物联
+      // 智慧物联（门禁梯控已临时下线，保留旧路由平滑重定向至智能安防防死链）
       { path: 'iot/alarm', meta: { title: '预警事件' }, component: () => import('@/views/iot/Alarm.vue') },
       { path: 'iot/camera', meta: { title: '智能安防', category: '摄像头' }, component: () => import('@/views/iot/CameraCenter.vue') },
-      { path: 'iot/access', meta: { title: '门禁梯控', category: '门禁' }, component: () => import('@/views/iot/AccessCenter.vue') },
+      { path: 'iot/access', redirect: '/iot/camera' },
       { path: 'iot/parking', meta: { title: '智慧停车场', category: '停车' }, component: () => import('@/views/iot/ParkingCenter.vue') },
       { path: 'iot/fire', meta: { title: '智慧安消', category: '消防' }, component: () => import('@/views/iot/DeviceCategory.vue') },
 

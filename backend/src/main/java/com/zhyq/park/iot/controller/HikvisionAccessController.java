@@ -1,6 +1,7 @@
 package com.zhyq.park.iot.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.zhyq.park.common.exception.BizException;
 import com.zhyq.park.common.result.Result;
 import com.zhyq.park.iot.entity.Device;
 import com.zhyq.park.iot.entity.IotAccessGrantLog;
@@ -46,9 +47,16 @@ public class HikvisionAccessController {
     private final HikvisionAccessOrgAndPortalService orgAndPortalService;
     private final DeviceMapper deviceMapper;
 
+    private static final String ACCESS_OFFLINE_MSG = "门禁梯控功能已临时下线维护，请直接在海康平台操作";
+
+    private static void rejectAccessOffline() {
+        throw new BizException(ACCESS_OFFLINE_MSG);
+    }
+
     @Operation(summary = "门禁梯控概览与平台状态")
     @GetMapping("/overview")
     public Result<Map<String, Object>> overview() {
+        rejectAccessOffline();
         HikvisionArtemisClient.ResolvedConfig cfg = artemisClient.resolveConfig();
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("configured", cfg.configured());
@@ -91,6 +99,7 @@ public class HikvisionAccessController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "100") int pageSize) {
+        rejectAccessOffline();
         return Result.ok(accessService.listDoors(keyword, pageNo, pageSize));
     }
 
@@ -98,6 +107,7 @@ public class HikvisionAccessController {
     @GetMapping("/elevators")
     public Result<HikvisionAccessService.ElevatorOverviewResult> elevators(
             @RequestParam(required = false) String keyword) {
+        rejectAccessOffline();
         return Result.ok(accessService.listElevators(keyword));
     }
 
@@ -105,6 +115,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/doors/control")
     public Result<Map<String, Object>> controlDoor(@RequestBody DoorControlRequest req, Authentication auth) {
+        rejectAccessOffline();
         String operator = auth == null ? "unknown" : auth.getName();
         log.info("门禁远程反控审计 operator={} doorIndexCode={} controlType={}",
                 operator, req.getDoorIndexCode(), req.getControlType());
@@ -123,12 +134,14 @@ public class HikvisionAccessController {
             @RequestParam(required = false) String endTime,
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "20") int pageSize) {
+        rejectAccessOffline();
         return Result.ok(accessService.searchDoorEvents(doorIndexCode, personName, startTime, endTime, pageNo, pageSize));
     }
 
     @Operation(summary = "代理获取门禁事件抓拍图片")
     @GetMapping("/event-picture")
     public ResponseEntity<byte[]> eventPicture(@RequestParam String svrIndexCode, @RequestParam String picUri) {
+        rejectAccessOffline();
         HikvisionArtemisClient.PictureResult pic = accessService.fetchEventPicture(svrIndexCode, picUri);
         MediaType mediaType;
         try {
@@ -156,6 +169,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/sync")
     public Result<Map<String, Object>> syncDoors(@RequestBody(required = false) SyncRequest req) {
+        rejectAccessOffline();
         Long projectId = req == null ? null : req.getProjectId();
         HikvisionAccessService.DoorPageResult page = accessService.listDoors(null, 1, 200);
         int created = 0;
@@ -206,12 +220,14 @@ public class HikvisionAccessController {
     @Operation(summary = "探测海康 OpenAPI 门禁梯控读写接口开通状态")
     @GetMapping("/capabilities")
     public Result<Map<String, Object>> capabilities() {
+        rejectAccessOffline();
         return Result.ok(permissionService.probeCapabilities());
     }
 
     @Operation(summary = "查询海康组织机构目录")
     @GetMapping("/orgs")
     public Result<List<OrgItem>> orgs() {
+        rejectAccessOffline();
         return Result.ok(permissionService.listOrgs());
     }
 
@@ -219,6 +235,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/persons")
     public Result<Map<String, Object>> createPerson(@RequestBody CreatePersonReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.createPerson(req));
     }
 
@@ -226,12 +243,14 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/persons/face")
     public Result<Map<String, Object>> uploadFace(@RequestBody FaceUploadReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.uploadFace(req));
     }
 
     @Operation(summary = "查询指定人员已绑定的门禁卡列表")
     @GetMapping("/persons/{personId}/cards")
     public Result<List<Map<String, Object>>> personCards(@PathVariable String personId) {
+        rejectAccessOffline();
         return Result.ok(permissionService.listPersonCards(personId));
     }
 
@@ -239,6 +258,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/cards/bind")
     public Result<Map<String, Object>> bindCard(@RequestBody CardBindReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.bindCard(req));
     }
 
@@ -246,6 +266,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/cards/unbind")
     public Result<Map<String, Object>> unbindCard(@RequestBody CardUnbindReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.unbindCard(req));
     }
 
@@ -256,6 +277,7 @@ public class HikvisionAccessController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long tenantRefId,
             @RequestParam(required = false) Long orgRefId) {
+        rejectAccessOffline();
         String hikOrgCode = orgRefId == null ? null : orgAndPortalService.findHikOrgCodeByOrgId(orgRefId);
         return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, orgRefId, hikOrgCode));
     }
@@ -264,6 +286,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/policy")
     public Result<Map<String, Object>> updateGrantPolicy(@RequestBody GrantPolicyRequest req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.updateGrantPolicy(req.getPersonId(), req.getWorkerType(), req.getInactivityExempt()));
     }
 
@@ -271,6 +294,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/import-hik")
     public Result<Map<String, Object>> importFromHik(@RequestBody(required = false) Map<String, Object> req) {
+        rejectAccessOffline();
         boolean overwrite = req != null && Boolean.TRUE.equals(req.get("overwriteExisting"));
         Map<String, Object> res = new LinkedHashMap<>(permissionService.importExistingFromHikvision(overwrite));
         try {
@@ -284,12 +308,14 @@ public class HikvisionAccessController {
     @Operation(summary = "查询入驻企业推荐梯控楼层与合同到期日预设")
     @GetMapping("/tenant-presets")
     public Result<List<Map<String, Object>>> tenantPresets() {
+        rejectAccessOffline();
         return Result.ok(permissionService.listTenantPresets());
     }
 
     @Operation(summary = "查询指定人员在海康平台上的实时权限项")
     @GetMapping("/persons/{personId}/auth-items")
     public Result<List<Map<String, Object>>> personAuthItems(@PathVariable String personId) {
+        rejectAccessOffline();
         return Result.ok(permissionService.queryPersonHikAuthItems(personId));
     }
 
@@ -297,6 +323,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants")
     public Result<Map<String, Object>> grant(@RequestBody GrantReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.grantPermissions(req));
     }
 
@@ -304,6 +331,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/freeze")
     public Result<Map<String, Object>> freezeOrRevoke(@RequestBody FreezeRevokeReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.freezeOrRevoke(req));
     }
 
@@ -311,6 +339,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/restore")
     public Result<Map<String, Object>> restore(@RequestBody Map<String, String> req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.restoreFrozen(req == null ? null : req.get("personId")));
     }
 
@@ -318,6 +347,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/restore-auto-expired")
     public Result<Map<String, Object>> restoreAllAutoExpired() {
+        rejectAccessOffline();
         return Result.ok(permissionService.restoreAllAutoExpired());
     }
 
@@ -325,6 +355,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/elevators/{elevatorIndexCode}/resync-all")
     public Result<Map<String, Object>> resyncSingleElevator(@PathVariable String elevatorIndexCode) {
+        rejectAccessOffline();
         return Result.ok(permissionService.resyncSingleElevator(elevatorIndexCode));
     }
 
@@ -333,6 +364,7 @@ public class HikvisionAccessController {
     public Result<Map<String, Object>> diagnose(
             @RequestParam(required = false) String personName,
             @RequestParam(required = false) String elevatorIndexCode) {
+        rejectAccessOffline();
         return Result.ok(permissionService.diagnose(personName, elevatorIndexCode));
     }
 
@@ -340,6 +372,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/tenant/freeze")
     public Result<Map<String, Object>> freezeByTenant(@RequestBody TenantActionReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.batchTenantAction(req, true));
     }
 
@@ -347,12 +380,14 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/tenant/restore")
     public Result<Map<String, Object>> restoreByTenant(@RequestBody TenantActionReq req) {
+        rejectAccessOffline();
         return Result.ok(permissionService.batchTenantAction(req, false));
     }
 
     @Operation(summary = "查询海康权限设备下发任务实时进度")
     @GetMapping("/download-progress")
     public Result<Map<String, Object>> downloadProgress(@RequestParam String taskId) {
+        rejectAccessOffline();
         return Result.ok(permissionService.queryDownloadProgress(taskId));
     }
 
@@ -361,6 +396,7 @@ public class HikvisionAccessController {
     public Result<List<IotAccessGrantLog>> grantLogs(
             @RequestParam(required = false) String personId,
             @RequestParam(defaultValue = "60") int limit) {
+        rejectAccessOffline();
         return Result.ok(permissionService.listLogs(personId, limit));
     }
 
@@ -371,6 +407,7 @@ public class HikvisionAccessController {
     @Operation(summary = "查询门禁梯控组织列表（含默认门禁/梯控权限与成员统计）")
     @GetMapping("/managed-orgs")
     public Result<List<Map<String, Object>>> managedOrgs(@RequestParam(required = false) String keyword) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.listManagedOrgs(keyword));
     }
 
@@ -378,6 +415,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs")
     public Result<Map<String, Object>> saveManagedOrg(@RequestBody OrgSaveReq req) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.saveManagedOrg(req));
     }
 
@@ -385,6 +423,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs/import-hik")
     public Result<Map<String, Object>> importHikOrgs() {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.importHikOrgs());
     }
 
@@ -392,6 +431,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @DeleteMapping("/managed-orgs/{id}")
     public Result<Void> deleteManagedOrg(@PathVariable Long id) {
+        rejectAccessOffline();
         orgAndPortalService.deleteManagedOrg(id);
         return Result.ok();
     }
@@ -400,6 +440,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs/enroll")
     public Result<Map<String, Object>> enrollToOrg(@RequestBody OrgEnrollReq req) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.enrollPersonToOrg(req));
     }
 
@@ -407,12 +448,14 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs/{id}/sync-members")
     public Result<Map<String, Object>> syncOrgMembers(@PathVariable Long id) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.syncOrgPermissionsToMembers(id));
     }
 
     @Operation(summary = "获取连续未打卡自动失效规则")
     @GetMapping("/inactivity-rule")
     public Result<IotAccessInactivityRule> getInactivityRule() {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.getInactivityRule());
     }
 
@@ -420,6 +463,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/inactivity-rule")
     public Result<IotAccessInactivityRule> saveInactivityRule(@RequestBody RuleSaveReq req) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.saveInactivityRule(req));
     }
 
@@ -427,12 +471,14 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/inactivity-scan")
     public Result<Map<String, Object>> scanInactivity() {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.scanAndExpireInactiveGrants(true));
     }
 
     @Operation(summary = "查询租户门禁自助账号列表")
     @GetMapping("/tenant-accounts")
     public Result<List<Map<String, Object>>> tenantAccounts() {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.listTenantAccounts());
     }
 
@@ -440,6 +486,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/tenant-accounts")
     public Result<Map<String, Object>> saveTenantAccount(@RequestBody TenantAccountSaveReq req) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.saveTenantAccount(req));
     }
 
@@ -447,6 +494,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/tenant-accounts/{id}/status")
     public Result<Void> toggleTenantAccount(@PathVariable Long id, @RequestBody Map<String, Integer> body) {
+        rejectAccessOffline();
         int st = body != null && body.get("status") != null ? body.get("status") : 1;
         orgAndPortalService.toggleTenantAccountStatus(id, st);
         return Result.ok();
@@ -457,6 +505,7 @@ public class HikvisionAccessController {
     public Result<List<Map<String, Object>>> enrollRequests(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long tenantRefId) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.listEnrollRequests(status, tenantRefId));
     }
 
@@ -465,6 +514,7 @@ public class HikvisionAccessController {
     @PostMapping("/enroll-requests/{id}/approve")
     public Result<Map<String, Object>> approveEnrollRequest(@PathVariable Long id,
                                                             @RequestBody(required = false) Map<String, String> body) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.approveEnrollRequest(id, body == null ? null : body.get("reviewRemark")));
     }
 
@@ -472,6 +522,7 @@ public class HikvisionAccessController {
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/enroll-requests/batch-approve")
     public Result<Map<String, Object>> batchApproveEnrollRequests(@RequestBody BatchReviewRequest req) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.batchApproveEnrollRequests(req.getIds(), req.getReviewRemark()));
     }
 
@@ -480,6 +531,7 @@ public class HikvisionAccessController {
     @PostMapping("/enroll-requests/{id}/reject")
     public Result<Map<String, Object>> rejectEnrollRequest(@PathVariable Long id,
                                                            @RequestBody(required = false) Map<String, String> body) {
+        rejectAccessOffline();
         return Result.ok(orgAndPortalService.rejectEnrollRequest(id, body == null ? null : body.get("reviewRemark")));
     }
 

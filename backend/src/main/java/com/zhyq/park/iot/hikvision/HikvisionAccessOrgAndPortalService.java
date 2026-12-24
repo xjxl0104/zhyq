@@ -653,17 +653,9 @@ public class HikvisionAccessOrgAndPortalService {
         return rule;
     }
 
-    /** 每日凌晨 02:15 自动巡检连续未打卡人员并失效其门禁/梯控权限（默认关闭，需管理员确认规则后开启） */
-    @Scheduled(cron = "0 15 2 * * ?")
+    /** 门禁梯控模块已临时下线，暂停每日凌晨 02:15 自动巡检定时任务 */
     public void scheduledInactivityScan() {
-        try {
-            IotAccessInactivityRule rule = getInactivityRule();
-            if (!Integer.valueOf(1).equals(rule.getEnabled())) return;
-            Map<String, Object> result = scanAndExpireInactiveGrants(false);
-            log.info("门禁梯控未打卡自动失效定时巡检完成: {}", result);
-        } catch (Exception e) {
-            log.warn("门禁梯控未打卡自动失效定时巡检异常: {}", e.getMessage());
-        }
+        log.debug("门禁梯控模块已临时下线，跳过未打卡自动失效定时巡检");
     }
 
     @Transactional(rollbackFor = Exception.class)
