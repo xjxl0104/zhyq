@@ -95,7 +95,6 @@ export const menuTree = [
     title: '智慧物联', icon: 'VideoCamera', children: [
       { title: '预警事件', path: '/iot/alarm' },
       { title: '智能安防', path: '/iot/camera' },
-      { title: '门禁梯控', path: '/iot/access' },
       { title: '智慧停车场', path: '/iot/parking' },
       { title: '智慧安消', path: '/iot/fire' }
     ]

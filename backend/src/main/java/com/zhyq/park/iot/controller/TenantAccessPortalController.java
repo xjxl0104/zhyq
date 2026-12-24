@@ -29,9 +29,16 @@ public class TenantAccessPortalController {
     private final HikvisionAccessOrgAndPortalService orgAndPortalService;
     private final JwtService jwtService;
 
+    private static final String OFFLINE_MSG = "企业门禁梯控自助申报功能已临时下线维护，请联系园区物业在海康平台处理";
+
+    private static void rejectOffline() {
+        throw new BizException(OFFLINE_MSG);
+    }
+
     @Operation(summary = "租户门禁账号登录")
     @PostMapping("/auth/login")
     public Result<Map<String, Object>> login(@RequestBody Map<String, String> body) {
+        rejectOffline();
         String username = body == null ? null : body.get("username");
         String password = body == null ? null : body.get("password");
         IotAccessTenantAccount acct = orgAndPortalService.authenticateTenantPortal(username, password);
@@ -49,6 +56,7 @@ public class TenantAccessPortalController {
     @PreAuthorize("hasRole('TENANT_ACCESS')")
     @GetMapping("/access/me")
     public Result<Map<String, Object>> me(Authentication auth) {
+        rejectOffline();
         return Result.ok(orgAndPortalService.getTenantPortalProfile(extractAccountId(auth)));
     }
 
@@ -56,6 +64,7 @@ public class TenantAccessPortalController {
     @PreAuthorize("hasRole('TENANT_ACCESS')")
     @GetMapping("/access/members")
     public Result<List<Map<String, Object>>> members(Authentication auth) {
+        rejectOffline();
         return Result.ok(orgAndPortalService.listTenantPortalMembers(extractAccountId(auth)));
     }
 
@@ -63,6 +72,7 @@ public class TenantAccessPortalController {
     @PreAuthorize("hasRole('TENANT_ACCESS')")
     @GetMapping("/access/requests")
     public Result<List<Map<String, Object>>> requests(Authentication auth) {
+        rejectOffline();
         return Result.ok(orgAndPortalService.listTenantPortalRequests(extractAccountId(auth)));
     }
 
@@ -70,6 +80,7 @@ public class TenantAccessPortalController {
     @PreAuthorize("hasRole('TENANT_ACCESS')")
     @PostMapping("/access/requests")
     public Result<Map<String, Object>> submitRequest(Authentication auth, @RequestBody TenantEnrollSubmitReq req) {
+        rejectOffline();
         return Result.ok(orgAndPortalService.submitTenantEnrollRequest(extractAccountId(auth), req));
     }
 

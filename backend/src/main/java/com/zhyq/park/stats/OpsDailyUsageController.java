@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -200,6 +201,342 @@ public class OpsDailyUsageController {
         } catch (RuntimeException ex) {
             return fail(HttpStatus.BAD_GATEWAY, "后台操作观测暂不可用");
         }
+    }
+
+    private static final Set<String> BIZ_PARAMS = Set.of("start", "end");
+    private static final String TEST_NAME_FILTER =
+            "COALESCE(TRIM(name),'') <> '' AND TRIM(name) <> '/' AND name NOT LIKE '测试%' AND name NOT LIKE '实测%' AND name NOT LIKE '【测试】%'";
+    private static final String NEW_MEDIA_SOURCE_FILTER =
+            "(source LIKE '%新媒体%' OR source LIKE '%线上广告%' OR source LIKE '%短视频%' OR source LIKE '%抖音%' OR source LIKE '%小红书%' OR source LIKE '%视频号%')";
+
+    /** 只读园区经营与物业绩效汇总(满租率 / CRM 客户与到访拜访 / 新媒体线索 / 全民营销 / 报修工单 SLA)，不返回任何 PII 明细。 */
+    @Operation(summary = "按期间查询园区只读绩效业务汇总(CRM/满租率/全民营销/物业工单SLA)")
+    @GetMapping("/perf-biz-metrics")
+    public ResponseEntity<Result<Map<String, Object>>> perfBizMetrics(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam MultiValueMap<String, String> query) {
+        if (token == null) return fail(HttpStatus.SERVICE_UNAVAILABLE, "未配置日报令牌");
+        if (!authorized(authorization)) return fail(HttpStatus.UNAUTHORIZED, "令牌无效");
+        LocalDate start, end;
+        try {
+            if (query == null || !query.keySet().equals(BIZ_PARAMS)
+                    || query.values().stream().anyMatch(values -> values.size() != 1)) {
+                throw new IllegalArgumentException();
+            }
+            start = strictDay(query.getFirst("start"));
+            end = strictDay(query.getFirst("end"));
+            if (end.isBefore(start) || ChronoUnit.DAYS.between(start, end) >= 93) {
+                throw new IllegalArgumentException();
+            }
+        } catch (RuntimeException ex) {
+            return fail(HttpStatus.BAD_REQUEST, "期间参数无效(start/end 须为 YYYY-MM-DD 且不超过 93 天)");
+        }
+
+        Timestamp startTs = Timestamp.valueOf(start.atStartOfDay());
+        Timestamp endTs = Timestamp.valueOf(end.plusDays(1).atStartOfDay());
+        java.sql.Date startDate = java.sql.Date.valueOf(start);
+        java.sql.Date endDate = java.sql.Date.valueOf(end);
+
+        try {
+            Map<String, Object> metrics = new LinkedHashMap<>();
+
+            // 1. 园区在租与满租率（仅计有效未删除项目 biz_project.deleted = 0，与 DashboardController 口径一致）
+            Map<String, Object> occ = queryOne(
+                    "SELECT COUNT(DISTINCT r.project_id) AS active_projects, "
+                            + "COUNT(*) AS total_rooms, "
+                            + "SUM(CASE WHEN r.status = 5 THEN 1 ELSE 0 END) AS rented_rooms, "
+                            + "SUM(CASE WHEN r.status = 1 THEN 1 ELSE 0 END) AS vacant_rooms, "
+                            + "COALESCE(SUM(CASE WHEN COALESCE(r.rent_area, 0) > 0 THEN r.rent_area ELSE COALESCE(r.build_area, 0) END), 0) AS manage_area, "
+                            + "COALESCE(SUM(CASE WHEN r.status = 5 THEN (CASE WHEN COALESCE(r.rent_area, 0) > 0 THEN r.rent_area ELSE COALESCE(r.build_area, 0) END) ELSE 0 END), 0) AS rented_area, "
+                            + "COALESCE(SUM(CASE WHEN r.status = 1 THEN (CASE WHEN COALESCE(r.rent_area, 0) > 0 THEN r.rent_area ELSE COALESCE(r.build_area, 0) END) ELSE 0 END), 0) AS vacant_area "
+                            + "FROM biz_room r JOIN biz_project p ON p.id = r.project_id AND p.deleted = 0 "
+                            + "WHERE r.deleted = 0");
+            long activeProjects = safeLong(occ.get("active_projects"));
+            long totalRooms = safeLong(occ.get("total_rooms"));
+            long rentedRooms = safeLong(occ.get("rented_rooms"));
+            long vacantRooms = safeLong(occ.get("vacant_rooms"));
+            BigDecimal manageArea = safeDecimal(occ.get("manage_area")).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal rentedArea = safeDecimal(occ.get("rented_area")).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal vacantArea = safeDecimal(occ.get("vacant_area")).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal rentableArea = rentedArea.add(vacantArea);
+            BigDecimal occupancyRate = null;
+            if (rentableArea.signum() > 0) {
+                occupancyRate = rentedArea.multiply(BigDecimal.valueOf(100))
+                        .divide(rentableArea, 1, RoundingMode.HALF_UP);
+            } else if (rentedRooms + vacantRooms > 0) {
+                occupancyRate = BigDecimal.valueOf(rentedRooms * 100.0 / (rentedRooms + vacantRooms))
+                        .setScale(1, RoundingMode.HALF_UP);
+            }
+            metrics.put("active_projects", activeProjects);
+            metrics.put("total_rooms", totalRooms);
+            metrics.put("rented_rooms", rentedRooms);
+            metrics.put("vacant_rooms", vacantRooms);
+            metrics.put("manage_area", manageArea);
+            metrics.put("rented_area", rentedArea);
+            metrics.put("vacant_area", vacantArea);
+            metrics.put("occupancy_rate", occupancyRate);
+
+            // 2. CRM 客户录入、新媒体线索、客户到访与上门拜访（排除测试/实测数据）
+            Map<String, Object> invCust = queryOne(
+                    "SELECT COUNT(*) AS total_cnt, "
+                            + "SUM(CASE WHEN create_time >= ? AND create_time < ? THEN 1 ELSE 0 END) AS period_cnt, "
+                            + "SUM(CASE WHEN " + NEW_MEDIA_SOURCE_FILTER + " THEN 1 ELSE 0 END) AS nm_total, "
+                            + "SUM(CASE WHEN create_time >= ? AND create_time < ? AND " + NEW_MEDIA_SOURCE_FILTER + " THEN 1 ELSE 0 END) AS nm_period, "
+                            + "SUM(CASE WHEN visited = 1 AND COALESCE(update_time, create_time) >= ? AND COALESCE(update_time, create_time) < ? THEN 1 ELSE 0 END) AS visited_period "
+                            + "FROM crm_inv_customer WHERE deleted = 0 AND " + TEST_NAME_FILTER,
+                    startTs, endTs, startTs, endTs, startTs, endTs);
+            Map<String, Object> mktCust = queryOne(
+                    "SELECT COUNT(*) AS total_cnt, "
+                            + "SUM(CASE WHEN create_time >= ? AND create_time < ? THEN 1 ELSE 0 END) AS period_cnt "
+                            + "FROM crm_customer WHERE deleted = 0 AND " + TEST_NAME_FILTER,
+                    startTs, endTs);
+            // 分表查询后在内存按去空格名称去重，规避新旧表 collation 不一致导致 MySQL UNION 报 1271
+            Set<String> distinctNames = new LinkedHashSet<>();
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT DISTINCT TRIM(name) AS cname FROM crm_inv_customer WHERE deleted = 0 AND "
+                            + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ?",
+                    startTs, endTs)) {
+                Object v = r.get("cname");
+                if (v != null && !v.toString().isBlank()) distinctNames.add(v.toString().trim());
+            }
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT DISTINCT TRIM(name) AS cname FROM crm_customer WHERE deleted = 0 AND "
+                            + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ?",
+                    startTs, endTs)) {
+                Object v = r.get("cname");
+                if (v != null && !v.toString().isBlank()) distinctNames.add(v.toString().trim());
+            }
+            long distinctPeriod = distinctNames.size();
+            Map<String, Object> leadStat = queryOne(
+                    "SELECT COUNT(*) AS period_cnt, "
+                            + "SUM(CASE WHEN " + NEW_MEDIA_SOURCE_FILTER + " THEN 1 ELSE 0 END) AS nm_period, "
+                            + "SUM(CASE WHEN visited = 1 THEN 1 ELSE 0 END) AS visited_period "
+                            + "FROM crm_lead WHERE deleted = 0 AND create_time >= ? AND create_time < ? "
+                            + "AND COALESCE(TRIM(company), TRIM(contact), '') NOT LIKE '测试%' AND COALESCE(TRIM(company), TRIM(contact), '') NOT LIKE '实测%'",
+                    startTs, endTs);
+            Map<String, Object> followStat = queryOne(
+                    "SELECT COUNT(*) AS total_cnt, "
+                            + "SUM(CASE WHEN type IN ('客户到访','上门到访','邀约看仓','带客看仓') THEN 1 ELSE 0 END) AS visit_in_cnt, "
+                            + "SUM(CASE WHEN type IN ('上门拜访','实地拜访','地图扫街/拜访') THEN 1 ELSE 0 END) AS visit_out_cnt "
+                            + "FROM crm_follow WHERE deleted = 0 AND COALESCE(follow_date, DATE(create_time)) BETWEEN ? AND ?",
+                    startDate, endDate);
+            long checkinVisitsOut = safeCount(
+                    "SELECT COUNT(*) FROM crm_visit_checkin WHERE checkin_at >= ? AND checkin_at < ? "
+                            + "AND customer_name NOT LIKE '测试%' AND customer_name NOT LIKE '实测%'",
+                    startTs, endTs);
+            Map<String, Object> actionStat = safeQueryOne(
+                    "SELECT COUNT(*) AS approved_cnt, "
+                            + "SUM(CASE WHEN stage_code = 'S5' THEN 1 ELSE 0 END) AS s5_visit_in, "
+                            + "SUM(CASE WHEN stage_code = 'S3' THEN 1 ELSE 0 END) AS s3_visit_out "
+                            + "FROM crm_action_record WHERE submitted_at >= ? AND submitted_at < ? "
+                            + "AND audit_status = 'APPROVED' "
+                            + "AND COALESCE(customer_name, '') NOT LIKE '测试%' AND COALESCE(customer_name, '') NOT LIKE '实测%'",
+                    startTs, endTs);
+
+            long invPeriod = safeLong(invCust.get("period_cnt"));
+            long mktPeriod = safeLong(mktCust.get("period_cnt"));
+            long leadsPeriod = safeLong(leadStat.get("period_cnt"));
+            long newMediaPeriod = safeLong(invCust.get("nm_period")) + safeLong(leadStat.get("nm_period"));
+            long newMediaTotal = safeLong(invCust.get("nm_total"));
+            long visitsIn = safeLong(invCust.get("visited_period"))
+                    + safeLong(leadStat.get("visited_period"))
+                    + safeLong(followStat.get("visit_in_cnt"))
+                    + safeLong(actionStat.get("s5_visit_in"));
+            long visitsOut = safeLong(followStat.get("visit_out_cnt"))
+                    + checkinVisitsOut
+                    + safeLong(actionStat.get("s3_visit_out"));
+
+            metrics.put("crm_inv_customers_period", invPeriod);
+            metrics.put("crm_inv_customers_total", safeLong(invCust.get("total_cnt")));
+            metrics.put("crm_mkt_customers_period", mktPeriod);
+            metrics.put("crm_customers_entered_period", distinctPeriod);
+            metrics.put("crm_leads_period", leadsPeriod);
+            metrics.put("crm_new_media_leads_period", newMediaPeriod);
+            metrics.put("crm_new_media_leads_total", newMediaTotal);
+            metrics.put("crm_visits_in_period", visitsIn);
+            metrics.put("crm_visits_out_period", visitsOut);
+            metrics.put("crm_follows_period", safeLong(followStat.get("total_cnt")));
+
+            // 3. 全民营销系统运行活跃度
+            long activePromoters = safeCount("SELECT COUNT(*) FROM crm_promoter WHERE deleted = 0 AND status = 1");
+            Map<String, Object> refOrders = safeQueryOne(
+                    "SELECT COUNT(*) AS row_cnt, "
+                            + "COALESCE(SUM(COALESCE(commission_order_count, qty, 1)), 0) AS order_qty "
+                            + "FROM crm_referral_order WHERE deleted = 0 AND COALESCE(event_time, create_time) >= ? AND COALESCE(event_time, create_time) < ?",
+                    startTs, endTs);
+            long submissions = safeCount(
+                    "SELECT COUNT(*) FROM mkt_customer_referral_submission WHERE create_time >= ? AND create_time < ?",
+                    startTs, endTs);
+            long yunshanConsign = safeCount(
+                    "SELECT COALESCE(SUM(COALESCE(consign_num, 0)), 0) FROM crm_yunshan_daily_volume WHERE deleted = 0 AND stat_date BETWEEN ? AND ?",
+                    startDate, endDate);
+            metrics.put("mkt_active_promoters", activePromoters);
+            metrics.put("mkt_referral_orders_period", safeLong(refOrders.get("row_cnt")));
+            metrics.put("mkt_referral_order_qty_period", safeLong(refOrders.get("order_qty")));
+            metrics.put("mkt_submissions_period", submissions);
+            metrics.put("mkt_action_records_period", safeLong(actionStat.get("approved_cnt")));
+            metrics.put("mkt_yunshan_consign_period", yunshanConsign);
+
+            // 4. 物业客户报修/投诉工单 15 分钟响应与按期解决 SLA
+            List<Map<String, Object>> woRows = jdbc.queryForList(
+                    "SELECT w.id, w.order_type, w.status, w.create_time, w.arrive_time, w.finish_time, "
+                            + "w.sla_respond_min, w.sla_resolve_min, w.sla_state, w.score, "
+                            + "MIN(CASE WHEN l.action IN ('派单','接单','到场','处理') THEN l.create_time END) AS first_log_resp "
+                            + "FROM pm_work_order w "
+                            + "LEFT JOIN pm_work_order_log l ON l.order_id = w.id AND l.deleted = 0 "
+                            + "WHERE w.deleted = 0 AND w.create_time >= ? AND w.create_time < ? "
+                            + "GROUP BY w.id, w.order_type, w.status, w.create_time, w.arrive_time, w.finish_time, "
+                            + "w.sla_respond_min, w.sla_resolve_min, w.sla_state, w.score",
+                    startTs, endTs);
+            long allWoTotal = woRows.size();
+            long repairTotal = 0;
+            long repairResponded15m = 0;
+            long repairFinished = 0;
+            long repairResolvedInSla = 0;
+            long respondMinSum = 0;
+            long respondMeasured = 0;
+            long scoreSum = 0;
+            long scoreCount = 0;
+            for (Map<String, Object> r : woRows) {
+                String ot = r.get("order_type") == null ? "" : String.valueOf(r.get("order_type"));
+                if (!ot.contains("报修") && !ot.contains("投诉")) {
+                    continue;
+                }
+                repairTotal++;
+                LocalDateTime createdAt = toDateTime(r.get("create_time"));
+                LocalDateTime arriveAt = toDateTime(r.get("arrive_time"));
+                LocalDateTime firstLogAt = toDateTime(r.get("first_log_resp"));
+                LocalDateTime finishAt = toDateTime(r.get("finish_time"));
+                LocalDateTime firstResp = earliest(arriveAt, firstLogAt);
+                if (firstResp == null) {
+                    firstResp = finishAt;
+                }
+                if (createdAt != null && firstResp != null) {
+                    long sec = Math.max(0L, ChronoUnit.SECONDS.between(createdAt, firstResp));
+                    respondMinSum += (sec / 60L);
+                    respondMeasured++;
+                    long respondLimitSec = safeLong(r.get("sla_respond_min")) > 0
+                            ? safeLong(r.get("sla_respond_min")) * 60L : 900L;
+                    if (sec <= respondLimitSec) {
+                        repairResponded15m++;
+                    }
+                }
+                long st = safeLong(r.get("status"));
+                if (st == 5 || st == 6 || finishAt != null) {
+                    repairFinished++;
+                    long slaState = safeLong(r.get("sla_state"));
+                    long resolveLimitMin = safeLong(r.get("sla_resolve_min"));
+                    boolean withinResolve = slaState != 2;
+                    if (withinResolve && createdAt != null && finishAt != null && resolveLimitMin > 0) {
+                        long resolveMin = Math.max(0L, ChronoUnit.MINUTES.between(createdAt, finishAt));
+                        withinResolve = resolveMin <= resolveLimitMin;
+                    }
+                    if (withinResolve) {
+                        repairResolvedInSla++;
+                    }
+                }
+                long sc = safeLong(r.get("score"));
+                if (sc > 0) {
+                    scoreSum += sc;
+                    scoreCount++;
+                }
+            }
+            BigDecimal respond15mRate = repairTotal > 0
+                    ? BigDecimal.valueOf(repairResponded15m * 100.0 / repairTotal).setScale(2, RoundingMode.HALF_UP)
+                    : null;
+            BigDecimal resolveSlaRate = repairTotal > 0
+                    ? BigDecimal.valueOf(repairResolvedInSla * 100.0 / repairTotal).setScale(2, RoundingMode.HALF_UP)
+                    : null;
+            BigDecimal avgRespondMin = respondMeasured > 0
+                    ? BigDecimal.valueOf(respondMinSum).divide(BigDecimal.valueOf(respondMeasured), 1, RoundingMode.HALF_UP)
+                    : null;
+            BigDecimal avgScore = scoreCount > 0
+                    ? BigDecimal.valueOf(scoreSum).divide(BigDecimal.valueOf(scoreCount), 2, RoundingMode.HALF_UP)
+                    : null;
+
+            metrics.put("wo_all_total", allWoTotal);
+            metrics.put("wo_repair_total", repairTotal);
+            metrics.put("wo_repair_responded_15m", repairResponded15m);
+            metrics.put("wo_repair_respond_15m_rate", respond15mRate);
+            metrics.put("wo_repair_finished", repairFinished);
+            metrics.put("wo_repair_resolved_in_sla", repairResolvedInSla);
+            metrics.put("wo_repair_resolve_sla_rate", resolveSlaRate);
+            metrics.put("wo_repair_avg_respond_min", avgRespondMin);
+            metrics.put("wo_repair_avg_score", avgScore);
+
+            List<String> notes = List.of(
+                    "数据源自 DIPARK 智慧园区生产库只读聚合，自动排除已删除项目及「测试/实测」演示数据，不含任何个人隐私明细。",
+                    "满租率按有效项目在租面积 ÷ (在租 + 待租)计算；报修/投诉响应时长取首次派单/接单/到场/处理与建单时间差（默认 15 分钟 SLA）。"
+            );
+
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("schema_version", 1);
+            data.put("source", "dipark_biz_metrics");
+            data.put("timezone", "Asia/Shanghai");
+            data.put("as_of", clock.instant().toString());
+            data.put("period", Map.of("start", start.toString(), "end", end.toString()));
+            data.put("metrics", metrics);
+            data.put("notes", notes);
+            return ResponseEntity.ok(Result.ok(data));
+        } catch (RuntimeException ex) {
+            return fail(HttpStatus.BAD_GATEWAY, "智慧园区经营与工单指标暂不可用");
+        }
+    }
+
+    private Map<String, Object> queryOne(String sql, Object... args) {
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, args);
+        return rows.isEmpty() ? Map.of() : rows.get(0);
+    }
+
+    private Map<String, Object> safeQueryOne(String sql, Object... args) {
+        try {
+            return queryOne(sql, args);
+        } catch (RuntimeException ex) {
+            return Map.of();
+        }
+    }
+
+    private long safeCount(String sql, Object... args) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(sql, args);
+            if (rows.isEmpty() || rows.get(0).isEmpty()) return 0L;
+            return safeLong(rows.get(0).values().iterator().next());
+        } catch (RuntimeException ex) {
+            return 0L;
+        }
+    }
+
+    private static long safeLong(Object v) {
+        if (v == null) return 0L;
+        if (v instanceof Number n) return n.longValue();
+        try {
+            return new BigDecimal(v.toString().trim()).longValue();
+        } catch (RuntimeException ex) {
+            return 0L;
+        }
+    }
+
+    private static BigDecimal safeDecimal(Object v) {
+        if (v == null) return BigDecimal.ZERO;
+        if (v instanceof BigDecimal bd) return bd;
+        if (v instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        try {
+            return new BigDecimal(v.toString().trim());
+        } catch (RuntimeException ex) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private static LocalDateTime toDateTime(Object v) {
+        if (v instanceof Timestamp ts) return ts.toLocalDateTime();
+        if (v instanceof LocalDateTime ldt) return ldt;
+        return null;
+    }
+
+    private static LocalDateTime earliest(LocalDateTime a, LocalDateTime b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.isBefore(b) ? a : b;
     }
 
     private static LocalDate strictDay(String value) {
