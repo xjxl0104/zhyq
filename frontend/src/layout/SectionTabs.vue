@@ -31,9 +31,9 @@ const route = useRoute()
 .section-tab:hover { color: #0a1629; background: rgba(255, 255, 255, .5); }
 .section-tab.active {
   background: #ffffff;
-  color: #4346b8;
+  color: #3f48c8;
   font-weight: 650;
-  box-shadow: 0 2px 8px rgba(36, 44, 92, .10), 0 0 0 1px rgba(75, 86, 184, .15);
+  box-shadow: 0 2px 8px rgba(28, 35, 86, .10), 0 0 0 1px rgba(68, 79, 209, .15);
 }
 .section-tab:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 1px; }
 

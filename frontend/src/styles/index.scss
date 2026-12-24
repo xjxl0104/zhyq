@@ -1,17 +1,17 @@
 /* =====================================================================
-   DIPARK 智慧园区 · 雾灰暮蓝设计系统 (Mist Twilight Blue)
-   思路:莫兰迪中明度灰蓝紫极光 + 通透毛玻璃内容纸 + 柔和低疲劳视觉层级
+   DIPARK 智慧园区 · 澄雾蓝紫设计系统 (Velvet Mist Indigo)
+   思路:澄蓝紫霞的通透层次 × 雾灰暮蓝的柔和中明度 + 通透毛玻璃内容纸
    所有业务模块通过 CSS 变量与 Element Plus 原子层统一生效
    ===================================================================== */
 
 :root {
-  /* —— 主色:雾灰暮蓝 × 莫兰迪靛紫 —— */
-  --brand: #4b56b8;
-  --brand-hover: #3f48a3;
-  --brand-active: #353d8c;
-  --brand-cyan: #6c63cc;
-  --brand-gradient: linear-gradient(135deg, #4b56b8 0%, #6c63cc 100%);
-  --brand-gradient-hover: linear-gradient(135deg, #3f48a3 0%, #5d55ba 100%);
+  /* —— 主色:澄雾靛蓝 × 柔雾紫霞 —— */
+  --brand: #444fd1;
+  --brand-hover: #3841b8;
+  --brand-active: #2e369e;
+  --brand-cyan: #6860e8;
+  --brand-gradient: linear-gradient(135deg, #444fd1 0%, #6860e8 100%);
+  --brand-gradient-hover: linear-gradient(135deg, #3841b8 0%, #5850d6 100%);
 
   /* —— 光学中性色阶 —— */
   --bg-body: #f0f2f8;
@@ -45,14 +45,14 @@
   --shadow-card-hover: 0 4px 12px rgba(13, 19, 41, 0.05), 0 14px 32px -8px rgba(67, 70, 229, 0.12);
   --shadow-pop: 0 20px 56px -12px rgba(10, 14, 42, 0.24), 0 0 0 1px rgba(184, 184, 255, 0.20);
 
-  /* —— Element Plus 主色覆盖(全套雾灰暮蓝 ramp)—— */
-  --el-color-primary: #4b56b8;
-  --el-color-primary-light-3: #7c84cc;
-  --el-color-primary-light-5: #a0a6dc;
-  --el-color-primary-light-7: #c5c9ea;
-  --el-color-primary-light-8: #d8dbf1;
-  --el-color-primary-light-9: #eff0fa;
-  --el-color-primary-dark-2: #3c4598;
+  /* —— Element Plus 主色覆盖(全套澄雾靛蓝 ramp)—— */
+  --el-color-primary: #444fd1;
+  --el-color-primary-light-3: #767edf;
+  --el-color-primary-light-5: #9da3e9;
+  --el-color-primary-light-7: #c4c8f2;
+  --el-color-primary-light-8: #d8daf6;
+  --el-color-primary-light-9: #eef0fc;
+  --el-color-primary-dark-2: #363faa;
 
   --el-color-success: #059669;
   --el-color-warning: #d97706;
@@ -102,12 +102,12 @@ body {
    前沿空间数据页骨架：首页 / 数据中心 / 经营驾驶舱共用
    ===================================================================== */
 .commerce-page {
-  --brand: #4b56b8;
-  --brand-hover: #3f48a3;
-  --brand-active: #353d8c;
+  --brand: #444fd1;
+  --brand-hover: #3841b8;
+  --brand-active: #2e369e;
   --bg-card: #ffffff;
   --bg-subtle: #f6f7fc;
-  --bg-hover: #eff0fa;
+  --bg-hover: #eef0fc;
   --border: rgba(15, 23, 42, 0.08);
   --border-strong: rgba(15, 23, 42, 0.15);
   --text-title: #0d1329;
@@ -117,15 +117,15 @@ body {
   --radius-lg: 20px;
   --radius: 16px;
   --radius-sm: 12px;
-  --shadow-card: 0 1px 2px rgba(13, 19, 41, 0.025), 0 10px 28px -8px rgba(36, 44, 92, 0.065);
+  --shadow-card: 0 1px 2px rgba(13, 19, 41, 0.025), 0 10px 28px -8px rgba(28, 35, 86, 0.065);
   --shadow-pop: 0 22px 54px -12px rgba(13, 19, 41, 0.18);
-  --el-color-primary: #4b56b8;
-  --el-color-primary-light-3: #7c84cc;
-  --el-color-primary-light-5: #a0a6dc;
-  --el-color-primary-light-7: #c5c9ea;
-  --el-color-primary-light-8: #d8dbf1;
-  --el-color-primary-light-9: #eff0fa;
-  --el-color-primary-dark-2: #3c4598;
+  --el-color-primary: #444fd1;
+  --el-color-primary-light-3: #767edf;
+  --el-color-primary-light-5: #9da3e9;
+  --el-color-primary-light-7: #c4c8f2;
+  --el-color-primary-light-8: #d8daf6;
+  --el-color-primary-light-9: #eef0fc;
+  --el-color-primary-dark-2: #363faa;
   --el-color-success: #059669;
   --el-text-color-primary: #071326;
   --el-text-color-regular: #243754;
@@ -152,7 +152,7 @@ body {
   align-items: center;
   gap: 7px;
   margin-bottom: 7px;
-  color: #4b56b8;
+  color: #444fd1;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   font-weight: 700;
@@ -165,8 +165,8 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #6c63cc, #4b56b8);
-  box-shadow: 0 0 0 4px rgba(108, 99, 204, .15);
+  background: linear-gradient(135deg, #6860e8, #444fd1);
+  box-shadow: 0 0 0 4px rgba(104, 96, 232, .15);
 }
 
 .commerce-page__title {
@@ -321,10 +321,10 @@ body {
   content: "";
   position: absolute; left: 0; top: 0; bottom: 0;
   width: 3px;
-  background: linear-gradient(180deg, #6c63cc 0%, #4b56b8 100%);
+  background: linear-gradient(180deg, #6860e8 0%, #444fd1 100%);
 }
 .stat-card:hover {
-  border-color: rgba(108, 99, 204, .32);
+  border-color: rgba(104, 96, 232, .32);
   box-shadow: var(--shadow-card-hover);
   transform: translateY(-2px);
 }
@@ -429,7 +429,7 @@ body {
 .el-input__wrapper.is-focus,
 .el-textarea__inner:focus,
 .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1.5px #4b56b8 inset, 0 0 0 3.5px rgba(108, 99, 204, .14) !important;
+  box-shadow: 0 0 0 1.5px #444fd1 inset, 0 0 0 3.5px rgba(104, 96, 232, .14) !important;
 }
 
 /* 表格 —— 所有业务表共享底色与反馈，包括无 stripe 的明细/树表。 */
