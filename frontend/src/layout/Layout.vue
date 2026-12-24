@@ -271,17 +271,31 @@ function onClick(c) {
   overflow: hidden;
   background: var(--bg-body);
 }
-/* 桌面侧栏和外框共用固定渐变，雾蓝与柔紫在高度中点等比混合。 */
+/* 桌面侧栏和外框共用固定渐变：还原 V5 雾灰暮蓝的莫兰迪低饱和灰蓝紫，上 50% 雾灰蓝、下 50% 暮蓝柔紫，右外框透出柔雾紫微光，不随时间漂移或随屏宽裁切。 */
 .body-row {
   position: relative;
   height: 100%;
-  background: linear-gradient(to bottom, #4b65b8 25%, #755ac1 75%);
+  background:
+    radial-gradient(56% 78% at 96% 18%, rgba(139, 126, 224, .56) 0%, rgba(139, 126, 224, 0) 70%),
+    radial-gradient(48% 64% at 90% 90%, rgba(126, 116, 208, .42) 0%, rgba(126, 116, 208, 0) 68%),
+    linear-gradient(180deg, #5369b0 0%, #5065ab 34%, #48549b 50%, #53529f 74%, #605ca9 100%);
   /* 画框几何:内容纸留缝 / 圆角,纸与玻璃层共用同一组数;侧栏宽 --aside-w 由模板按收起状态写在本元素上 */
   --paper-gap: 12px;
   --paper-radius: 22px;
   /* 毛玻璃配方:选中舌头与内容纸同一材质,拼接处无缝通气 */
   --glass-bg: rgba(252, 253, 255, .90);
   --glass-filter: blur(22px) saturate(1.3);
+}
+/* 静态丝绒微粒层：保留 V5 雾灰暮蓝的莫兰迪磨砂质感（grainAmount 0.045），无 WebGL 与动画开销 */
+.body-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .045;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
 }
 /* 内容纸的玻璃层:独立于 .el-main 铺在其正下方。
    不直接把 backdrop-filter 放在 .el-main 上:它是滚动容器,滤镜会让
@@ -634,6 +648,7 @@ function onClick(c) {
 .mobile-project :deep(.el-select__prefix) { color: rgba(224, 231, 255, .9); }
 .mobile-project :deep(.project-empty) { color: rgba(224, 231, 255, .88); font-size: 12px; }
 .is-mobile .body-row { flex: 1; min-height: 0; height: auto; --paper-gap: 0px; --paper-radius: 0px; background: var(--bg-body); }
+.is-mobile .body-row::before,
 .is-mobile .body-row::after { display: none; }
 .is-mobile .el-main {
   height: 100%; margin: 0; min-width: 0; padding-bottom: 0;
