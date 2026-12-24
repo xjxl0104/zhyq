@@ -94,84 +94,259 @@
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <!-- Tab 1: 海康组织与按组织录人 -->
+      <!-- Tab 1: 海康组织树与按组织录人 -->
       <el-tab-pane label="海康组织与按组织录人" name="orgs">
         <div class="filter-bar">
-          <el-button type="primary" :loading="importingOrgs" :disabled="!overview.configured" @click="handleImportHikOrgs()">
-            同步海康组织与人员归属
+          <el-button type="primary" :loading="importingOrgs" :disabled="!overview.configured" @click="handleImportHikOrgs(false)">
+            同步海康组织树
           </el-button>
-          <el-button plain @click="openOrgDialog()">+ 新建海康子组织</el-button>
+          <el-button
+            type="warning"
+            plain
+            :loading="importingOrgs"
+            :disabled="!overview.configured"
+            @click="handleImportHikOrgs(true)"
+          >
+            按海康子组织校准楼层模板
+          </el-button>
+          <el-button plain @click="openOrgDialog(null, selectedOrg)">+ 新建海康子组织</el-button>
           <el-checkbox v-model="onlyNonEmptyOrgs" style="margin-left: 4px">仅看有人员组织</el-checkbox>
           <div class="filter-spacer" />
           <el-input
             v-model="orgKeyword"
-            placeholder="搜索海康组织名称 / 路径 / 关联企业 / 楼层"
+            placeholder="搜索海康组织 / 楼层 / 企业"
             clearable
-            style="width: 260px"
+            style="width: 240px"
             @keyup.enter="loadManagedOrgs()"
             @clear="loadManagedOrgs()"
           />
           <el-button type="primary" plain :loading="loadingManagedOrgs" @click="loadManagedOrgs()">查询</el-button>
         </div>
 
-        <div v-loading="loadingManagedOrgs" class="org-grid">
-          <div v-if="!filteredManagedOrgs.length" class="empty-tip">
-            {{ managedOrgs.length ? '当前筛选下无匹配组织，可取消「仅看有人员组织」查看全部海康组织' : '请点击上方「同步海康组织与人员归属」直接按海康现有组织 1:1 对应过来' }}
+        <div v-loading="loadingManagedOrgs" class="org-tree-workspace">
+          <!-- 左侧：严格 1:1 对应海康组织架构树 -->
+          <div class="org-tree-pane">
+            <div class="org-tree-pane__head">
+              <span>海康组织体系（{{ filteredManagedOrgs.length }}）</span>
+            </div>
+            <div v-if="!orgTreeData.length" class="empty-tip" style="padding: 28px 12px">
+              {{ managedOrgs.length ? '当前筛选下无匹配组织' : '请点击上方「同步海康组织树」' }}
+            </div>
+            <el-tree
+              v-else
+              ref="orgTreeRef"
+              :data="orgTreeData"
+              node-key="id"
+              :props="{ label: 'orgName', children: 'children' }"
+              highlight-current
+              :expand-on-click-node="false"
+              :default-expanded-keys="defaultExpandedOrgIds"
+              :current-node-key="selectedOrgId"
+              @node-click="onSelectOrgNode"
+            >
+              <template #default="{ data }">
+                <div class="tree-node-row">
+                  <span class="tree-node-name" :title="data.orgPathName || data.orgName">{{ data.orgName }}</span>
+                  <span class="tree-node-meta">
+                    <span v-if="extractOrgFloorShort(data)" class="tree-floor-chip">{{ extractOrgFloorShort(data) }}</span>
+                    <span class="tree-count-chip" :class="{ 'is-zero': !data.memberTotal }">{{ data.memberTotal }}</span>
+                  </span>
+                </div>
+              </template>
+            </el-tree>
           </div>
-          <div v-for="org in filteredManagedOrgs" :key="org.id" class="org-card">
-            <div class="org-card__head">
-              <div class="org-card__title-wrap">
-                <span class="org-card__name">{{ org.orgName }}</span>
-                <el-tag v-if="org.hikOrgIndexCode" type="info" size="small" effect="plain">海康组织</el-tag>
-                <el-tag v-if="org.defaultWorkerType === 'TEMP'" type="warning" size="small" effect="plain">默认临时工</el-tag>
-                <el-tag v-if="org.tenantName" type="primary" size="small" effect="light">{{ org.tenantName }}</el-tag>
-              </div>
-              <div class="org-card__counts">
-                <el-tag size="small" type="success" effect="plain">在权 {{ org.activeCount }}</el-tag>
-                <el-tag v-if="org.autoExpiredCount > 0" size="small" type="danger" effect="plain">失效 {{ org.autoExpiredCount }}</el-tag>
-                <el-tag v-if="org.frozenCount > 0" size="small" type="warning" effect="plain">冻结 {{ org.frozenCount }}</el-tag>
-              </div>
-            </div>
-            <div v-if="org.orgPathName && org.orgPathName !== org.orgName" class="org-path-line" :title="org.orgPathName">
-              {{ org.orgPathName }}
-            </div>
 
-            <div class="org-card__body">
-              <div class="org-perm-line">
-                <span class="org-perm-label">默认门禁：</span>
-                <span class="org-perm-val" :title="org.doorNames">{{ org.doorNames || '未配置（请先点配置权限）' }}</span>
+          <!-- 右侧：当前选中海康组织的权限模板、下级子组织与成员明细 -->
+          <div class="org-detail-pane">
+            <template v-if="selectedOrg">
+              <div class="org-detail-head">
+                <div>
+                  <div class="org-detail-title-row">
+                    <span class="org-detail-name">{{ selectedOrg.orgName }}</span>
+                    <el-tag v-if="selectedOrg.defaultWorkerType === 'TEMP'" type="warning" size="small" effect="plain">默认临时工</el-tag>
+                    <el-tag v-if="selectedOrg.tenantName" type="primary" size="small" effect="light">{{ selectedOrg.tenantName }}</el-tag>
+                    <el-tag size="small" type="success" effect="plain">在权 {{ selectedOrg.activeCount }}</el-tag>
+                    <el-tag v-if="selectedOrg.autoExpiredCount > 0" size="small" type="danger" effect="plain">失效 {{ selectedOrg.autoExpiredCount }}</el-tag>
+                    <el-tag v-if="selectedOrg.frozenCount > 0" size="small" type="warning" effect="plain">冻结 {{ selectedOrg.frozenCount }}</el-tag>
+                  </div>
+                  <div class="org-detail-path">{{ selectedOrg.orgPathName || selectedOrg.orgName }}</div>
+                </div>
+                <div class="org-detail-actions">
+                  <el-button type="primary" size="small" :disabled="!overview.configured" @click="openOrgEnrollDialog(selectedOrg)">
+                    + 在本组织录人
+                  </el-button>
+                  <el-button size="small" plain @click="openOrgDialog(selectedOrg)">配置本组织权限</el-button>
+                  <el-button size="small" type="success" plain @click="handleSyncOrgMembers(selectedOrg)">
+                    同步模板给成员
+                  </el-button>
+                  <el-dropdown trigger="click" @command="(cmd) => onOrgMenuCmd(selectedOrg, cmd)">
+                    <el-button size="small" plain>更多</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="addChild">+ 在此下新建子组织</el-dropdown-item>
+                        <el-dropdown-item command="account">开通租户自助账号</el-dropdown-item>
+                        <el-dropdown-item divided command="delete">删除此组织</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
               </div>
-              <div class="org-perm-line">
-                <span class="org-perm-label">默认梯控：</span>
-                <span class="org-perm-val" :title="org.floorNames">{{ org.floorNames || '未配置' }}</span>
-              </div>
-              <div class="org-perm-line">
-                <span class="org-perm-label">默认策略：</span>
-                <span class="org-perm-val">
-                  {{ org.followContractEnd && org.tenantRefId ? '跟随企业合同到期' : `有效 ${org.defaultValidDays} 天` }}
-                  ·
-                  {{ org.inactivityDaysOverride === 0 ? '未打卡免检' : (org.inactivityDaysOverride > 0 ? `连续${org.inactivityDaysOverride}天未打卡失效` : `跟随全局(${inactivityRule.inactiveDays}天)`) }}
-                </span>
-              </div>
-            </div>
 
-            <div class="org-card__actions">
-              <el-button type="primary" size="small" :disabled="!overview.configured" @click="openOrgEnrollDialog(org)">
-                + 录入门禁人员
-              </el-button>
-              <el-button size="small" plain @click="openOrgDialog(org)">配置组织权限</el-button>
-              <el-button size="small" plain @click="viewOrgMembers(org)">成员({{ org.memberTotal }})</el-button>
-              <el-dropdown trigger="click" @command="(cmd) => onOrgMenuCmd(org, cmd)">
-                <el-button size="small" text>更多</el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="sync">同步组织权限给全员</el-dropdown-item>
-                    <el-dropdown-item command="account">开通租户自助账号</el-dropdown-item>
-                    <el-dropdown-item divided command="delete">删除此组织</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </div>
+              <!-- 本组织默认权限摘要条 -->
+              <div class="org-perm-strip">
+                <div class="org-perm-strip__item">
+                  <span class="org-perm-label">默认门禁：</span>
+                  <div v-if="selectedOrgDoorPills.length" class="pill-group">
+                    <span
+                      v-for="pill in selectedOrgDoorPills.slice(0, 6)"
+                      :key="pill.key"
+                      class="access-pill"
+                      :class="pill.variant === 'office' ? 'pill-office' : 'pill-door'"
+                    >
+                      <span class="pill-dot" />
+                      <span class="pill-label">{{ pill.label }}</span>
+                    </span>
+                    <span v-if="selectedOrgDoorPills.length > 6" class="access-pill pill-more">+{{ selectedOrgDoorPills.length - 6 }}</span>
+                  </div>
+                  <span v-else class="access-pill pill-empty">未配置</span>
+                </div>
+                <div class="org-perm-strip__item">
+                  <span class="org-perm-label">默认梯控：</span>
+                  <div v-if="selectedOrgElev.floorGroups.length" class="pill-group">
+                    <span v-for="fg in selectedOrgElev.floorGroups" :key="fg.label" class="access-pill pill-floor">{{ fg.label }}</span>
+                    <span v-if="selectedOrgElev.elevatorLabel" class="access-pill pill-elevator">{{ selectedOrgElev.elevatorLabel }}</span>
+                  </div>
+                  <span v-else class="access-pill pill-empty">未配置</span>
+                </div>
+                <div class="org-perm-strip__item">
+                  <span class="org-perm-label">默认策略：</span>
+                  <span class="org-perm-val">
+                    {{ selectedOrg.followContractEnd && selectedOrg.tenantRefId ? '跟随企业合同到期' : `有效 ${selectedOrg.defaultValidDays} 天` }}
+                    ·
+                    {{ selectedOrg.inactivityDaysOverride === 0 ? '未打卡免检' : (selectedOrg.inactivityDaysOverride > 0 ? `连续${selectedOrg.inactivityDaysOverride}天未打卡失效` : `跟随全局(${inactivityRule.inactiveDays}天)`) }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- 下级子组织快捷卡片（如云山快仓下的各楼层组织） -->
+              <div v-if="selectedOrgChildren.length" class="sub-org-section">
+                <div class="sub-org-section__title">下级子组织（{{ selectedOrgChildren.length }}）</div>
+                <div class="sub-org-chips">
+                  <div
+                    v-for="ch in selectedOrgChildren"
+                    :key="ch.id"
+                    class="sub-org-card"
+                    @click="selectOrgById(ch.id)"
+                  >
+                    <div class="sub-org-card__top">
+                      <span class="sub-org-card__name">{{ ch.orgName }}</span>
+                      <el-tag size="small" type="success" effect="plain">{{ ch.activeCount }} / {{ ch.memberTotal }} 人</el-tag>
+                    </div>
+                    <div class="sub-org-card__floors">
+                      <span>{{ ch.floorNames || '未配置楼层' }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 当前选中组织成员实时台账 -->
+              <div class="org-members-section">
+                <div class="org-members-bar">
+                  <span class="org-members-title">
+                    组织成员（{{ orgMemberList.length }} 人{{ selectedOrg.childCount > 0 && orgMemberIncludeChildren ? '，含下级子组织' : '' }}）
+                  </span>
+                  <el-checkbox
+                    v-if="selectedOrg.childCount > 0"
+                    v-model="orgMemberIncludeChildren"
+                    @change="loadSelectedOrgMembers()"
+                  >
+                    包含下级子组织成员
+                  </el-checkbox>
+                  <div class="filter-spacer" />
+                  <el-input
+                    v-model="orgMemberKeyword"
+                    placeholder="在本组织内搜索姓名 / 手机"
+                    clearable
+                    size="small"
+                    style="width: 210px"
+                    @keyup.enter="loadSelectedOrgMembers()"
+                    @clear="loadSelectedOrgMembers()"
+                  />
+                  <el-button size="small" plain :loading="loadingOrgMembers" @click="loadSelectedOrgMembers()">刷新</el-button>
+                </div>
+
+                <el-table
+                  :data="pagedOrgMemberList"
+                  v-loading="loadingOrgMembers"
+                  border
+                  stripe
+                  size="small"
+                  empty-text="该组织暂无成员，可点击上方「+ 在本组织录人」"
+                >
+                  <el-table-column label="姓名" min-width="135">
+                    <template #default="{ row }">
+                      <div class="person-name-row">
+                        <span class="cell-strong">{{ row.personName }}</span>
+                        <el-tag :type="row.workerType === 'TEMP' ? 'warning' : 'info'" size="small" effect="plain">
+                          {{ row.workerType === 'TEMP' ? '临时工' : '正式' }}
+                        </el-tag>
+                      </div>
+                      <div class="cell-sub" v-if="row.phoneNo">{{ row.phoneNo }}</div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="orgName" label="所属海康组织" min-width="175" show-overflow-tooltip />
+                  <el-table-column label="电梯 / 楼层" min-width="180">
+                    <template #default="{ row }">
+                      <div v-if="row._elev.floorGroups.length" class="pill-group">
+                        <span v-for="fg in row._elev.floorGroups.slice(0, 6)" :key="fg.label" class="access-pill pill-floor">{{ fg.label }}</span>
+                        <span v-if="row._elev.elevatorLabel" class="access-pill pill-elevator">{{ row._elev.elevatorLabel }}</span>
+                      </div>
+                      <span v-else class="access-pill pill-empty">未配置</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="90" align="center">
+                    <template #default="{ row }">
+                      <el-tag :type="grantStatusType(row.status)" size="small">{{ grantStatusLabel(row.status) }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="165" fixed="right">
+                    <template #default="{ row }">
+                      <el-button link type="primary" size="small" @click="openGrantDialog(row)">编辑</el-button>
+                      <el-button link type="warning" size="small" @click="openDiagnoseDialog({ personName: row.personName })">诊断</el-button>
+                      <el-button
+                        v-if="row.status === 'ACTIVE'"
+                        link
+                        type="danger"
+                        size="small"
+                        @click="handleFreezeOrRevoke(row, false)"
+                      >
+                        冻结
+                      </el-button>
+                      <el-button
+                        v-else-if="row.status === 'AUTO_EXPIRED' || row.status === 'FROZEN'"
+                        link
+                        type="success"
+                        size="small"
+                        @click="handleRestore(row)"
+                      >
+                        恢复
+                      </el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <el-pagination
+                  v-if="orgMemberList.length > orgMemberPage.pageSize"
+                  class="pager"
+                  background
+                  small
+                  layout="total, prev, pager, next"
+                  :total="orgMemberList.length"
+                  v-model:current-page="orgMemberPage.pageNo"
+                  v-model:page-size="orgMemberPage.pageSize"
+                />
+              </div>
+            </template>
+            <div v-else class="empty-tip">请在左侧海康组织树中选择一个组织查看详情与成员</div>
           </div>
         </div>
       </el-tab-pane>
@@ -387,13 +562,18 @@
           </el-select>
           <el-select
             v-model="grantQuery.orgRefId"
-            placeholder="按组织筛选"
+            placeholder="按海康组织筛选（含子组织）"
             clearable
             filterable
-            style="width: 165px"
+            style="width: 240px"
             @change="loadGrants()"
           >
-            <el-option v-for="o in managedOrgs" :key="o.id" :label="o.orgName" :value="o.id" />
+            <el-option
+              v-for="o in managedOrgs"
+              :key="o.id"
+              :label="formatOrgOptionLabel(o)"
+              :value="o.id"
+            />
           </el-select>
           <el-select
             v-model="grantQuery.tenantRefId"
@@ -1160,10 +1340,10 @@
             v-model="tenantAcctDialog.orgRefId"
             clearable
             filterable
-            placeholder="选择该企业专属组织（留空将自动为该企业创建组织）"
+            placeholder="选择该企业所属海康组织（含其下全部楼层子组织）"
             style="width: 100%"
           >
-            <el-option v-for="o in managedOrgs" :key="o.id" :label="o.orgName" :value="o.id" />
+            <el-option v-for="o in managedOrgs" :key="o.id" :label="formatOrgOptionLabel(o)" :value="o.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="登录账号" required>
@@ -1694,16 +1874,96 @@ const overview = reactive({
 const probingCapabilities = ref(false)
 const capabilityPanel = reactive({ visible: false, checks: [] })
 
-// 门禁组织管理
+// 门禁组织树管理（严格 1:1 对齐海康组织体系）
 const orgKeyword = ref('')
 const onlyNonEmptyOrgs = ref(false)
 const loadingManagedOrgs = ref(false)
 const importingOrgs = ref(false)
 const managedOrgs = ref([])
+const orgTreeRef = ref(null)
+const selectedOrgId = ref(null)
+const orgMemberKeyword = ref('')
+const orgMemberIncludeChildren = ref(true)
+const loadingOrgMembers = ref(false)
+const orgMemberList = ref([])
+const orgMemberPage = reactive({ pageNo: 1, pageSize: 15 })
+
 const filteredManagedOrgs = computed(() => {
   const list = managedOrgs.value || []
-  return onlyNonEmptyOrgs.value ? list.filter((o) => Number(o.memberTotal || 0) > 0) : list
+  if (!onlyNonEmptyOrgs.value) return list
+  const keep = new Set()
+  const byId = new Map(list.map((o) => [o.id, o]))
+  for (const o of list) {
+    if (Number(o.memberTotal || 0) > 0) {
+      let cur = o
+      while (cur && !keep.has(cur.id)) {
+        keep.add(cur.id)
+        cur = cur.parentOrgId ? byId.get(cur.parentOrgId) : null
+      }
+    }
+  }
+  return list.filter((o) => keep.has(o.id))
 })
+
+const orgTreeData = computed(() => {
+  const list = filteredManagedOrgs.value || []
+  const nodeMap = new Map()
+  for (const o of list) {
+    nodeMap.set(o.id, { ...o, children: [] })
+  }
+  const roots = []
+  for (const o of list) {
+    const node = nodeMap.get(o.id)
+    if (o.parentOrgId && nodeMap.has(o.parentOrgId)) {
+      nodeMap.get(o.parentOrgId).children.push(node)
+    } else {
+      roots.push(node)
+    }
+  }
+  return roots
+})
+
+const defaultExpandedOrgIds = computed(() => {
+  return (filteredManagedOrgs.value || [])
+    .filter((o) => Number(o.depth || 0) <= 1)
+    .map((o) => o.id)
+})
+
+const selectedOrg = computed(() => {
+  const list = managedOrgs.value || []
+  return list.find((o) => o.id === selectedOrgId.value) || null
+})
+
+const selectedOrgChildren = computed(() => {
+  if (!selectedOrg.value) return []
+  return (managedOrgs.value || []).filter((o) => o.parentOrgId === selectedOrg.value.id)
+})
+
+const selectedOrgDoorPills = computed(() => (selectedOrg.value ? getDoorPills(selectedOrg.value) : []))
+const selectedOrgElev = computed(() => (selectedOrg.value ? summarizeRowElevators(selectedOrg.value) : { floorGroups: [], elevatorLabel: '' }))
+
+const pagedOrgMemberList = computed(() => {
+  const start = (orgMemberPage.pageNo - 1) * orgMemberPage.pageSize
+  return (orgMemberList.value || []).slice(start, start + orgMemberPage.pageSize).map((row) => ({
+    ...row,
+    _doorPills: getDoorPills(row),
+    _elev: summarizeRowElevators(row)
+  }))
+})
+
+function formatOrgOptionLabel(o) {
+  if (!o) return ''
+  const path = o.orgPathName || o.orgName || ''
+  return o.memberTotal > 0 ? `${path}（${o.memberTotal}人）` : path
+}
+
+function extractOrgFloorShort(o) {
+  if (!o?.floors?.length) return ''
+  const nums = Array.from(new Set(o.floors.map((f) => extractFloorNumber(f)).filter((n) => n != null))).sort((a, b) => a - b)
+  if (!nums.length) return ''
+  if (nums.length >= 6) return '全楼层'
+  return nums.map((n) => `${n}F`).join('/')
+}
 
 // 未打卡自动失效规则
 const inactivityRule = reactive({ enabled: 0, inactiveDays: 7, applyScope: 'TEMP_ONLY', lastScanTime: '', lastScanSummary: '' })
@@ -2144,9 +2404,53 @@ async function loadManagedOrgs() {
   try {
     const res = await accessApi.managedOrgs({ keyword: orgKeyword.value || undefined })
     managedOrgs.value = Array.isArray(res) ? res : []
+    if (managedOrgs.value.length) {
+      const exists = managedOrgs.value.some((o) => o.id === selectedOrgId.value)
+      if (!exists) {
+        selectedOrgId.value = managedOrgs.value[0].id
+      }
+      await loadSelectedOrgMembers()
+    } else {
+      selectedOrgId.value = null
+      orgMemberList.value = []
+    }
   } finally {
     loadingManagedOrgs.value = false
   }
+}
+
+async function loadSelectedOrgMembers() {
+  if (!selectedOrgId.value) {
+    orgMemberList.value = []
+    return
+  }
+  loadingOrgMembers.value = true
+  try {
+    const res = await accessApi.grants({
+      orgRefId: selectedOrgId.value,
+      includeChildren: orgMemberIncludeChildren.value,
+      keyword: orgMemberKeyword.value || undefined,
+      status: 'ALL'
+    })
+    orgMemberList.value = Array.isArray(res) ? res : []
+    orgMemberPage.pageNo = 1
+  } finally {
+    loadingOrgMembers.value = false
+  }
+}
+
+function onSelectOrgNode(nodeData) {
+  if (!nodeData?.id) return
+  selectedOrgId.value = nodeData.id
+  orgMemberKeyword.value = ''
+  loadSelectedOrgMembers()
+}
+
+function selectOrgById(id) {
+  selectedOrgId.value = id
+  orgMemberKeyword.value = ''
+  orgTreeRef.value?.setCurrentKey?.(id)
+  loadSelectedOrgMembers()
 }
 
 async function loadInactivityRule() {
@@ -2305,7 +2609,7 @@ async function ensureResourcesReady() {
   if (tasks.length) await Promise.all(tasks)
 }
 
-async function openOrgDialog(org = null) {
+async function openOrgDialog(org = null, parentOrg = null) {
   await ensureResourcesReady()
   if (org) {
     let mode = 'global'
@@ -2337,8 +2641,8 @@ async function openOrgDialog(org = null) {
       id: null,
       orgName: '',
       hikOrgIndexCode: '',
-      parentHikOrgCode: orgList.value[0]?.orgIndexCode || '',
-      tenantRefId: undefined,
+      parentHikOrgCode: parentOrg?.hikOrgIndexCode || orgList.value[0]?.orgIndexCode || '',
+      tenantRefId: parentOrg?.tenantRefId || undefined,
       doorCodes: [],
       floorCodes: [],
       defaultValidDays: 365,
@@ -2416,15 +2720,58 @@ async function submitSaveOrg() {
   }
 }
 
-async function handleImportHikOrgs() {
+async function handleImportHikOrgs(recalcFloorTemplates = false) {
+  if (recalcFloorTemplates) {
+    try {
+      await ElMessageBox.confirm(
+        '将严格按海康组织路径（如云山快仓下的 1楼/2楼/3楼/6楼/7楼等独立子组织）重新校准各子组织的默认楼层模板，不会直接改动现场硬件。确认执行？',
+        '按海康子组织校准楼层模板',
+        { confirmButtonText: '确认校准', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch { return }
+  }
   importingOrgs.value = true
   try {
-    const res = await accessApi.importHikOrgs()
+    const res = await accessApi.importHikOrgs({ recalcFloorTemplates })
     ElMessage.success(res?.message || '已按海康组织同步并完成人员归属')
     await Promise.all([loadManagedOrgs(), loadGrants()])
   } finally {
     importingOrgs.value = false
   }
+}
+
+async function handleSyncOrgMembers(org) {
+  if (!org) return
+  let includeChildren = false
+  if (org.childCount > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `「${org.orgName}」下还有 ${org.childCount} 个子组织。是否连同下级子组织成员一并同步下发本组织权限模板？（点击「仅同步本级」则只影响直属人员）`,
+        '同步组织权限模板',
+        {
+          confirmButtonText: '包含下级子组织同步',
+          cancelButtonText: '仅同步本级直属',
+          distinguishCancelAndClose: true,
+          type: 'warning'
+        }
+      )
+      includeChildren = true
+    } catch (action) {
+      if (action !== 'cancel') return
+      includeChildren = false
+    }
+  } else {
+    try {
+      await ElMessageBox.confirm(
+        `确认将「${org.orgPathName || org.orgName}」的最新门禁与楼层权限模板同步下发给该组织全部在权成员？`,
+        '同步组织权限模板',
+        { confirmButtonText: '确认同步下发', cancelButtonText: '取消', type: 'info' }
+      )
+    } catch { return }
+  }
+  const res = await accessApi.syncOrgMembers(org.id, { includeChildren })
+  ElMessage.success(res?.message || '同步完成')
+  await Promise.all([loadGrants(), loadSelectedOrgMembers()])
 }
 
 async function openOrgEnrollDialog(org) {
@@ -2502,10 +2849,10 @@ function viewOrgMembers(org) {
 }
 
 async function onOrgMenuCmd(org, cmd) {
-  if (cmd === 'sync') {
-    const res = await accessApi.syncOrgMembers(org.id)
-    ElMessage.success(res?.message || '同步完成')
-    await loadGrants()
+  if (cmd === 'addChild') {
+    await openOrgDialog(null, org)
+  } else if (cmd === 'sync') {
+    await handleSyncOrgMembers(org)
   } else if (cmd === 'account') {
     openTenantAccountDialog(null, org)
   } else if (cmd === 'delete') {
@@ -2796,7 +3143,7 @@ async function submitGrant() {
     if (res?.syncStatus === 'SYNCED') ElMessage.success(res?.message || '权限已保存并下发')
     else ElMessage.warning(res?.message || '权限已保存，请关注海康同步状态')
     grantDialog.visible = false
-    await loadGrants()
+    await Promise.all([loadGrants(), loadSelectedOrgMembers()])
   } finally {
     grantDialog.saving = false
   }
@@ -3876,6 +4223,191 @@ onUnmounted(revokePicUrl)
   font-size: 12px;
   color: #64748b;
   margin-bottom: 6px;
+}
+.org-tree-workspace {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.org-tree-pane {
+  background: var(--el-bg-color, #fff);
+  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+  border-radius: 10px;
+  padding: 10px;
+  max-height: 680px;
+  overflow-y: auto;
+}
+.org-tree-pane__head {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  padding: 4px 6px 10px;
+  border-bottom: 1px solid #f1f5f9;
+  margin-bottom: 6px;
+}
+.tree-node-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-right: 4px;
+}
+.tree-node-name {
+  font-size: 13px;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-node-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.tree-floor-chip {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 500;
+}
+.tree-count-chip {
+  font-size: 11px;
+  min-width: 22px;
+  text-align: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.tree-count-chip.is-zero {
+  background: #f1f5f9;
+  color: #94a3b8;
+  font-weight: 400;
+}
+.org-detail-pane {
+  background: var(--el-bg-color, #fff);
+  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.org-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f1f5f9;
+}
+.org-detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.org-detail-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+.org-detail-path {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+.org-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.org-perm-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.org-perm-strip__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.sub-org-section__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 8px;
+}
+.sub-org-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.sub-org-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  background: #ffffff;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.sub-org-card:hover {
+  border-color: #3b82f6;
+  background: #f8fafc;
+}
+.sub-org-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sub-org-card__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sub-org-card__floors {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org-members-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.org-members-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+@media (max-width: 960px) {
+  .org-tree-workspace { grid-template-columns: 1fr; }
+  .org-tree-pane { max-height: 320px; }
 }
 
 @media (max-width: 768px) {

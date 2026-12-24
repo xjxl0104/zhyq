@@ -255,9 +255,13 @@ public class HikvisionAccessController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long tenantRefId,
-            @RequestParam(required = false) Long orgRefId) {
-        String hikOrgCode = orgRefId == null ? null : orgAndPortalService.findHikOrgCodeByOrgId(orgRefId);
-        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, orgRefId, hikOrgCode));
+            @RequestParam(required = false) Long orgRefId,
+            @RequestParam(defaultValue = "true") boolean includeChildren) {
+        if (orgRefId != null) {
+            var scope = orgAndPortalService.findSubtreeOrgScope(orgRefId, includeChildren);
+            return Result.ok(permissionService.listGrantsInOrgScope(keyword, status, tenantRefId, scope.orgIds(), scope.hikOrgCodes()));
+        }
+        return Result.ok(permissionService.listGrants(keyword, status, tenantRefId, null, null));
     }
 
     @Operation(summary = "调整人员类型（正式/临时工）与未打卡免检开关")
@@ -381,11 +385,12 @@ public class HikvisionAccessController {
         return Result.ok(orgAndPortalService.saveManagedOrg(req));
     }
 
-    @Operation(summary = "从海康平台一键导入已有组织目录")
+    @Operation(summary = "从海康平台一键导入并按树形结构对齐已有组织目录（可选按路径校准子组织楼层模板）")
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs/import-hik")
-    public Result<Map<String, Object>> importHikOrgs() {
-        return Result.ok(orgAndPortalService.importHikOrgs());
+    public Result<Map<String, Object>> importHikOrgs(@RequestBody(required = false) Map<String, Object> body) {
+        boolean recalc = body != null && Boolean.TRUE.equals(body.get("recalcFloorTemplates"));
+        return Result.ok(orgAndPortalService.importHikOrgs(recalc));
     }
 
     @Operation(summary = "删除门禁组织")
@@ -403,11 +408,13 @@ public class HikvisionAccessController {
         return Result.ok(orgAndPortalService.enrollPersonToOrg(req));
     }
 
-    @Operation(summary = "将组织最新权限模板一键同步给组织内全部在权人员")
+    @Operation(summary = "将组织最新权限模板一键同步给组织内全部在权人员（可选含下级子组织）")
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/managed-orgs/{id}/sync-members")
-    public Result<Map<String, Object>> syncOrgMembers(@PathVariable Long id) {
-        return Result.ok(orgAndPortalService.syncOrgPermissionsToMembers(id));
+    public Result<Map<String, Object>> syncOrgMembers(@PathVariable Long id,
+                                                      @RequestBody(required = false) Map<String, Object> body) {
+        boolean includeChildren = body != null && Boolean.TRUE.equals(body.get("includeChildren"));
+        return Result.ok(orgAndPortalService.syncOrgPermissionsToMembers(id, includeChildren));
     }
 
     @Operation(summary = "获取连续未打卡自动失效规则")

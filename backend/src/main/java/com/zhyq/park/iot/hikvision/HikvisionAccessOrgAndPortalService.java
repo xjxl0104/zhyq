@@ -104,6 +104,7 @@ public class HikvisionAccessOrgAndPortalService {
 
     public record TenantEnrollSubmitReq(
             String requestType,
+            Long targetOrgRefId,
             String personId,
             String personName,
             String phoneNo,
@@ -115,6 +116,8 @@ public class HikvisionAccessOrgAndPortalService {
             String faceDataBase64,
             String remark
     ) {}
+
+    public record SubtreeOrgScope(Set<Long> orgIds, Set<String> hikOrgCodes) {}
 
     // =========================================================================
     // 1. 组织管理与按组织录人自动赋权
@@ -152,40 +155,111 @@ public class HikvisionAccessOrgAndPortalService {
             }
         }
 
-        // 同时按 org_ref_id 与海康 org_index_code 精确归属成员（按 personId 去重，确保海康存量人员不错乱）
+        // 同时按 org_ref_id 与海康 org_index_code 精确归属直属成员（按 personId 去重，确保海康存量人员不错乱）
         List<IotAccessGrant> allGrants = grantMapper.selectList(new LambdaQueryWrapper<>());
-        Map<Long, Map<String, IotAccessGrant>> grantsByOrg = new HashMap<>();
+        Map<Long, Map<String, IotAccessGrant>> directGrantsByOrg = new HashMap<>();
         for (IotAccessGrant g : allGrants) {
             if (g.getOrgRefId() != null) {
-                grantsByOrg.computeIfAbsent(g.getOrgRefId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
+                directGrantsByOrg.computeIfAbsent(g.getOrgRefId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
             }
             if (StringUtils.hasText(g.getOrgIndexCode())) {
                 IotAccessOrg matched = orgByHikCode.get(g.getOrgIndexCode().trim());
                 if (matched != null) {
-                    grantsByOrg.computeIfAbsent(matched.getId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
+                    directGrantsByOrg.computeIfAbsent(matched.getId(), k -> new LinkedHashMap<>()).put(g.getPersonId(), g);
                 }
             }
         }
 
-        String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
-        List<Map<String, Object>> out = new ArrayList<>();
+        // 严格按海康 parentHikOrgCode 构建真实父子组织树
+        Map<Long, IotAccessOrg> orgById = new LinkedHashMap<>();
+        Map<Long, List<IotAccessOrg>> childrenByParentId = new HashMap<>();
+        List<IotAccessOrg> roots = new ArrayList<>();
         for (IotAccessOrg o : orgs) {
-            String hikCode = safe(o.getHikOrgIndexCode()).trim();
-            String orgPathName = hikPathByCode.getOrDefault(hikCode, buildLocalOrgPath(o, orgByHikCode));
-            if (!kw.isEmpty()) {
+            orgById.put(o.getId(), o);
+        }
+        for (IotAccessOrg o : orgs) {
+            String pCode = safe(o.getParentHikOrgCode()).trim();
+            IotAccessOrg parent = pCode.isEmpty() ? null : orgByHikCode.get(pCode);
+            if (parent != null && !Objects.equals(parent.getId(), o.getId())) {
+                childrenByParentId.computeIfAbsent(parent.getId(), k -> new ArrayList<>()).add(o);
+            } else {
+                roots.add(o);
+            }
+        }
+
+        Comparator<IotAccessOrg> naturalOrgCmp = (a, b) -> {
+            List<Integer> fa = HikvisionAccessPermissionService.inferFloorsFromOrgPath(safe(a.getOrgName()), List.of());
+            List<Integer> fb = HikvisionAccessPermissionService.inferFloorsFromOrgPath(safe(b.getOrgName()), List.of());
+            int minA = fa.stream().filter(n -> n > 1).findFirst().orElse(fa.isEmpty() ? 999 : fa.get(0));
+            int minB = fb.stream().filter(n -> n > 1).findFirst().orElse(fb.isEmpty() ? 999 : fb.get(0));
+            if (minA != minB) return Integer.compare(minA, minB);
+            return safe(a.getOrgName()).compareTo(safe(b.getOrgName()));
+        };
+        roots.sort(naturalOrgCmp);
+        for (List<IotAccessOrg> ch : childrenByParentId.values()) {
+            ch.sort(naturalOrgCmp);
+        }
+
+        // 递归汇总每棵子树下的全部成员（去重）
+        Map<Long, Map<String, IotAccessGrant>> subtreeGrantsByOrg = new HashMap<>();
+        for (IotAccessOrg root : roots) {
+            collectSubtreeGrants(root.getId(), childrenByParentId, directGrantsByOrg, subtreeGrantsByOrg, new HashSet<>());
+        }
+
+        // 按海康真实树形前序遍历展开
+        List<IotAccessOrg> ordered = new ArrayList<>(orgs.size());
+        Map<Long, Integer> depthMap = new HashMap<>();
+        Map<Long, Long> parentIdMap = new HashMap<>();
+        Set<Long> visitedOrder = new HashSet<>();
+        for (IotAccessOrg root : roots) {
+            walkOrgTreePreOrder(root, null, 0, childrenByParentId, ordered, depthMap, parentIdMap, visitedOrder);
+        }
+        for (IotAccessOrg o : orgs) {
+            if (visitedOrder.add(o.getId())) {
+                ordered.add(o);
+                depthMap.put(o.getId(), 0);
+            }
+        }
+
+        // 关键词过滤时自动保留命中节点的全部上级祖先，保证树结构不散架
+        String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
+        Set<Long> keepIds = null;
+        if (!kw.isEmpty()) {
+            keepIds = new HashSet<>();
+            for (IotAccessOrg o : ordered) {
+                String hikCode = safe(o.getHikOrgIndexCode()).trim();
+                String orgPathName = hikPathByCode.getOrDefault(hikCode, buildLocalOrgPath(o, orgByHikCode));
                 String hay = (safe(o.getOrgName()) + " " + orgPathName + " " + safe(o.getTenantName()) + " "
                         + safe(o.getDoorNames()) + " " + safe(o.getFloorNames())).toLowerCase(Locale.ROOT);
-                if (!hay.contains(kw)) continue;
+                if (hay.contains(kw)) {
+                    Long cur = o.getId();
+                    while (cur != null && keepIds.add(cur)) {
+                        cur = parentIdMap.get(cur);
+                    }
+                }
             }
-            Collection<IotAccessGrant> members = grantsByOrg.getOrDefault(o.getId(), Map.of()).values();
-            long activeCount = members.stream().filter(g -> IotAccessGrant.ST_ACTIVE.equals(g.getStatus())).count();
-            long autoExpiredCount = members.stream().filter(g -> IotAccessGrant.ST_AUTO_EXPIRED.equals(g.getStatus())).count();
-            long frozenCount = members.stream().filter(g -> IotAccessGrant.ST_FROZEN.equals(g.getStatus())).count();
+        }
+
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (IotAccessOrg o : ordered) {
+            if (keepIds != null && !keepIds.contains(o.getId())) continue;
+            String hikCode = safe(o.getHikOrgIndexCode()).trim();
+            String orgPathName = hikPathByCode.getOrDefault(hikCode, buildLocalOrgPath(o, orgByHikCode));
+            Collection<IotAccessGrant> directMembers = directGrantsByOrg.getOrDefault(o.getId(), Map.of()).values();
+            Collection<IotAccessGrant> subtreeMembers = subtreeGrantsByOrg.getOrDefault(o.getId(), directGrantsByOrg.getOrDefault(o.getId(), Map.of())).values();
+            long directActiveCount = directMembers.stream().filter(g -> IotAccessGrant.ST_ACTIVE.equals(g.getStatus())).count();
+            long activeCount = subtreeMembers.stream().filter(g -> IotAccessGrant.ST_ACTIVE.equals(g.getStatus())).count();
+            long autoExpiredCount = subtreeMembers.stream().filter(g -> IotAccessGrant.ST_AUTO_EXPIRED.equals(g.getStatus())).count();
+            long frozenCount = subtreeMembers.stream().filter(g -> IotAccessGrant.ST_FROZEN.equals(g.getStatus())).count();
             List<ResourceRef> doors = permissionService.readResources(o.getDoorCodesJson());
             List<ResourceRef> floors = permissionService.readResources(o.getFloorCodesJson());
+            int childCount = childrenByParentId.getOrDefault(o.getId(), List.of()).size();
 
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", o.getId());
+            m.put("parentOrgId", parentIdMap.get(o.getId()));
+            m.put("depth", depthMap.getOrDefault(o.getId(), 0));
+            m.put("childCount", childCount);
             m.put("orgName", o.getOrgName());
             m.put("orgPathName", orgPathName);
             m.put("hikOrgIndexCode", hikCode);
@@ -204,20 +278,86 @@ public class HikvisionAccessOrgAndPortalService {
             m.put("inactivityDaysOverride", o.getInactivityDaysOverride());
             m.put("status", o.getStatus() == null ? 1 : o.getStatus());
             m.put("remark", safe(o.getRemark()));
-            m.put("memberTotal", members.size());
+            m.put("directMemberTotal", directMembers.size());
+            m.put("directActiveCount", directActiveCount);
+            m.put("memberTotal", subtreeMembers.size());
             m.put("activeCount", activeCount);
             m.put("autoExpiredCount", autoExpiredCount);
             m.put("frozenCount", frozenCount);
             out.add(m);
         }
-        // 有人员的组织排前面，其次按海康组织路径排序，方便快速管理
-        out.sort((a, b) -> {
-            int ca = ((Number) a.get("memberTotal")).intValue();
-            int cb = ((Number) b.get("memberTotal")).intValue();
-            if (ca != cb) return Integer.compare(cb, ca);
-            return safe(String.valueOf(a.get("orgPathName"))).compareTo(safe(String.valueOf(b.get("orgPathName"))));
-        });
         return out;
+    }
+
+    private Map<String, IotAccessGrant> collectSubtreeGrants(
+            Long orgId,
+            Map<Long, List<IotAccessOrg>> childrenByParentId,
+            Map<Long, Map<String, IotAccessGrant>> directGrantsByOrg,
+            Map<Long, Map<String, IotAccessGrant>> cache,
+            Set<Long> visiting) {
+        if (cache.containsKey(orgId)) return cache.get(orgId);
+        Map<String, IotAccessGrant> merged = new LinkedHashMap<>(directGrantsByOrg.getOrDefault(orgId, Map.of()));
+        if (visiting.add(orgId)) {
+            for (IotAccessOrg child : childrenByParentId.getOrDefault(orgId, List.of())) {
+                merged.putAll(collectSubtreeGrants(child.getId(), childrenByParentId, directGrantsByOrg, cache, visiting));
+            }
+            visiting.remove(orgId);
+        }
+        cache.put(orgId, merged);
+        return merged;
+    }
+
+    private void walkOrgTreePreOrder(
+            IotAccessOrg node,
+            Long parentId,
+            int depth,
+            Map<Long, List<IotAccessOrg>> childrenByParentId,
+            List<IotAccessOrg> ordered,
+            Map<Long, Integer> depthMap,
+            Map<Long, Long> parentIdMap,
+            Set<Long> visited) {
+        if (node == null || !visited.add(node.getId())) return;
+        ordered.add(node);
+        depthMap.put(node.getId(), depth);
+        if (parentId != null) parentIdMap.put(node.getId(), parentId);
+        for (IotAccessOrg child : childrenByParentId.getOrDefault(node.getId(), List.of())) {
+            walkOrgTreePreOrder(child, node.getId(), depth + 1, childrenByParentId, ordered, depthMap, parentIdMap, visited);
+        }
+    }
+
+    /** 获取指定组织（可选包含全部下级海康子组织）的本地ID与海康编码集合 */
+    public SubtreeOrgScope findSubtreeOrgScope(Long orgId, boolean includeChildren) {
+        if (orgId == null) return new SubtreeOrgScope(Set.of(), Set.of());
+        IotAccessOrg target = orgMapper.selectById(orgId);
+        if (target == null) return new SubtreeOrgScope(Set.of(orgId), Set.of());
+        Set<Long> ids = new LinkedHashSet<>();
+        Set<String> codes = new LinkedHashSet<>();
+        ids.add(target.getId());
+        if (StringUtils.hasText(target.getHikOrgIndexCode())) {
+            codes.add(target.getHikOrgIndexCode().trim());
+        }
+        if (!includeChildren || !StringUtils.hasText(target.getHikOrgIndexCode())) {
+            return new SubtreeOrgScope(ids, codes);
+        }
+        List<IotAccessOrg> all = orgMapper.selectList(new LambdaQueryWrapper<>());
+        Map<String, List<IotAccessOrg>> byParentCode = new HashMap<>();
+        for (IotAccessOrg o : all) {
+            if (StringUtils.hasText(o.getParentHikOrgCode())) {
+                byParentCode.computeIfAbsent(o.getParentHikOrgCode().trim(), k -> new ArrayList<>()).add(o);
+            }
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        queue.add(target.getHikOrgIndexCode().trim());
+        while (!queue.isEmpty()) {
+            String curCode = queue.poll();
+            for (IotAccessOrg child : byParentCode.getOrDefault(curCode, List.of())) {
+                if (ids.add(child.getId()) && StringUtils.hasText(child.getHikOrgIndexCode())) {
+                    String cc = child.getHikOrgIndexCode().trim();
+                    if (codes.add(cc)) queue.add(cc);
+                }
+            }
+        }
+        return new SubtreeOrgScope(ids, codes);
     }
 
     private String buildLocalOrgPath(IotAccessOrg org, Map<String, IotAccessOrg> orgByHikCode) {
@@ -329,15 +469,20 @@ public class HikvisionAccessOrgAndPortalService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importHikOrgs() {
+        return importHikOrgs(false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importHikOrgs(boolean recalcFloorTemplates) {
         List<OrgItem> hikOrgs = permissionService.listOrgs();
 
-        // 拉取园区门禁点、梯控楼层与入驻企业预设，用于智能识别每个海康组织的默认门禁/梯控权限
+        // 拉取园区门禁点、梯控楼层与入驻企业预设，用于严格按海康组织路径匹配门禁/梯控权限
         List<ResourceRef> gateDoors = new ArrayList<>();
         List<ResourceRef> officeDoors = new ArrayList<>();
         try {
             HikvisionAccessService.DoorPageResult doorPage = accessService.listDoors(null, 1, 200);
             for (HikvisionAccessService.DoorItem d : doorPage.list()) {
-                if (d.name() != null && d.name().matches(".*电梯\\s*\\d+.*")) continue;
+                if (HikvisionAccessPermissionService.extractElevatorNumber(d.name()) != null) continue;
                 ResourceRef ref = new ResourceRef(d.indexCode(), d.name(), firstNonBlank(d.channelNo(), "1"), null, d.parentIndexCode(), null);
                 if (d.name() != null && d.name().contains("物业")) officeDoors.add(ref);
                 else gateDoors.add(ref);
@@ -364,6 +509,7 @@ public class HikvisionAccessOrgAndPortalService {
             log.debug("同步海康组织时读取梯控楼层降级跳过: {}", e.getMessage());
         }
         List<Integer> allFloorNos = new ArrayList<>(floorRefsByNo.keySet());
+        Set<String> splitFloorParents = HikvisionAccessPermissionService.findParentOrgsWithFloorChildren(hikOrgs, allFloorNos);
         List<Map<String, Object>> tenantPresets = permissionService.listTenantPresets();
 
         // 读取已有本地组织与人员台账，用于精准复用与人员归队
@@ -381,11 +527,14 @@ public class HikvisionAccessOrgAndPortalService {
             }
         }
 
+        Map<String, String> hikPathByCode = new HashMap<>();
         int created = 0;
         int updated = 0;
+        int calibratedFloors = 0;
         for (OrgItem item : hikOrgs) {
             String code = item.orgIndexCode().trim();
             String orgPath = firstNonBlank(item.orgPathName(), item.orgName());
+            hikPathByCode.put(code, orgPath);
             IotAccessOrg o = existingByHikCode.get(code);
             boolean isNew = (o == null);
             if (isNew) {
@@ -393,8 +542,10 @@ public class HikvisionAccessOrgAndPortalService {
                 o.setHikOrgIndexCode(code);
                 o.setDefaultValidDays(365);
                 o.setFollowContractEnd(1);
-                o.setDefaultWorkerType(IotAccessGrant.WORKER_REGULAR);
+                o.setDefaultWorkerType(HikvisionAccessPermissionService.inferWorkerTypeFromOrgPath(orgPath));
                 o.setStatus(1);
+            } else if (IotAccessGrant.WORKER_TEMP.equals(HikvisionAccessPermissionService.inferWorkerTypeFromOrgPath(orgPath))) {
+                o.setDefaultWorkerType(IotAccessGrant.WORKER_TEMP);
             }
             o.setOrgName(item.orgName());
             o.setParentHikOrgCode(trimOrNull(item.parentOrgIndexCode()));
@@ -406,7 +557,9 @@ public class HikvisionAccessOrgAndPortalService {
                 o.setTenantName(String.valueOf(matchedTenant.get("tenantName")));
             }
 
-            // 若该组织尚未配置默认门禁/梯控权限，优先继承本组织已有存量成员的权限，其次按海康组织路径/企业房源自动推断
+            // 严格按海康组织路径匹配默认门禁/梯控楼层：
+            // 1. 优先解析该组织自身路径中的明确楼层（如 云山快仓/1楼、云山快仓/6楼员工/临时工），绝不把整家企业的全楼层污染给单楼层子组织；
+            // 2. 仅当路径未含楼层且上级未按楼层拆分子组织时，才参考存量成员或企业房源预设。
             boolean noDoors = !StringUtils.hasText(o.getDoorCodesJson()) || "[]".equals(o.getDoorCodesJson().trim());
             boolean noFloors = !StringUtils.hasText(o.getFloorCodesJson()) || "[]".equals(o.getFloorCodesJson().trim());
             IotAccessGrant sample = sampleGrantByHikOrg.get(code);
@@ -421,15 +574,22 @@ public class HikvisionAccessOrgAndPortalService {
                     o.setDoorNames(HikvisionAccessPermissionService.summarizeResources(inferredDoors, false));
                 }
             }
-            if (noFloors) {
-                if (sample != null && StringUtils.hasText(sample.getFloorCodesJson()) && !"[]".equals(sample.getFloorCodesJson().trim())) {
-                    o.setFloorCodesJson(sample.getFloorCodesJson());
-                    o.setFloorNames(sample.getFloorNames());
-                } else {
-                    List<Integer> floorNos = HikvisionAccessPermissionService.inferFloorsFromOrgPath(orgPath, allFloorNos);
-                    if (floorNos.isEmpty() && matchedTenant != null && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
+
+            List<Integer> pathFloors = HikvisionAccessPermissionService.inferFloorsFromOrgPath(orgPath, allFloorNos);
+            boolean underSplitFloorParent = StringUtils.hasText(item.parentOrgIndexCode())
+                    && splitFloorParents.contains(item.parentOrgIndexCode().trim());
+            if (noFloors || (recalcFloorTemplates && !pathFloors.isEmpty())) {
+                List<Integer> floorNos = pathFloors;
+                if (floorNos.isEmpty() && noFloors) {
+                    if (sample != null && StringUtils.hasText(sample.getFloorCodesJson()) && !"[]".equals(sample.getFloorCodesJson().trim())) {
+                        o.setFloorCodesJson(sample.getFloorCodesJson());
+                        o.setFloorNames(sample.getFloorNames());
+                    } else if (!underSplitFloorParent && matchedTenant != null
+                            && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
                         floorNos = rec.stream().map(v -> ((Number) v).intValue()).distinct().sorted().toList();
                     }
+                }
+                if (!floorNos.isEmpty()) {
                     List<ResourceRef> inferredFloors = new ArrayList<>();
                     for (Integer fno : floorNos) {
                         List<ResourceRef> refs = floorRefsByNo.get(fno);
@@ -437,6 +597,7 @@ public class HikvisionAccessOrgAndPortalService {
                     }
                     o.setFloorCodesJson(permissionService.writeJson(inferredFloors));
                     o.setFloorNames(HikvisionAccessPermissionService.summarizeResources(inferredFloors, true));
+                    if (!noFloors && recalcFloorTemplates) calibratedFloors++;
                 }
             }
 
@@ -450,24 +611,39 @@ public class HikvisionAccessOrgAndPortalService {
             }
         }
 
-        // 将全部存量人员按海康 org_index_code 自动归队到对应组织（回填 org_ref_id）
+        // 将全部存量人员按海康 org_index_code 自动归队到对应叶组织（回填 org_ref_id 与完整海康路径）
         int linkedMembers = 0;
         for (IotAccessGrant g : allGrants) {
             if (!StringUtils.hasText(g.getOrgIndexCode())) continue;
-            IotAccessOrg org = existingByHikCode.get(g.getOrgIndexCode().trim());
-            if (org != null && !Objects.equals(g.getOrgRefId(), org.getId())) {
+            String code = g.getOrgIndexCode().trim();
+            IotAccessOrg org = existingByHikCode.get(code);
+            if (org == null) continue;
+            boolean changed = false;
+            if (!Objects.equals(g.getOrgRefId(), org.getId())) {
                 g.setOrgRefId(org.getId());
-                grantMapper.updateById(g);
+                changed = true;
                 linkedMembers++;
+            }
+            String fullPath = hikPathByCode.get(code);
+            if (StringUtils.hasText(fullPath) && !fullPath.equals(g.getOrgName())) {
+                g.setOrgName(truncate(fullPath, 190));
+                changed = true;
+            }
+            if (changed) {
+                grantMapper.updateById(g);
             }
         }
 
+        String msg = "已严格按海康组织树 1:1 同步：共 " + hikOrgs.size() + " 个海康组织（新增 " + created + "，更新 " + updated + "）"
+                + (calibratedFloors > 0 ? ("，已按子组织路径校准 " + calibratedFloors + " 个楼层模板") : "")
+                + "，归队 " + linkedMembers + " 名人员";
         return Map.of(
                 "created", created,
                 "updated", updated,
+                "calibratedFloors", calibratedFloors,
                 "linkedMembers", linkedMembers,
                 "total", hikOrgs.size(),
-                "message", "已按海康组织 1:1 同步：共 " + hikOrgs.size() + " 个海康组织（新增 " + created + "，更新 " + updated + "），自动归队 " + linkedMembers + " 名人员"
+                "message", msg
         );
     }
 
@@ -569,9 +745,14 @@ public class HikvisionAccessOrgAndPortalService {
         return out;
     }
 
-    /** 将组织最新配置的门禁与梯控权限批量同步下发至该组织全部生效中的人员 */
+    /** 将组织最新配置的门禁与梯控权限批量同步下发至该组织全部生效中的人员（可选包含下级子组织） */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> syncOrgPermissionsToMembers(Long orgId) {
+        return syncOrgPermissionsToMembers(orgId, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> syncOrgPermissionsToMembers(Long orgId, boolean includeChildren) {
         if (orgId == null) throw new BizException("缺少组织ID");
         IotAccessOrg org = orgMapper.selectById(orgId);
         if (org == null) throw new BizException("组织不存在");
@@ -580,39 +761,55 @@ public class HikvisionAccessOrgAndPortalService {
         if (doors.isEmpty() && floors.isEmpty()) {
             throw new BizException("组织尚未配置门禁点或梯控楼层，无法同步");
         }
+        SubtreeOrgScope scope = findSubtreeOrgScope(orgId, includeChildren);
         List<IotAccessGrant> members = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
                 .eq(IotAccessGrant::getStatus, IotAccessGrant.ST_ACTIVE)
                 .and(w -> {
-                    w.eq(IotAccessGrant::getOrgRefId, orgId);
-                    if (StringUtils.hasText(org.getHikOrgIndexCode())) {
-                        w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                    w.in(IotAccessGrant::getOrgRefId, scope.orgIds());
+                    if (!scope.hikOrgCodes().isEmpty()) {
+                        w.or().in(IotAccessGrant::getOrgIndexCode, scope.hikOrgCodes());
                     }
                 }));
         if (members.isEmpty()) {
-            return Map.of("count", 0, "message", "该组织当前没有生效中的成员");
+            return Map.of("count", 0, "message", includeChildren ? "该组织及下级子组织当前没有生效中的成员" : "该组织当前没有直属生效成员");
         }
 
-        List<PersonBrief> briefs = members.stream()
-                .map(m -> new PersonBrief(m.getPersonId(), m.getPersonName(), m.getPhoneNo(),
-                        firstNonBlank(org.getHikOrgIndexCode(), m.getOrgIndexCode()), org.getOrgName()))
-                .toList();
+        // 保留每位成员各自所属的子组织归属，仅统一刷新其门禁/梯控通道权限
+        int totalSynced = 0;
+        String lastSyncStatus = IotAccessGrant.SYNC_SYNCED;
+        String lastMsg = "";
         LocalDateTime startDt = LocalDate.now().atStartOfDay();
         LocalDateTime endDt = resolveOrgEndTime(org, null);
-        Map<String, Object> res = permissionService.grantPermissionsWithMeta(new GrantReq(
-                briefs,
-                org.getTenantRefId(),
-                org.getTenantName(),
-                doors,
-                floors,
-                startDt.format(LOCAL_DT),
-                endDt.format(LOCAL_DT),
-                "同步组织「" + org.getOrgName() + "」最新权限模板",
-                true
-        ), org.getId(), null, null);
+        Map<Long, List<IotAccessGrant>> byMemberOrg = new LinkedHashMap<>();
+        for (IotAccessGrant m : members) {
+            byMemberOrg.computeIfAbsent(m.getOrgRefId() != null ? m.getOrgRefId() : org.getId(), k -> new ArrayList<>()).add(m);
+        }
+        for (Map.Entry<Long, List<IotAccessGrant>> entry : byMemberOrg.entrySet()) {
+            List<IotAccessGrant> group = entry.getValue();
+            List<PersonBrief> briefs = group.stream()
+                    .map(m -> new PersonBrief(m.getPersonId(), m.getPersonName(), m.getPhoneNo(),
+                            firstNonBlank(m.getOrgIndexCode(), org.getHikOrgIndexCode()),
+                            firstNonBlank(m.getOrgName(), org.getOrgName())))
+                    .toList();
+            Map<String, Object> res = permissionService.grantPermissionsWithMeta(new GrantReq(
+                    briefs,
+                    org.getTenantRefId(),
+                    org.getTenantName(),
+                    doors,
+                    floors,
+                    startDt.format(LOCAL_DT),
+                    endDt.format(LOCAL_DT),
+                    "同步组织「" + org.getOrgName() + "」最新权限模板",
+                    true
+            ), entry.getKey(), null, null);
+            totalSynced += group.size();
+            lastSyncStatus = String.valueOf(res.getOrDefault("syncStatus", lastSyncStatus));
+            lastMsg = String.valueOf(res.getOrDefault("message", ""));
+        }
         return Map.of(
-                "count", members.size(),
-                "syncStatus", res.getOrDefault("syncStatus", ""),
-                "message", "已将组织权限同步至 " + members.size() + " 名成员。" + res.getOrDefault("message", "")
+                "count", totalSynced,
+                "syncStatus", lastSyncStatus,
+                "message", "已将组织权限同步至 " + totalSynced + " 名成员。" + lastMsg
         );
     }
 
@@ -1124,14 +1321,34 @@ public class HikvisionAccessOrgAndPortalService {
 
     public Map<String, Object> getTenantPortalProfile(Long accountId) {
         IotAccessTenantAccount acct = requireTenantAccount(accountId);
-        IotAccessOrg org = orgMapper.selectById(acct.getOrgRefId());
+        IotAccessOrg rootOrg = orgMapper.selectById(acct.getOrgRefId());
         IotAccessInactivityRule rule = getInactivityRule();
+        SubtreeOrgScope scope = findSubtreeOrgScope(acct.getOrgRefId(), true);
 
-        List<IotAccessGrant> members = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
+        List<IotAccessOrg> allOrgs = orgMapper.selectList(new LambdaQueryWrapper<>());
+        Map<String, IotAccessOrg> orgByHikCode = new HashMap<>();
+        for (IotAccessOrg o : allOrgs) {
+            if (StringUtils.hasText(o.getHikOrgIndexCode())) orgByHikCode.put(o.getHikOrgIndexCode().trim(), o);
+        }
+        List<Map<String, Object>> subOrgs = new ArrayList<>();
+        for (IotAccessOrg o : allOrgs) {
+            if (!scope.orgIds().contains(o.getId())) continue;
+            Map<String, Object> sm = new LinkedHashMap<>();
+            sm.put("id", o.getId());
+            sm.put("orgName", o.getOrgName());
+            sm.put("orgPathName", buildLocalOrgPath(o, orgByHikCode));
+            sm.put("doorNames", safe(o.getDoorNames()));
+            sm.put("floorNames", safe(o.getFloorNames()));
+            sm.put("defaultWorkerType", firstNonBlank(o.getDefaultWorkerType(), IotAccessGrant.WORKER_REGULAR));
+            subOrgs.add(sm);
+        }
+        subOrgs.sort(Comparator.comparing(m -> safe(String.valueOf(m.get("orgPathName")))));
+
+        List<IotAccessGrant> members = scope.orgIds().isEmpty() ? List.of() : grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
                 .and(w -> {
-                    w.eq(IotAccessGrant::getOrgRefId, acct.getOrgRefId());
-                    if (org != null && StringUtils.hasText(org.getHikOrgIndexCode())) {
-                        w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                    w.in(IotAccessGrant::getOrgRefId, scope.orgIds());
+                    if (!scope.hikOrgCodes().isEmpty()) {
+                        w.or().in(IotAccessGrant::getOrgIndexCode, scope.hikOrgCodes());
                     }
                 }));
         long pendingCount = enrollRequestMapper.selectCount(new LambdaQueryWrapper<IotAccessEnrollRequest>()
@@ -1145,10 +1362,12 @@ public class HikvisionAccessOrgAndPortalService {
         out.put("tenantName", acct.getTenantName());
         out.put("contactName", safe(acct.getContactName()));
         out.put("orgRefId", acct.getOrgRefId());
-        out.put("orgName", org != null ? org.getOrgName() : acct.getTenantName());
-        out.put("doorNames", org != null ? safe(org.getDoorNames()) : "");
-        out.put("floorNames", org != null ? safe(org.getFloorNames()) : "");
-        out.put("defaultWorkerType", org != null ? safe(org.getDefaultWorkerType()) : IotAccessGrant.WORKER_REGULAR);
+        out.put("orgName", rootOrg != null ? rootOrg.getOrgName() : acct.getTenantName());
+        out.put("orgPathName", rootOrg != null ? buildLocalOrgPath(rootOrg, orgByHikCode) : acct.getTenantName());
+        out.put("doorNames", rootOrg != null ? safe(rootOrg.getDoorNames()) : "");
+        out.put("floorNames", rootOrg != null ? safe(rootOrg.getFloorNames()) : "");
+        out.put("defaultWorkerType", rootOrg != null ? safe(rootOrg.getDefaultWorkerType()) : IotAccessGrant.WORKER_REGULAR);
+        out.put("subOrgs", subOrgs);
         out.put("activeMemberCount", members.stream().filter(g -> IotAccessGrant.ST_ACTIVE.equals(g.getStatus())).count());
         out.put("autoExpiredCount", members.stream().filter(g -> IotAccessGrant.ST_AUTO_EXPIRED.equals(g.getStatus())).count());
         out.put("pendingRequestCount", pendingCount);
@@ -1159,16 +1378,16 @@ public class HikvisionAccessOrgAndPortalService {
 
     public List<Map<String, Object>> listTenantPortalMembers(Long accountId) {
         IotAccessTenantAccount acct = requireTenantAccount(accountId);
-        IotAccessOrg org = orgMapper.selectById(acct.getOrgRefId());
-        String hikOrgCode = org == null ? null : trimOrNull(org.getHikOrgIndexCode());
-        return permissionService.listGrants(null, "ALL", null, acct.getOrgRefId(), hikOrgCode);
+        SubtreeOrgScope scope = findSubtreeOrgScope(acct.getOrgRefId(), true);
+        return permissionService.listGrantsInOrgScope(null, "ALL", null, scope.orgIds(), scope.hikOrgCodes());
     }
 
     public List<Map<String, Object>> listTenantPortalRequests(Long accountId) {
         IotAccessTenantAccount acct = requireTenantAccount(accountId);
+        SubtreeOrgScope scope = findSubtreeOrgScope(acct.getOrgRefId(), true);
         return enrollRequestMapper.selectList(new LambdaQueryWrapper<IotAccessEnrollRequest>()
                         .eq(IotAccessEnrollRequest::getTenantRefId, acct.getTenantRefId())
-                        .eq(IotAccessEnrollRequest::getOrgRefId, acct.getOrgRefId())
+                        .in(!scope.orgIds().isEmpty(), IotAccessEnrollRequest::getOrgRefId, scope.orgIds())
                         .orderByDesc(IotAccessEnrollRequest::getId)
                         .last("LIMIT 100"))
                 .stream().map(this::toEnrollRequestView).toList();
@@ -1177,7 +1396,12 @@ public class HikvisionAccessOrgAndPortalService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submitTenantEnrollRequest(Long accountId, TenantEnrollSubmitReq req) {
         IotAccessTenantAccount acct = requireTenantAccount(accountId);
-        IotAccessOrg org = orgMapper.selectById(acct.getOrgRefId());
+        SubtreeOrgScope scope = findSubtreeOrgScope(acct.getOrgRefId(), true);
+        Long chosenOrgId = (req != null && req.targetOrgRefId() != null) ? req.targetOrgRefId() : acct.getOrgRefId();
+        if (!scope.orgIds().contains(chosenOrgId)) {
+            throw new BizException("仅可向本企业所属的海康子组织提交申报");
+        }
+        IotAccessOrg org = orgMapper.selectById(chosenOrgId);
         if (org == null) throw new BizException("当前账号未绑定有效门禁组织，请联系园区物业");
         if (req == null) throw new BizException("请填写提交信息");
 
@@ -1200,13 +1424,15 @@ public class HikvisionAccessOrgAndPortalService {
             IotAccessGrant member = grantMapper.selectOne(new LambdaQueryWrapper<IotAccessGrant>()
                     .eq(IotAccessGrant::getPersonId, req.personId().trim())
                     .and(w -> {
-                        w.eq(IotAccessGrant::getOrgRefId, org.getId());
-                        if (StringUtils.hasText(org.getHikOrgIndexCode())) {
-                            w.or().eq(IotAccessGrant::getOrgIndexCode, org.getHikOrgIndexCode().trim());
+                        w.in(IotAccessGrant::getOrgRefId, scope.orgIds());
+                        if (!scope.hikOrgCodes().isEmpty()) {
+                            w.or().in(IotAccessGrant::getOrgIndexCode, scope.hikOrgCodes());
                         }
                     })
                     .last("LIMIT 1"));
-            if (member == null) throw new BizException("仅可操作本企业组织内的员工");
+            if (member == null) throw new BizException("仅可操作本企业组织树内的员工");
+            entity.setOrgRefId(member.getOrgRefId() != null ? member.getOrgRefId() : org.getId());
+            entity.setOrgName(firstNonBlank(member.getOrgName(), org.getOrgName()));
             entity.setPersonId(member.getPersonId());
             entity.setPersonName(member.getPersonName());
             entity.setPhoneNo(member.getPhoneNo());
@@ -1220,7 +1446,7 @@ public class HikvisionAccessOrgAndPortalService {
             entity.setCertificateNo(trimOrNull(req.certificateNo()));
             entity.setCardNo(trimOrNull(req.cardNo()));
             entity.setWorkerType(IotAccessGrant.WORKER_TEMP.equalsIgnoreCase(safe(req.workerType()))
-                    ? IotAccessGrant.WORKER_TEMP : IotAccessGrant.WORKER_REGULAR);
+                    ? IotAccessGrant.WORKER_TEMP : firstNonBlank(org.getDefaultWorkerType(), IotAccessGrant.WORKER_REGULAR));
             entity.setFaceDataBase64(trimOrNull(req.faceDataBase64()));
         }
         entity.setRemark(trimOrNull(req.remark()));

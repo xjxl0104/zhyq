@@ -202,4 +202,74 @@ class HikvisionAccessOrgAndPortalServiceTest {
         assertEquals(0, res.offlineCount());
         assertTrue(res.list().stream().allMatch(d -> Integer.valueOf(1).equals(d.online())));
     }
+
+    @Test
+    void strictlyFollowsHikvisionOrgTreeAndSeparatesYunshanFloorSubOrgs() throws Exception {
+        HikvisionArtemisClient artemis = mock(HikvisionArtemisClient.class);
+        HikvisionAccessService accessSvc = mock(HikvisionAccessService.class);
+        IotAccessGrantMapper grantMapper = mock(IotAccessGrantMapper.class);
+        IotAccessGrantLogMapper logMapper = mock(IotAccessGrantLogMapper.class);
+        IotAccessOrgMapper orgMapper = mock(IotAccessOrgMapper.class);
+        IotAccessInactivityRuleMapper ruleMapper = mock(IotAccessInactivityRuleMapper.class);
+        IotAccessTenantAccountMapper acctMapper = mock(IotAccessTenantAccountMapper.class);
+        IotAccessEnrollRequestMapper reqMapper = mock(IotAccessEnrollRequestMapper.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ObjectMapper om = new ObjectMapper();
+
+        // 模拟海康真实组织树：云山快仓下按楼层拆分为 1楼 / 6楼 / 6楼临时工
+        when(artemis.postArtemisData(eq("/api/resource/v1/org/orgList"), anyMap())).thenReturn(om.readTree("""
+                {
+                  "total": 4,
+                  "list": [
+                    {"orgIndexCode": "root", "orgName": "广州椰林海鲜码头产业园", "parentOrgIndexCode": ""},
+                    {"orgIndexCode": "ys", "orgName": "云山快仓", "parentOrgIndexCode": "root"},
+                    {"orgIndexCode": "ys-1f", "orgName": "1楼员工", "parentOrgIndexCode": "ys"},
+                    {"orgIndexCode": "ys-6f-tmp", "orgName": "6楼临时工", "parentOrgIndexCode": "ys"}
+                  ]
+                }
+                """));
+        when(accessSvc.listDoors(isNull(), eq(1), eq(200))).thenReturn(
+                new HikvisionAccessService.DoorPageResult(1, 1, 0, 1, 200, List.of(
+                        new HikvisionAccessService.DoorItem("door-1", "大门入口1", "acs-1", "", "", "", "", "", "1", "", 1, "在线", 2, "关")
+                )));
+        when(accessSvc.listElevators(isNull())).thenReturn(
+                new HikvisionAccessService.ElevatorOverviewResult(1, 1, 0, 3, List.of(
+                        new HikvisionAccessService.ElevatorControllerItem("ecs-1", "电梯1", "DS-K2210", "", "", 1, "在线", 3, List.of(
+                                new HikvisionAccessService.FloorItem("fl-1", "1F", 1, "1", "ecs-1"),
+                                new HikvisionAccessService.FloorItem("fl-2", "2F", 2, "2", "ecs-1"),
+                                new HikvisionAccessService.FloorItem("fl-6", "6F", 6, "6", "ecs-1")
+                        ))
+                )));
+        when(jdbc.queryForList(anyString())).thenReturn(List.of(Map.of(
+                "id", 10L, "name", "广东云山供应链科技有限公司", "room_names", "102、201、602"
+        )));
+        when(orgMapper.selectList(any())).thenReturn(List.of());
+        when(grantMapper.selectList(any())).thenReturn(List.of());
+
+        List<IotAccessOrg> inserted = new java.util.ArrayList<>();
+        doAnswer(inv -> {
+            IotAccessOrg o = inv.getArgument(0);
+            o.setId((long) (inserted.size() + 1));
+            inserted.add(o);
+            return 1;
+        }).when(orgMapper).insert(any(IotAccessOrg.class));
+
+        HikvisionAccessPermissionService permSvc = new HikvisionAccessPermissionService(artemis, grantMapper, logMapper, jdbc, om);
+        HikvisionAccessOrgAndPortalService svc = new HikvisionAccessOrgAndPortalService(
+                artemis, accessSvc, permSvc, orgMapper, grantMapper, ruleMapper, acctMapper, reqMapper,
+                new BCryptPasswordEncoder(), jdbc);
+
+        Map<String, Object> out = svc.importHikOrgs(true);
+        assertEquals(4, out.get("total"));
+
+        IotAccessOrg f1 = inserted.stream().filter(o -> "ys-1f".equals(o.getHikOrgIndexCode())).findFirst().orElseThrow();
+        IotAccessOrg f6 = inserted.stream().filter(o -> "ys-6f-tmp".equals(o.getHikOrgIndexCode())).findFirst().orElseThrow();
+        // 严格按各自子组织楼层分配：1楼员工只含 1F（不含 2F/6F），6楼临时工只含 1F+6F（不含 2F）且默认为临时工
+        assertTrue(f1.getFloorNames().contains("1F"));
+        assertFalse(f1.getFloorNames().contains("6F"));
+        assertFalse(f1.getFloorNames().contains("2F"));
+        assertTrue(f6.getFloorNames().contains("6F"));
+        assertFalse(f6.getFloorNames().contains("2F"));
+        assertEquals(IotAccessGrant.WORKER_TEMP, f6.getDefaultWorkerType());
+    }
 }

@@ -195,6 +195,17 @@ class HikvisionAccessPermissionServiceTest {
     }
 
     @Test
+    void parsesFloorRangesMultiFloorsRoomsAndTempWorkerFromOrgPath() {
+        List<Integer> all = List.of(1, 2, 3, 4, 5, 6, 7, 8);
+        assertEquals(List.of(1, 2, 3), HikvisionAccessPermissionService.inferFloorsFromOrgPath("产业园 / 云山快仓 / 1-3楼", all));
+        assertEquals(List.of(1, 2, 3), HikvisionAccessPermissionService.inferFloorsFromOrgPath("产业园 / 云山快仓 / 2、3楼员工", all));
+        assertEquals(List.of(1, 6), HikvisionAccessPermissionService.inferFloorsFromOrgPath("产业园 / 云山快仓 / 602仓", all));
+        assertEquals(List.of(1), HikvisionAccessPermissionService.inferFloorsFromOrgPath("产业园 / 云山快仓 / 1楼", all));
+        assertEquals(IotAccessGrant.WORKER_TEMP, HikvisionAccessPermissionService.inferWorkerTypeFromOrgPath("产业园 / 云山快仓 / 六楼 / 临时工"));
+        assertEquals(IotAccessGrant.WORKER_REGULAR, HikvisionAccessPermissionService.inferWorkerTypeFromOrgPath("产业园 / 云山快仓 / 六楼 / 正式员工"));
+    }
+
+    @Test
     void extractsElevatorNumbersAcrossNamingVariantsAndResyncsSingleElevator() throws Exception {
         assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("电梯12"));
         assertEquals(12, HikvisionAccessPermissionService.extractElevatorNumber("12号电梯"));

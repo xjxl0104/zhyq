@@ -43,8 +43,12 @@ public class HikvisionAccessPermissionService {
     private static final ZoneId CN_ZONE = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter HIK_ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
     private static final DateTimeFormatter LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final Pattern ROOM_FLOOR_PATTERN = Pattern.compile("\\b([1-9])0[1-9]\\b");
+    private static final Pattern ROOM_FLOOR_PATTERN = Pattern.compile("(?<!\\d)([1-9])0[1-9](?!\\d)");
+    private static final Pattern FLOOR_RANGE_PATTERN = Pattern.compile("([1-9])\\s*[-~～至到]\\s*([1-9])\\s*[层楼Ff]");
+    private static final Pattern FLOOR_LIST_PATTERN = Pattern.compile("([1-9](?:\\s*[、,/，&和]\\s*[1-9])+)\\s*[层楼Ff]");
     private static final Pattern CN_FLOOR_PATTERN = Pattern.compile("([1-9])\\s*[层楼Ff]");
+    private static final Pattern CN_CHAR_FLOOR_RANGE_PATTERN = Pattern.compile("([一二三四五六七八九])\\s*[-~～至到]\\s*([一二三四五六七八九])\\s*[层楼]");
+    private static final Pattern CN_CHAR_FLOOR_LIST_PATTERN = Pattern.compile("([一二三四五六七八九](?:\\s*[、,/，&和]?\\s*[一二三四五六七八九])*)\\s*[层楼]");
     private static final Pattern CN_CHAR_FLOOR_PATTERN = Pattern.compile("([一二三四五六七八九])\\s*[层楼]");
     private static final Pattern ELEVATOR_NUM_AFTER_PATTERN = Pattern.compile("电梯\\s*#?\\s*(\\d+)");
     private static final Pattern ELEVATOR_NUM_BEFORE_PATTERN = Pattern.compile("(\\d+)\\s*(?:号|#)\\s*电梯|(\\d+)\\s*号?梯");
@@ -151,7 +155,7 @@ public class HikvisionAccessPermissionService {
     }
 
     public List<OrgItem> listOrgs() {
-        List<OrgItem> out = new ArrayList<>();
+        List<OrgItem> raw = new ArrayList<>();
         try {
             for (int pageNo = 1; pageNo <= 10; pageNo++) {
                 JsonNode data = artemisClient.postArtemisData("/api/resource/v1/org/orgList", Map.of("pageNo", pageNo, "pageSize", 200));
@@ -160,12 +164,18 @@ public class HikvisionAccessPermissionService {
                 for (JsonNode n : list) {
                     String code = text(n, "orgIndexCode");
                     if (!StringUtils.hasText(code)) continue;
-                    out.add(new OrgItem(
-                            code,
-                            firstNonBlank(text(n, "orgName"), code),
-                            text(n, "parentOrgIndexCode"),
-                            formatPath(firstNonBlank(text(n, "orgPathName"), text(n, "orgPath"), text(n, "orgName")))
-                    ));
+                    String orgName = firstNonBlank(text(n, "orgName"), code);
+                    String parentCode = text(n, "parentOrgIndexCode");
+                    String rawPathName = formatPath(text(n, "orgPathName"));
+                    if (!StringUtils.hasText(rawPathName)) {
+                        String fallbackPath = formatPath(text(n, "orgPath"));
+                        // 仅当 orgPath 不是编码串（如 root000000 / 32位hex）时才直接采信
+                        if (StringUtils.hasText(fallbackPath) && !fallbackPath.contains("root000000")
+                                && !fallbackPath.matches(".*[a-f0-9]{16,}.*")) {
+                            rawPathName = fallbackPath;
+                        }
+                    }
+                    raw.add(new OrgItem(code, orgName, parentCode, rawPathName));
                 }
                 long total = data.path("total").asLong(0L);
                 if ((long) pageNo * 200 >= total || list.size() < 200) break;
@@ -175,7 +185,7 @@ public class HikvisionAccessPermissionService {
             try {
                 JsonNode root = artemisClient.postArtemisData("/api/resource/v1/org/rootOrg", Map.of());
                 if (root != null && StringUtils.hasText(text(root, "orgIndexCode"))) {
-                    out.add(new OrgItem(
+                    raw.add(new OrgItem(
                             text(root, "orgIndexCode"),
                             firstNonBlank(text(root, "orgName"), "默认根组织"),
                             "",
@@ -186,7 +196,32 @@ public class HikvisionAccessPermissionService {
                 throw new BizException("查询海康组织目录失败：" + friendlyHikError(ex.getMessage()));
             }
         }
+        // 按 parentOrgIndexCode 精确补全每级组织的完整中文层级路径（严格与海康组织树 1:1 一致）
+        Map<String, OrgItem> byCode = new LinkedHashMap<>();
+        for (OrgItem item : raw) {
+            byCode.put(item.orgIndexCode(), item);
+        }
+        List<OrgItem> out = new ArrayList<>(raw.size());
+        for (OrgItem item : raw) {
+            String fullPath = buildHikOrgFullPath(item, byCode);
+            String resolvedPath = StringUtils.hasText(fullPath) ? fullPath : firstNonBlank(item.orgPathName(), item.orgName());
+            out.add(new OrgItem(item.orgIndexCode(), item.orgName(), item.parentOrgIndexCode(), resolvedPath));
+        }
         return out;
+    }
+
+    private static String buildHikOrgFullPath(OrgItem item, Map<String, OrgItem> byCode) {
+        LinkedList<String> parts = new LinkedList<>();
+        Set<String> visited = new HashSet<>();
+        OrgItem cur = item;
+        while (cur != null) {
+            if (!visited.add(cur.orgIndexCode())) break;
+            parts.addFirst(cur.orgName());
+            String parent = safe(cur.parentOrgIndexCode()).trim();
+            if (parent.isEmpty()) break;
+            cur = byCode.get(parent);
+        }
+        return parts.size() >= 2 ? String.join(" / ", parts) : (parts.isEmpty() ? "" : parts.getFirst());
     }
 
     // =========================================================================
@@ -1093,18 +1128,30 @@ public class HikvisionAccessPermissionService {
     }
 
     public List<Map<String, Object>> listGrants(String keyword, String status, Long tenantRefId, Long orgRefId, String hikOrgIndexCode) {
+        Set<Long> orgIds = orgRefId == null ? Set.of() : Set.of(orgRefId);
+        Set<String> hikCodes = StringUtils.hasText(hikOrgIndexCode) ? Set.of(hikOrgIndexCode.trim()) : Set.of();
+        return listGrantsInOrgScope(keyword, status, tenantRefId, orgIds, hikCodes);
+    }
+
+    public List<Map<String, Object>> listGrantsInOrgScope(String keyword,
+                                                          String status,
+                                                          Long tenantRefId,
+                                                          Collection<Long> orgRefIds,
+                                                          Collection<String> hikOrgIndexCodes) {
         LambdaQueryWrapper<IotAccessGrant> qw = new LambdaQueryWrapper<IotAccessGrant>()
                 .eq(StringUtils.hasText(status) && !"ALL".equalsIgnoreCase(status), IotAccessGrant::getStatus, status)
                 .eq(tenantRefId != null, IotAccessGrant::getTenantRefId, tenantRefId)
                 .orderByDesc(IotAccessGrant::getLastSyncTime)
                 .orderByDesc(IotAccessGrant::getId);
-        if (orgRefId != null && StringUtils.hasText(hikOrgIndexCode)) {
-            String hikCode = hikOrgIndexCode.trim();
-            qw.and(w -> w.eq(IotAccessGrant::getOrgRefId, orgRefId).or().eq(IotAccessGrant::getOrgIndexCode, hikCode));
-        } else if (orgRefId != null) {
-            qw.eq(IotAccessGrant::getOrgRefId, orgRefId);
-        } else if (StringUtils.hasText(hikOrgIndexCode)) {
-            qw.eq(IotAccessGrant::getOrgIndexCode, hikOrgIndexCode.trim());
+        List<Long> cleanIds = orgRefIds == null ? List.of() : orgRefIds.stream().filter(Objects::nonNull).distinct().toList();
+        List<String> cleanCodes = hikOrgIndexCodes == null ? List.of() : hikOrgIndexCodes.stream()
+                .filter(StringUtils::hasText).map(String::trim).distinct().toList();
+        if (!cleanIds.isEmpty() && !cleanCodes.isEmpty()) {
+            qw.and(w -> w.in(IotAccessGrant::getOrgRefId, cleanIds).or().in(IotAccessGrant::getOrgIndexCode, cleanCodes));
+        } else if (!cleanIds.isEmpty()) {
+            qw.in(IotAccessGrant::getOrgRefId, cleanIds);
+        } else if (!cleanCodes.isEmpty()) {
+            qw.in(IotAccessGrant::getOrgIndexCode, cleanCodes);
         }
         List<IotAccessGrant> rows = grantMapper.selectList(qw);
         String kw = StringUtils.hasText(keyword) ? keyword.trim().toLowerCase(Locale.ROOT) : "";
@@ -1214,10 +1261,45 @@ public class HikvisionAccessPermissionService {
 
     static List<Integer> inferFloorsFromOrgPath(String orgPath, List<Integer> allFloors) {
         if (!StringUtils.hasText(orgPath)) return List.of();
-        if (orgPath.contains("物业") || orgPath.contains("管理层")) {
+        if (orgPath.contains("物业") || orgPath.contains("管理层") || orgPath.contains("全楼层")) {
             return allFloors.isEmpty() ? List.of(1, 2, 3, 4, 5, 6, 7, 8) : allFloors;
         }
         Set<Integer> found = new TreeSet<>();
+        // 1. 数字区间，如 1-2楼、2~3F、1至3层
+        Matcher mRange = FLOOR_RANGE_PATTERN.matcher(orgPath);
+        while (mRange.find()) {
+            int a = Integer.parseInt(mRange.group(1));
+            int b = Integer.parseInt(mRange.group(2));
+            for (int f = Math.min(a, b); f <= Math.max(a, b); f++) found.add(f);
+        }
+        // 2. 中文区间，如 一至三楼、二-三层
+        Matcher mCnRange = CN_CHAR_FLOOR_RANGE_PATTERN.matcher(orgPath);
+        while (mCnRange.find()) {
+            int a = chineseDigitToFloor(mCnRange.group(1));
+            int b = chineseDigitToFloor(mCnRange.group(2));
+            if (a > 0 && b > 0) {
+                for (int f = Math.min(a, b); f <= Math.max(a, b); f++) found.add(f);
+            }
+        }
+        // 3. 多楼层列表，如 1、2楼、2/3楼、1,2,3F
+        Matcher mList = FLOOR_LIST_PATTERN.matcher(orgPath);
+        while (mList.find()) {
+            String seq = mList.group(1);
+            for (int i = 0; i < seq.length(); i++) {
+                char c = seq.charAt(i);
+                if (c >= '1' && c <= '9') found.add(c - '0');
+            }
+        }
+        // 4. 中文多楼层，如 二、三楼、一二楼
+        Matcher mCnList = CN_CHAR_FLOOR_LIST_PATTERN.matcher(orgPath);
+        while (mCnList.find()) {
+            String seq = mCnList.group(1);
+            for (int i = 0; i < seq.length(); i++) {
+                int f = chineseDigitToFloor(String.valueOf(seq.charAt(i)));
+                if (f > 0) found.add(f);
+            }
+        }
+        // 5. 单楼层，如 6楼 / 6F / 六楼
         Matcher mDigit = CN_FLOOR_PATTERN.matcher(orgPath);
         while (mDigit.find()) {
             found.add(Integer.parseInt(mDigit.group(1)));
@@ -1227,9 +1309,37 @@ public class HikvisionAccessPermissionService {
             int f = chineseDigitToFloor(mCn.group(1));
             if (f > 0) found.add(f);
         }
+        // 6. 房间号，如 102 / 201 / 602
+        Matcher mRoom = ROOM_FLOOR_PATTERN.matcher(orgPath);
+        while (mRoom.find()) {
+            found.add(Integer.parseInt(mRoom.group(1)));
+        }
         if (found.isEmpty()) return List.of();
         found.add(1); // 1楼大堂必通
         return new ArrayList<>(found);
+    }
+
+    static String inferWorkerTypeFromOrgPath(String orgPath) {
+        if (StringUtils.hasText(orgPath) && (orgPath.contains("临时") || orgPath.contains("外包") || orgPath.contains("兼职"))) {
+            return IotAccessGrant.WORKER_TEMP;
+        }
+        return IotAccessGrant.WORKER_REGULAR;
+    }
+
+    /**
+     * 找出海康组织树中「下级已按楼层拆分子组织」的上级组织编码集合（例如：云山快仓下分了 1楼/2楼/3楼/6楼/7楼）。
+     * 用于严格按海康子组织分配楼层，防止把整家租户的全部楼层错发给某个单一楼层或无楼层子组织。
+     */
+    static Set<String> findParentOrgsWithFloorChildren(Collection<OrgItem> orgs, List<Integer> allFloorNos) {
+        Set<String> parents = new HashSet<>();
+        if (orgs == null) return parents;
+        for (OrgItem o : orgs) {
+            if (!StringUtils.hasText(o.parentOrgIndexCode())) continue;
+            if (!inferFloorsFromOrgPath(o.orgName(), allFloorNos).isEmpty()) {
+                parents.add(o.parentOrgIndexCode().trim());
+            }
+        }
+        return parents;
     }
 
     private static int chineseDigitToFloor(String ch) {
@@ -1253,8 +1363,9 @@ public class HikvisionAccessPermissionService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importExistingFromHikvision(boolean overwriteExisting) {
         // 1. 拉取组织、门禁点、梯控主机与楼层通道
+        List<OrgItem> hikOrgList = listOrgs();
         Map<String, OrgItem> orgMap = new HashMap<>();
-        for (OrgItem o : listOrgs()) {
+        for (OrgItem o : hikOrgList) {
             orgMap.put(o.orgIndexCode(), o);
         }
 
@@ -1323,6 +1434,7 @@ public class HikvisionAccessPermissionService {
             log.warn("迁入存量时拉取楼层通道失败: {}", e.getMessage());
         }
         List<Integer> allFloorNos = new ArrayList<>(floorRefsByNo.keySet());
+        Set<String> splitFloorParents = findParentOrgsWithFloorChildren(hikOrgList, allFloorNos);
 
         // 2. 全量拉取海康卡表（获取每人虚拟梯控卡号与有效起止日期）
         Map<String, JsonNode> activeCardByPerson = new HashMap<>();
@@ -1399,18 +1511,21 @@ public class HikvisionAccessPermissionService {
                         ? null : ((Number) matchedTenant.get("tenantId")).longValue();
                 String tenantName = matchedTenant == null ? null : String.valueOf(matchedTenant.get("tenantName"));
 
-                // 推断大门与楼层权限
+                // 推断大门与楼层权限（严格以海康组织路径为准：若上级组织已按楼层拆分子组织，绝不把整家企业的全楼层误赋给子组织）
                 boolean isProperty = orgPath != null && (orgPath.contains("物业") || orgPath.contains("管理层"));
                 List<ResourceRef> inferredDoors = isProperty ? allGateAndOfficeDoors : gateDoors;
                 List<Integer> floorNos = inferFloorsFromOrgPath(orgPath, allFloorNos);
+                boolean underSplitFloorParent = org != null && StringUtils.hasText(org.parentOrgIndexCode())
+                        && splitFloorParents.contains(org.parentOrgIndexCode().trim());
                 String floorNote;
                 if (!floorNos.isEmpty()) {
-                    floorNote = isProperty ? "海康存量迁入（物业/管理层全楼层）" : "海康存量迁入（按组织自动识别楼层）";
-                } else if (matchedTenant != null && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
+                    floorNote = isProperty ? "海康存量迁入（物业/管理层全楼层）" : "海康存量迁入（严格按海康组织识别楼层）";
+                } else if (!underSplitFloorParent && matchedTenant != null
+                        && matchedTenant.get("recommendedFloors") instanceof List<?> rec && !rec.isEmpty()) {
                     floorNos = rec.stream().map(o -> ((Number) o).intValue()).distinct().sorted().toList();
                     floorNote = "海康存量迁入（按企业房源识别楼层）";
                 } else {
-                    floorNote = "海康存量迁入（默认园区大门，可点击编辑补充楼层）";
+                    floorNote = "海康存量迁入（默认园区大门，可按海康组织配置楼层）";
                 }
 
                 List<ResourceRef> inferredFloors = new ArrayList<>();
@@ -1431,6 +1546,7 @@ public class HikvisionAccessPermissionService {
                 g.setOrgName(truncate(orgPath, 190));
                 g.setTenantRefId(tenantRefId);
                 g.setTenantName(trimOrNull(tenantName));
+                g.setWorkerType(inferWorkerTypeFromOrgPath(orgPath));
                 g.setDoorCodesJson(writeJson(inferredDoors));
                 g.setDoorNames(summarizeResources(inferredDoors, false));
                 g.setFloorCodesJson(writeJson(inferredFloors));

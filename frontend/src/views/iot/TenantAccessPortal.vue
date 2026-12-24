@@ -73,7 +73,22 @@
         <!-- Tab 1: 录入新员工 -->
         <el-tab-pane label="录入新员工" name="enroll">
           <div class="panel-card">
-            <el-form label-width="96px" class="enroll-form">
+            <el-form label-width="105px" class="enroll-form">
+              <el-form-item v-if="(profile.subOrgs || []).length > 1" label="楼层 / 子组织" required>
+                <el-select
+                  v-model="enrollForm.targetOrgRefId"
+                  placeholder="请选择员工所属的楼层子组织"
+                  style="width: 100%"
+                  @change="onSubOrgChange"
+                >
+                  <el-option
+                    v-for="o in profile.subOrgs"
+                    :key="o.id"
+                    :label="`${o.orgPathName || o.orgName}${o.floorNames ? `（${o.floorNames}）` : ''}`"
+                    :value="o.id"
+                  />
+                </el-select>
+              </el-form-item>
               <el-form-item label="员工姓名" required>
                 <el-input v-model="enrollForm.personName" placeholder="请输入员工真实姓名" />
               </el-form-item>
@@ -118,6 +133,7 @@
           <div class="panel-card">
             <el-table :data="memberList" v-loading="loadingData" border stripe empty-text="本企业组织暂无已开通人员">
               <el-table-column prop="personName" label="姓名" min-width="100" />
+              <el-table-column prop="orgName" label="所属组织 / 楼层" min-width="160" show-overflow-tooltip />
               <el-table-column prop="phoneNo" label="手机号" width="125" />
               <el-table-column label="类型" width="90" align="center">
                 <template #default="{ row }">
@@ -168,6 +184,7 @@
             <el-table :data="requestList" v-loading="loadingData" border stripe empty-text="暂无申报记录">
               <el-table-column prop="createTime" label="提交时间" width="165" />
               <el-table-column prop="personName" label="员工姓名" min-width="100" />
+              <el-table-column prop="orgName" label="目标子组织" min-width="140" show-overflow-tooltip />
               <el-table-column label="申请类型" width="105" align="center">
                 <template #default="{ row }">
                   <el-tag size="small" effect="plain">{{ requestTypeLabel(row.requestType) }}</el-tag>
@@ -208,10 +225,13 @@ const activeTab = ref('enroll')
 const loginForm = reactive({ username: '', password: '' })
 const profile = reactive({
   tenantName: '',
+  orgRefId: null,
   orgName: '',
+  orgPathName: '',
   doorNames: '',
   floorNames: '',
   defaultWorkerType: 'REGULAR',
+  subOrgs: [],
   activeMemberCount: 0,
   autoExpiredCount: 0,
   pendingRequestCount: 0,
@@ -223,6 +243,7 @@ const memberList = ref([])
 const requestList = ref([])
 
 const enrollForm = reactive({
+  targetOrgRefId: null,
   personName: '',
   phoneNo: '',
   workerType: 'REGULAR',
@@ -232,6 +253,13 @@ const enrollForm = reactive({
   faceDataBase64: '',
   facePreview: ''
 })
+
+function onSubOrgChange(id) {
+  const chosen = (profile.subOrgs || []).find((o) => o.id === id)
+  if (chosen?.defaultWorkerType) {
+    enrollForm.workerType = chosen.defaultWorkerType
+  }
+}
 
 function memberStatusType(st) {
   if (st === 'ACTIVE') return 'success'
@@ -298,6 +326,10 @@ async function loadAll() {
       tenantPortalApi.requests()
     ])
     Object.assign(profile, me || {})
+    if (!enrollForm.targetOrgRefId && (profile.subOrgs || []).length) {
+      const firstLeaf = profile.subOrgs.find((o) => o.id !== profile.orgRefId && o.floorNames) || profile.subOrgs[0]
+      enrollForm.targetOrgRefId = firstLeaf.id
+    }
     enrollForm.workerType = profile.defaultWorkerType || 'REGULAR'
     memberList.value = Array.isArray(members) ? members : []
     requestList.value = Array.isArray(reqs) ? reqs : []
@@ -368,6 +400,7 @@ async function submitEnroll() {
   try {
     const res = await tenantPortalApi.submitRequest({
       requestType: 'ENROLL',
+      targetOrgRefId: enrollForm.targetOrgRefId || undefined,
       personName: enrollForm.personName.trim(),
       phoneNo: enrollForm.phoneNo.trim(),
       workerType: enrollForm.workerType,

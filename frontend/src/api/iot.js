@@ -101,10 +101,10 @@ export const accessApi = {
   // 门禁梯控组织管理（按组织配置权限 + 录人自动赋权）
   managedOrgs: (params) => request.get('/iot/access/managed-orgs', { params, ...HIK_QUERY_OPT }),
   saveManagedOrg: (data) => request.post('/iot/access/managed-orgs', data, HIK_BATCH_OPT),
-  importHikOrgs: () => request.post('/iot/access/managed-orgs/import-hik', {}, HIK_BATCH_OPT),
+  importHikOrgs: (data = {}) => request.post('/iot/access/managed-orgs/import-hik', data, HIK_BATCH_OPT),
   deleteManagedOrg: (id) => request.delete(`/iot/access/managed-orgs/${id}`),
   enrollToOrg: (data) => request.post('/iot/access/managed-orgs/enroll', data, HIK_BATCH_OPT),
-  syncOrgMembers: (id) => request.post(`/iot/access/managed-orgs/${id}/sync-members`, {}, HIK_BATCH_OPT),
+  syncOrgMembers: (id, data = {}) => request.post(`/iot/access/managed-orgs/${id}/sync-members`, data, HIK_BATCH_OPT),
 
   // 连续未打卡自动失效规则
   getInactivityRule: () => request.get('/iot/access/inactivity-rule'),
