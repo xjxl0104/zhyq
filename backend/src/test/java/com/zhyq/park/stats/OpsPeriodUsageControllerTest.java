@@ -187,14 +187,17 @@ class OpsPeriodUsageControllerTest {
                         "manage_area", new java.math.BigDecimal("91600"), "rented_area", new java.math.BigDecimal("91600"),
                         "vacant_area", java.math.BigDecimal.ZERO));
             }
-            if (sql.contains("FROM crm_inv_customer") && !sql.contains("UNION ALL")) {
+            if (sql.contains("SELECT DISTINCT TRIM(name)") && sql.contains("FROM crm_inv_customer")) {
+                return List.of(Map.of("cname", "客户A"), Map.of("cname", "客户B"), Map.of("cname", "共享客户"));
+            }
+            if (sql.contains("SELECT DISTINCT TRIM(name)") && sql.contains("FROM crm_customer")) {
+                return List.of(Map.of("cname", "共享客户"), Map.of("cname", "客户C"));
+            }
+            if (sql.contains("FROM crm_inv_customer")) {
                 return List.of(Map.of("total_cnt", 32, "period_cnt", 5, "nm_total", 2, "nm_period", 1, "visited_period", 2));
             }
-            if (sql.contains("FROM crm_customer") && !sql.contains("UNION ALL")) {
+            if (sql.contains("FROM crm_customer")) {
                 return List.of(Map.of("total_cnt", 15, "period_cnt", 15));
-            }
-            if (sql.contains("UNION ALL")) {
-                return List.of(Map.of("period_distinct", 19));
             }
             if (sql.contains("FROM crm_lead")) {
                 return List.of(Map.of("period_cnt", 3, "nm_period", 1, "visited_period", 3));
@@ -248,7 +251,7 @@ class OpsPeriodUsageControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.source").value("dipark_biz_metrics"))
                 .andExpect(jsonPath("$.data.metrics.occupancy_rate").value(100.0))
-                .andExpect(jsonPath("$.data.metrics.crm_customers_entered_period").value(19))
+                .andExpect(jsonPath("$.data.metrics.crm_customers_entered_period").value(4))
                 .andExpect(jsonPath("$.data.metrics.crm_new_media_leads_period").value(2))
                 .andExpect(jsonPath("$.data.metrics.crm_visits_in_period").value(8))
                 .andExpect(jsonPath("$.data.metrics.crm_visits_out_period").value(6))

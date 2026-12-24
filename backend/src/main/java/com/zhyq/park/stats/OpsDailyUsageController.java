@@ -290,13 +290,23 @@ public class OpsDailyUsageController {
                             + "SUM(CASE WHEN create_time >= ? AND create_time < ? THEN 1 ELSE 0 END) AS period_cnt "
                             + "FROM crm_customer WHERE deleted = 0 AND " + TEST_NAME_FILTER,
                     startTs, endTs);
-            Map<String, Object> distinctCust = queryOne(
-                    "SELECT COUNT(DISTINCT cname) AS period_distinct FROM ("
-                            + "SELECT TRIM(name) AS cname FROM crm_inv_customer WHERE deleted = 0 AND " + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ? "
-                            + "UNION ALL "
-                            + "SELECT TRIM(name) AS cname FROM crm_customer WHERE deleted = 0 AND " + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ?"
-                            + ") t",
-                    startTs, endTs, startTs, endTs);
+            // 分表查询后在内存按去空格名称去重，规避新旧表 collation 不一致导致 MySQL UNION 报 1271
+            Set<String> distinctNames = new LinkedHashSet<>();
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT DISTINCT TRIM(name) AS cname FROM crm_inv_customer WHERE deleted = 0 AND "
+                            + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ?",
+                    startTs, endTs)) {
+                Object v = r.get("cname");
+                if (v != null && !v.toString().isBlank()) distinctNames.add(v.toString().trim());
+            }
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT DISTINCT TRIM(name) AS cname FROM crm_customer WHERE deleted = 0 AND "
+                            + TEST_NAME_FILTER + " AND create_time >= ? AND create_time < ?",
+                    startTs, endTs)) {
+                Object v = r.get("cname");
+                if (v != null && !v.toString().isBlank()) distinctNames.add(v.toString().trim());
+            }
+            long distinctPeriod = distinctNames.size();
             Map<String, Object> leadStat = queryOne(
                     "SELECT COUNT(*) AS period_cnt, "
                             + "SUM(CASE WHEN " + NEW_MEDIA_SOURCE_FILTER + " THEN 1 ELSE 0 END) AS nm_period, "
@@ -325,7 +335,6 @@ public class OpsDailyUsageController {
 
             long invPeriod = safeLong(invCust.get("period_cnt"));
             long mktPeriod = safeLong(mktCust.get("period_cnt"));
-            long distinctPeriod = safeLong(distinctCust.get("period_distinct"));
             long leadsPeriod = safeLong(leadStat.get("period_cnt"));
             long newMediaPeriod = safeLong(invCust.get("nm_period")) + safeLong(leadStat.get("nm_period"));
             long newMediaTotal = safeLong(invCust.get("nm_total"));
