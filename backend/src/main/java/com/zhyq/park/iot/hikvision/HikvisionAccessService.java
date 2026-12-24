@@ -126,9 +126,20 @@ public class HikvisionAccessService {
             List<ElevatorControllerItem> list
     ) {}
 
+    /** 30 秒短期读缓存（仅无关键字全量查询命中，避免首页 overview/doors/elevators/orgs 并发重复打海康） */
+    private volatile long doorCacheAtMs = 0L;
+    private volatile DoorPageResult doorCache = null;
+    private volatile long elevatorCacheAtMs = 0L;
+    private volatile ElevatorOverviewResult elevatorCache = null;
+
     public DoorPageResult listDoors(String keyword, int pageNo, int pageSize) {
         int safePageNo = Math.max(1, pageNo);
         int safePageSize = Math.min(Math.max(1, pageSize), 200);
+        boolean cacheable = !StringUtils.hasText(keyword) && safePageNo == 1 && safePageSize >= 100;
+        long nowMs = System.currentTimeMillis();
+        if (cacheable && doorCache != null && (nowMs - doorCacheAtMs) < 30_000L) {
+            return doorCache;
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("pageNo", safePageNo);
@@ -243,7 +254,12 @@ public class HikvisionAccessService {
                     doorStateMap.size(), activeDoorCodes.size());
         }
 
-        return new DoorPageResult(total, onlineCount, offlineCount, safePageNo, safePageSize, enriched);
+        DoorPageResult result = new DoorPageResult(total, onlineCount, offlineCount, safePageNo, safePageSize, enriched);
+        if (cacheable) {
+            doorCache = result;
+            doorCacheAtMs = System.currentTimeMillis();
+        }
+        return result;
     }
 
     /**
@@ -409,6 +425,11 @@ public class HikvisionAccessService {
      * 查询海康梯控主机（DS-K2210 等）及其下属楼层通道与在线状态。
      */
     public ElevatorOverviewResult listElevators(String keyword) {
+        boolean cacheable = !StringUtils.hasText(keyword);
+        long nowMs = System.currentTimeMillis();
+        if (cacheable && elevatorCache != null && (nowMs - elevatorCacheAtMs) < 30_000L) {
+            return elevatorCache;
+        }
         Map<String, Object> devBody = new LinkedHashMap<>();
         devBody.put("pageNo", 1);
         devBody.put("pageSize", 200);
@@ -465,7 +486,12 @@ public class HikvisionAccessService {
         }
         // 按电梯编号自然排序（电梯1、电梯2 ... 电梯13）
         controllers.sort(Comparator.comparingInt(c -> extractNumberOrder(c.name())));
-        return new ElevatorOverviewResult(controllers.size(), onlineCount, offlineCount, totalFloors, controllers);
+        ElevatorOverviewResult result = new ElevatorOverviewResult(controllers.size(), onlineCount, offlineCount, totalFloors, controllers);
+        if (cacheable) {
+            elevatorCache = result;
+            elevatorCacheAtMs = System.currentTimeMillis();
+        }
+        return result;
     }
 
     /** 近 24h 通行活跃门禁点缓存（60 秒刷新，避免高频拉取事件接口） */

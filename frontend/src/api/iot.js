@@ -61,58 +61,61 @@ export const cameraApi = {
 }
 
 // 门禁梯控（海康 iSecure Center ACS / ACPS）
+const HIK_QUERY_OPT = { timeout: 60000 }
+const HIK_BATCH_OPT = { timeout: 180000 }
+
 export const accessApi = {
-  overview: () => request.get('/iot/access/overview'),
-  doors: (params) => request.get('/iot/access/doors', { params }),
-  elevators: (params) => request.get('/iot/access/elevators', { params }),
-  controlDoor: (data) => request.post('/iot/access/doors/control', data),
-  events: (params) => request.get('/iot/access/events', { params }),
-  eventPictureBlob: (params) => request.get('/iot/access/event-picture', { params, responseType: 'blob' }),
-  persons: (params) => request.get('/iot/access/persons', { params }),
-  sync: (data = {}) => request.post('/iot/access/sync', data),
+  overview: () => request.get('/iot/access/overview', HIK_QUERY_OPT),
+  doors: (params) => request.get('/iot/access/doors', { params, ...HIK_QUERY_OPT }),
+  elevators: (params) => request.get('/iot/access/elevators', { params, ...HIK_QUERY_OPT }),
+  controlDoor: (data) => request.post('/iot/access/doors/control', data, HIK_QUERY_OPT),
+  events: (params) => request.get('/iot/access/events', { params, ...HIK_QUERY_OPT }),
+  eventPictureBlob: (params) => request.get('/iot/access/event-picture', { params, responseType: 'blob', ...HIK_QUERY_OPT }),
+  persons: (params) => request.get('/iot/access/persons', { params, ...HIK_QUERY_OPT }),
+  sync: (data = {}) => request.post('/iot/access/sync', data, HIK_BATCH_OPT),
 
   // 门禁与梯控权限控制
-  capabilities: () => request.get('/iot/access/capabilities'),
-  orgs: () => request.get('/iot/access/orgs'),
-  createPerson: (data) => request.post('/iot/access/persons', data),
-  uploadFace: (data) => request.post('/iot/access/persons/face', data),
-  personCards: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/cards`),
-  bindCard: (data) => request.post('/iot/access/cards/bind', data),
-  unbindCard: (data) => request.post('/iot/access/cards/unbind', data),
-  grants: (params) => request.get('/iot/access/grants', { params }),
-  importGrantsFromHik: (data = {}) => request.post('/iot/access/grants/import-hik', data, { timeout: 120000 }),
+  capabilities: () => request.get('/iot/access/capabilities', HIK_QUERY_OPT),
+  orgs: () => request.get('/iot/access/orgs', HIK_QUERY_OPT),
+  createPerson: (data) => request.post('/iot/access/persons', data, HIK_QUERY_OPT),
+  uploadFace: (data) => request.post('/iot/access/persons/face', data, HIK_QUERY_OPT),
+  personCards: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/cards`, HIK_QUERY_OPT),
+  bindCard: (data) => request.post('/iot/access/cards/bind', data, HIK_QUERY_OPT),
+  unbindCard: (data) => request.post('/iot/access/cards/unbind', data, HIK_QUERY_OPT),
+  grants: (params) => request.get('/iot/access/grants', { params, ...HIK_QUERY_OPT }),
+  importGrantsFromHik: (data = {}) => request.post('/iot/access/grants/import-hik', data, HIK_BATCH_OPT),
   tenantPresets: () => request.get('/iot/access/tenant-presets'),
-  personAuthItems: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/auth-items`),
-  saveGrant: (data) => request.post('/iot/access/grants', data),
-  freezeOrRevoke: (data) => request.post('/iot/access/grants/freeze', data),
-  restoreGrant: (personId) => request.post('/iot/access/grants/restore', { personId }),
-  restoreAllAutoExpired: () => request.post('/iot/access/grants/restore-auto-expired', {}, { timeout: 180000 }),
-  freezeTenant: (data) => request.post('/iot/access/grants/tenant/freeze', data),
-  restoreTenant: (data) => request.post('/iot/access/grants/tenant/restore', data),
-  downloadProgress: (taskId) => request.get('/iot/access/download-progress', { params: { taskId } }),
+  personAuthItems: (personId) => request.get(`/iot/access/persons/${encodeURIComponent(personId)}/auth-items`, HIK_QUERY_OPT),
+  saveGrant: (data) => request.post('/iot/access/grants', data, HIK_BATCH_OPT),
+  freezeOrRevoke: (data) => request.post('/iot/access/grants/freeze', data, HIK_QUERY_OPT),
+  restoreGrant: (personId) => request.post('/iot/access/grants/restore', { personId }, HIK_QUERY_OPT),
+  restoreAllAutoExpired: () => request.post('/iot/access/grants/restore-auto-expired', {}, HIK_BATCH_OPT),
+  freezeTenant: (data) => request.post('/iot/access/grants/tenant/freeze', data, HIK_BATCH_OPT),
+  restoreTenant: (data) => request.post('/iot/access/grants/tenant/restore', data, HIK_BATCH_OPT),
+  downloadProgress: (taskId) => request.get('/iot/access/download-progress', { params: { taskId }, ...HIK_QUERY_OPT }),
   grantLogs: (params) => request.get('/iot/access/grant-logs', { params }),
   updateGrantPolicy: (data) => request.post('/iot/access/grants/policy', data),
 
   // 门禁梯控组织管理（按组织配置权限 + 录人自动赋权）
-  managedOrgs: (params) => request.get('/iot/access/managed-orgs', { params }),
-  saveManagedOrg: (data) => request.post('/iot/access/managed-orgs', data),
-  importHikOrgs: () => request.post('/iot/access/managed-orgs/import-hik', {}),
+  managedOrgs: (params) => request.get('/iot/access/managed-orgs', { params, ...HIK_QUERY_OPT }),
+  saveManagedOrg: (data) => request.post('/iot/access/managed-orgs', data, HIK_BATCH_OPT),
+  importHikOrgs: () => request.post('/iot/access/managed-orgs/import-hik', {}, HIK_BATCH_OPT),
   deleteManagedOrg: (id) => request.delete(`/iot/access/managed-orgs/${id}`),
-  enrollToOrg: (data) => request.post('/iot/access/managed-orgs/enroll', data),
-  syncOrgMembers: (id) => request.post(`/iot/access/managed-orgs/${id}/sync-members`, {}),
+  enrollToOrg: (data) => request.post('/iot/access/managed-orgs/enroll', data, HIK_BATCH_OPT),
+  syncOrgMembers: (id) => request.post(`/iot/access/managed-orgs/${id}/sync-members`, {}, HIK_BATCH_OPT),
 
   // 连续未打卡自动失效规则
   getInactivityRule: () => request.get('/iot/access/inactivity-rule'),
   saveInactivityRule: (data) => request.post('/iot/access/inactivity-rule', data),
-  scanInactivity: () => request.post('/iot/access/inactivity-scan', {}),
+  scanInactivity: () => request.post('/iot/access/inactivity-scan', {}, HIK_BATCH_OPT),
 
   // 租户门禁自助账号与待审队列（园区管理侧）
   tenantAccounts: () => request.get('/iot/access/tenant-accounts'),
   saveTenantAccount: (data) => request.post('/iot/access/tenant-accounts', data),
   toggleTenantAccount: (id, status) => request.post(`/iot/access/tenant-accounts/${id}/status`, { status }),
   enrollRequests: (params) => request.get('/iot/access/enroll-requests', { params }),
-  approveEnrollRequest: (id, reviewRemark = '') => request.post(`/iot/access/enroll-requests/${id}/approve`, { reviewRemark }),
-  batchApproveEnrollRequests: (ids, reviewRemark = '') => request.post('/iot/access/enroll-requests/batch-approve', { ids, reviewRemark }),
+  approveEnrollRequest: (id, reviewRemark = '') => request.post(`/iot/access/enroll-requests/${id}/approve`, { reviewRemark }, HIK_BATCH_OPT),
+  batchApproveEnrollRequests: (ids, reviewRemark = '') => request.post('/iot/access/enroll-requests/batch-approve', { ids, reviewRemark }, HIK_BATCH_OPT),
   rejectEnrollRequest: (id, reviewRemark = '') => request.post(`/iot/access/enroll-requests/${id}/reject`, { reviewRemark })
 }
 
