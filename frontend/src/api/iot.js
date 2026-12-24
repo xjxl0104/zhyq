@@ -86,6 +86,7 @@ export const accessApi = {
   saveGrant: (data) => request.post('/iot/access/grants', data),
   freezeOrRevoke: (data) => request.post('/iot/access/grants/freeze', data),
   restoreGrant: (personId) => request.post('/iot/access/grants/restore', { personId }),
+  restoreAllAutoExpired: () => request.post('/iot/access/grants/restore-auto-expired', {}, { timeout: 180000 }),
   freezeTenant: (data) => request.post('/iot/access/grants/tenant/freeze', data),
   restoreTenant: (data) => request.post('/iot/access/grants/tenant/restore', data),
   downloadProgress: (taskId) => request.get('/iot/access/download-progress', { params: { taskId } }),

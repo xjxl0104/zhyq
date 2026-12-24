@@ -285,8 +285,18 @@ public class HikvisionAccessService {
                                                 String endTime,
                                                 int pageNo,
                                                 int pageSize) {
+        return searchDoorEvents(doorIndexCode, personName, null, startTime, endTime, pageNo, pageSize);
+    }
+
+    public DoorEventPageResult searchDoorEvents(String doorIndexCode,
+                                                String personName,
+                                                List<String> personIds,
+                                                String startTime,
+                                                String endTime,
+                                                int pageNo,
+                                                int pageSize) {
         int safePageNo = Math.max(1, pageNo);
-        int safePageSize = Math.min(Math.max(1, pageSize), 100);
+        int safePageSize = Math.min(Math.max(1, pageSize), 500);
 
         ZonedDateTime now = ZonedDateTime.now(CN_ZONE);
         String safeEnd = StringUtils.hasText(endTime) ? normalizeHikTime(endTime) : now.format(HIK_ISO_FORMATTER);
@@ -302,6 +312,9 @@ public class HikvisionAccessService {
         }
         if (StringUtils.hasText(personName)) {
             body.put("personName", personName.trim());
+        }
+        if (personIds != null && !personIds.isEmpty()) {
+            body.put("personIds", personIds);
         }
 
         JsonNode data = artemisClient.postArtemisData("/api/acs/v2/door/events", body);

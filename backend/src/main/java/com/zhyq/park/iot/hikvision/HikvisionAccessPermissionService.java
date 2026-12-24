@@ -599,6 +599,83 @@ public class HikvisionAccessPermissionService {
         );
     }
 
+    /**
+     * 紧急一键批量恢复全部处于 AUTO_EXPIRED（未打卡自动失效）状态的人员权限：
+     * 按相同门禁/梯控资源分组，每批最多 50 人打包调用海康 ACPS 硬件下发，秒级恢复误停人员。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> restoreAllAutoExpired() {
+        List<IotAccessGrant> expired = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
+                .eq(IotAccessGrant::getStatus, IotAccessGrant.ST_AUTO_EXPIRED)
+                .orderByAsc(IotAccessGrant::getId));
+        if (expired.isEmpty()) {
+            return Map.of("restoredCount", 0, "batchCount", 0, "message", "当前没有处于「未打卡自动失效」状态的人员");
+        }
+
+        // 按完全相同的门禁+梯控通道配置聚合分组，极大减少海康下发任务次数
+        Map<String, List<IotAccessGrant>> groups = new LinkedHashMap<>();
+        for (IotAccessGrant g : expired) {
+            String key = safe(g.getDoorCodesJson()) + "||" + safe(g.getFloorCodesJson());
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(g);
+        }
+
+        LocalDateTime now = LocalDateTime.now(CN_ZONE);
+        int restoredCount = 0;
+        int batchCount = 0;
+        String lastMsg = "";
+        final int batchSize = 50;
+
+        for (List<IotAccessGrant> group : groups.values()) {
+            IotAccessGrant sample = group.get(0);
+            List<ResourceRef> doors = readResources(sample.getDoorCodesJson());
+            List<ResourceRef> floors = readResources(sample.getFloorCodesJson());
+            List<Map<String, Object>> resourceInfos = buildResourceInfos(doors, floors);
+
+            for (int i = 0; i < group.size(); i += batchSize) {
+                List<IotAccessGrant> chunk = group.subList(i, Math.min(i + batchSize, group.size()));
+                List<String> pids = chunk.stream()
+                        .map(IotAccessGrant::getPersonId)
+                        .filter(StringUtils::hasText)
+                        .distinct()
+                        .toList();
+                LocalDateTime start = LocalDate.now(CN_ZONE).atStartOfDay();
+                LocalDateTime end = chunk.stream()
+                        .map(IotAccessGrant::getEndTime)
+                        .filter(t -> t != null && t.isAfter(now))
+                        .max(LocalDateTime::compareTo)
+                        .orElse(LocalDate.now(CN_ZONE).plusYears(1).atTime(23, 59, 59));
+
+                HikPushResult pushRes = resourceInfos.isEmpty()
+                        ? new HikPushResult(IotAccessGrant.SYNC_SYNCED, "无已配置通道，已恢复本地状态", null, null)
+                        : pushAuthConfigToHikvision(true, pids, doors, floors, resourceInfos, start, end, true);
+                batchCount++;
+                lastMsg = pushRes.message();
+
+                for (IotAccessGrant g : chunk) {
+                    g.setStatus(IotAccessGrant.ST_ACTIVE);
+                    g.setLastPassTime(now);
+                    g.setAutoExpiredAt(null);
+                    g.setAutoExpireReason(null);
+                    g.setLastSyncStatus(pushRes.syncStatus());
+                    g.setLastSyncMessage("紧急批量恢复：" + pushRes.message());
+                    g.setLastConfigTaskId(pushRes.configTaskId());
+                    g.setLastDownloadTaskId(pushRes.downloadTaskId());
+                    g.setLastSyncTime(now);
+                    grantMapper.updateById(g);
+                    restoredCount++;
+                }
+            }
+        }
+
+        String summary = "已一键恢复 " + restoredCount + " 名自动失效人员权限（分 " + batchCount + " 批下发至门禁/梯控设备）。" + lastMsg;
+        writeLog("BATCH_RESTORE", "全部自动失效人员", "RESTORE", summary, IotAccessGrant.SYNC_SYNCED, lastMsg, null, null);
+        return Map.of(
+                "restoredCount", restoredCount,
+                "batchCount", batchCount,
+                "message", summary
+        );
+    }
+
     /** 连续 N 天未打卡自动失效：从海康移除通行权限并置为 AUTO_EXPIRED（保留原配置可一键恢复） */
     @Transactional(rollbackFor = Exception.class)
     public void autoExpireInactiveGrant(IotAccessGrant g, int thresholdDays) {
@@ -1064,6 +1141,9 @@ public class HikvisionAccessPermissionService {
                 g.setFloorNames(summarizeResources(inferredFloors, true));
                 g.setStartTime(startDt);
                 g.setEndTime(endDt);
+                if (g.getLastPassTime() == null) {
+                    g.setLastPassTime(now);
+                }
                 g.setStatus(IotAccessGrant.ST_ACTIVE);
                 g.setLastSyncStatus(IotAccessGrant.SYNC_SYNCED);
                 g.setLastSyncMessage("海康存量已同步（" + (faceNum > 0 ? "已录人脸" + faceNum + "张" : "未录人脸")

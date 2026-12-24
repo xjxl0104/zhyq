@@ -625,9 +625,9 @@ public class HikvisionAccessOrgAndPortalService {
         if (rule == null) {
             rule = new IotAccessInactivityRule();
             rule.setId(1L);
-            rule.setEnabled(1);
+            rule.setEnabled(0);
             rule.setInactiveDays(7);
-            rule.setApplyScope(IotAccessInactivityRule.SCOPE_ALL);
+            rule.setApplyScope(IotAccessInactivityRule.SCOPE_TEMP_ONLY);
             try {
                 ruleMapper.insert(rule);
             } catch (Exception ignored) {
@@ -653,7 +653,7 @@ public class HikvisionAccessOrgAndPortalService {
         return rule;
     }
 
-    /** 每日凌晨 02:15 自动巡检连续未打卡人员并失效其门禁/梯控权限 */
+    /** 每日凌晨 02:15 自动巡检连续未打卡人员并失效其门禁/梯控权限（默认关闭，需管理员确认规则后开启） */
     @Scheduled(cron = "0 15 2 * * ?")
     public void scheduledInactivityScan() {
         try {
@@ -672,8 +672,13 @@ public class HikvisionAccessOrgAndPortalService {
         if (!manualTrigger && !Integer.valueOf(1).equals(rule.getEnabled())) {
             return Map.of("scannedCount", 0, "expiredCount", 0, "message", "未打卡自动失效规则当前已关闭");
         }
+        HikvisionArtemisClient.ResolvedConfig cfg = artemisClient.resolveConfig();
+        if (!cfg.configured()) {
+            return Map.of("scannedCount", 0, "expiredCount", 0, "message", "未接入海康平台，跳过未打卡自动失效巡检");
+        }
+
         int globalDays = rule.getInactiveDays() != null && rule.getInactiveDays() > 0 ? rule.getInactiveDays() : 7;
-        String scope = StringUtils.hasText(rule.getApplyScope()) ? rule.getApplyScope() : IotAccessInactivityRule.SCOPE_ALL;
+        String scope = StringUtils.hasText(rule.getApplyScope()) ? rule.getApplyScope() : IotAccessInactivityRule.SCOPE_TEMP_ONLY;
 
         List<IotAccessGrant> activeGrants = grantMapper.selectList(new LambdaQueryWrapper<IotAccessGrant>()
                 .eq(IotAccessGrant::getStatus, IotAccessGrant.ST_ACTIVE));
@@ -682,20 +687,34 @@ public class HikvisionAccessOrgAndPortalService {
             orgMap.put(o.getId(), o);
         }
 
-        // 先从海康通行记录拉取最近 N 天打卡事件，刷新每个人的 lastPassTime
+        // 第 1 步：分页拉取海康近期全量打卡事件（最多 60 页 × 500 = 30,000 条），刷新每个人的 lastPassTime
         int maxLookbackDays = globalDays;
         for (IotAccessOrg o : orgMap.values()) {
             if (o.getInactivityDaysOverride() != null && o.getInactivityDaysOverride() > maxLookbackDays) {
                 maxLookbackDays = Math.min(o.getInactivityDaysOverride(), 60);
             }
         }
-        Map<String, LocalDateTime> latestPassByPerson = fetchLatestPassTimeFromHikvision(maxLookbackDays);
+        BulkEventScanResult bulkScan = fetchLatestPassTimeFromHikvision(maxLookbackDays);
+        if (!bulkScan.succeeded()) {
+            String errSummary = "海康通行记录拉取失败，本次巡检已安全中止，未停用任何人员权限：" + bulkScan.errorMessage();
+            rule.setLastScanTime(LocalDateTime.now(CN_ZONE));
+            rule.setLastScanSummary(truncate(errSummary, 480));
+            ruleMapper.updateById(rule);
+            return Map.of("scannedCount", activeGrants.size(), "refreshedPassCount", 0, "expiredCount", 0, "message", errSummary);
+        }
+
         int refreshedPassCount = 0;
         LocalDateTime now = LocalDateTime.now(CN_ZONE);
 
-        List<String> expiredNames = new ArrayList<>();
+        // 第 2 步：先筛选候选失效人员，并对每位候选人向海康做【逐人精准复核】——绝不因批量翻页截断而误停有打卡的员工！
+        record ExpireCandidate(IotAccessGrant grant, int thresholdDays) {}
+        List<ExpireCandidate> confirmedCandidates = new ArrayList<>();
+
         for (IotAccessGrant g : activeGrants) {
-            LocalDateTime hikPass = latestPassByPerson.get(g.getPersonId());
+            LocalDateTime hikPass = bulkScan.latestByPersonId().get(g.getPersonId());
+            if (hikPass == null && StringUtils.hasText(g.getPersonName())) {
+                hikPass = bulkScan.latestByPersonName().get(g.getPersonName().trim());
+            }
             if (hikPass != null && (g.getLastPassTime() == null || hikPass.isAfter(g.getLastPassTime()))) {
                 g.setLastPassTime(hikPass);
                 grantMapper.updateById(g);
@@ -708,7 +727,7 @@ public class HikvisionAccessOrgAndPortalService {
             IotAccessOrg org = g.getOrgRefId() == null ? null : orgMap.get(g.getOrgRefId());
             Integer orgOverride = org == null ? null : org.getInactivityDaysOverride();
             if (Integer.valueOf(0).equals(orgOverride)) {
-                continue; // 组织配置免检
+                continue;
             }
             int thresholdDays;
             if (orgOverride != null && orgOverride > 0) {
@@ -721,17 +740,48 @@ public class HikvisionAccessOrgAndPortalService {
                 thresholdDays = globalDays;
             }
 
+            // 重要：绝不使用历史卡起始日 startTime(可能是2024年)，只用真实 lastPassTime 或入库建档时间 createTime 作为基准
             LocalDateTime baseline = g.getLastPassTime();
-            if (baseline == null) baseline = g.getStartTime();
             if (baseline == null) baseline = g.getCreateTime();
-            if (baseline != null && baseline.isBefore(now.minusDays(thresholdDays))) {
-                permissionService.autoExpireInactiveGrant(g, thresholdDays);
-                expiredNames.add(g.getPersonName());
+            if (baseline == null || !baseline.isBefore(now.minusDays(thresholdDays))) {
+                continue;
             }
+
+            // 逐人向海康精确复核近 thresholdDays 天内是否有任何打卡记录（失败或有记录一律不失效！）
+            PersonEventCheck check = verifyPersonRecentPassInHikvision(g.getPersonId(), g.getPersonName(), thresholdDays, now);
+            if (!check.verified()) {
+                continue; // 接口异常时安全跳过，宁可不停也绝不误停
+            }
+            if (check.latestEventTime() != null) {
+                if (g.getLastPassTime() == null || check.latestEventTime().isAfter(g.getLastPassTime())) {
+                    g.setLastPassTime(check.latestEventTime());
+                    grantMapper.updateById(g);
+                    refreshedPassCount++;
+                }
+                continue;
+            }
+            confirmedCandidates.add(new ExpireCandidate(g, thresholdDays));
+        }
+
+        // 第 3 步：定时任务安全熔断保护（单次自动巡检若超过在权人数的 30% 且 >20 人，自动熔断拦截防止全园误停）
+        int circuitBreakerLimit = Math.max(20, (int) Math.ceil(activeGrants.size() * 0.30));
+        if (!manualTrigger && confirmedCandidates.size() > circuitBreakerLimit) {
+            String warnMsg = "安全熔断：待自动失效人数(" + confirmedCandidates.size() + "人)超过单次阈值(" + circuitBreakerLimit
+                    + "人)，本次定时巡检已拦截未执行停权，请在页面核对规则与打卡记录";
+            rule.setLastScanTime(now);
+            rule.setLastScanSummary(truncate(warnMsg, 480));
+            ruleMapper.updateById(rule);
+            return Map.of("scannedCount", activeGrants.size(), "refreshedPassCount", refreshedPassCount, "expiredCount", 0, "message", warnMsg);
+        }
+
+        List<String> expiredNames = new ArrayList<>();
+        for (ExpireCandidate c : confirmedCandidates) {
+            permissionService.autoExpireInactiveGrant(c.grant(), c.thresholdDays());
+            expiredNames.add(c.grant().getPersonName());
         }
 
         String summary = "已巡检 " + activeGrants.size() + " 名在权人员，刷新 " + refreshedPassCount
-                + " 人打卡记录，自动失效 " + expiredNames.size() + " 人"
+                + " 人打卡记录，逐人复核确认自动失效 " + expiredNames.size() + " 人"
                 + (expiredNames.isEmpty() ? "" : ("：" + String.join("、", expiredNames.stream().limit(10).toList())));
         rule.setLastScanTime(now);
         rule.setLastScanSummary(truncate(summary, 480));
@@ -747,31 +797,86 @@ public class HikvisionAccessOrgAndPortalService {
         return out;
     }
 
-    private Map<String, LocalDateTime> fetchLatestPassTimeFromHikvision(int lookbackDays) {
-        Map<String, LocalDateTime> latest = new HashMap<>();
+    private record BulkEventScanResult(
+            boolean succeeded,
+            String errorMessage,
+            Map<String, LocalDateTime> latestByPersonId,
+            Map<String, LocalDateTime> latestByPersonName
+    ) {}
+
+    private BulkEventScanResult fetchLatestPassTimeFromHikvision(int lookbackDays) {
+        Map<String, LocalDateTime> byId = new HashMap<>();
+        Map<String, LocalDateTime> byName = new HashMap<>();
         try {
-            HikvisionArtemisClient.ResolvedConfig cfg = artemisClient.resolveConfig();
-            if (!cfg.configured()) return latest;
             LocalDateTime end = LocalDateTime.now(CN_ZONE);
             LocalDateTime start = end.minusDays(Math.max(1, Math.min(lookbackDays + 1, 60)));
             String startStr = start.format(LOCAL_DT);
             String endStr = end.format(LOCAL_DT);
-            for (int page = 1; page <= 15; page++) {
-                HikvisionAccessService.DoorEventPageResult res = accessService.searchDoorEvents(null, null, startStr, endStr, page, 100);
+            for (int page = 1; page <= 60; page++) {
+                HikvisionAccessService.DoorEventPageResult res = accessService.searchDoorEvents(null, null, null, startStr, endStr, page, 500);
                 List<HikvisionAccessService.DoorEventItem> items = res == null ? List.of() : res.list();
                 if (items == null || items.isEmpty()) break;
                 for (HikvisionAccessService.DoorEventItem ev : items) {
-                    if (!StringUtils.hasText(ev.personId())) continue;
                     LocalDateTime evtTime = parseHikEventTime(ev.eventTime());
                     if (evtTime == null) continue;
-                    latest.merge(ev.personId().trim(), evtTime, (a, b) -> b.isAfter(a) ? b : a);
+                    if (StringUtils.hasText(ev.personId())) {
+                        byId.merge(ev.personId().trim(), evtTime, (a, b) -> b.isAfter(a) ? b : a);
+                    }
+                    if (StringUtils.hasText(ev.personName())) {
+                        byName.merge(ev.personName().trim(), evtTime, (a, b) -> b.isAfter(a) ? b : a);
+                    }
                 }
-                if (items.size() < 100) break;
+                long total = res == null ? 0L : res.total();
+                if ((long) page * 500 >= total || items.size() < 500) break;
             }
+            return new BulkEventScanResult(true, "", byId, byName);
         } catch (Exception e) {
-            log.debug("未打卡巡检拉取海康通行事件降级跳过: {}", e.getMessage());
+            log.warn("未打卡巡检批量拉取海康通行事件失败: {}", e.getMessage());
+            return new BulkEventScanResult(false, truncate(e.getMessage(), 120), byId, byName);
         }
-        return latest;
+    }
+
+    private record PersonEventCheck(boolean verified, LocalDateTime latestEventTime) {}
+
+    private PersonEventCheck verifyPersonRecentPassInHikvision(String personId, String personName, int thresholdDays, LocalDateTime now) {
+        try {
+            String startStr = now.minusDays(thresholdDays).format(LOCAL_DT);
+            String endStr = now.format(LOCAL_DT);
+            LocalDateTime latest = null;
+            if (StringUtils.hasText(personId)) {
+                HikvisionAccessService.DoorEventPageResult byIdRes = accessService.searchDoorEvents(
+                        null, null, List.of(personId.trim()), startStr, endStr, 1, 10);
+                if (byIdRes != null && byIdRes.list() != null) {
+                    for (HikvisionAccessService.DoorEventItem ev : byIdRes.list()) {
+                        LocalDateTime t = parseHikEventTime(ev.eventTime());
+                        if (t != null && (latest == null || t.isAfter(latest))) latest = t;
+                    }
+                }
+                if (latest == null && byIdRes != null && byIdRes.total() > 0) {
+                    latest = now;
+                }
+            }
+            if (latest == null && StringUtils.hasText(personName)) {
+                HikvisionAccessService.DoorEventPageResult byNameRes = accessService.searchDoorEvents(
+                        null, personName.trim(), null, startStr, endStr, 1, 20);
+                if (byNameRes != null && byNameRes.list() != null) {
+                    for (HikvisionAccessService.DoorEventItem ev : byNameRes.list()) {
+                        // 若事件带 personId 且与目标一致，或事件缺 personId 但姓名完全匹配，均视为有打卡
+                        boolean idMatch = StringUtils.hasText(ev.personId()) && ev.personId().trim().equals(personId);
+                        boolean nameExactMatch = !StringUtils.hasText(ev.personId())
+                                && personName.trim().equals(safe(ev.personName()).trim());
+                        if (idMatch || nameExactMatch) {
+                            LocalDateTime t = parseHikEventTime(ev.eventTime());
+                            if (t != null && (latest == null || t.isAfter(latest))) latest = t;
+                        }
+                    }
+                }
+            }
+            return new PersonEventCheck(true, latest);
+        } catch (Exception e) {
+            log.warn("逐人复核海康打卡记录失败 personId={} personName={}: {}", personId, personName, e.getMessage());
+            return new PersonEventCheck(false, null);
+        }
     }
 
     // =========================================================================

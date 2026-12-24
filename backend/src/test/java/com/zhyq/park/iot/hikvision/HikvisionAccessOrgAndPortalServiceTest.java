@@ -98,7 +98,21 @@ class HikvisionAccessOrgAndPortalServiceTest {
         rule.setInactiveDays(7);
         rule.setApplyScope(IotAccessInactivityRule.SCOPE_ALL);
         when(ruleMapper.selectById(1L)).thenReturn(rule);
-        when(artemis.resolveConfig()).thenReturn(new HikvisionArtemisClient.ResolvedConfig(false, "none", "", "", "", "wss", ""));
+        when(artemis.resolveConfig()).thenReturn(new HikvisionArtemisClient.ResolvedConfig(true, "env", "https://hik.dipark.tech", "ak", "sk", "wss", ""));
+
+        // 批量事件拉取为空（模拟翻页截断），再逐人复核：p-stale 确实 0 条，p-saved-by-recheck 有近 2 天刷脸记录被救回
+        when(accessSvc.searchDoorEvents(isNull(), isNull(), isNull(), anyString(), anyString(), anyInt(), anyInt()))
+                .thenReturn(new HikvisionAccessService.DoorEventPageResult(0, 1, 500, List.of()));
+        when(accessSvc.searchDoorEvents(isNull(), isNull(), eq(List.of("p-stale")), anyString(), anyString(), anyInt(), anyInt()))
+                .thenReturn(new HikvisionAccessService.DoorEventPageResult(0, 1, 10, List.of()));
+        when(accessSvc.searchDoorEvents(isNull(), eq("赵零工"), isNull(), anyString(), anyString(), anyInt(), anyInt()))
+                .thenReturn(new HikvisionAccessService.DoorEventPageResult(0, 1, 20, List.of()));
+        when(accessSvc.searchDoorEvents(isNull(), isNull(), eq(List.of("p-saved")), anyString(), anyString(), anyInt(), anyInt()))
+                .thenReturn(new HikvisionAccessService.DoorEventPageResult(1, 1, 10, List.of(
+                        new HikvisionAccessService.DoorEventItem("e1", "successFace", "人脸认证通过", 196893,
+                                LocalDateTime.now().minusDays(1).toString() + "+08:00",
+                                "p-saved", "孙常驻", "", "企业A", "d1", "南门", "", 1, "进", "", "")
+                )));
 
         IotAccessGrant stale = new IotAccessGrant();
         stale.setId(101L);
@@ -111,16 +125,18 @@ class HikvisionAccessOrgAndPortalServiceTest {
         stale.setFloorCodesJson("[]");
         stale.setLastPassTime(LocalDateTime.now().minusDays(9));
 
-        IotAccessGrant activeRecent = new IotAccessGrant();
-        activeRecent.setId(102L);
-        activeRecent.setPersonId("p-recent");
-        activeRecent.setPersonName("钱在岗");
-        activeRecent.setStatus(IotAccessGrant.ST_ACTIVE);
-        activeRecent.setWorkerType(IotAccessGrant.WORKER_TEMP);
-        activeRecent.setInactivityExempt(0);
-        activeRecent.setLastPassTime(LocalDateTime.now().minusDays(2));
+        IotAccessGrant savedByRecheck = new IotAccessGrant();
+        savedByRecheck.setId(102L);
+        savedByRecheck.setPersonId("p-saved");
+        savedByRecheck.setPersonName("孙常驻");
+        savedByRecheck.setStatus(IotAccessGrant.ST_ACTIVE);
+        savedByRecheck.setWorkerType(IotAccessGrant.WORKER_REGULAR);
+        savedByRecheck.setInactivityExempt(0);
+        savedByRecheck.setDoorCodesJson(om.writeValueAsString(List.of(new ResourceRef("door-1", "1F大堂", "1", null, null, null))));
+        savedByRecheck.setFloorCodesJson("[]");
+        savedByRecheck.setLastPassTime(LocalDateTime.now().minusDays(10));
 
-        when(grantMapper.selectList(any())).thenReturn(List.of(stale, activeRecent));
+        when(grantMapper.selectList(any())).thenReturn(List.of(stale, savedByRecheck));
         when(orgMapper.selectList(any())).thenReturn(List.of());
         when(artemis.postArtemisData(eq("/api/acps/v1/auth_config/delete"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"del-1\"}"));
         when(artemis.postArtemisData(eq("/api/acps/v1/authDownload/task/addition"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"dl-2\"}"));
@@ -131,12 +147,13 @@ class HikvisionAccessOrgAndPortalServiceTest {
         assertEquals(2, scanRes.get("scannedCount"));
         assertEquals(1, scanRes.get("expiredCount"));
         assertEquals(IotAccessGrant.ST_AUTO_EXPIRED, stale.getStatus());
-        assertEquals(IotAccessGrant.ST_ACTIVE, activeRecent.getStatus());
+        assertEquals(IotAccessGrant.ST_ACTIVE, savedByRecheck.getStatus());
 
-        // 系统点击恢复后，状态回到 ACTIVE 且重置 lastPassTime
-        when(grantMapper.selectOne(any())).thenReturn(stale);
+        // 紧急一键批量恢复 AUTO_EXPIRED 人员，状态回到 ACTIVE 且重置 lastPassTime
+        when(grantMapper.selectList(any())).thenReturn(List.of(stale));
         when(artemis.postArtemisData(eq("/api/acps/v1/auth_config/add"), anyMap())).thenReturn(om.readTree("{\"taskId\":\"add-2\"}"));
-        permSvc.restoreFrozen("p-stale");
+        Map<String, Object> restoreAllRes = permSvc.restoreAllAutoExpired();
+        assertEquals(1, restoreAllRes.get("restoredCount"));
         assertEquals(IotAccessGrant.ST_ACTIVE, stale.getStatus());
         assertNull(stale.getAutoExpiredAt());
         assertTrue(stale.getLastPassTime().isAfter(LocalDateTime.now().minusMinutes(1)));

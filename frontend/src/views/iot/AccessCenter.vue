@@ -30,6 +30,19 @@
       请先在「智能安防」右上角完成海康平台「接入配置」，保存后本页自动拉取门禁、梯控与人员数据。
     </el-alert>
 
+    <!-- 紧急一键批量恢复自动失效人员提示条 -->
+    <div v-if="grantStats.autoExpired > 0" class="emergency-restore-bar">
+      <div class="emergency-restore-bar__text">
+        检测到 <strong>{{ grantStats.autoExpired }}</strong> 名员工当前处于「未打卡自动失效」停权状态，可一键全部恢复并重新下发至门禁与梯控设备。
+      </div>
+      <div class="emergency-restore-bar__actions">
+        <el-button type="danger" :loading="batchRestoringExpired" @click="handleRestoreAllAutoExpired()">
+          一键全部恢复 ({{ grantStats.autoExpired }} 人) 并下发设备
+        </el-button>
+        <el-button plain @click="jumpToAutoExpiredList()">查看失效名单</el-button>
+      </div>
+    </div>
+
     <!-- OpenAPI 能力探测结果条 -->
     <div v-if="capabilityPanel.visible" class="capability-bar">
       <div class="capability-bar__head">
@@ -318,6 +331,15 @@
             <el-button type="primary" size="small" :loading="savingRule" @click="saveInactivityRule()">保存规则</el-button>
             <el-button type="warning" plain size="small" :loading="scanningInactivity" @click="runInactivityScan()">
               立即检测不活跃人员
+            </el-button>
+            <el-button
+              v-if="grantStats.autoExpired > 0"
+              type="success"
+              size="small"
+              :loading="batchRestoringExpired"
+              @click="handleRestoreAllAutoExpired()"
+            >
+              一键恢复全部失效 ({{ grantStats.autoExpired }})
             </el-button>
           </div>
           <div v-if="inactivityRule.lastScanSummary" class="rule-bar__meta">
@@ -1483,10 +1505,11 @@ const filteredManagedOrgs = computed(() => {
 })
 
 // 未打卡自动失效规则
-const inactivityRule = reactive({ enabled: 1, inactiveDays: 7, applyScope: 'ALL', lastScanTime: '', lastScanSummary: '' })
-const inactivityRuleForm = reactive({ enabled: 1, inactiveDays: 7, applyScope: 'ALL' })
+const inactivityRule = reactive({ enabled: 0, inactiveDays: 7, applyScope: 'TEMP_ONLY', lastScanTime: '', lastScanSummary: '' })
+const inactivityRuleForm = reactive({ enabled: 0, inactiveDays: 7, applyScope: 'TEMP_ONLY' })
 const savingRule = ref(false)
 const scanningInactivity = ref(false)
+const batchRestoringExpired = ref(false)
 
 // 租户账号与待审核队列
 const loadingTenantAccounts = ref(false)
@@ -2310,6 +2333,31 @@ async function runInactivityScan() {
   }
 }
 
+async function handleRestoreAllAutoExpired() {
+  try {
+    await ElMessageBox.confirm(
+      `确认立即批量恢复全部 ${grantStats.value.autoExpired} 名「未打卡自动失效」员工的门禁与梯控权限，并打包下发至现场设备？`,
+      '紧急一键全部恢复确认',
+      { confirmButtonText: '立即全部恢复并下发', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return }
+  batchRestoringExpired.value = true
+  try {
+    const res = await accessApi.restoreAllAutoExpired()
+    ElMessage.success(res?.message || '已全部恢复并触发硬件下发')
+    await Promise.all([loadGrants(), loadManagedOrgs()])
+  } finally {
+    batchRestoringExpired.value = false
+  }
+}
+
+function jumpToAutoExpiredList() {
+  grantQuery.status = 'AUTO_EXPIRED'
+  grantQuery.orgRefId = undefined
+  activeTab.value = 'permissions'
+  loadGrants()
+}
+
 // ============================================================================
 // 租户账号与待审确认
 // ============================================================================
@@ -2979,6 +3027,27 @@ onUnmounted(revokePicUrl)
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.emergency-restore-bar {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.emergency-restore-bar__text {
+  font-size: 13px;
+  color: #991b1b;
+}
+.emergency-restore-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .capability-bar__head {
   display: flex;

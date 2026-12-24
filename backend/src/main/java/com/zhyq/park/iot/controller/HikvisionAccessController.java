@@ -307,11 +307,18 @@ public class HikvisionAccessController {
         return Result.ok(permissionService.freezeOrRevoke(req));
     }
 
-    @Operation(summary = "一键恢复已冻结人员的门禁/梯控权限")
+    @Operation(summary = "一键恢复已冻结或自动失效人员的门禁/梯控权限")
     @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
     @PostMapping("/grants/restore")
     public Result<Map<String, Object>> restore(@RequestBody Map<String, String> req) {
         return Result.ok(permissionService.restoreFrozen(req == null ? null : req.get("personId")));
+    }
+
+    @Operation(summary = "紧急一键批量恢复全部处于「未打卡自动失效」状态的人员权限并重新下发设备")
+    @PreAuthorize("hasRole('admin') or hasAuthority('iot:device:edit') or hasAuthority('iot:access:control')")
+    @PostMapping("/grants/restore-auto-expired")
+    public Result<Map<String, Object>> restoreAllAutoExpired() {
+        return Result.ok(permissionService.restoreAllAutoExpired());
     }
 
     @Operation(summary = "按入驻企业一键冻结全部人员门禁/梯控权限（欠费/退租联动）")
