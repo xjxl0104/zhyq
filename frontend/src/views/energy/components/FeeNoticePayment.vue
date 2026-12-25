@@ -337,10 +337,16 @@ async function download(file) {
 }
 async function runCarryoverFromDialog() {
   if (!props.notice?.id || !(carryoverDelta.value > 0)) return
+  const summaryApi = optionalExport('paymentSummaryApi')
+  if (!summaryApi || typeof summaryApi.previewCarryover !== 'function' || typeof summaryApi.executeCarryover !== 'function') {
+    error.value = '跨月顺延接口暂不可用，请刷新页面后重试'
+    return
+  }
+  error.value = ''
   carryoverLoading.value = true
   try {
     const latestFile = files.value?.length ? files.value[files.value.length - 1] : null
-    const preview = await paymentSummaryApi.previewCarryover({
+    const preview = await summaryApi.previewCarryover({
       mode: 'utility',
       noticeId: props.notice.id,
       payAmount: carryoverDelta.value,
@@ -362,7 +368,7 @@ async function runCarryoverFromDialog() {
     fd.append('noticeId', String(props.notice.id))
     fd.append('payAmount', String(carryoverDelta.value))
     if (latestFile?.id) fd.append('existingFileId', String(latestFile.id))
-    const res = await paymentSummaryApi.executeCarryover(fd)
+    const res = await summaryApi.executeCarryover(fd)
     const originStep = (res?.applied || []).find((a) => String(a.noticeId) === String(props.notice.id))
     emit('saved', {
       id: props.notice.id,
