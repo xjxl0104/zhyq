@@ -39,9 +39,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -611,12 +613,40 @@ public class FeeNoticeService {
         return garbageLive(p);
     }
 
+    /** 切换某账期某单元「垃圾处理费」的是否入住状态（独立于水电表，仅影响垃圾费分摊） */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateGarbageOccupied(Long periodId, String unit, Integer occupied) {
+        FeePeriod p = requireDraft(periodId);
+        if (!StringUtils.hasText(unit)) {
+            throw new BizException("请指定区域/单元");
+        }
+        String u = unit.trim();
+        int flag = (occupied != null && occupied == 0) ? 0 : 1;
+        jdbc.update(
+                "INSERT INTO eng_garbage_occupied (period, unit, occupied, update_by, update_time) VALUES (?, ?, ?, 'manual', NOW()) "
+                        + "ON DUPLICATE KEY UPDATE occupied = VALUES(occupied), update_by = VALUES(update_by), update_time = NOW()",
+                p.getPeriod(), u, flag);
+        touch(periodId);
+    }
+
+    private Set<String> garbageUnoccupiedUnits(String period) {
+        Set<String> out = new HashSet<>();
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT unit FROM eng_garbage_occupied WHERE period = ? AND occupied = 0", period)) {
+            Object u = row.get("unit");
+            if (u != null && StringUtils.hasText(u.toString())) {
+                out.add(u.toString().trim());
+            }
+        }
+        return out;
+    }
+
     /** 与通知单共用 FeeNoticeCalculator.splitGarbage,两边金额逐分一致 */
     private GarbageSheet garbageLive(FeePeriod p) {
         List<SheetRow> rows = new ArrayList<>();
         rows.addAll(loadRows(p, FeeNoticeCalculator.TYPE_WATER));
         rows.addAll(loadRows(p, FeeNoticeCalculator.TYPE_ELECTRIC));
-        FeeNoticeCalculator.GarbageSplit split = FeeNoticeCalculator.splitGarbage(p, rows);
+        FeeNoticeCalculator.GarbageSplit split = FeeNoticeCalculator.splitGarbage(p, rows, garbageUnoccupiedUnits(p.getPeriod()));
         Map<FeeNoticeCalculator.UnitTenant, List<SheetRow>> byUnit = new LinkedHashMap<>();
         for (SheetRow r : rows) {
             if (r.isTenant()) {
@@ -664,7 +694,8 @@ public class FeeNoticeService {
             }
         }
         // 旧版是按楼层/区域分开出的,一个租户可能有好几张;按租户归并后再找回手工内容
-        NoticeBatch batch = FeeNoticeCalculator.buildNotices(p, wr, er, FeeNoticeCalculator.mergePrevious(olds));
+        NoticeBatch batch = FeeNoticeCalculator.buildNotices(
+                p, wr, er, FeeNoticeCalculator.mergePrevious(olds), garbageUnoccupiedUnits(p.getPeriod()));
         Map<String, List<Long>> paymentSources = payments.prepareRegeneration(olds, batch.notices());
 
         itemMapper.delete(new LambdaQueryWrapper<FeeNoticeItem>().eq(FeeNoticeItem::getFeePeriodId, periodId));

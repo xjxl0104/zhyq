@@ -138,6 +138,19 @@ public class FeePeriodController {
 
     public record ReadingOccupiedRequest(Long meterId, List<Long> meterIds, Integer occupied) {}
 
+    @Operation(summary = "切换某账期单元「垃圾处理费」的是否入住状态(独立于水电表，1=参与分摊 0=未入住暂不分摊)")
+    @OperationLog(module = "缴费账期", action = "修改垃圾费入住状态")
+    @PutMapping("/{id}/garbage-occupied")
+    public Result<Void> setGarbageOccupied(@PathVariable Long id, @RequestBody GarbageOccupiedRequest req) {
+        if (req == null || !StringUtils.hasText(req.unit())) {
+            throw new BizException(400, "请指定区域/单元");
+        }
+        service.updateGarbageOccupied(id, req.unit(), req.occupied());
+        return Result.ok();
+    }
+
+    public record GarbageOccupiedRequest(String unit, Integer occupied) {}
+
     @Operation(summary = "改表计的参与公摊 / 计租面积")
     @OperationLog(module = "缴费账期", action = "修改表计分摊设置")
     @PutMapping("/meter-flags")

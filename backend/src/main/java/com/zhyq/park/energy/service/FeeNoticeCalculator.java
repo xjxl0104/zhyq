@@ -302,6 +302,13 @@ public final class FeeNoticeCalculator {
     /** 把两种能源的分摊结果按「租户 × 区域」合成通知单(2层A区、2层B区各出一张),并摊垃圾费 */
     public static NoticeBatch buildNotices(FeePeriod period, UtilityResult water, UtilityResult electric,
                                            Map<String, FeeNotice> previous) {
+        return buildNotices(period, water, electric, previous, null);
+    }
+
+    /** 把两种能源的分摊结果按「租户 × 区域」合成通知单,并按独立的垃圾费未入住集合分摊垃圾费 */
+    public static NoticeBatch buildNotices(FeePeriod period, UtilityResult water, UtilityResult electric,
+                                           Map<String, FeeNotice> previous,
+                                           Set<String> garbageUnoccupiedUnits) {
         List<String> warnings = new ArrayList<>();
         warnings.addAll(water.warnings());
         warnings.addAll(electric.warnings());
@@ -319,7 +326,7 @@ public final class FeeNoticeCalculator {
         }
 
         // 2. 垃圾费按单元计租面积分摊(最大余数法,各单元之和恰好等于总额),只有参与分摊的单元进分母
-        GarbageSplit split = splitGarbage(period, tenantRows);
+        GarbageSplit split = splitGarbage(period, tenantRows, garbageUnoccupiedUnits);
         BigDecimal totalArea = split.totalArea();
 
         // 3. 逐租户生成通知单与明细行
@@ -577,6 +584,11 @@ public final class FeeNoticeCalculator {
      * 通知单与垃圾处理费页面都调用这里,保证两边金额逐分一致。
      */
     public static GarbageSplit splitGarbage(FeePeriod period, List<SheetRow> tenantRows) {
+        return splitGarbage(period, tenantRows, null);
+    }
+
+    public static GarbageSplit splitGarbage(FeePeriod period, List<SheetRow> tenantRows,
+                                            Set<String> garbageUnoccupiedUnits) {
         Map<UnitTenant, BigDecimal> area = new LinkedHashMap<>();
         Map<UnitTenant, Boolean> share = new LinkedHashMap<>();
         Map<UnitTenant, Boolean> occupied = new LinkedHashMap<>();
@@ -586,7 +598,11 @@ public final class FeeNoticeCalculator {
             }
             UnitTenant unit = new UnitTenant(unitKey(r), tenantKey(r));
             share.merge(unit, r.isSharePublic(), Boolean::logicalOr);
-            occupied.merge(unit, r.isOccupied(), Boolean::logicalOr);
+            if (garbageUnoccupiedUnits != null) {
+                occupied.put(unit, !garbageUnoccupiedUnits.contains(unit.unit()));
+            } else {
+                occupied.merge(unit, r.isOccupied(), Boolean::logicalOr);
+            }
             BigDecimal a = r.getLeaseArea() != null && r.getLeaseArea().signum() > 0 ? r.getLeaseArea() : BigDecimal.ZERO;
             area.merge(unit, a, BigDecimal::max);
         }
