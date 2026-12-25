@@ -347,7 +347,8 @@ public class FeeNoticeService {
         }
         Map<Long, Map<String, Object>> readings = readingsOfPeriod(p, meters);
         Map<Long, BigDecimal> prevByMeter = lastReadingBefore(p, meters);
-        Map<Long, Map<String, Object>> tenantByRoom = tenantByRoom(p);
+        RoomTenantLookup roomTenants = tenantByRoom(p);
+        Map<String, Map<String, Object>> tenantByName = activeTenantByName(p);
 
         List<SheetRow> rows = new ArrayList<>();
         for (Meter m : meters) {
@@ -362,7 +363,13 @@ public class FeeNoticeService {
             r.setSharePublic(m.getSharePublic() == null || m.getSharePublic() == 1);
             r.setLeaseArea(m.getLeaseArea());
             r.setRatio(m.getRatio() == null || m.getRatio().signum() <= 0 ? BigDecimal.ONE : m.getRatio());
-            Map<String, Object> t = m.getRoomId() == null ? null : tenantByRoom.get(m.getRoomId());
+            Map<String, Object> t = m.getRoomId() == null ? null : roomTenants.byRoom().get(m.getRoomId());
+            if (t == null
+                    && "TENANT".equals(m.getMeterRole())
+                    && (m.getRoomId() == null || !roomTenants.ambiguousRooms().contains(m.getRoomId()))
+                    && m.getCustomerName() != null && !m.getCustomerName().isBlank()) {
+                t = tenantByName.get(m.getCustomerName().trim());
+            }
             if (t != null) {
                 r.setTenantRefId(((Number) t.get("tenant_ref_id")).longValue());
                 r.setTenantName((String) t.get("tenant_name"));
@@ -418,24 +425,58 @@ public class FeeNoticeService {
         return out;
     }
 
-    /** 仅当同一承租人覆盖整个账期才自动归属；交接和不完整租期留待单独核对。 */
-    private Map<Long, Map<String, Object>> tenantByRoom(FeePeriod period) {
+    private record RoomTenantLookup(Map<Long, Map<String, Object>> byRoom, Set<Long> ambiguousRooms) {}
+
+    /**
+     * 按账期匹配房间唯一在租承租人：只要账期内该房间仅由同一家在租租户承租（含月中起租/退租），
+     * 即自动归属到该租户；仅当同一账期内出现 ≥2 家租户交接时留空待核对。
+     */
+    private RoomTenantLookup tenantByRoom(FeePeriod period) {
         YearMonth month = parse(period.getPeriod());
         LocalDate start = period.getPeriodStart() == null ? month.atDay(1) : period.getPeriodStart();
         LocalDate end = period.getPeriodEnd() == null ? month.atEndOfMonth() : period.getPeriodEnd();
-        Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> byRoom = new LinkedHashMap<>();
+        Set<Long> ambiguous = new HashSet<>();
         for (var row : jdbc.queryForList("""
-                SELECT cr.room_id, MIN(t.id) AS tenant_ref_id, MIN(t.name) AS tenant_name
+                SELECT cr.room_id, COUNT(DISTINCT t.id) AS tenant_cnt,
+                       MIN(t.id) AS tenant_ref_id, MIN(t.name) AS tenant_name
                 FROM biz_contract_room cr
                 JOIN biz_contract c ON c.id = cr.contract_id AND c.deleted = 0 AND c.status IN (5,8,9)
                 JOIN biz_tenant t ON t.id = c.tenant_ref_id AND t.deleted = 0
                 WHERE cr.deleted = 0 AND c.start_date <= ?
                   AND LEAST(c.end_date, COALESCE(c.terminate_date, c.end_date)) >= ?
                 GROUP BY cr.room_id
-                HAVING COUNT(DISTINCT t.id) = 1 AND MAX(c.start_date <= ?
-                    AND LEAST(c.end_date, COALESCE(c.terminate_date, c.end_date)) >= ?) = 1
-                """, end, start, start, end)) {
-            out.put(((Number) row.get("room_id")).longValue(), row);
+                """, end, start)) {
+            Long roomId = ((Number) row.get("room_id")).longValue();
+            int cnt = row.get("tenant_cnt") == null ? 1 : ((Number) row.get("tenant_cnt")).intValue();
+            if (cnt == 1) {
+                byRoom.put(roomId, row);
+            } else if (cnt > 1) {
+                ambiguous.add(roomId);
+            }
+        }
+        return new RoomTenantLookup(byRoom, ambiguous);
+    }
+
+    /** 兜底按当期有效在租合同的租户全称匹配（解决表计未绑 room_id 或房源尚未挂接合同时的关联） */
+    private Map<String, Map<String, Object>> activeTenantByName(FeePeriod period) {
+        YearMonth month = parse(period.getPeriod());
+        LocalDate start = period.getPeriodStart() == null ? month.atDay(1) : period.getPeriodStart();
+        LocalDate end = period.getPeriodEnd() == null ? month.atEndOfMonth() : period.getPeriodEnd();
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList("""
+                SELECT DISTINCT t.id AS tenant_ref_id, t.name AS tenant_name
+                FROM biz_contract c
+                JOIN biz_tenant t ON t.id = c.tenant_ref_id AND t.deleted = 0
+                WHERE c.deleted = 0 AND c.status IN (5,8,9)
+                  AND c.start_date <= ?
+                  AND LEAST(c.end_date, COALESCE(c.terminate_date, c.end_date)) >= ?
+                """, end, start)) {
+            Object nameObj = row.get("tenant_name");
+            if (nameObj != null) {
+                String name = nameObj.toString().trim();
+                if (!name.isEmpty()) out.putIfAbsent(name, row);
+            }
         }
         return out;
     }

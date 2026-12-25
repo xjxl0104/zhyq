@@ -355,4 +355,44 @@ class FeeNoticeServiceTest {
         assertThat(e.itemRemarks()).containsEntry(5L, "手工备注");
         assertThat(e.manualItems().get(0).unitPrice()).isEqualByComparingTo("100.5");
     }
+
+    @Test
+    @DisplayName("月中起租合同与未绑room_id但租户名匹配的电表均自动关联在租合同，双租户交接房保留未关联")
+    void sheetLinksMidMonthContractAndNameFallbackWhileKeepingHandoverAmbiguous() {
+        FeePeriod p = period(FeePeriod.ST_DRAFT);
+        p.setPeriod("2026-08");
+        p.setElectricGridUsage(new BigDecimal("1000"));
+        p.setElectricPrice(new BigDecimal("1.0524"));
+        when(periodMapper.selectById(1L)).thenReturn(p);
+
+        Meter mMidMonth = new Meter();
+        mMidMonth.setId(101L); mMidMonth.setCode("DB-1-02-01"); mMidMonth.setArea("1层B区");
+        mMidMonth.setCustomerName("广东云山供应链科技有限公司"); mMidMonth.setEnergyType("电");
+        mMidMonth.setMeterRole("TENANT"); mMidMonth.setStatus(1); mMidMonth.setRoomId(102L);
+
+        Meter mNoRoom = new Meter();
+        mNoRoom.setId(102L); mNoRoom.setCode("DB-1-02-02"); mNoRoom.setArea("1层B区");
+        mNoRoom.setCustomerName("广东云山供应链科技有限公司"); mNoRoom.setEnergyType("电");
+        mNoRoom.setMeterRole("TENANT"); mNoRoom.setStatus(1); mNoRoom.setRoomId(null);
+
+        Meter mHandover = new Meter();
+        mHandover.setId(103L); mHandover.setCode("DB-5-01-01"); mHandover.setArea("5层A区");
+        mHandover.setCustomerName("广东云山供应链科技有限公司"); mHandover.setEnergyType("电");
+        mHandover.setMeterRole("TENANT"); mHandover.setStatus(1); mHandover.setRoomId(501L);
+
+        when(meterMapper.selectList(any())).thenReturn(List.of(mMidMonth, mNoRoom, mHandover));
+        when(jdbc.queryForList(contains("FROM biz_contract_room"), any(java.time.LocalDate.class), any(java.time.LocalDate.class))).thenReturn(List.of(
+                java.util.Map.of("room_id", 102L, "tenant_cnt", 1, "tenant_ref_id", 7L, "tenant_name", "广东云山供应链科技有限公司"),
+                java.util.Map.of("room_id", 501L, "tenant_cnt", 2, "tenant_ref_id", 7L, "tenant_name", "广东云山供应链科技有限公司")
+        ));
+        when(jdbc.queryForList(contains("SELECT DISTINCT t.id AS tenant_ref_id"), any(java.time.LocalDate.class), any(java.time.LocalDate.class))).thenReturn(List.of(
+                java.util.Map.of("tenant_ref_id", 7L, "tenant_name", "广东云山供应链科技有限公司")
+        ));
+
+        FeeNoticeService.Sheet sheet = service.sheet(1L, "电");
+        assertThat(sheet.rows()).hasSize(3);
+        assertThat(sheet.rows().get(0).getTenantRefId()).isEqualTo(7L);
+        assertThat(sheet.rows().get(1).getTenantRefId()).isEqualTo(7L);
+        assertThat(sheet.rows().get(2).getTenantRefId()).isNull();
+    }
 }
