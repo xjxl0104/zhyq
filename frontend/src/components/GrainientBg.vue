@@ -12,17 +12,17 @@ const props = defineProps({
   palettes: {
     type: Array,
     default: () => [
-      // 智慧园区 · 量子青 / 深空曜石蓝 / 极光钴蓝双相位流光
-      ['#00a8c6', '#04122e', '#1d4ed8'],
-      ['#06b6d4', '#071b3c', '#2563eb'],
+      // 智慧园区 · 雾灰暮蓝（莫兰迪中明度灰蓝紫双相位流光，柔和耐看）
+      ['#566eb8', '#424b8c', '#8b7ee0'],
+      ['#4f69b0', '#464e94', '#7f74d8'],
     ],
   },
   cycleSeconds: { type: Number, default: 18 },
   fadeSeconds: { type: Number, default: 4 },
-  timeSpeed: { type: Number, default: 0.16 },
+  timeSpeed: { type: Number, default: 0.15 },
   grainAmount: { type: Number, default: 0.045 },
-  contrast: { type: Number, default: 1.12 },
-  zoom: { type: Number, default: 0.92 },
+  contrast: { type: Number, default: 1.04 },
+  zoom: { type: Number, default: 0.9 },
 })
 
 

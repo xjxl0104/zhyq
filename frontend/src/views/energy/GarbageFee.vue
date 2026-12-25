@@ -93,7 +93,7 @@
           <el-table-column label="是否入住" width="96" align="center">
             <template #default="{ row }">
               <el-switch :model-value="row.occupied !== false" size="small" inline-prompt active-text="入住" inactive-text="未住"
-                         :disabled="locked || !row.meterIds?.length"
+                         :disabled="locked"
                          @change="(v) => toggleOccupied(row, v)" />
             </template>
           </el-table-column>
@@ -213,10 +213,9 @@ async function saveArea(row, value) {
   await loadSheet()
 }
 async function toggleOccupied(row, value) {
-  if (!row.meterIds?.length) return
-  await feePeriodApi.setReadingOccupied(period.value.id, { meterIds: row.meterIds, occupied: value ? 1 : 0 })
+  await feePeriodApi.setGarbageOccupied(period.value.id, { unit: row.unit, occupied: value ? 1 : 0 })
   row.occupied = value
-  ElMessage.success(value ? `「${row.unit}」已设为已入住（正常分摊垃圾费与水电费）` : `「${row.unit}」已设为未入住（不计算垃圾费与水电费）`)
+  ElMessage.success(value ? `「${row.unit}」已设为已入住（参与垃圾费分摊，不影响水电表）` : `「${row.unit}」已设为未入住（不参与垃圾费分摊，不影响水电表）`)
   await reload()
   await loadSheet()
 }

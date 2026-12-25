@@ -90,3 +90,14 @@ describe('phone navigation', () => {
     expect(wrapper.get('button[aria-label="打开菜单"]').attributes('aria-expanded')).toBe('false')
   })
 })
+
+it('keeps the desktop background static when collapsing and expanding the sidebar', async () => {
+  media.matches = false
+  render()
+  expect(wrapper.findComponent({ name: 'GrainientBg' }).exists()).toBe(false)
+  for (const collapsed of [true, false]) {
+    await wrapper.get('.rail-toggle').trigger('click')
+    expect(wrapper.get('.sidebar').classes().includes('collapsed')).toBe(collapsed)
+    expect(wrapper.findComponent({ name: 'GrainientBg' }).exists()).toBe(false)
+  }
+})
