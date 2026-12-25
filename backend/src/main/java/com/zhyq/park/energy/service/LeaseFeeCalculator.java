@@ -24,10 +24,11 @@ import java.util.Map;
 /**
  * 租金与物业管理费逐月计算引擎(纯计算,无数据库依赖,可直接单测)。
  *
- * <p>口径与《物流产业园租户租金/物业管理费逐月应付台账》一致:
+ * <p>口径与《物流产业园租户租金/物业管理费逐月应付台账(正式版)》一致:
  * 1. 递增:以起租日为基准,每满 escalationMonths(默认36月)复利上调 escalationRate;
  *    非1日起租的合同,递增当月按自然月天数加权计算单价;到期末月不足整月按天数折算。
- * 2. 免租/优惠/补贴/周期免租由合同 rulesJson 自动推算默认减免系数,可被月度手工调整覆盖。
+ * 2. 免租/优惠/补贴/周期免租由合同 rulesJson 自动推算默认减免系数,租金与物业管理费统一同步
+ *    (免租期物业费同免,优惠期物业费同折);月度手工调整可覆盖默认值。
  * 3. 租金与物业管理费因收取单位不同,分别按租户合并生成独立缴费通知单。</p>
  */
 public final class LeaseFeeCalculator {
@@ -195,10 +196,12 @@ public final class LeaseFeeCalculator {
                     } else if (fullPaidCount >= paidTarget) {
                         fullPaidCount = 0;
                         if (isTargetMonth) {
+                            BigDecimal rf = decimal(cfg.get("rentFactor"), new BigDecimal("0.5"));
+                            BigDecimal pf = syncPropertyFactor(rf, cfg.get("propertyFactor"));
                             base = new DefaultRuleResult(
-                                    decimal(cfg.get("rentFactor"), new BigDecimal("0.5")),
-                                    decimal(cfg.get("propertyFactor"), BigDecimal.ONE),
-                                    cfg.path("remark").asText("每交租满" + paidTarget + "个月，本月租金按5折收取")
+                                    rf,
+                                    pf,
+                                    cfg.path("remark").asText("每交租满" + paidTarget + "个月，本月租金及物业费按5折收取")
                             );
                         }
                     } else {
@@ -242,9 +245,11 @@ public final class LeaseFeeCalculator {
                 String to = p.path("to").asText("");
                 if (!from.isEmpty() && !to.isEmpty()
                         && periodStr.compareTo(from) >= 0 && periodStr.compareTo(to) <= 0) {
+                    BigDecimal rf = decimal(p.get("rentFactor"), BigDecimal.ONE);
+                    BigDecimal pf = syncPropertyFactor(rf, p.get("propertyFactor"));
                     return new DefaultRuleResult(
-                            decimal(p.get("rentFactor"), BigDecimal.ONE),
-                            decimal(p.get("propertyFactor"), BigDecimal.ONE),
+                            rf,
+                            pf,
                             p.path("remark").asText("")
                     );
                 }
@@ -256,14 +261,31 @@ public final class LeaseFeeCalculator {
             int toYear = annual.path("toYear").asInt(9999);
             int month = annual.path("month").asInt(12);
             if (ym.getYear() >= fromYear && ym.getYear() <= toYear && ym.getMonthValue() == month) {
+                BigDecimal rf = decimal(annual.get("rentFactor"), BigDecimal.ZERO);
+                BigDecimal pf = syncPropertyFactor(rf, annual.get("propertyFactor"));
                 return new DefaultRuleResult(
-                        decimal(annual.get("rentFactor"), BigDecimal.ZERO),
-                        decimal(annual.get("propertyFactor"), BigDecimal.ONE),
+                        rf,
+                        pf,
                         annual.path("remark").asText("")
                 );
             }
         }
         return null;
+    }
+
+    /**
+     * 统一口径：免租期或优惠期内，租金与物业管理费同步减免（免租期物业费同免，优惠期物业费同折）。
+     * 当租金系数小于 1 时，若规则未填物业系数或仍为旧口径 1，自动同步为与租金一致的系数。
+     */
+    private static BigDecimal syncPropertyFactor(BigDecimal rentFactor, JsonNode propertyFactorNode) {
+        BigDecimal explicit = decimal(propertyFactorNode, null);
+        if (rentFactor != null && rentFactor.compareTo(BigDecimal.ONE) < 0) {
+            if (explicit == null || explicit.compareTo(BigDecimal.ONE) >= 0) {
+                return rentFactor;
+            }
+            return explicit;
+        }
+        return explicit != null ? explicit : BigDecimal.ONE;
     }
 
     /**

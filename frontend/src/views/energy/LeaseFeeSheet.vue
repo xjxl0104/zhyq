@@ -41,6 +41,9 @@
           <el-button type="primary" :disabled="locked || !dirtyCount" :loading="savingEntries" @click="saveEntries">
             保存本月调整<span v-if="dirtyCount">（{{ dirtyCount }} 条）</span>
           </el-button>
+          <el-checkbox v-model="syncRentPropertyFactor" :disabled="locked">
+            同步租金与物业费减免系数
+          </el-checkbox>
           <el-button link type="primary" @click="$router.push('/energy/summary')">去缴费汇总生成通知单 →</el-button>
         </div>
 
@@ -131,6 +134,7 @@ const sheet = ref(null)
 const rows = ref([])
 const loading = ref(false)
 const savingEntries = ref(false)
+const syncRentPropertyFactor = ref(true)
 const generating = ref(false)
 const picker = ref(null)
 const charts = ref(null)
@@ -245,12 +249,15 @@ onActivated(async () => {
 })
 
 async function saveEntries() {
-  const inputs = rows.value.filter((r) => dirty.has(r.contractId)).map((r) => ({
-    contractId: r.contractId,
-    rentFactor: isRent.value ? r.rentFactor : null,
-    propertyFactor: isRent.value ? null : r.propertyFactor,
-    remark: r.remark
-  }))
+  const inputs = rows.value.filter((r) => dirty.has(r.contractId)).map((r) => {
+    const activeFactor = isRent.value ? r.rentFactor : r.propertyFactor
+    return {
+      contractId: r.contractId,
+      rentFactor: syncRentPropertyFactor.value ? activeFactor : (isRent.value ? r.rentFactor : null),
+      propertyFactor: syncRentPropertyFactor.value ? activeFactor : (isRent.value ? null : r.propertyFactor),
+      remark: r.remark
+    }
+  })
   if (!inputs.length) return
   savingEntries.value = true
   try {

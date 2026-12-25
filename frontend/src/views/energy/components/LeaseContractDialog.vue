@@ -176,7 +176,7 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="免租/优惠规则JSON">
-              <el-input v-model="form.rulesJson" type="textarea" :rows="4" placeholder='{"periods":[{"from":"2026-06","to":"2026-07","rentFactor":0,"propertyFactor":0,"remark":"免租期"}]}' />
+              <el-input v-model="form.rulesJson" type="textarea" :rows="4" placeholder='免租/优惠期租金与物业费自动同步，如：{"periods":[{"from":"2026-06","to":"2026-07","rentFactor":0,"propertyFactor":0,"remark":"免租期"}]}' />
             </el-form-item>
           </el-col>
         </el-row>
