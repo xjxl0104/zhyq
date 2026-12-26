@@ -362,6 +362,19 @@
           </el-descriptions>
         </template>
 
+        <!-- S4 结构化展示（定制报价与客户反馈截图） -->
+        <template v-if="evidenceDrawer.row.stageCode === 'S4' && parsedEvidence">
+          <h4 class="ev-title">S4 定制报价与比价证据</h4>
+          <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
+            <el-descriptions-item label="定制报价与比价方案">{{ parsedEvidence.quoteSummary || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="客户反馈截图">
+              <el-image v-if="previewUrls[parsedEvidence.feedbackScreenshot]" :src="previewUrls[parsedEvidence.feedbackScreenshot]"
+                        :preview-src-list="[previewUrls[parsedEvidence.feedbackScreenshot]]" fit="cover" class="ev-thumb" />
+              <span v-else>{{ parsedEvidence.feedbackScreenshot || '未上传' }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </template>
+
         <el-collapse>
           <el-collapse-item title="查看原始提交证据 JSON" name="raw">
             <pre class="evidence-pre">{{ formattedEvidence }}</pre>
@@ -744,8 +757,10 @@ async function loadEvidenceFilePreview(refStr) {
   if (previewUrls[refStr]) return
   const fileId = refStr.slice(5)
   try {
-    const blob = await marketingV3Api.fetchActionEvidenceBlob(fileId)
-    previewUrls[refStr] = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]))
+    const res = await marketingV3Api.fetchActionEvidenceBlob(fileId)
+    const raw = res?.data instanceof Blob ? res.data : res
+    if (!(raw instanceof Blob) || raw.type?.includes('application/json')) return
+    previewUrls[refStr] = URL.createObjectURL(raw)
   } catch {
     // 加载失败时回退展示原始编号
   }
@@ -761,6 +776,7 @@ async function openEvidence(row) {
   if (ev.wechatScreenshot) refs.push(ev.wechatScreenshot)
   if (ev.shopScreenshot) refs.push(ev.shopScreenshot)
   if (ev.auxEvidenceFile) refs.push(ev.auxEvidenceFile)
+  if (ev.feedbackScreenshot) refs.push(ev.feedbackScreenshot)
   if (Array.isArray(ev.watermarkPhotos)) refs.push(...ev.watermarkPhotos)
   if (!refs.length) return
   evidenceDrawer.loadingFiles = true
@@ -1032,8 +1048,9 @@ async function doUnfreezeLedger(row) {
 
 async function exportPayslips() {
   try {
-    const blob = await marketingV3Api.exportActionPayslips(bizMonth.value)
-    const url = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob], { type: 'text/csv;charset=utf-8;' }))
+    const res = await marketingV3Api.exportActionPayslips(bizMonth.value)
+    const raw = res?.data instanceof Blob ? res.data : res
+    const url = URL.createObjectURL(raw instanceof Blob ? raw : new Blob([raw], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a')
     a.href = url
     a.download = `直营动作计件工资表-${bizMonth.value}.csv`

@@ -150,7 +150,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="assignment.visible" title="分派承接云仓" width="min(560px, 94vw)">
+    <el-dialog v-model="assignment.visible" title="分派承接云仓" width="min(560px, 94vw)" @close="stopAdvicePoll">
       <el-alert type="info" :closable="false" title="分派后商家需要查看并确认平台服务费（返点）后再确认承接；确认后该返点将锁定为总绩效单价（不可手动调整）。" />
       <el-form label-width="115px" style="margin-top:20px">
         <el-form-item label="承接云仓" required><el-select v-model="assignment.warehouseId" filterable placeholder="选择已启用云仓" style="width:100%"><el-option v-for="w in warehouses" :key="w.id" :value="w.id" :label="w.name" /></el-select></el-form-item>
@@ -166,7 +166,14 @@
           </div>
           <div class="project-note">依据《基准所报价收费表》点选返点并推送至承接云仓商家。</div>
         </el-form-item>
-        <template v-if="assignment.manualMessage"><el-alert type="warning" :closable="false" :title="assignment.manualMessage" />
+        <template v-if="assignment.manualMessage">
+          <el-alert type="warning" :closable="false" :title="assignment.manualMessage" style="margin-bottom: 8px">
+            <template v-if="['failed', 'waiting'].includes(assignment.adviceStatus) && assignment.projectId" #default>
+              <el-button size="small" type="primary" plain :loading="assignment.retryingAdvice" style="margin-top: 6px" @click="retryAssignmentAdvice">
+                重试 AI 评估
+              </el-button>
+            </template>
+          </el-alert>
           <el-checkbox v-model="assignment.manualConfirmed">已核实情况，确认人工分配</el-checkbox>
         </template>
         <el-form-item :label="assignment.manualMessage ? '人工分配原因' : '分派原因'" required><el-input v-model="assignment.reason" type="textarea" :maxlength="assignment.manualMessage ? 450 : 500" /></el-form-item>
@@ -401,21 +408,70 @@ async function loadProtection() {
   } catch (error) { protection.error = error?.message || '白名单读取失败，请重试' }
   finally { protection.loading = false }
 }
-const assignment = reactive({visible:false,id:null,warehouseId:null,rebatePolicyType:'STANDARD',rebateUnitPrice:null,reason:'',busy:false,manualMessage:'',manualConfirmed:false})
+const assignment = reactive({visible:false,id:null,projectId:null,warehouseId:null,rebatePolicyType:'STANDARD',rebateUnitPrice:null,reason:'',busy:false,manualMessage:'',manualConfirmed:false,adviceStatus:'',retryingAdvice:false})
 const progress = reactive({visible:false,id:null,summary:'',percentage:0,history:[],hasMore:false,signed:false,busy:false,loading:false,ready:false,error:''})
+let advicePollTimer = null
+function stopAdvicePoll() { if (advicePollTimer) { clearTimeout(advicePollTimer); advicePollTimer = null } }
 async function openAssignment(row, selectedWarehouseId) {
+  stopAdvicePoll()
   let manualMessage=''
+  let adviceStatus=''
   if(row.referrerId && !row.assignedWarehouseId) {
     if(!row.projectId) return ElMessage.warning('请在客户详情确认归属园区后再分配')
     const intake=await quoteApi.intake(row.id,row.projectId)
     if(!intake.submittedAt) return ElMessage.warning('请先完成该客户的详细报价需求')
     const report=await quoteApi.advice(row.id,row.projectId)
+    adviceStatus = report?.status || ''
     if(report.status==='pending') return ElMessage.warning('报价评估正在进行，请在客户详情查看报告后再分配')
     if(report.status!=='ready') manualMessage=report.message || '当前没有可用比价结论，请确认人工分配依据'
   }
   const rows = await mktWarehouseApi.online()
   warehouses.value = rows.filter(w=>row.projectId == null || w.projectId == null || String(w.projectId) === String(row.projectId))
-  Object.assign(assignment,{visible:true,id:row.id,warehouseId:selectedWarehouseId || row.assignedWarehouseId || row.intendedWarehouseId,rebatePolicyType:row.rebatePolicyType || 'STANDARD',rebateUnitPrice:row.rebatePolicyType === 'STRATEGIC' && row.rebateUnitPrice != null ? Number(row.rebateUnitPrice) : null,reason:'',busy:false,manualMessage,manualConfirmed:false})
+  Object.assign(assignment,{visible:true,id:row.id,projectId:row.projectId || null,warehouseId:selectedWarehouseId || row.assignedWarehouseId || row.intendedWarehouseId,rebatePolicyType:row.rebatePolicyType || 'STANDARD',rebateUnitPrice:row.rebatePolicyType === 'STRATEGIC' && row.rebateUnitPrice != null ? Number(row.rebateUnitPrice) : null,reason:'',busy:false,manualMessage,manualConfirmed:false,adviceStatus,retryingAdvice:false})
+}
+async function retryAssignmentAdvice() {
+  if (!assignment.id || !assignment.projectId || assignment.retryingAdvice) return
+  stopAdvicePoll()
+  assignment.retryingAdvice = true
+  const targetId = assignment.id
+  const targetProjectId = assignment.projectId
+  try {
+    const report = await quoteApi.retry(targetId, targetProjectId)
+    if (!assignment.visible || assignment.id !== targetId) return
+    applyAssignmentAdvice(report)
+    if (report?.status === 'pending') {
+      ElMessage.info('已重新发起 AI 评估，正在生成结果…')
+      pollAssignmentAdvice(targetId, targetProjectId, 12)
+    }
+  } catch (e) {
+    ElMessage.error(e?.message || '重试 AI 评估失败')
+  } finally {
+    assignment.retryingAdvice = false
+  }
+}
+function applyAssignmentAdvice(report) {
+  const status = report?.status || ''
+  assignment.adviceStatus = status
+  if (status === 'ready') {
+    assignment.manualMessage = ''
+    assignment.manualConfirmed = false
+    ElMessage.success('AI 评估已完成')
+  } else {
+    assignment.manualMessage = report?.message || '当前没有可用比价结论，请确认人工分配依据'
+  }
+}
+function pollAssignmentAdvice(customerId, projectId, remain) {
+  if (remain <= 0 || !assignment.visible || assignment.id !== customerId) return
+  advicePollTimer = setTimeout(async () => {
+    try {
+      const report = await quoteApi.advice(customerId, projectId)
+      if (!assignment.visible || assignment.id !== customerId) return
+      applyAssignmentAdvice(report)
+      if (report?.status === 'pending') pollAssignmentAdvice(customerId, projectId, remain - 1)
+    } catch {
+      // 忽略瞬时轮询错误
+    }
+  }, 2500)
 }
 async function assignWarehouse() {
   if (!assignment.warehouseId || !assignment.reason.trim()) return ElMessage.error('请选择云仓并填写分派原因')
