@@ -161,7 +161,28 @@ public class MktServiceContractController {
         contractService.audit(id, Boolean.TRUE.equals(body.get("pass")), (String) body.get("reason")); return Result.ok();
     }
 
-    @Operation(summary = "补开待签平台合同保证金账单")
+    @Operation(summary = "在合同界面直接确认收缴合同保证金（不关联物业财务账单）")
+    @PreAuthorize("hasAuthority('crm:marketing:contract:edit') or hasAuthority('crm:marketing:contract:audit') or hasRole('admin')")
+    @PostMapping("/{id}/confirm-deposit")
+    public Result<Void> confirmDeposit(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> body) {
+        BigDecimal paidAmount = null;
+        String remark = null;
+        if (body != null) {
+            Object amtRaw = body.get("paidAmount");
+            if (amtRaw != null && !String.valueOf(amtRaw).isBlank()) {
+                try {
+                    paidAmount = new BigDecimal(String.valueOf(amtRaw).trim());
+                } catch (NumberFormatException ex) {
+                    throw new BizException(400, "实收保证金金额格式无效");
+                }
+            }
+            if (body.get("remark") != null) remark = String.valueOf(body.get("remark"));
+        }
+        contractService.confirmDeposit(id, paidAmount, remark);
+        return Result.ok();
+    }
+
+    @Operation(summary = "补开待签平台合同保证金账单(已解耦财务,仅做参数校验兼容)")
     @PreAuthorize("hasAuthority('crm:marketing:contract:edit')")
     @PostMapping("/{id}/prepare-deposit")
     public Result<Void> prepareDeposit(@PathVariable Long id) {
@@ -245,6 +266,11 @@ public class MktServiceContractController {
         m.put("grade", c.getGrade()); m.put("serviceType", c.getServiceType()); m.put("feeModel", c.getFeeModel());
         m.put("priceTable", c.getPriceTable()); m.put("deposit", c.getDeposit()); m.put("startDate", c.getStartDate());
         m.put("depositBeforeEffect", contractService.requiresDepositBeforeEffect(c));
+        m.put("depositPaid", contractService.isDepositConfirmed(c));
+        m.put("depositPaidAmount", c.getDepositPaidAmount());
+        m.put("depositPaidAt", c.getDepositPaidAt());
+        m.put("depositConfirmedBy", c.getDepositConfirmedBy());
+        m.put("depositConfirmRemark", c.getDepositConfirmRemark());
         m.put("endDate", c.getEndDate()); m.put("payCycle", c.getPayCycle()); m.put("status", c.getStatus());
         m.put("termsEffectiveFrom", c.getTermsEffectiveFrom());
         m.put("signedAt", c.getSignedAt()); m.put("effectiveAt", c.getEffectiveAt()); m.put("contractVersion", c.getContractVersion());

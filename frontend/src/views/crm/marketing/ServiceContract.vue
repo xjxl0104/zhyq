@@ -48,7 +48,13 @@
           </template>
         </el-table-column>
         <el-table-column label="期限" width="200"><template #default="{ row }">{{ row.startDate || '-' }} ~ {{ row.endDate || '-' }}</template></el-table-column>
-        <el-table-column label="保证金(元)" width="110" align="right"><template #default="{ row }">{{ money(row.deposit) }}</template></el-table-column>
+        <el-table-column label="保证金(元)" width="150" align="right">
+          <template #default="{ row }">
+            <span>{{ money(row.deposit) }}</span>
+            <el-tag v-if="Number(row.deposit || 0) > 0 && row.depositPaid" type="success" size="small" style="margin-left: 6px">已收缴</el-tag>
+            <el-tag v-else-if="Number(row.deposit || 0) > 0 && row.depositBeforeEffect && row.status === 3" type="warning" size="small" style="margin-left: 6px">待收缴</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }"><el-tag :type="stType(row.status)">{{ ST[row.status] }}</el-tag></template>
         </el-table-column>
@@ -67,8 +73,8 @@
               <el-button link type="danger" @click="auditReject(row)">驳回</el-button>
             </template>
             <template v-else-if="row.status === 3">
+              <el-button v-if="row.depositBeforeEffect && !row.depositPaid" link type="warning" @click="openConfirmDeposit(row)">确认收缴保证金</el-button>
               <el-button link type="success" @click="signOffline(row)">上传签署件 → 生效</el-button>
-              <el-button v-if="row.depositBeforeEffect" link @click="act(row, 'prepareDeposit', '保证金账单已生成或已存在')">补开保证金账单</el-button>
               <el-button link type="danger" @click="reasonAct(row, 'void', '作废合同')">作废</el-button>
             </template>
             <template v-else-if="row.status === 4">
@@ -167,6 +173,25 @@
     </el-dialog>
 
     <el-dialog v-model="signing.visible" title="上传签署件并生效" width="560px"><p>{{ signing.row?.contractNo }} · {{ signing.row?.customerName }}</p><WarehouseAttachments v-model="signing.files" :warehouse-id="signing.row?.warehouseId" @busy="uploading=$event" /><template #footer><el-button @click="signing.visible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="uploading || !signing.files.length" @click="confirmSign">确认签署并生效</el-button></template></el-dialog>
+    <!-- 确认收缴保证金（合同界面独立完成，不关联物业财务账单） -->
+    <el-dialog v-model="depositDlg.visible" title="确认收缴合同保证金" width="480px" :close-on-click-modal="!depositDlg.busy">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 14px"
+        title="合同保证金在本页面直接收缴确认，不再生成财务账单；确认收齐后即可上传签署件生效。" />
+      <el-form label-width="110px">
+        <el-form-item label="合同编号"><span>{{ depositDlg.row?.contractNo }} · {{ depositDlg.row?.customerName }}</span></el-form-item>
+        <el-form-item label="约定保证金"><b>¥{{ money(depositDlg.row?.deposit) }}</b></el-form-item>
+        <el-form-item label="实收金额(元)" required>
+          <el-input-number v-model="depositDlg.paidAmount" :min="0" :precision="2" style="width: 100%" :disabled="depositDlg.busy" />
+        </el-form-item>
+        <el-form-item label="收缴备注">
+          <el-input v-model="depositDlg.remark" placeholder="选填：收款账户、流水号或收据说明" maxlength="255" :disabled="depositDlg.busy" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="depositDlg.busy" @click="depositDlg.visible = false">取消</el-button>
+        <el-button type="primary" :loading="depositDlg.busy" @click="submitConfirmDeposit">确认已收缴</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="expansion.visible" title="追加分仓" width="520px">
       <el-form label-width="110px">
         <el-form-item label="分仓和驻仓专员">
@@ -198,6 +223,15 @@
             <el-descriptions-item label="成交伙伴">{{ detail.row.partnerId ? '#' + detail.row.partnerId : '—' }}</el-descriptions-item>
             <el-descriptions-item label="评级">{{ detail.row.grade || '-' }}</el-descriptions-item>
             <el-descriptions-item label="状态">{{ ST[detail.row.status] }}</el-descriptions-item>
+            <el-descriptions-item label="合同保证金">
+              ¥{{ money(detail.row.deposit) }}
+              <el-tag v-if="Number(detail.row.deposit || 0) > 0 && detail.row.depositPaid" type="success" size="small" style="margin-left: 6px">已收缴</el-tag>
+              <el-tag v-else-if="Number(detail.row.deposit || 0) > 0" type="warning" size="small" style="margin-left: 6px">待收缴</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="保证金收缴记录">
+              {{ detail.row.depositPaidAt ? `¥${money(detail.row.depositPaidAmount)} · ${detail.row.depositConfirmedBy || '-'} · ${detail.row.depositPaidAt}` : '未收缴确认' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.row.depositConfirmRemark" label="保证金备注" :span="2">{{ detail.row.depositConfirmRemark }}</el-descriptions-item>
             <el-descriptions-item label="期限" :span="2">{{ detail.row.startDate }} ~ {{ detail.row.endDate }}</el-descriptions-item>
             <el-descriptions-item label="单价表" :span="2">{{ formatPrices(detail.row.priceTable) }}</el-descriptions-item><el-descriptions-item label="签署附件" :span="2"><WarehouseAttachments :model-value="parseFiles(detail.row.files)" readonly /></el-descriptions-item>
             <el-descriptions-item label="生效时间">{{ detail.row.effectiveAt || '-' }}</el-descriptions-item>
@@ -457,6 +491,30 @@ async function auditReject(row) {
 const signing = reactive({visible:false,row:null,files:[]})
 function signOffline(row){signing.row=row;signing.files=parseFiles(row.files);signing.visible=true}
 async function confirmSign(){if(saving.value||!signing.files.length)return;saving.value=true;try{await mktContractApi.signOffline(signing.row.id,{files:JSON.stringify(signing.files)});ElMessage.success('合同已生效');signing.visible=false;await load()}finally{saving.value=false}}
+
+const depositDlg = reactive({ visible: false, row: null, paidAmount: 0, remark: '', busy: false })
+function openConfirmDeposit(row) {
+  Object.assign(depositDlg, { visible: true, row, paidAmount: Number(row?.deposit || 0), remark: '', busy: false })
+}
+async function submitConfirmDeposit() {
+  if (depositDlg.busy || !depositDlg.row) return
+  const expected = Number(depositDlg.row.deposit || 0)
+  if (Number(depositDlg.paidAmount || 0) < expected) {
+    return ElMessage.warning(`实收保证金不能低于合同约定保证金 ¥${money(expected)}`)
+  }
+  depositDlg.busy = true
+  try {
+    await mktContractApi.confirmDeposit(depositDlg.row.id, {
+      paidAmount: depositDlg.paidAmount,
+      remark: depositDlg.remark.trim()
+    })
+    ElMessage.success('保证金已确认收缴，现在可上传签署件生效')
+    depositDlg.visible = false
+    await load()
+  } finally {
+    depositDlg.busy = false
+  }
+}
 
 async function renew(row) {
   const { value: start } = await ElMessageBox.prompt('新起始日 YYYY-MM-DD', '续签', { inputPattern: /^\d{4}-\d{2}-\d{2}$/, inputErrorMessage: '格式 YYYY-MM-DD' })

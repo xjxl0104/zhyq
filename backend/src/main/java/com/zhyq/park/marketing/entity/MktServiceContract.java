@@ -32,6 +32,14 @@ public class MktServiceContract extends BaseEntity {
     /** {"perOrder":x,"perItem":y,"storage":z,"monthly":m} */
     private String priceTable;
     private BigDecimal deposit;
+    /** 已收缴保证金金额(元，在合同界面确认，与园区物业财务解耦) */
+    private BigDecimal depositPaidAmount;
+    /** 保证金收缴确认时间 */
+    private LocalDateTime depositPaidAt;
+    /** 保证金收缴确认人 */
+    private String depositConfirmedBy;
+    /** 保证金收缴备注/流水凭证 */
+    private String depositConfirmRemark;
     private LocalDate startDate;
     private LocalDate endDate;
     /** 当前条款版本生效日；为空时使用合同起始日。 */

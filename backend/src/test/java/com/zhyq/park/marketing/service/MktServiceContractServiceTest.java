@@ -149,7 +149,7 @@ class MktServiceContractServiceTest {
     }
 
     @Test
-    void pendingPlatformContractWaitsUntilItsDepositIsFullyPaid() {
+    void pendingPlatformContractWaitsUntilItsDepositIsConfirmedOnContract() {
         service.setRequirePaidContractDeposit(true);
         MktServiceContract c = contract(1L, MktServiceContractService.ST_PENDING_SIGN, 1);
         c.setDeposit(new BigDecimal("5000"));
@@ -157,25 +157,28 @@ class MktServiceContractServiceTest {
         c.setTenantId(1L);
         when(contractMapper.selectById(1L)).thenReturn(c);
 
-        service.preparePendingDeposit(1L);
-        verify(billMapper).insert(any(Bill.class));
-        Bill bill = new Bill(); bill.setStatus(4);
-        bill.setAmount(new BigDecimal("5000")); bill.setPaidAmount(new BigDecimal("4999.99"));
-        when(billMapper.selectOne(any(Wrapper.class))).thenReturn(bill);
-        assertThatThrownBy(() -> service.signOffline(1L, "[12]")).hasMessageContaining("收齐");
+        // 未确认收缴保证金前不能生效，且绝不往财务表 fin_bill 生成账单
+        assertThatThrownBy(() -> service.signOffline(1L, "[12]")).hasMessageContaining("确认收缴保证金");
         verify(eventPublisher, never()).publishEvent(any(DomainEvent.ServiceContractEffective.class));
+        verify(billMapper, never()).insert(any(Bill.class));
 
-        bill.setStatus(5);
-        bill.setPaidAmount(new BigDecimal("5000"));
+        // 实收金额不足约定保证金时拒绝
+        assertThatThrownBy(() -> service.confirmDeposit(1L, new BigDecimal("4999.99"), "少付"))
+                .hasMessageContaining("不能低于合同约定保证金");
+
+        // 合同界面确认收缴保证金后，可直接上传签署件生效，全程不写财务账单
         updated(1);
+        service.confirmDeposit(1L, new BigDecimal("5000"), "公户转账流水20261226");
+        c.setDepositPaidAmount(new BigDecimal("5000"));
+        c.setDepositPaidAt(java.time.LocalDateTime.now());
         service.signOffline(1L, "[12]");
         verify(eventPublisher).publishEvent(any(DomainEvent.ServiceContractEffective.class));
-        verify(billMapper).insert(any(Bill.class)); // 生效不再开第二张保证金单
+        verify(billMapper, never()).insert(any(Bill.class));
     }
 
     // ---- 生效 ----
     @Test
-    void signOfflineOnParkContractPublishesEventCreatesBonusAndFirstBill() {
+    void signOfflineOnParkContractPublishesEventCreatesBonusWithoutFinanceBill() {
         MktServiceContract c = contract(1L, MktServiceContractService.ST_PENDING_SIGN, 1);
         c.setPartnerId(99L); c.setGrade("A"); c.setDeposit(new BigDecimal("5000")); c.setStartDate(LocalDate.of(2026, 10, 1));
         when(contractMapper.selectById(1L)).thenReturn(c);
@@ -192,12 +195,7 @@ class MktServiceContractServiceTest {
         assertThat(ev.getValue().sourceType()).isEqualTo(MktCommissionService.SOURCE_CONTRACT_BONUS);
         assertThat(ev.getValue().poolAmount()).isEqualByComparingTo("2000");
         assertThat(ev.getValue().unfreezeAt()).isNull();
-        ArgumentCaptor<Bill> bill = ArgumentCaptor.forClass(Bill.class);
-        verify(billMapper).insert(bill.capture());
-        assertThat(bill.getValue().getBillingKey()).isEqualTo("mkt_service:1:first");
-        assertThat(bill.getValue().getAmount()).isEqualByComparingTo("5000");
-        assertThat(bill.getValue().getFeeType()).isEqualTo("保证金");
-        assertThat(bill.getValue().getSource()).isEqualTo("mkt_service");
+        verify(billMapper, never()).insert(any(Bill.class));
     }
 
     @Test
@@ -270,16 +268,13 @@ class MktServiceContractServiceTest {
     }
 
     @Test
-    void monthlyContractCreatesRealFirstMonthRent() {
+    void monthlyContractDoesNotCreateFinanceBill() {
         MktServiceContract c = contract(1L, MktServiceContractService.ST_PENDING_SIGN, 1);
         c.setFeeModel(4); c.setPriceTable("{\"monthly\":1800}");
         when(contractMapper.selectById(1L)).thenReturn(c);
         updated(1);
         service.signOffline(1L, "[12]");
-        ArgumentCaptor<Bill> bill = ArgumentCaptor.forClass(Bill.class);
-        verify(billMapper).insert(bill.capture());
-        assertThat(bill.getValue().getAmount()).isEqualByComparingTo("1800");
-        assertThat(bill.getValue().getFeeType()).isEqualTo("租金");
+        verify(billMapper, never()).insert(any(Bill.class));
     }
 
     @Test

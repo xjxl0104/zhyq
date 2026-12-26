@@ -79,11 +79,14 @@ public class S6VerifiedTrueUpService {
                   AND c.sign_mode=1 AND c.status IN (4,5,6,7) AND c.deleted=0 AND c.deposit>0
                   AND c.signed_at IS NOT NULL AND c.effective_at IS NOT NULL AND c.start_date IS NOT NULL
                   AND p.staff_track IN ('INT_D','INT_M') AND x.erp_passed_4gates=1
-                  AND EXISTS (
-                    SELECT 1 FROM fin_bill b WHERE b.contract_id=c.id AND b.tenant_id=c.tenant_id
-                      AND b.project_id=c.project_id AND b.deleted=0 AND b.source='mkt_service' AND b.direction=1
-                      AND b.fee_type='保证金' AND b.billing_key=CONCAT('mkt_service:',c.id,':first')
-                      AND b.status=5 AND b.amount=c.deposit AND b.paid_amount>=c.deposit
+                  AND (
+                    (c.deposit_paid_at IS NOT NULL AND c.deposit_paid_amount>=c.deposit)
+                    OR EXISTS (
+                      SELECT 1 FROM fin_bill b WHERE b.contract_id=c.id AND b.tenant_id=c.tenant_id
+                        AND b.project_id=c.project_id AND b.deleted=0 AND b.source='mkt_service' AND b.direction=1
+                        AND b.fee_type='保证金' AND b.billing_key=CONCAT('mkt_service:',c.id,':first')
+                        AND b.status=5 AND b.amount=c.deposit AND b.paid_amount>=c.deposit
+                    )
                   )
                 ORDER BY qualified_from,c.id LIMIT 1
                 """, (rs, i) -> new EligibleContract(rs.getLong(1), rs.getDate(2).toLocalDate()),

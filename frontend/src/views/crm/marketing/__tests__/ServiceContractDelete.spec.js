@@ -9,7 +9,7 @@ vi.mock('@/api/marketingV3', () => ({ marketingV3Api: {
 } }))
 const { permissions } = vi.hoisted(() => ({ permissions: new Set() }))
 vi.mock('@/utils/permission', () => ({ hasPermission: p => permissions.has(p) }))
-vi.mock('@/api/marketing', () => ({ mktContractApi: { page: vi.fn(), remove: vi.fn() }, mktWarehouseApi: {}, mktCustomerApi: {}, mktTemplateApi: {} }))
+vi.mock('@/api/marketing', () => ({ mktContractApi: { page: vi.fn(), remove: vi.fn(), confirmDeposit: vi.fn() }, mktWarehouseApi: {}, mktCustomerApi: {}, mktTemplateApi: {} }))
 vi.mock('element-plus', async original => ({ ...await original(), ElMessage: { success: vi.fn(), warning: vi.fn() } }))
 const row = { id: 7, contractNo: 'SC7', customerName: '测试客户', status: 8 }
 const wrappers = []
@@ -73,5 +73,21 @@ describe('终止合同删除', () => {
     expect(mktContractApi.remove).toHaveBeenCalledTimes(1); expect(w.vm.removal.row.id).toBe(7)
     reject(new Error('已有账单')); await pending
     expect(w.vm.removal).toMatchObject({ visible: true, reason: '误录', busy: false, error: '已有账单' })
+  })
+})
+describe('合同界面保证金收缴确认', () => {
+  it('待签署且未收缴保证金时展示收缴确认入口，不关联财务账单，确认后刷新', async () => {
+    Object.assign(row, { status: 3, deposit: 10000, depositBeforeEffect: true, depositPaid: false })
+    mktContractApi.confirmDeposit.mockResolvedValueOnce(null)
+    const w = mount(); await flushPromises()
+    expect(w.findAll('button').some(b => b.text() === '确认收缴保证金')).toBe(true)
+    expect(w.findAll('button').some(b => b.text() === '补开保证金账单')).toBe(false)
+    w.vm.openConfirmDeposit(row)
+    expect(w.vm.depositDlg).toMatchObject({ visible: true, paidAmount: 10000 })
+    w.vm.depositDlg.remark = ' 公户收款流水001 '
+    await w.vm.submitConfirmDeposit()
+    expect(mktContractApi.confirmDeposit).toHaveBeenCalledWith(7, { paidAmount: 10000, remark: '公户收款流水001' })
+    expect(w.vm.depositDlg.visible).toBe(false)
+    expect(ElMessage.success).toHaveBeenCalledWith('保证金已确认收缴，现在可上传签署件生效')
   })
 })

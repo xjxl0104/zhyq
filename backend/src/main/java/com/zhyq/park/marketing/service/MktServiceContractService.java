@@ -279,8 +279,8 @@ public class MktServiceContractService {
                 standardGuardService.assertRedlinesClearedBeforeEffect(c);
             }
             if (Integer.valueOf(SIGN_MODE_DIRECT).equals(c.getSignMode())) { effectDirect(id); return; }
+            if (requiresDepositBeforeEffect(c)) requirePositiveDeposit(c);
             transition(id, ST_PENDING_SIGN, "contract.audit.pass", reason, ST_PENDING_AUDIT);
-            if (requiresDepositBeforeEffect(c)) prepareDeposit(c);
         } else {
             if (!StringUtils.hasText(reason)) {
                 throw new BizException("驳回必须填写原因");
@@ -323,21 +323,63 @@ public class MktServiceContractService {
         afterEffective(c);
     }
 
+    /** 合同界面直接确认保证金收缴（与物业财务 fin_bill 解耦，不往财务表生成账单）。 */
+    @Transactional
+    public void confirmDeposit(Long id, BigDecimal paidAmount, String remark) {
+        MktServiceContract c = require(id);
+        if (!Set.of(ST_PENDING_SIGN, ST_EFFECTIVE, ST_PERFORMING).contains(c.getStatus())) {
+            throw new BizException(409, "仅待签署或履约中的合同可确认收缴保证金");
+        }
+        requirePositiveDeposit(c);
+        BigDecimal actual = paidAmount == null ? c.getDeposit() : paidAmount;
+        if (actual.compareTo(c.getDeposit()) < 0) {
+            throw new BizException(400, "实收保证金不能低于合同约定保证金 ¥" + c.getDeposit());
+        }
+        String note = remark == null ? "" : remark.trim();
+        if (note.length() > 255) throw new BizException(400, "收缴备注不能超过 255 字");
+        String operator = MktAuditService.currentOperator();
+        LocalDateTime now = LocalDateTime.now();
+        int updated = contractMapper.update(null, new LambdaUpdateWrapper<MktServiceContract>()
+                .eq(MktServiceContract::getId, id)
+                .in(MktServiceContract::getStatus, ST_PENDING_SIGN, ST_EFFECTIVE, ST_PERFORMING)
+                .set(MktServiceContract::getDepositPaidAmount, actual)
+                .set(MktServiceContract::getDepositPaidAt, now)
+                .set(MktServiceContract::getDepositConfirmedBy, operator)
+                .set(MktServiceContract::getDepositConfirmRemark, note.isEmpty() ? null : note));
+        requireUpdated(updated, id);
+        auditService.log("contract.deposit.confirm", BIZ_TYPE, id,
+                "合同界面确认收缴保证金 ¥" + actual + (note.isEmpty() ? "" : "（" + note + "）"));
+    }
+
     @Transactional
     public void preparePendingDeposit(Long id) {
         MktServiceContract c = require(id);
         if (!Integer.valueOf(ST_PENDING_SIGN).equals(c.getStatus()) || !requiresDepositBeforeEffect(c))
-            throw new BizException(409, "当前合同无需在签署前生成保证金账单");
-        prepareDeposit(c);
+            throw new BizException(409, "当前合同无需在签署前收缴保证金");
+        requirePositiveDeposit(c);
     }
 
     public boolean requiresDepositBeforeEffect(MktServiceContract c) {
         return (strictCloudIsolation || requirePaidContractDeposit) && Integer.valueOf(SIGN_MODE_PARK).equals(c.getSignMode());
     }
 
-    private void prepareDeposit(MktServiceContract c) {
-        requirePositiveDeposit(c);
-        createFirstBill(c);
+    /** 合同保证金是否已在合同界面确认收齐（兼容历史已在财务收齐的旧合同）。 */
+    public boolean isDepositConfirmed(MktServiceContract c) {
+        if (c == null || c.getDeposit() == null || c.getDeposit().signum() <= 0) return true;
+        if (c.getDepositPaidAt() != null && c.getDepositPaidAmount() != null
+                && c.getDepositPaidAmount().compareTo(c.getDeposit()) >= 0) {
+            return true;
+        }
+        if (billMapper == null || c.getId() == null) return false;
+        Bill bill = billMapper.selectOne(new LambdaQueryWrapper<Bill>()
+                .eq(Bill::getContractId, c.getId()).eq(Bill::getProjectId, c.getProjectId())
+                .eq(Bill::getTenantId, c.getTenantId()).eq(Bill::getSource, BILL_SOURCE)
+                .eq(Bill::getDirection, BILL_DIRECTION_RECEIVABLE)
+                .eq(Bill::getBillingKey, "mkt_service:" + c.getId() + ":first")
+                .eq(Bill::getFeeType, BILL_FEE_TYPE_DEPOSIT));
+        return bill != null && Integer.valueOf(5).equals(bill.getStatus()) && bill.getAmount() != null
+                && bill.getAmount().compareTo(c.getDeposit()) == 0 && bill.getPaidAmount() != null
+                && bill.getPaidAmount().compareTo(c.getDeposit()) >= 0;
     }
 
     private void requirePositiveDeposit(MktServiceContract c) {
@@ -347,16 +389,8 @@ public class MktServiceContractService {
 
     private void assertDepositPaid(MktServiceContract c) {
         requirePositiveDeposit(c);
-        Bill bill = billMapper.selectOne(new LambdaQueryWrapper<Bill>()
-                .eq(Bill::getContractId, c.getId()).eq(Bill::getProjectId, c.getProjectId())
-                .eq(Bill::getTenantId, c.getTenantId()).eq(Bill::getSource, BILL_SOURCE)
-                .eq(Bill::getDirection, BILL_DIRECTION_RECEIVABLE)
-                .eq(Bill::getBillingKey, "mkt_service:" + c.getId() + ":first")
-                .eq(Bill::getFeeType, BILL_FEE_TYPE_DEPOSIT).last("FOR UPDATE"));
-        if (bill == null || !Integer.valueOf(5).equals(bill.getStatus()) || bill.getAmount() == null
-                || bill.getAmount().compareTo(c.getDeposit()) != 0 || bill.getPaidAmount() == null
-                || bill.getPaidAmount().compareTo(c.getDeposit()) < 0) {
-            throw new BizException(409, "请先核对并收齐该合同保证金，再上传签署件生效");
+        if (!isDepositConfirmed(c)) {
+            throw new BizException(409, "请先在合同界面点击「确认收缴保证金」完成收缴，再上传签署件生效");
         }
     }
 
@@ -390,8 +424,8 @@ public class MktServiceContractService {
     @Transactional
     public void startPerforming(Long id) {
         MktServiceContract current = require(id);
-        // 结清历史欠款不得复活到期/终止合同，重复到账也不应回滚真实收款。
-        if (current.getStatus() != null && Set.of(ST_PERFORMING, ST_AMENDING, ST_EXPIRED, ST_TERMINATED, ST_VOID).contains(current.getStatus())) return;
+        // 结清历史欠款不得复活到期/终止合同，待签署阶段收到历史保证金账单也不得阻断收款事务，重复到账不回滚真实收款。
+        if (current.getStatus() != null && Set.of(ST_PENDING_SIGN, ST_PERFORMING, ST_AMENDING, ST_EXPIRED, ST_TERMINATED, ST_VOID).contains(current.getStatus())) return;
         transition(id, ST_PERFORMING, "contract.perform", null, ST_EFFECTIVE);
     }
 
@@ -559,9 +593,6 @@ public class MktServiceContractService {
         eventPublisher.publishEvent(new DomainEvent.ServiceContractEffective(
                 c.getId(), c.getCustomerId(), c.getPartnerId(), c.getSignMode(), LocalDateTime.now()));
         createBonusCommission(c);
-        if (c.getSignMode() != null && c.getSignMode() == SIGN_MODE_PARK && !requiresDepositBeforeEffect(c)) {
-            createFirstBill(c);
-        }
     }
 
     /** 路径 A 签约奖:评级 contract_bonus > 0 且有成交伙伴才生成(冻结,首期款到账解冻)。V3严格云仓模式下废除空头签约奖。 */
