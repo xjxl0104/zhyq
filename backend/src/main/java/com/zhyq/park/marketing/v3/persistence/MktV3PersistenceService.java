@@ -380,8 +380,13 @@ public class MktV3PersistenceService {
             if (demandMeta.get("estDailyOrders") != null) item.put("estDailyOrders", demandMeta.get("estDailyOrders"));
             if (demandMeta.get("avgWeightKg") != null) item.put("avgWeightKg", demandMeta.get("avgWeightKg"));
             if (demandMeta.get("skuCount") != null) item.put("skuCount", demandMeta.get("skuCount"));
+            if (demandMeta.get("requirements") != null) item.put("requirements", demandMeta.get("requirements"));
+            if (demandMeta.get("quoteNote") != null) item.put("quoteNote", demandMeta.get("quoteNote"));
             item.put("quotedPrice", r.getQuotedPrice());
             item.put("p0RepliedAt", r.getP0RepliedAt());
+            item.put("quoteDeadlineAt", r.getCreatedAt() == null ? null : r.getCreatedAt().plusHours(2));
+            item.put("within2hSla", r.getP0RepliedAt() == null ? null
+                    : (r.getCreatedAt() == null || !r.getP0RepliedAt().isAfter(r.getCreatedAt().plusHours(2))));
             item.put("p0ScannedAt", r.getP0ScannedAt());
             item.put("p0RealConfirmed", Integer.valueOf(1).equals(r.getP0RealConfirmed()));
             item.put("protectUntil", r.getProtectUntil());
@@ -399,7 +404,7 @@ public class MktV3PersistenceService {
         return out;
     }
 
-    /** 解析脱敏询价载荷中的标准化货盘维度（品类/日均单量/均重/SKU）；若载荷缺项且客户档案有标准化需求则按脱敏规则兜底。 */
+    /** 解析脱敏询价载荷中的标准化货盘维度与脱敏需求明细（严格剥离实名与自由手填文本）。 */
     private Map<String, Object> parseMaskedInquirySummary(String maskedPayload, Long customerId) {
         Map<String, Object> meta = new LinkedHashMap<>();
         if (maskedPayload != null && !maskedPayload.isBlank()) {
@@ -414,15 +419,18 @@ public class MktV3PersistenceService {
                         meta.put("avgWeightKg", node.get("avgWeightKg").asText());
                     if (node.hasNonNull("skuCount") && !node.get("skuCount").asText("").isBlank())
                         meta.put("skuCount", node.get("skuCount").asText());
+                    if (node.hasNonNull("quoteNote") && !node.get("quoteNote").asText("").isBlank())
+                        meta.put("quoteNote", node.get("quoteNote").asText());
                 }
             } catch (Exception ignored) {}
         }
-        if ((!meta.containsKey("category") || !meta.containsKey("estDailyOrders")) && customerId != null && customers != null) {
+        if (customerId != null && customers != null) {
             var cust = customers.selectById(customerId);
             if (cust != null) {
                 Map<String, Object> safeReq = com.zhyq.park.marketing.service.MktCustomerAssignmentService
                         .maskedRequirements(cust.getFulfillmentRequirements());
-                if (safeReq != null) {
+                if (safeReq != null && !safeReq.isEmpty()) {
+                    meta.put("requirements", safeReq);
                     if (!meta.containsKey("category") && safeReq.get("productCategories") instanceof List<?> cats && !cats.isEmpty()) {
                         meta.put("category", String.join("、", cats.stream().map(String::valueOf).toList()));
                     }
@@ -441,10 +449,23 @@ public class MktV3PersistenceService {
     /** 云仓/驻仓 P0 提交 2 小时内核价响应，真实落库 quoted_price 与 p0_replied_at。 */
     @Transactional
     public Map<String, Object> submitMaskedInquiryQuoteInDb(Long inquiryId, BigDecimal quotedPrice) {
+        return submitMaskedInquiryQuoteInDb(inquiryId, quotedPrice, null);
+    }
+
+    /** 云仓/驻仓 P0 提交 2 小时内核价响应（含选填报价备注），真实落库 quoted_price、p0_replied_at 与脱敏备注。 */
+    @Transactional
+    public Map<String, Object> submitMaskedInquiryQuoteInDb(Long inquiryId, BigDecimal quotedPrice, String quoteNote) {
         if (inquiryId == null || inquiryId <= 0) throw new BizException(400, "请指定询价单 ID");
         if (quotedPrice == null || quotedPrice.signum() <= 0 || quotedPrice.scale() > 4
                 || quotedPrice.compareTo(new BigDecimal("100000000")) >= 0) {
             throw new BizException(400, "报价须为正数，最多保留四位小数");
+        }
+        String normalizedNote = quoteNote == null ? null : quoteNote.trim();
+        if (normalizedNote != null && normalizedNote.length() > 200) {
+            throw new BizException(400, "报价备注最多 200 字");
+        }
+        if (normalizedNote != null && normalizedNote.isEmpty()) {
+            normalizedNote = null;
         }
         var warehouseId = com.zhyq.park.marketing.wh.WhAuthContext.currentWarehouseId();
         var contactId = com.zhyq.park.marketing.wh.WhAuthContext.currentContactId();
@@ -469,14 +490,19 @@ public class MktV3PersistenceService {
         if (!"NORMAL".equals(inq.getPoachStatus())) {
             throw new BizException(409, "当前询价单状态不可报价");
         }
+        String updatedPayload = mergeQuoteNoteIntoPayload(inq.getMaskedPayload(), normalizedNote);
         LocalDateTime repliedAt = LocalDateTime.now();
-        int updated = showingMapper.update(null, new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
+        var updateWrapper = new LambdaUpdateWrapper<V3Entities.WhInquiryShowing>()
                 .eq(V3Entities.WhInquiryShowing::getId, inquiryId)
                 .eq(V3Entities.WhInquiryShowing::getWarehouseId, warehouseId)
                 .eq(V3Entities.WhInquiryShowing::getTenantId, warehouse.getTenantId())
                 .eq(V3Entities.WhInquiryShowing::getPoachStatus, "NORMAL")
                 .set(V3Entities.WhInquiryShowing::getQuotedPrice, quotedPrice)
-                .set(V3Entities.WhInquiryShowing::getP0RepliedAt, repliedAt));
+                .set(V3Entities.WhInquiryShowing::getP0RepliedAt, repliedAt);
+        if (updatedPayload != null) {
+            updateWrapper.set(V3Entities.WhInquiryShowing::getMaskedPayload, updatedPayload);
+        }
+        int updated = showingMapper.update(null, updateWrapper);
         if (updated != 1) throw new BizException(409, "询价单状态已变化，请刷新重试");
         boolean within2hSla = inq.getCreatedAt() == null || !repliedAt.isAfter(inq.getCreatedAt().plusHours(2));
         Map<String, Object> res = new LinkedHashMap<>();
@@ -484,9 +510,29 @@ public class MktV3PersistenceService {
         res.put("inquiryNo", inq.getInquiryNo());
         res.put("warehouseId", warehouseId);
         res.put("quotedPrice", quotedPrice);
+        if (normalizedNote != null) res.put("quoteNote", normalizedNote);
         res.put("p0RepliedAt", repliedAt);
         res.put("within2hSla", within2hSla);
         return res;
+    }
+
+    private String mergeQuoteNoteIntoPayload(String rawPayload, String quoteNote) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (rawPayload != null && !rawPayload.isBlank()) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node = JSON.readTree(rawPayload);
+                if (node != null && node.isObject()) {
+                    node.fields().forEachRemaining(e -> map.put(e.getKey(), JSON.convertValue(e.getValue(), Object.class)));
+                }
+            } catch (Exception ignored) {}
+        }
+        if (quoteNote == null) {
+            if (!map.containsKey("quoteNote")) return null;
+            map.remove("quoteNote");
+        } else {
+            map.put("quoteNote", quoteNote);
+        }
+        return toJson(map);
     }
 
     /**

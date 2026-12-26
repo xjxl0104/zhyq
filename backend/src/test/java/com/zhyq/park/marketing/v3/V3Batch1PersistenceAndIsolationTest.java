@@ -553,4 +553,67 @@ class V3Batch1PersistenceAndIsolationTest {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
     }
+
+    @Test
+    void warehouseMaskedInquiriesExposeDesensitizedRequirementsAndQuoteNote() {
+        MktV3PersistenceService svc = new MktV3PersistenceService(
+                whExtMapper, whScoreMapper, showingMapper, contractExtMapper, subWhMapper,
+                ledgerMapper, trackExtMapper, visitMapper, planMapper, appealMapper, mutexMapper, jdbc);
+        var whs = mock(com.zhyq.park.marketing.mapper.MktWarehouseMapper.class);
+        var custs = mock(com.zhyq.park.crm.mapper.CustomerMapper.class);
+        var contacts = mock(com.zhyq.park.marketing.mapper.MktWarehouseContactMapper.class);
+        var staff = mock(MktPromoterMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "warehouses", whs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "customers", custs);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "contacts", contacts);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "promoters", staff);
+
+        var wh = new com.zhyq.park.marketing.entity.MktWarehouse();
+        wh.setId(24L); wh.setTenantId(1L);
+        var contact = new com.zhyq.park.marketing.entity.MktWarehouseContact();
+        contact.setId(88L); contact.setTenantId(1L); contact.setWarehouseId(24L); contact.setRole("owner"); contact.setStatus(1);
+        var cust = new com.zhyq.park.crm.entity.Customer();
+        cust.setId(67L);
+        cust.setFulfillmentRequirements("{\"productCategories\":[\"美妆护肤\"],\"dailyOrders\":\"1000-3000\",\"skuCount\":\"50-100\",\"couriers\":[\"顺丰\"],\"productCategoryOther\":\"某秘密品牌\"}");
+
+        var showing = new V3Entities.WhInquiryShowing();
+        showing.setId(5L); showing.setTenantId(1L); showing.setWarehouseId(24L); showing.setCustomerId(67L);
+        showing.setInquiryNo("INQ-TEST-5"); showing.setMaskedPayload("{\"source\":\"pc_admin\",\"quoteNote\":\"含气泡袋\"}");
+        showing.setPoachStatus("NORMAL"); showing.setUnmaskedAfterSign(0);
+        showing.setCreatedAt(LocalDateTime.of(2026, 12, 26, 10, 0));
+
+        when(whs.selectById(24L)).thenReturn(wh);
+        when(contacts.selectById(88L)).thenReturn(contact);
+        when(custs.selectById(67L)).thenReturn(cust);
+        when(showingMapper.selectList(any())).thenReturn(List.of(showing));
+        when(showingMapper.selectById(5L)).thenReturn(showing);
+        when(showingMapper.update(isNull(), any())).thenReturn(1);
+
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        try {
+            security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                    "wh:24:contact:88", "",
+                    org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_WH_USER", "ROLE_WH_OWNER")));
+
+            List<Map<String, Object>> list = svc.listWarehouseMaskedInquiries();
+            assertEquals(1, list.size());
+            Map<String, Object> item = list.get(0);
+            assertEquals("美妆护肤", item.get("category"));
+            assertEquals("1000-3000", item.get("estDailyOrders"));
+            assertEquals("50-100", item.get("skuCount"));
+            assertEquals("含气泡袋", item.get("quoteNote"));
+            assertEquals("【平台主签前脱敏货主】", item.get("companyName"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> req = (Map<String, Object>) item.get("requirements");
+            assertNotNull(req);
+            assertEquals(List.of("顺丰"), req.get("couriers"));
+            assertFalse(req.containsKey("productCategoryOther"));
+
+            Map<String, Object> quoted = svc.submitMaskedInquiryQuoteInDb(5L, new BigDecimal("3.25"), "含耗材与首重");
+            assertEquals(new BigDecimal("3.25"), quoted.get("quotedPrice"));
+            assertEquals("含耗材与首重", quoted.get("quoteNote"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }

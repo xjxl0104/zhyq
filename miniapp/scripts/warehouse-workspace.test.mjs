@@ -113,3 +113,11 @@ test('customer detail renders one complete authoritative progress history beside
   assert.equal(html.includes('不应重复显示的业务员列表'), false)
   assert.equal(html.includes('暂无进度记录'), false)
 })
+
+test('warehouse dashboard inquiry quote form uses full-height input and displays desensitized requirements', () => {
+  const page = readFileSync(new URL('../src/pages/warehouse-dashboard/index.vue', import.meta.url), 'utf8')
+  assert.match(page, /\.wh-quote-input\s*\{[^}]*height:\s*84rpx;/)
+  assert.match(page, /requirementRows\(inq\.requirements\)/)
+  assert.match(page, /脱敏货盘需求（主签前隐藏客户实名）/)
+  assert.match(page, /inq\.quotedPrice\s*!=\s*null/)
+})

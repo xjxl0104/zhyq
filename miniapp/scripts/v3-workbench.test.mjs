@@ -233,8 +233,8 @@ test('V3.1 门禁守卫：S3 仅相机拍照、M 48h 证据审核、首页赚钱
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const manifest = JSON.parse(read('manifest.json'))
-  assert.equal(pkg.version, '2.2.8')
+  assert.equal(pkg.version, '2.2.9')
   assert.doesNotMatch(pkg.description, /园区伙伴/)
-  assert.equal(manifest.versionName, '2.2.8')
-  assert.equal(manifest.versionCode, '238')
+  assert.equal(manifest.versionName, '2.2.9')
+  assert.equal(manifest.versionCode, '239')
 })

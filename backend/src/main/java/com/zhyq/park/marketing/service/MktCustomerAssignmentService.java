@@ -451,8 +451,8 @@ public class MktCustomerAssignmentService {
         Map<String, Object> parsed = MktReferralRequirements.parse(rawJson);
         if (parsed == null || parsed.isEmpty()) return null;
         java.util.Set<String> safeKeys = java.util.Set.of(
-                "salesPlatforms", "productCategories", "skuCount", "dailyOrders",
-                "itemsPerParcelRange", "productWeights", "packaging", "couriers",
+                "salesPlatforms", "productCategories", "productCount", "skuCount", "dailyOrders",
+                "itemsPerParcel", "itemsPerParcelRange", "productWeights", "packaging", "couriers",
                 "warehouseMode", "currentCouriers", "painPoints", "storageArea", "invoiceRequired"
         );
         Map<String, Object> safe = new java.util.LinkedHashMap<>();

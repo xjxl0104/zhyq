@@ -26,25 +26,84 @@
     </view>
     <view v-if="showingEnabled" class="card">
       <view class="wh-showing-head">
-        <text class="wh-section-title">待报价脱敏询价（{{ v3Inquiries.length }}）</text>
-        <button size="mini" :disabled="inquiriesLoading" @click="loadV3Inquiries">刷新</button>
+        <text class="wh-section-title">脱敏询价核价（待报 {{ pendingInquiryCount() }} / 共 {{ v3Inquiries.length }}）</text>
+        <button size="mini" class="wh-mini-refresh" :disabled="inquiriesLoading" @click="loadV3Inquiries">刷新</button>
       </view>
-      <view v-if="!v3Inquiries.length" class="wh-note">暂无待报价脱敏询价</view>
+      <view v-if="!v3Inquiries.length" class="wh-note">暂无脱敏询价记录</view>
       <view v-for="inq in v3Inquiries" :key="inq.id" class="wh-inquiry-item">
-        <view class="wh-note">
-          #{{ inq.id }} · {{ inq.category || '电商货盘' }} · 日均 {{ inq.estDailyOrders ?? '—' }} 单
-          <text v-if="inq.avgWeightKg != null"> · 均重 {{ inq.avgWeightKg }}kg</text>
+        <view class="wh-inquiry-top">
+          <text class="wh-inquiry-title">#{{ inq.id }} · {{ inq.category || '电商货盘' }}</text>
+          <text :class="inq.quotedPrice != null ? 'wh-badge-done' : 'wh-badge-pending'">
+            {{ inq.quotedPrice != null ? '已报价 ¥' + formatPrice(inq.quotedPrice) + '/单' : '待报价 · 2h响应' }}
+          </text>
         </view>
+        <view class="wh-inquiry-chips">
+          <text class="wh-chip">日均 {{ formatOrderText(inq.estDailyOrders) }}</text>
+          <text v-if="inq.skuCount" class="wh-chip">SKU {{ formatCountText(inq.skuCount) }}</text>
+          <text v-if="inq.avgWeightKg != null" class="wh-chip">均重 {{ inq.avgWeightKg }}kg</text>
+          <text v-if="inq.p0RealConfirmed" class="wh-chip wh-chip-green">已核销180天保护</text>
+        </view>
+        <view v-if="inq.createdAt" class="wh-inquiry-time">
+          发起时间：{{ formatTimeText(inq.createdAt) }}
+          <text v-if="inq.quotedPrice == null && inq.quoteDeadlineAt"> · 建议 {{ formatTimeText(inq.quoteDeadlineAt) }} 前核价</text>
+        </view>
+
+        <view class="wh-inquiry-reqs">
+          <view class="wh-req-head">
+            <text class="wh-req-head-title">脱敏货盘需求（主签前隐藏客户实名）</text>
+            <text v-if="inquiryReqRows(inq).length > 4 && quotingInquiryId !== inq.id" class="wh-req-toggle" @click="toggleReqExpand(inq.id)">
+              {{ expandedReqIds[inq.id] ? '收起' : '展开全部(' + inquiryReqRows(inq).length + '项)' }}
+            </text>
+          </view>
+          <view v-if="visibleReqRows(inq).length">
+            <view v-for="row in visibleReqRows(inq)" :key="row.label" class="wh-req-row">
+              <text class="wh-req-label">{{ row.label }}</text>
+              <text class="wh-req-val">{{ row.value }}</text>
+            </view>
+          </view>
+          <view v-else class="wh-req-empty">暂未补充详细仓配参数，可先按常规件给出参考报价</view>
+        </view>
+
+        <view v-if="inq.quotedPrice != null && quotingInquiryId !== inq.id" class="wh-quoted-summary">
+          <view class="wh-quoted-line">
+            <text class="wh-quoted-price">当前报价：¥{{ formatPrice(inq.quotedPrice) }} 元/单</text>
+            <text v-if="inq.p0RepliedAt" class="wh-quoted-time">{{ formatTimeText(inq.p0RepliedAt) }}</text>
+          </view>
+          <view v-if="inq.quoteNote" class="wh-quoted-note">备注：{{ inq.quoteNote }}</view>
+        </view>
+
         <view v-if="quotingInquiryId === inq.id" class="wh-quote-form">
-          <input v-model="quoteDraft.quotedUnitPrice" class="wh-quote-input" type="digit" placeholder="填写标准单票报价（元/单）" />
-          <input v-model="quoteDraft.quoteNote" class="wh-quote-input" placeholder="选填报价备注（如含耗材/揽收时效）" />
-          <view class="wh-showing-btns">
-            <button size="mini" :disabled="quotingBusy" @click="quotingInquiryId = null">取消</button>
-            <button size="mini" type="primary" :disabled="quotingBusy" @click="submitInquiryQuote(inq)">提交报价</button>
+          <view class="wh-quote-field">
+            <text class="wh-quote-label">标准单票报价（元/单）</text>
+            <input
+              v-model="quoteDraft.quotedUnitPrice"
+              class="wh-quote-input"
+              type="digit"
+              placeholder="例如 2.80"
+              placeholder-style="color:#94a3b8;font-size:26rpx;"
+            />
+          </view>
+          <view class="wh-quote-field">
+            <text class="wh-quote-label">报价备注（选填）</text>
+            <input
+              v-model="quoteDraft.quoteNote"
+              class="wh-quote-input"
+              maxlength="200"
+              placeholder="如含耗材、首重标准、截单揽收时效"
+              placeholder-style="color:#94a3b8;font-size:26rpx;"
+            />
+          </view>
+          <view class="wh-quote-actions">
+            <button class="wh-quote-btn wh-quote-btn-cancel" :disabled="quotingBusy" @click="quotingInquiryId = null">取消</button>
+            <button class="wh-quote-btn wh-quote-btn-submit" :disabled="quotingBusy" @click="submitInquiryQuote(inq)">
+              {{ quotingBusy ? '提交中…' : '提交报价' }}
+            </button>
           </view>
         </view>
-        <view v-else class="wh-showing-btns">
-          <button size="mini" @click="openInquiryQuote(inq)">2h 脱敏核价</button>
+        <view v-else class="wh-quote-actions">
+          <button class="wh-quote-btn wh-quote-btn-trigger" @click="openInquiryQuote(inq)">
+            {{ inq.quotedPrice != null ? '修改 2h 核价报价' : '填写 2h 脱敏核价' }}
+          </button>
         </view>
       </view>
     </view>
@@ -83,6 +142,7 @@ import { reactive, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { warehouseApi } from '@/api/warehouse'
 import { warehouseToken } from '@/utils/request'
+import { requirementRows, rangeLabel } from '@/utils/referral-intake.mjs'
 import WarehouseDashboard from '@/components/WarehouseDashboard.vue'
 
 const stats = reactive({})
@@ -119,6 +179,43 @@ const inquiriesLoading = ref(false)
 const quotingInquiryId = ref(null)
 const quotingBusy = ref(false)
 const quoteDraft = reactive({ quotedUnitPrice: '', quoteNote: '' })
+const expandedReqIds = reactive({})
+function pendingInquiryCount() {
+  return v3Inquiries.value.filter(item => item.quotedPrice == null).length
+}
+
+function formatPrice(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return String(value ?? '—')
+  return num.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+}
+function formatOrderText(value) {
+  if (value == null || value === '') return '待补充'
+  const text = String(value).trim()
+  if (text.includes('-') || text.startsWith('>=')) return rangeLabel(text, '单')
+  return `${text} 单`
+}
+function formatCountText(value) {
+  if (value == null || value === '') return '—'
+  const text = String(value).trim()
+  if (text.includes('-') || text.startsWith('>=')) return rangeLabel(text, '个')
+  return `${text} 个`
+}
+function formatTimeText(value) {
+  if (!value) return ''
+  return String(value).replace('T', ' ').slice(5, 16)
+}
+function inquiryReqRows(inq) {
+  return inq?.requirements ? requirementRows(inq.requirements) : []
+}
+function visibleReqRows(inq) {
+  const rows = inquiryReqRows(inq)
+  if (quotingInquiryId.value === inq.id || expandedReqIds[inq.id] || rows.length <= 4) return rows
+  return rows.slice(0, 4)
+}
+function toggleReqExpand(id) {
+  expandedReqIds[id] = !expandedReqIds[id]
+}
 
 async function loadV3Inquiries() {
   if (!showingEnabled.value || typeof warehouseApi.v3Inquiries !== 'function') return
@@ -178,8 +275,8 @@ async function submitConfirmShowing() {
 }
 function openInquiryQuote(inq) {
   quotingInquiryId.value = inq.id
-  quoteDraft.quotedUnitPrice = ''
-  quoteDraft.quoteNote = ''
+  quoteDraft.quotedUnitPrice = inq?.quotedPrice == null ? '' : String(inq.quotedPrice)
+  quoteDraft.quoteNote = inq?.quoteNote ? String(inq.quoteNote) : ''
 }
 async function submitInquiryQuote(inq) {
   if (quotingBusy.value) return
@@ -253,7 +350,39 @@ onShow(() => { hideHomeButton(); load() })
 .wh-code { font-family:monospace; font-weight:700; color:var(--park-blue); }
 .wh-confirm-check { display:flex; align-items:center; gap:12rpx; margin:14rpx 0; }
 .wh-confirm-label { flex:1; font-size:24rpx; color:#1e293b; line-height:1.5; }
-.wh-inquiry-item { margin-top:14rpx; padding-top:14rpx; border-top:1rpx solid var(--park-line); }
-.wh-quote-form { margin-top:10rpx; }
-.wh-quote-input { box-sizing:border-box; width:100%; margin:8rpx 0; padding:14rpx 18rpx; border-radius:12rpx; background:#f1f7ff; font-size:25rpx; }
+.wh-mini-refresh { margin:0; padding:0 22rpx; height:56rpx; line-height:56rpx; font-size:24rpx; color:var(--park-blue); background:#eef4ff; border-radius:999rpx; }
+.wh-mini-refresh::after { border:none; }
+.wh-inquiry-item { margin-top:20rpx; padding:22rpx; border-radius:16rpx; background:#f8fafc; border:1rpx solid #e2e8f0; }
+.wh-inquiry-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12rpx; }
+.wh-inquiry-title { flex:1; font-size:28rpx; font-weight:700; color:#0f172a; line-height:1.45; }
+.wh-badge-pending { flex-shrink:0; padding:6rpx 14rpx; border-radius:999rpx; background:#fff7ed; color:#c2410c; border:1rpx solid #fed7aa; font-size:22rpx; font-weight:600; line-height:1.3; }
+.wh-badge-done { flex-shrink:0; padding:6rpx 14rpx; border-radius:999rpx; background:#ecfdf5; color:#047857; border:1rpx solid #a7f3d0; font-size:22rpx; font-weight:600; line-height:1.3; }
+.wh-inquiry-chips { display:flex; flex-wrap:wrap; gap:10rpx; margin-top:12rpx; }
+.wh-chip { padding:6rpx 14rpx; border-radius:8rpx; background:#eef4ff; color:#1d4ed8; font-size:23rpx; line-height:1.35; }
+.wh-chip-green { background:#ecfdf5; color:#047857; }
+.wh-inquiry-time { margin-top:10rpx; font-size:22rpx; color:#64748b; line-height:1.5; }
+.wh-inquiry-reqs { margin-top:14rpx; padding:16rpx 18rpx; border-radius:12rpx; background:#ffffff; border:1rpx solid #e2e8f0; }
+.wh-req-head { display:flex; align-items:center; justify-content:space-between; gap:12rpx; margin-bottom:8rpx; }
+.wh-req-head-title { font-size:24rpx; font-weight:600; color:#334155; }
+.wh-req-toggle { font-size:24rpx; color:#2b55e6; font-weight:600; }
+.wh-req-row { display:flex; justify-content:space-between; align-items:flex-start; gap:16rpx; padding:8rpx 0; border-top:1rpx dashed #e2e8f0; }
+.wh-req-row:first-child { border-top:0; }
+.wh-req-label { flex-shrink:0; max-width:42%; font-size:24rpx; color:#64748b; line-height:1.5; }
+.wh-req-val { flex:1; text-align:right; font-size:25rpx; color:#0f172a; line-height:1.5; overflow-wrap:anywhere; }
+.wh-req-empty { font-size:24rpx; color:#94a3b8; line-height:1.5; }
+.wh-quoted-summary { margin-top:14rpx; padding:14rpx 18rpx; border-radius:12rpx; background:#ecfdf5; border:1rpx solid #a7f3d0; }
+.wh-quoted-line { display:flex; align-items:center; justify-content:space-between; gap:12rpx; }
+.wh-quoted-price { font-size:26rpx; font-weight:700; color:#065f46; }
+.wh-quoted-time { font-size:22rpx; color:#047857; }
+.wh-quoted-note { margin-top:6rpx; font-size:24rpx; color:#065f46; line-height:1.5; overflow-wrap:anywhere; }
+.wh-quote-form { margin-top:16rpx; padding:18rpx; border-radius:14rpx; background:#ffffff; border:1rpx solid #bfdbfe; }
+.wh-quote-field { margin-bottom:16rpx; }
+.wh-quote-label { display:block; margin-bottom:8rpx; font-size:25rpx; font-weight:600; color:#1e293b; line-height:1.4; }
+.wh-quote-input { box-sizing:border-box; display:block; width:100%; height:84rpx; min-height:84rpx; line-height:84rpx; padding:0 24rpx; border-radius:12rpx; border:1rpx solid #cbd5e1; background:#ffffff; color:#0f172a; font-size:28rpx; }
+.wh-quote-actions { display:flex; gap:14rpx; margin-top:14rpx; }
+.wh-quote-btn { flex:1; margin:0; height:76rpx; line-height:76rpx; padding:0 20rpx; border-radius:12rpx; font-size:27rpx; font-weight:600; }
+.wh-quote-btn::after { border:none; }
+.wh-quote-btn-trigger { background:#eef4ff; color:#1d4ed8; border:1rpx solid #bfdbfe; }
+.wh-quote-btn-cancel { background:#f1f5f9; color:#475569; }
+.wh-quote-btn-submit { background:#2b55e6; color:#ffffff; }
 </style>

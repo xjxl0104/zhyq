@@ -554,7 +554,9 @@ public class MktV3Controller {
         if (persistenceService == null) throw new BizException(503, "询价服务暂不可用");
         BigDecimal price = body != null && body.containsKey("quotedPrice")
                 ? decimal(body, "quotedPrice") : decimal(body, "quotedUnitPrice");
-        return Result.ok(persistenceService.submitMaskedInquiryQuoteInDb(id, price));
+        String quoteNote = body != null && body.get("quoteNote") != null
+                ? String.valueOf(body.get("quoteNote")) : null;
+        return Result.ok(persistenceService.submitMaskedInquiryQuoteInDb(id, price, quoteNote));
     }
 
     @Operation(summary = "小程序端：驻仓P0现场扫码核销《电子带看核销码》（真实落库锁死180天禁私接保护期）")
