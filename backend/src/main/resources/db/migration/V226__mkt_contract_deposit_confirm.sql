@@ -1,4 +1,4 @@
--- V213: 云仓服务合同保证金收缴确认与物业财务 fin_bill 解耦，在合同页面独立收缴确认
+﻿-- V226: 云仓服务合同保证金收缴确认与物业财务 fin_bill 解耦，在合同页面独立收缴确认
 
 SET @c1 = (SELECT COUNT(*) FROM information_schema.COLUMNS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_service_contract' AND COLUMN_NAME = 'deposit_paid_amount');
@@ -51,7 +51,7 @@ UPDATE crm_service_contract c
 -- 清理此前自动开入物业财务 fin_bill 但尚未收款的云仓合同保证金空账单，避免污染 04 财务模块
 UPDATE fin_bill
    SET deleted = 1,
-       update_by = 'V213_decouple',
+       update_by = 'V226_decouple',
        update_time = NOW()
  WHERE deleted = 0
    AND source = 'mkt_service'
