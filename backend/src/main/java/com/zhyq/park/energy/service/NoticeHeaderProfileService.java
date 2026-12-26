@@ -105,17 +105,25 @@ public class NoticeHeaderProfileService {
         profile.setNoticePrefix(trimOrNull(req.noticePrefix()));
         profile.setPeriodStart(req.periodStart());
         profile.setPeriodEnd(req.periodEnd());
-        profile.setIssueDate(req.issueDate());
-        profile.setDueDate(req.dueDate());
-        if (req.issueDate() != null) {
-            profile.setIssueDay(req.issueDate().getDayOfMonth());
-            if (refYm != null) {
-                profile.setIssueMonthOffset((int) ChronoUnit.MONTHS.between(refYm, YearMonth.from(req.issueDate())));
+        // 租金/物业费、水电费为按月循环账期：开具日期默认跟随每次开单当天，不跨月锁定到历史某一天；
+        // 仅保证金一次性通知单保留定制开具日期。
+        if (SCOPE_DEPOSIT.equals(scope)) {
+            profile.setIssueDate(req.issueDate());
+            if (req.issueDate() != null) {
+                profile.setIssueDay(req.issueDate().getDayOfMonth());
+                if (refYm != null) {
+                    profile.setIssueMonthOffset((int) ChronoUnit.MONTHS.between(refYm, YearMonth.from(req.issueDate())));
+                }
+            } else {
+                profile.setIssueDay(null);
+                profile.setIssueMonthOffset(null);
             }
         } else {
+            profile.setIssueDate(null);
             profile.setIssueDay(null);
             profile.setIssueMonthOffset(null);
         }
+        profile.setDueDate(req.dueDate());
         if (req.dueDate() != null) {
             profile.setDueDay(req.dueDate().getDayOfMonth());
             if (refYm != null) {
@@ -188,7 +196,6 @@ public class NoticeHeaderProfileService {
         }
 
         YearMonth ym = parseYearMonth(period.getPeriod());
-        LocalDate effIssue = resolveDateForPeriod(profile.getIssueDate(), profile.getIssueMonthOffset(), profile.getIssueDay(), ym);
         LocalDate effDue = resolveDateForPeriod(profile.getDueDate(), profile.getDueMonthOffset(), profile.getDueDay(), ym);
         LocalDate effStart = resolvePeriodBound(profile.getPeriodStart(), ym);
         LocalDate effEnd = resolvePeriodBound(profile.getPeriodEnd(), ym);
@@ -197,7 +204,6 @@ public class NoticeHeaderProfileService {
         if (StringUtils.hasText(profile.getParkName())) ov.put("parkName", profile.getParkName());
         if (effStart != null) ov.put("periodStart", effStart.toString());
         if (effEnd != null) ov.put("periodEnd", effEnd.toString());
-        if (effIssue != null) ov.put("issueDate", effIssue.toString());
         if (effDue != null) ov.put("dueDate", effDue.toString());
         if (StringUtils.hasText(contactName)) ov.put("contactName", contactName);
         if (StringUtils.hasText(contactPhone)) ov.put("contactPhone", contactPhone);
@@ -215,7 +221,6 @@ public class NoticeHeaderProfileService {
             }
         }
         YearMonth ym = parseYearMonth(period.getPeriod());
-        LocalDate effIssue = resolveDateForPeriod(profile.getIssueDate(), profile.getIssueMonthOffset(), profile.getIssueDay(), ym);
         LocalDate effDue = resolveDateForPeriod(profile.getDueDate(), profile.getDueMonthOffset(), profile.getDueDay(), ym);
         LocalDate effStart = resolvePeriodBound(profile.getPeriodStart(), ym);
         LocalDate effEnd = resolvePeriodBound(profile.getPeriodEnd(), ym);
@@ -224,7 +229,6 @@ public class NoticeHeaderProfileService {
         if (StringUtils.hasText(profile.getParkName())) ov.put("parkName", profile.getParkName());
         if (effStart != null) ov.put("periodStart", effStart.toString());
         if (effEnd != null) ov.put("periodEnd", effEnd.toString());
-        if (effIssue != null) ov.put("issueDate", effIssue.toString());
         if (effDue != null) ov.put("dueDate", effDue.toString());
         if (StringUtils.hasText(profile.getContactName())) ov.put("contactName", profile.getContactName());
         if (StringUtils.hasText(profile.getContactPhone())) ov.put("contactPhone", profile.getContactPhone());

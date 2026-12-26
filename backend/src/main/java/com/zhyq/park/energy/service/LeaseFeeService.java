@@ -1097,6 +1097,15 @@ public class LeaseFeeService {
                 .eq(LeaseFeePeriod::getPeriod, ym.toString()).last("LIMIT 1"));
         if (existed != null) {
             unmaskPeriodAccountsIfNeeded(existed);
+            LocalDate today = LocalDate.now();
+            if (LeaseFeePeriod.ST_DRAFT.equals(existed.getStatus())
+                    && existed.getGeneratedTime() == null
+                    && !today.equals(existed.getIssueDate())) {
+                existed.setIssueDate(today);
+                periodMapper.update(null, new LambdaUpdateWrapper<LeaseFeePeriod>()
+                        .eq(LeaseFeePeriod::getId, existed.getId())
+                        .set(LeaseFeePeriod::getIssueDate, today));
+            }
             return decorate(existed);
         }
         LeaseFeePeriod latest = periodMapper.selectOne(new LambdaQueryWrapper<LeaseFeePeriod>()
@@ -1399,6 +1408,12 @@ public class LeaseFeeService {
 
         BigDecimal rentDueSum = BigDecimal.ZERO;
         BigDecimal propDueSum = BigDecimal.ZERO;
+        LocalDate today = LocalDate.now();
+        p.setIssueDate(today);
+        YearMonth ym = parse(p.getPeriod());
+        Map<String, List<LeaseContract>> contractsByTenant = listContracts(false).stream()
+                .filter(c -> StringUtils.hasText(c.getTenantName()))
+                .collect(Collectors.groupingBy(c -> c.getTenantName().trim(), LinkedHashMap::new, Collectors.toList()));
         Map<String, com.zhyq.park.energy.entity.NoticeHeaderProfile> customHeaders = headerProfiles != null
                 ? headerProfiles.mapByScope(NoticeHeaderProfileService.SCOPE_LEASE)
                 : Map.of();
@@ -1412,6 +1427,7 @@ public class LeaseFeeService {
                     headerProfiles.applyToLeaseNotice(p, n, prof);
                 }
             }
+            applyContractDueDateIfMissing(n, ym, contractsByTenant);
             LeaseFeeNotice old = oldByKey.get(LeaseFeeCalculator.noticeKey(n));
             List<LeaseFeeNoticeItem> mergedItems = new ArrayList<>(n.getItems());
             if (old != null) {
@@ -1466,6 +1482,7 @@ public class LeaseFeeService {
         LocalDateTime now = LocalDateTime.now();
         periodMapper.update(null, new LambdaUpdateWrapper<LeaseFeePeriod>()
                 .eq(LeaseFeePeriod::getId, periodId)
+                .set(LeaseFeePeriod::getIssueDate, today)
                 .set(LeaseFeePeriod::getRentTotalAmount, LeaseFeeCalculator.money(rentDueSum))
                 .set(LeaseFeePeriod::getPropertyTotalAmount, LeaseFeeCalculator.money(propDueSum))
                 .set(LeaseFeePeriod::getNoticeCount, fresh.size())
@@ -1822,6 +1839,37 @@ public class LeaseFeeService {
     }
 
     // ------------------------------------------------------------------ Helpers
+
+    @SuppressWarnings("unchecked")
+    private void applyContractDueDateIfMissing(LeaseFeeNotice n, YearMonth ym,
+                                               Map<String, List<LeaseContract>> contractsByTenant) {
+        if (n == null || ym == null || !StringUtils.hasText(n.getTenantName()) || contractsByTenant == null) {
+            return;
+        }
+        Map<String, Object> ov = new LinkedHashMap<>();
+        if (StringUtils.hasText(n.getHeaderOverrideJson())) {
+            try {
+                Map<String, Object> parsed = objectMapper.readValue(n.getHeaderOverrideJson(), LinkedHashMap.class);
+                if (parsed != null) ov.putAll(parsed);
+            } catch (Exception ignored) {
+            }
+        }
+        Object existingDue = ov.get("dueDate");
+        if (existingDue != null && StringUtils.hasText(String.valueOf(existingDue))) {
+            return;
+        }
+        String timing = LeaseFeeCalculator.pickTenantCollectionTiming(
+                contractsByTenant.get(n.getTenantName().trim()), n.getUnitName());
+        LocalDate contractDue = LeaseFeeCalculator.resolveContractDueDate(ym, timing);
+        if (contractDue == null) {
+            return;
+        }
+        ov.put("dueDate", contractDue.toString());
+        try {
+            n.setHeaderOverrideJson(objectMapper.writeValueAsString(ov));
+        } catch (Exception ignored) {
+        }
+    }
 
     private void refreshPeriodTotals(Long periodId) {
         List<LeaseFeeNotice> left = noticeMapper.selectList(new LambdaQueryWrapper<LeaseFeeNotice>()

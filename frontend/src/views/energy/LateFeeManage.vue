@@ -900,23 +900,52 @@ function onLetterTypeChange() {
   rebuildLetterContent()
 }
 
+function ensureCategoryInLetterTitle(renderedTitle, rawTemplate, r) {
+  let title = String(renderedTitle || '').trim()
+  const cat = String(r?.categoryLabel || '').trim()
+  if (!title || !cat) return title
+  const raw = String(rawTemplate || '')
+  const hasExplicitPlaceholder = raw.includes('【费用类别】') || /\{\{\s*费用类别\s*\}\}/.test(raw)
+  if (!hasExplicitPlaceholder) {
+    title = title
+      .replace(/(?:物业管理费|物业费|租金|水电及垃圾费|水电费)?逾期费用/g, `${cat}逾期`)
+      .replace(/(?:物业管理费|物业费|租金|水电及垃圾费|水电费)逾期/g, `${cat}逾期`)
+      .replace(/租赁及相关费用/g, cat)
+  }
+  const hasCat = title.includes(cat)
+    || (r.feeCategory === 'PROPERTY' && title.includes('物业费'))
+    || (r.feeCategory === 'UTILITY' && title.includes('水电'))
+  if (!hasCat) {
+    if (title.includes('逾期')) {
+      title = title.replace('逾期', `${cat}逾期`)
+    } else if (title.endsWith('的通知函')) {
+      title = title.replace(/的通知函$/, `（${cat}）的通知函`)
+    } else {
+      title = `${title}（${cat}）`
+    }
+  }
+  return title
+}
+
 function rebuildLetterContent() {
   const r = letterDlg.row
   if (!r) return
   const tpl = (oaTemplates.value || []).find(t => t.id === letterDlg.templateId)
   if (tpl) {
-    letterDlg.title = fillTemplatePlaceholders(tpl.titleTemplate || tpl.name || '', r)
+    const rawTitle = tpl.titleTemplate || tpl.name || ''
+    letterDlg.title = ensureCategoryInLetterTitle(fillTemplatePlaceholders(rawTitle, r), rawTitle, r)
     letterDlg.content = fillTemplatePlaceholders(tpl.contentTemplate || '', r)
     return
   }
   // 兜底：若公文管理模板库为空时使用默认文案
   const unit = r.unitName ? `（承租单元：${r.unitName}）` : ''
   const rateText = formatReadableRate(r.dailyRate)
+  const periodCn = formatPeriodCn(r.period)
   if (letterDlg.type === 'PENALTY_NOTICE') {
-    letterDlg.title = `关于${r.period}${r.categoryLabel}逾期计收滞纳金的通知函`
+    letterDlg.title = `关于${periodCn}${r.categoryLabel}逾期计收滞纳金的通知函`
     letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，约定付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，贵司尚欠本金人民币 ${money(r.arrearsAmount)} 元，已逾期 ${r.overdueDays} 天。\n\n    依据合同约定，按日 ${rateText} 计收滞纳金。截至本日，累计动态滞纳金为人民币 ${money(r.effectiveLateFee)} 元（每日新增约人民币 ${money(r.dailyIncrement)} 元）。\n\n    请贵司务必于收到本函后 3 个工作日内结清上述款项。\n\n    特此函告。`
   } else {
-    letterDlg.title = `关于限期缴清${r.period}${r.categoryLabel}的催款函`
+    letterDlg.title = `关于限期缴清${periodCn}${r.categoryLabel}的催款函`
     letterDlg.content = `${r.tenantName}：\n\n    贵司承租本园区物业${unit}应付 ${r.period} 账期${r.categoryLabel}共计人民币 ${money(r.totalDue)} 元，付款截止日为 ${r.dueDate || '账期截止日'}。截至 ${todayText.value}，已逾期 ${r.overdueDays} 天，尚欠本金人民币 ${money(r.arrearsAmount)} 元。\n\n    请贵司于收到本函之日起 3 个工作日内结清上述欠款。\n\n    特此函告。`
   }
 }

@@ -283,7 +283,18 @@
           <el-col :span="12"><el-form-item label="单据编号前缀"><el-input v-model="headerForm.noticePrefix" placeholder="如 DIPARK" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="计费期间起"><el-date-picker v-model="headerForm.periodStart" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="计费期间止"><el-date-picker v-model="headerForm.periodEnd" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="开具日期"><el-date-picker v-model="headerForm.issueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="开具日期">
+              <el-date-picker
+                v-model="headerForm.issueDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                :disabled="!!headerTarget"
+                :placeholder="headerTarget ? '默认跟随开单当天（不跨月锁定）' : '选择开具日期'"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
           <el-col :span="12"><el-form-item label="缴费截止日"><el-date-picker v-model="headerForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
         </el-row>
 
@@ -633,7 +644,7 @@ function fillHeaderFormFor(target) {
     noticePrefix: prof?.noticePrefix || base.noticePrefix || '',
     periodStart: (prof?.periodStart && String(prof.periodStart).startsWith(ym)) ? prof.periodStart : base.periodStart,
     periodEnd: (prof?.periodEnd && String(prof.periodEnd).startsWith(ym)) ? prof.periodEnd : base.periodEnd,
-    issueDate: resolveProfileDateForMonth(prof?.issueDate, prof?.issueMonthOffset, prof?.issueDay, ym) || base.issueDate,
+    issueDate: '',
     dueDate: resolveProfileDateForMonth(prof?.dueDate, prof?.dueMonthOffset, prof?.dueDay, ym) || base.dueDate,
     rentPayeeName: prof?.rentPayeeName || base.rentPayeeName || '',
     rentContactName: prof?.rentContactName || base.rentContactName || '',
@@ -681,7 +692,7 @@ async function saveHeader() {
         noticePrefix: headerForm.noticePrefix,
         periodStart: headerForm.periodStart,
         periodEnd: headerForm.periodEnd,
-        issueDate: headerForm.issueDate,
+        issueDate: null,
         dueDate: headerForm.dueDate,
         rentPayeeName: headerForm.rentPayeeName,
         rentContactName: headerForm.rentContactName,

@@ -8,6 +8,7 @@ import com.zhyq.park.energy.entity.EngLateFeeConfig;
 import com.zhyq.park.energy.entity.EngLateFeeRecord;
 import com.zhyq.park.energy.entity.FeeNotice;
 import com.zhyq.park.energy.entity.FeePeriod;
+import com.zhyq.park.energy.entity.LeaseContract;
 import com.zhyq.park.energy.entity.LeaseFeeNotice;
 import com.zhyq.park.energy.entity.LeaseFeePeriod;
 import com.zhyq.park.energy.entity.NoticeHeaderProfile;
@@ -15,6 +16,7 @@ import com.zhyq.park.energy.mapper.EngLateFeeConfigMapper;
 import com.zhyq.park.energy.mapper.EngLateFeeRecordMapper;
 import com.zhyq.park.energy.mapper.FeeNoticeMapper;
 import com.zhyq.park.energy.mapper.FeePeriodMapper;
+import com.zhyq.park.energy.mapper.LeaseContractMapper;
 import com.zhyq.park.energy.mapper.LeaseFeeNoticeMapper;
 import com.zhyq.park.energy.mapper.LeaseFeePeriodMapper;
 import com.zhyq.park.energy.mapper.NoticeHeaderProfileMapper;
@@ -78,6 +80,7 @@ public class LateFeeManageService {
     private final EngLateFeeRecordMapper recordMapper;
     private final LeaseFeePeriodMapper leasePeriodMapper;
     private final LeaseFeeNoticeMapper leaseNoticeMapper;
+    private final LeaseContractMapper leaseContractMapper;
     private final FeePeriodMapper feePeriodMapper;
     private final FeeNoticeMapper feeNoticeMapper;
     private final NoticeHeaderProfileMapper headerProfileMapper;
@@ -607,10 +610,11 @@ public class LateFeeManageService {
             doc.setSourceMode(Document.MODE_ONLINE);
             doc.setDocType("发文");
             doc.setFromUnit(StringUtils.hasText(docCfg.getSignOrg()) ? docCfg.getSignOrg().trim() : DEFAULT_RED_HEADER);
+            String periodCn = formatPeriodCn(notice.period());
             doc.setTitle(StringUtils.hasText(req.title()) ? req.title().trim()
                     : ("PENALTY_NOTICE".equals(letterType)
-                    ? "关于" + notice.period() + notice.categoryLabel() + "逾期计收滞纳金的通知函"
-                    : "关于限期缴清" + notice.period() + notice.categoryLabel() + "的催款函"));
+                    ? "关于" + periodCn + notice.categoryLabel() + "逾期计收滞纳金的通知函"
+                    : "关于限期缴清" + periodCn + notice.categoryLabel() + "的催款函"));
             doc.setRecipient(notice.tenantName());
             doc.setContent(StringUtils.hasText(req.content()) ? req.content() : "");
             doc.setRedHeaderOrg(StringUtils.hasText(docCfg.getRedHeaderOrg()) ? docCfg.getRedHeaderOrg().trim() : DEFAULT_RED_HEADER);
@@ -717,6 +721,7 @@ public class LateFeeManageService {
         List<RawNotice> out = new ArrayList<>();
         Map<String, NoticeHeaderProfile> leaseProfiles = loadHeaderProfileMap(NoticeHeaderProfileService.SCOPE_LEASE);
         Map<String, NoticeHeaderProfile> utilityProfiles = loadHeaderProfileMap(NoticeHeaderProfileService.SCOPE_UTILITY);
+        Map<String, List<LeaseContract>> contractsByTenant = loadActiveLeaseContractsByTenant();
 
         Map<Long, FeePeriod> utilPeriods = feePeriodMapper.selectList(new LambdaQueryWrapper<>())
                 .stream().filter(p -> p.getId() != null)
@@ -727,7 +732,7 @@ public class LateFeeManageService {
             for (FeeNotice n : feeNotices) {
                 FeePeriod p = utilPeriods.get(n.getFeePeriodId());
                 DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(),
-                        utilityProfiles.get(safe(n.getTenantName())), p != null ? p.getDueDate() : null, false);
+                        utilityProfiles.get(safe(n.getTenantName())), null, p != null ? p.getDueDate() : null, false);
                 out.add(new RawNotice(MODE_UTILITY, CAT_UTILITY, "水电及垃圾费",
                         n.getId(), n.getFeePeriodId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
@@ -745,8 +750,9 @@ public class LateFeeManageService {
             for (LeaseFeeNotice n : leaseNotices) {
                 LeaseFeePeriod p = leasePeriods.get(n.getLeasePeriodId());
                 String cat = CAT_RENT.equalsIgnoreCase(n.getFeeCategory()) ? CAT_RENT : CAT_PROPERTY;
+                LocalDate contractDue = resolveContractDueDateForNotice(n.getPeriod(), n.getTenantName(), n.getUnitName(), contractsByTenant);
                 DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(),
-                        leaseProfiles.get(safe(n.getTenantName())), p != null ? p.getDueDate() : null, true);
+                        leaseProfiles.get(safe(n.getTenantName())), contractDue, p != null ? p.getDueDate() : null, true);
                 out.add(new RawNotice(MODE_LEASE, cat, CAT_RENT.equals(cat) ? "租金" : "物业管理费",
                         n.getId(), n.getLeasePeriodId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                         safe(n.getTenantName()), safe(n.getUnitName()),
@@ -764,7 +770,8 @@ public class LateFeeManageService {
             LeaseFeePeriod p = n.getLeasePeriodId() != null ? leasePeriodMapper.selectById(n.getLeasePeriodId()) : null;
             NoticeHeaderProfile hp = loadHeaderProfileMap(NoticeHeaderProfileService.SCOPE_LEASE).get(safe(n.getTenantName()));
             String cat = CAT_RENT.equalsIgnoreCase(n.getFeeCategory()) ? CAT_RENT : CAT_PROPERTY;
-            DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(), hp, p != null ? p.getDueDate() : null, true);
+            LocalDate contractDue = resolveContractDueDateForNotice(n.getPeriod(), n.getTenantName(), n.getUnitName(), loadActiveLeaseContractsByTenant());
+            DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(), hp, contractDue, p != null ? p.getDueDate() : null, true);
             return new RawNotice(MODE_LEASE, cat, CAT_RENT.equals(cat) ? "租金" : "物业管理费",
                     n.getId(), n.getLeasePeriodId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                     safe(n.getTenantName()), safe(n.getUnitName()),
@@ -775,12 +782,38 @@ public class LateFeeManageService {
         if (n == null) throw new BizException(404, "水电及垃圾费通知单不存在");
         FeePeriod p = n.getFeePeriodId() != null ? feePeriodMapper.selectById(n.getFeePeriodId()) : null;
         NoticeHeaderProfile hp = loadHeaderProfileMap(NoticeHeaderProfileService.SCOPE_UTILITY).get(safe(n.getTenantName()));
-        DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(), hp, p != null ? p.getDueDate() : null, false);
+        DueDateInfo due = resolveDueDate(n.getPeriod(), n.getHeaderOverrideJson(), hp, null, p != null ? p.getDueDate() : null, false);
         return new RawNotice(MODE_UTILITY, CAT_UTILITY, "水电及垃圾费",
                 n.getId(), n.getFeePeriodId(), safe(n.getPeriod()), safe(n.getNoticeNo()),
                 safe(n.getTenantName()), safe(n.getUnitName()),
                 n.getTotalDue(), n.getPriorArrears(), n.getReceivedAmount(),
                 n.getPaymentStatus(), n.getInvoiceStatus(), due.date(), due.source());
+    }
+
+    private Map<String, List<LeaseContract>> loadActiveLeaseContractsByTenant() {
+        Map<String, List<LeaseContract>> map = new LinkedHashMap<>();
+        List<LeaseContract> contracts = leaseContractMapper.selectList(
+                new LambdaQueryWrapper<LeaseContract>()
+                        .eq(LeaseContract::getStatus, 1)
+                        .orderByAsc(LeaseContract::getSeqNo)
+                        .orderByAsc(LeaseContract::getId));
+        if (contracts != null) {
+            for (LeaseContract c : contracts) {
+                if (StringUtils.hasText(c.getTenantName())) {
+                    map.computeIfAbsent(c.getTenantName().trim(), k -> new ArrayList<>()).add(c);
+                }
+            }
+        }
+        return map;
+    }
+
+    private LocalDate resolveContractDueDateForNotice(String period, String tenantName, String unitName,
+                                                      Map<String, List<LeaseContract>> contractsByTenant) {
+        YearMonth ym = parseYearMonth(period);
+        if (ym == null || !StringUtils.hasText(tenantName) || contractsByTenant == null) return null;
+        List<LeaseContract> list = contractsByTenant.get(tenantName.trim());
+        String timing = LeaseFeeCalculator.pickTenantCollectionTiming(list, unitName);
+        return LeaseFeeCalculator.resolveContractDueDate(ym, timing);
     }
 
     private Map<String, NoticeHeaderProfile> loadHeaderProfileMap(String scopeType) {
@@ -794,13 +827,13 @@ public class LateFeeManageService {
         return map;
     }
 
-    private record DueDateInfo(LocalDate date, String source) {}
+    record DueDateInfo(LocalDate date, String source) {}
 
-    private DueDateInfo resolveDueDate(String period, String headerOverrideJson, NoticeHeaderProfile profile,
-                                       LocalDate periodDueDate, boolean isLease) {
-        // 1. 通知单级自定义抬头 dueDate
+    DueDateInfo resolveDueDate(String period, String headerOverrideJson, NoticeHeaderProfile profile,
+                               LocalDate contractDueDate, LocalDate periodDueDate, boolean isLease) {
+        // 1. 通知单级自定义抬头 dueDate（若仅沿用了账期通用默认月末且合同另约了收款时点，则交由租户抬头/合同约定优先）
         LocalDate overrideDate = extractDueDateFromJson(headerOverrideJson);
-        if (overrideDate != null) {
+        if (overrideDate != null && (contractDueDate == null || !overrideDate.equals(periodDueDate))) {
             return new DueDateInfo(overrideDate, "通知单抬头");
         }
         // 2. 租户定制抬头配置（优先按相对月份偏移 + 日推算）
@@ -816,15 +849,25 @@ public class LateFeeManageService {
                 return new DueDateInfo(profile.getDueDate(), "租户抬头配置");
             }
         }
-        // 3. 账期级截止日
+        // 3. 合同基础台账「约定收款时点」（如「当月30日前收取下个月租金」「当月13号前缴纳当月租金」）
+        if (isLease && contractDueDate != null) {
+            return new DueDateInfo(contractDueDate, "合同约定");
+        }
+        // 4. 账期级截止日
         if (periodDueDate != null) {
             return new DueDateInfo(periodDueDate, "账期设置");
         }
-        // 4. 默认兜底
+        // 5. 默认兜底
         if (ym != null) {
             return new DueDateInfo(isLease ? ym.atEndOfMonth() : ym.atEndOfMonth().plusDays(7), "默认账期规则");
         }
         return new DueDateInfo(LocalDate.now(), "默认");
+    }
+
+    private static String formatPeriodCn(String period) {
+        YearMonth ym = parseYearMonth(period);
+        if (ym == null) return safe(period);
+        return ym.getYear() + "年" + String.format("%02d", ym.getMonthValue()) + "月";
     }
 
     private LocalDate extractDueDateFromJson(String json) {

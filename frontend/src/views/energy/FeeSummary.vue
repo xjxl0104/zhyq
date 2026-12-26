@@ -225,7 +225,16 @@
           <span style="margin: 0 8px">~</span>
           <el-date-picker v-model="headerForm.periodEnd" type="date" value-format="YYYY-MM-DD" style="width: 160px" />
         </el-form-item>
-        <el-form-item label="开具日期"><el-date-picker v-model="headerForm.issueDate" type="date" value-format="YYYY-MM-DD" style="width: 160px" /></el-form-item>
+        <el-form-item label="开具日期">
+          <el-date-picker
+            v-model="headerForm.issueDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled="!!headerTarget"
+            :placeholder="headerTarget ? '默认跟随开单当天（不跨月锁定）' : '选择开具日期'"
+            :style="{ width: headerTarget ? '260px' : '160px' }"
+          />
+        </el-form-item>
         <el-form-item label="缴费截止日"><el-date-picker v-model="headerForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 160px" /></el-form-item>
         <el-form-item label="联系人"><el-input v-model="headerForm.contactName" style="width: 200px" /></el-form-item>
         <el-form-item label="联系电话"><el-input v-model="headerForm.contactPhone" style="width: 200px" /></el-form-item>
@@ -803,7 +812,7 @@ function fillHeaderFormFor(target) {
     noticePrefix: prof?.noticePrefix || p.noticePrefix || '',
     periodStart: (prof?.periodStart && ym && String(prof.periodStart).startsWith(ym)) ? prof.periodStart : p.periodStart,
     periodEnd: (prof?.periodEnd && ym && String(prof.periodEnd).startsWith(ym)) ? prof.periodEnd : p.periodEnd,
-    issueDate: resolveProfileDateForMonth(prof?.issueDate, prof?.issueMonthOffset, prof?.issueDay, ym) || p.issueDate,
+    issueDate: '',
     dueDate: resolveProfileDateForMonth(prof?.dueDate, prof?.dueMonthOffset, prof?.dueDay, ym) || p.dueDate,
     contactName: prof?.contactName || p.contactName || '',
     contactPhone: prof?.contactPhone || p.contactPhone || '',
@@ -847,7 +856,7 @@ async function saveHeader() {
       noticePrefix: headerForm.noticePrefix,
       periodStart: headerForm.periodStart,
       periodEnd: headerForm.periodEnd,
-      issueDate: headerForm.issueDate,
+      issueDate: null,
       dueDate: headerForm.dueDate,
       contactName: headerForm.contactName,
       contactPhone: headerForm.contactPhone,

@@ -129,6 +129,15 @@ public class FeeNoticeService {
                 .eq(FeePeriod::getPeriod, ym.toString())
                 .last("LIMIT 1"));
         if (existed != null) {
+            LocalDate today = LocalDate.now();
+            if (FeePeriod.ST_DRAFT.equals(existed.getStatus())
+                    && existed.getGeneratedTime() == null
+                    && !today.equals(existed.getIssueDate())) {
+                existed.setIssueDate(today);
+                periodMapper.update(null, new LambdaUpdateWrapper<FeePeriod>()
+                        .eq(FeePeriod::getId, existed.getId())
+                        .set(FeePeriod::getIssueDate, today));
+            }
             return existed;
         }
         FeePeriod latest = periodMapper.selectOne(new LambdaQueryWrapper<FeePeriod>()
@@ -773,6 +782,7 @@ public class FeeNoticeService {
         snap.setNoticeCount(batch.notices().size());
         snap.setTotalAmount(totalAmount);
         snap.setCalculationVersion(2);
+        snap.setIssueDate(LocalDate.now());
         snap.setGeneratedTime(LocalDateTime.now());
         periodMapper.updateById(snap);
         FeePeriod latestPeriod = require(periodId);

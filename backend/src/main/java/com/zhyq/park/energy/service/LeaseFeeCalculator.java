@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 租金与物业管理费逐月计算引擎(纯计算,无数据库依赖,可直接单测)。
@@ -35,8 +37,106 @@ public final class LeaseFeeCalculator {
 
     private static final MathContext MC = MathContext.DECIMAL128;
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern DAY_OF_MONTH_PATTERN = Pattern.compile("(\\d{1,2})\\s*[日号]");
+    private static final Pattern NEXT_MONTH_DAY_PATTERN = Pattern.compile("(?:次月|下个?月)\\s*(\\d{1,2})\\s*[日号]");
+    private static final Pattern PREPAY_NEXT_MONTH_PATTERN = Pattern.compile("(?:收取|缴纳|预收|支付|交纳|收缴|付).*?(?:下个?月|次月)");
 
     private LeaseFeeCalculator() {}
+
+    /**
+     * 按合同「约定收款时点」(collectionTiming) 推算指定账期的付款截止日：
+     * - 「当月30日前收取下个月租金」「上月30日前」等预收规则 → 账期上月对应日（如 2026-11 → 2026-10-30）；
+     * - 「当月13号前缴纳当月租金」等当月规则 → 账期当月对应日（如 2026-11 → 2026-11-13）；
+     * - 「次月10日前缴纳上月租金」等次月规则 → 账期次月对应日；
+     * - 无法识别或为空时返回 null，交由上层账期/默认规则兜底。
+     */
+    public static LocalDate resolveContractDueDate(YearMonth ym, String collectionTiming) {
+        if (ym == null || !StringUtils.hasText(collectionTiming)) return null;
+        String text = collectionTiming.replaceAll("\\s+", "");
+        boolean isPrevMonth = PREPAY_NEXT_MONTH_PATTERN.matcher(text).find()
+                || text.contains("上月")
+                || text.contains("上个月")
+                || text.contains("前月")
+                || text.contains("提前一月")
+                || text.contains("提前1个月");
+        if (isPrevMonth) {
+            YearMonth prev = ym.minusMonths(1);
+            Matcher m = DAY_OF_MONTH_PATTERN.matcher(text);
+            if (m.find()) {
+                int day = clampDay(Integer.parseInt(m.group(1)), prev);
+                return prev.atDay(day);
+            }
+            if (text.contains("月底") || text.contains("月末")) {
+                return prev.atEndOfMonth();
+            }
+            return null;
+        }
+        Matcher nextM = NEXT_MONTH_DAY_PATTERN.matcher(text);
+        if (nextM.find()) {
+            YearMonth next = ym.plusMonths(1);
+            int day = clampDay(Integer.parseInt(nextM.group(1)), next);
+            return next.atDay(day);
+        }
+        if (text.contains("次月底") || text.contains("次月末") || text.contains("下月底") || text.contains("下月末")) {
+            return ym.plusMonths(1).atEndOfMonth();
+        }
+        Matcher curM = DAY_OF_MONTH_PATTERN.matcher(text);
+        if (curM.find()) {
+            int day = clampDay(Integer.parseInt(curM.group(1)), ym);
+            return ym.atDay(day);
+        }
+        if (text.contains("月底") || text.contains("月末")) {
+            return ym.atEndOfMonth();
+        }
+        return null;
+    }
+
+    /** 从同一租户的多份在租合同中挑选最匹配的收款时点（优先匹配单元、优先非「待确认」、多数优先） */
+    public static String pickTenantCollectionTiming(List<LeaseContract> tenantContracts, String unitName) {
+        if (tenantContracts == null || tenantContracts.isEmpty()) return null;
+        List<LeaseContract> withTiming = tenantContracts.stream()
+                .filter(c -> c != null && StringUtils.hasText(c.getCollectionTiming()))
+                .toList();
+        if (withTiming.isEmpty()) return null;
+
+        List<LeaseContract> candidates = withTiming;
+        if (StringUtils.hasText(unitName)) {
+            String u = unitName.trim();
+            List<LeaseContract> unitMatched = withTiming.stream()
+                    .filter(c -> StringUtils.hasText(c.getUnitName())
+                            && (u.equals(c.getUnitName().trim())
+                            || u.contains(c.getUnitName().trim())
+                            || c.getUnitName().trim().contains(u)))
+                    .toList();
+            if (!unitMatched.isEmpty()) {
+                candidates = unitMatched;
+            }
+        }
+        List<LeaseContract> confirmed = candidates.stream()
+                .filter(c -> !c.getCollectionTiming().contains("待确认") && !c.getCollectionTiming().contains("暂按"))
+                .toList();
+        if (!confirmed.isEmpty()) {
+            candidates = confirmed;
+        }
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (LeaseContract c : candidates) {
+            String t = c.getCollectionTiming().trim();
+            counts.put(t, counts.getOrDefault(t, 0) + 1);
+        }
+        String best = null;
+        int bestCount = -1;
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            if (e.getValue() > bestCount) {
+                bestCount = e.getValue();
+                best = e.getKey();
+            }
+        }
+        return best;
+    }
+
+    private static int clampDay(int day, YearMonth ym) {
+        return Math.min(Math.max(day, 1), ym.lengthOfMonth());
+    }
 
     @Data
     public static class ContractMonthRow {

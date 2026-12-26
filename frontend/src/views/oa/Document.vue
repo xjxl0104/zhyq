@@ -513,7 +513,14 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="模板名称"><el-input v-model="tplEditForm.name" placeholder="如：消防隐患整改通知书" /></el-form-item>
-        <el-form-item label="默认标题"><el-input v-model="tplEditForm.titleTemplate" placeholder="公文默认标题" /></el-form-item>
+        <el-form-item label="默认标题">
+          <div style="width: 100%">
+            <el-input v-model="tplEditForm.titleTemplate" placeholder="公文默认标题" />
+            <div style="font-size: 11.5px; color: #64748b; margin-top: 4px; line-height: 1.4">
+              支持占位符：<code>【XXXX年XX月】</code>、<code>【费用类别】</code>（滞纳金函/催款函会自动替换为租金、物业管理费或水电及垃圾费）
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="默认主送"><el-input v-model="tplEditForm.defaultRecipient" placeholder="如：园区全体租户" /></el-form-item>
         <el-form-item label="正文模板"><el-input v-model="tplEditForm.contentTemplate" type="textarea" :rows="9" /></el-form-item>
       </el-form>
