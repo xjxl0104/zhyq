@@ -205,12 +205,17 @@ class MktCustomerAssignmentServiceTest {
         customer.setName("企业全称");
         customer.setBrandName("测试店铺");
         customer.setIntakeRemark("客户填写的打包要求");
+        customer.setFulfillmentRequirements("{\"productCategories\":[\"美妆护肤\"],\"dailyOrders\":\"5000-10000\",\"couriers\":[\"顺丰\"],\"productCategoryOther\":\"某神秘品牌专供\"}");
         for (int status : new int[]{1, 2}) {
             customer.setWarehouseAssignmentStatus(status);
             var view = service.warehouseView(customer);
             assertThat(view).containsEntry("identityDisclosed", false).containsEntry("name", "待主签客户 #11")
-                    .doesNotContainKeys("remark", "contact", "phone", "publicProgress", "requirements",
+                    .doesNotContainKeys("remark", "contact", "phone", "publicProgress",
                             "brandName", "progressHistory", "referrerId", "commission");
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Object> maskedReq = (java.util.Map<String, Object>) view.get("requirements");
+            assertThat(maskedReq).containsEntry("dailyOrders", "5000-10000")
+                    .doesNotContainKey("productCategoryOther");
         }
         when(contracts.selectCount(any())).thenReturn(1L);
         var signed = service.warehouseView(customer);

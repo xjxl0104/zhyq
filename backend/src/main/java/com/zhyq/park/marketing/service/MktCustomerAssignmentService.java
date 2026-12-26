@@ -437,8 +437,31 @@ public class MktCustomerAssignmentService {
             out.put("requirements", MktReferralRequirements.parse(customer.getFulfillmentRequirements()));
             String phone = customer.getPhone();
             out.put("phone", phone == null || phone.length() < 7 ? null : phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4));
+        } else {
+            Map<String, Object> maskedReq = maskedRequirements(customer.getFulfillmentRequirements());
+            if (maskedReq != null && !maskedReq.isEmpty()) {
+                out.put("requirements", maskedReq);
+            }
         }
         return out;
+    }
+
+    /** 主签前脱敏需求视图：仅保留标准化仓配参数（品类/平台/单量/SKU/快递/痛点等），剥离所有自由手填文本以防夹带客户身份。 */
+    public static Map<String, Object> maskedRequirements(String rawJson) {
+        Map<String, Object> parsed = MktReferralRequirements.parse(rawJson);
+        if (parsed == null || parsed.isEmpty()) return null;
+        java.util.Set<String> safeKeys = java.util.Set.of(
+                "salesPlatforms", "productCategories", "skuCount", "dailyOrders",
+                "itemsPerParcelRange", "productWeights", "packaging", "couriers",
+                "warehouseMode", "currentCouriers", "painPoints", "storageArea", "invoiceRequired"
+        );
+        Map<String, Object> safe = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : parsed.entrySet()) {
+            if (safeKeys.contains(entry.getKey()) && entry.getValue() != null) {
+                safe.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return safe.isEmpty() ? null : safe;
     }
 
     public record ResolvedRebate(String policyType, BigDecimal unitPrice) {}

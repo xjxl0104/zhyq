@@ -375,6 +375,11 @@ public class MktV3PersistenceService {
             item.put("masked", !unmasked);
             item.put("unmaskedAfterSign", unmasked);
             item.put("maskedPayload", r.getMaskedPayload());
+            Map<String, Object> demandMeta = parseMaskedInquirySummary(r.getMaskedPayload(), r.getCustomerId());
+            if (demandMeta.get("category") != null) item.put("category", demandMeta.get("category"));
+            if (demandMeta.get("estDailyOrders") != null) item.put("estDailyOrders", demandMeta.get("estDailyOrders"));
+            if (demandMeta.get("avgWeightKg") != null) item.put("avgWeightKg", demandMeta.get("avgWeightKg"));
+            if (demandMeta.get("skuCount") != null) item.put("skuCount", demandMeta.get("skuCount"));
             item.put("quotedPrice", r.getQuotedPrice());
             item.put("p0RepliedAt", r.getP0RepliedAt());
             item.put("p0ScannedAt", r.getP0ScannedAt());
@@ -392,6 +397,45 @@ public class MktV3PersistenceService {
             out.add(item);
         }
         return out;
+    }
+
+    /** 解析脱敏询价载荷中的标准化货盘维度（品类/日均单量/均重/SKU）；若载荷缺项且客户档案有标准化需求则按脱敏规则兜底。 */
+    private Map<String, Object> parseMaskedInquirySummary(String maskedPayload, Long customerId) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        if (maskedPayload != null && !maskedPayload.isBlank()) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node = JSON.readTree(maskedPayload);
+                if (node != null && node.isObject()) {
+                    if (node.hasNonNull("category") && !node.get("category").asText("").isBlank())
+                        meta.put("category", node.get("category").asText());
+                    if (node.hasNonNull("estDailyOrders") && !node.get("estDailyOrders").asText("").isBlank())
+                        meta.put("estDailyOrders", node.get("estDailyOrders").asText());
+                    if (node.hasNonNull("avgWeightKg") && !node.get("avgWeightKg").asText("").isBlank())
+                        meta.put("avgWeightKg", node.get("avgWeightKg").asText());
+                    if (node.hasNonNull("skuCount") && !node.get("skuCount").asText("").isBlank())
+                        meta.put("skuCount", node.get("skuCount").asText());
+                }
+            } catch (Exception ignored) {}
+        }
+        if ((!meta.containsKey("category") || !meta.containsKey("estDailyOrders")) && customerId != null && customers != null) {
+            var cust = customers.selectById(customerId);
+            if (cust != null) {
+                Map<String, Object> safeReq = com.zhyq.park.marketing.service.MktCustomerAssignmentService
+                        .maskedRequirements(cust.getFulfillmentRequirements());
+                if (safeReq != null) {
+                    if (!meta.containsKey("category") && safeReq.get("productCategories") instanceof List<?> cats && !cats.isEmpty()) {
+                        meta.put("category", String.join("、", cats.stream().map(String::valueOf).toList()));
+                    }
+                    if (!meta.containsKey("estDailyOrders") && safeReq.get("dailyOrders") != null) {
+                        meta.put("estDailyOrders", String.valueOf(safeReq.get("dailyOrders")));
+                    }
+                    if (!meta.containsKey("skuCount") && safeReq.get("skuCount") != null) {
+                        meta.put("skuCount", String.valueOf(safeReq.get("skuCount")));
+                    }
+                }
+            }
+        }
+        return meta;
     }
 
     /** 云仓/驻仓 P0 提交 2 小时内核价响应，真实落库 quoted_price 与 p0_replied_at。 */

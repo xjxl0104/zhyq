@@ -207,7 +207,7 @@ public class MktV3LedgerController {
             throw new BizException(400, "签发带看核销码必须选择客户和目标云仓");
         }
         List<Map<String, Object>> custRows = jdbc.queryForList(
-                "SELECT id, tenant_id, name, credit_code, referrer_id FROM crm_customer WHERE id = ? AND deleted = 0",
+                "SELECT id, tenant_id, name, credit_code, referrer_id, fulfillment_requirements FROM crm_customer WHERE id = ? AND deleted = 0",
                 customerId);
         if (custRows.isEmpty()) throw new BizException(404, "客户不存在: " + customerId);
         Map<String, Object> cust = custRows.get(0);
@@ -220,13 +220,26 @@ public class MktV3LedgerController {
         String creditCode = cust.get("credit_code") == null ? null : String.valueOf(cust.get("credit_code"));
         String inquiryNo = "INQ-" + java.util.UUID.randomUUID().toString().replace("-", "");
         String showingCode = "SC2-" + java.util.UUID.randomUUID();
+        Map<String, Object> maskedMap = new LinkedHashMap<>();
+        maskedMap.put("source", "pc_admin");
+        maskedMap.put("masked", true);
+        Map<String, Object> safeReq = com.zhyq.park.marketing.service.MktCustomerAssignmentService.maskedRequirements(
+                cust.get("fulfillment_requirements") == null ? null : String.valueOf(cust.get("fulfillment_requirements")));
+        if (safeReq != null) {
+            if (safeReq.get("productCategories") instanceof List<?> cats && !cats.isEmpty()) {
+                maskedMap.put("category", String.join("、", cats.stream().map(String::valueOf).toList()));
+            }
+            if (safeReq.get("dailyOrders") != null) maskedMap.put("estDailyOrders", String.valueOf(safeReq.get("dailyOrders")));
+            if (safeReq.get("skuCount") != null) maskedMap.put("skuCount", String.valueOf(safeReq.get("skuCount")));
+        }
+        String maskedPayloadJson = com.zhyq.park.marketing.v3.persistence.MktV3PersistenceService.toJson(maskedMap);
         jdbc.update("""
                 INSERT INTO crm_wh_inquiry_showing
                   (tenant_id, inquiry_no, customer_id, credit_code, warehouse_id, promoter_id,
                    masked_payload, showing_code, p0_real_confirmed, unmasked_after_sign, poach_status,
                    forfeited_deposit, promoter_comp_amount, platform_risk_amount, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, '{"source":"pc_admin","masked":true}', ?, 0, 0, 'NORMAL', 0, 0, 0, NOW())
-                """, tenantId, inquiryNo, customerId, creditCode, warehouseId, resolvedPromoterId, showingCode);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'NORMAL', 0, 0, 0, NOW())
+                """, tenantId, inquiryNo, customerId, creditCode, warehouseId, resolvedPromoterId, maskedPayloadJson, showingCode);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("inquiryNo", inquiryNo);
         out.put("showingCode", showingCode);

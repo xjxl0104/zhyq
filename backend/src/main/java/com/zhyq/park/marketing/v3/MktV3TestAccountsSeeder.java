@@ -169,9 +169,13 @@ public class MktV3TestAccountsSeeder implements ApplicationRunner {
             wh.setOrderMode("yunshan");
             wh.setRating(new BigDecimal("5.0"));
             wh.setSettleCycle(3);
+            wh.setProjectId(3L);
             wh.setFeeModel("{\"perOrder\":2.20,\"perItem\":0.10}");
             wh.setRemark("V3.1 测试云仓（账号:" + username + "）");
             warehouseMapper.insert(wh);
+        } else if (wh.getProjectId() == null) {
+            wh.setProjectId(3L);
+            warehouseMapper.updateById(wh);
         }
         ensureCredential("wh", wh.getId(), username, bcryptHash);
         return wh;
@@ -184,7 +188,7 @@ public class MktV3TestAccountsSeeder implements ApplicationRunner {
             ext = new V3Entities.WarehouseDispatchExt();
             ext.setWarehouseId(warehouseId);
             ext.setTenantId(1L);
-            ext.setProjectId(1L);
+            ext.setProjectId(3L);
             ext.setDepositBalance(depositBalance);
             ext.setTierGrade(tierGrade);
             ext.setServiceScore(serviceScore);
